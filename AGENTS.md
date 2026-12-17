@@ -1,0 +1,27 @@
+# Agent guide — ai-harness
+
+## Test coverage (mandatory)
+
+Every change that touches Go code must leave **100% statement coverage** across all
+packages that have statements (`api` may be types-only).
+
+Before finishing a Go change:
+
+1. Add or update tests in the same slice as the code.
+2. Run `./scripts/check-coverage.sh` (or `go test ./... -coverprofile=…` and confirm
+   every function is `100.0%`).
+3. Do not merge or hand off with uncovered branches “for later.”
+
+### How to keep `cmd/*` at 100%
+
+- Keep `main` a thin wrapper over a testable `run(...)` that returns an exit code.
+- Inject OS seams used only for tests (`osExit`, `listen`, `serve`, `getenv`, HTTP client).
+- Prefer `httptest` and stub listeners over live ports in unit tests.
+
+### How to keep internals at 100%
+
+- Inject lookups that depend on the host (`exec.LookPath`, `os.UserHomeDir`) via package
+  vars in the same package, restored in `t.Cleanup`.
+- Exercise error paths (encode/write failures, bad JSON, non-200, listen/serve errors).
+
+CI enforces this via the `go` job running `scripts/check-coverage.sh`.

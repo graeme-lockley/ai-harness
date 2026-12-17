@@ -1,0 +1,50 @@
+# Dogfood board for building the harness itself.
+id: build
+version: 1
+entry: intake
+
+columns:
+  - id: intake
+    wip: unlimited
+    action:
+      type: human
+      prompt: "Confirm the card is specific enough to implement."
+
+  - id: implement
+    wip: 2
+    action:
+      type: agent
+      prompt: prompts/implement.md
+      budget: 45m
+      escalation:
+        - { attempts: 3, model: cheap }
+        - { attempts: 2, model: strong }
+    gates:
+      - id: unit-tests
+        type: command
+        run: go test ./...
+        timeout: 10m
+    publish:
+      type: keep
+
+  - id: verify
+    wip: 1
+    action:
+      type: command
+      run: go test ./...
+      timeout: 10m
+    gates:
+      - id: health
+        type: command
+        run: harness health
+        timeout: 1m
+    publish:
+      type: keep
+
+  - id: land
+    wip: 1
+    action:
+      type: agent
+      prompt: prompts/land-prep.md
+    publish:
+      type: land

@@ -1,0 +1,17 @@
+---
+description: Require 100% Go statement coverage on every change
+alwaysApply: true
+---
+
+# Go test coverage
+
+This repo requires **100% statement coverage** for all Go packages with statements.
+
+When changing Go code:
+
+1. Ship tests in the same change as the implementation.
+2. Run `./scripts/check-coverage.sh` before considering the work done.
+3. Extract `run(...)` from `cmd/*/main.go`; inject seams (`osExit`, listen/serve, getenv, LookPath) instead of leaving `main` or OS calls untested.
+4. Do not leave error paths or CLI flag branches uncovered.
+
+Fail the task if coverage is below 100% — do not defer tests.

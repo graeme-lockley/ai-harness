@@ -55,4 +55,6 @@ Same-host only (Architecture). No cluster auth in this package.
 
 ## Status
 
-Framework only. No domain paths or channels yet — add them with vertical slices.
+Framework plus first meta path: **`GET /health`** (liveness + light runtime detail —
+agent slots, Pi, logs). No board/card domain paths or AsyncAPI channels yet — add
+them with vertical slices.

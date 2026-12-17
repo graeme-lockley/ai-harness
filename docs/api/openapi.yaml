@@ -20,10 +20,11 @@ paths:
     get:
       tags: [meta]
       operationId: getHealth
-      summary: Liveness
+      summary: Liveness and light runtime snapshot
       description: |
-        Process is up and accepting HTTP. Does not imply the coordinator loop is running
-        or that any project store is open.
+        Process is up and accepting HTTP. Returns idle-friendly detail about the
+        agent slot pool, Pi availability, and log locations. Does not imply the
+        coordinator loop is running or that any project store is open.
       responses:
         "200":
           description: OK
@@ -42,7 +43,7 @@ components:
   schemas:
     Health:
       type: object
-      required: [status]
+      required: [status, listen, agents, pi, logs]
       properties:
         status:
           type: string
@@ -50,6 +51,90 @@ components:
         version:
           type: string
           description: Server or package version string when known
+        listen:
+          type: string
+          description: Address the HTTP server is bound to (e.g. 127.0.0.1:8741)
+        agents:
+          $ref: "#/components/schemas/HealthAgents"
+        pi:
+          $ref: "#/components/schemas/HealthPi"
+        logs:
+          $ref: "#/components/schemas/HealthLogs"
+
+    HealthAgents:
+      type: object
+      required: [slots, held, running]
+      properties:
+        slots:
+          type: integer
+          minimum: 0
+          description: Configured agent slot pool size (N)
+        held:
+          type: integer
+          minimum: 0
+          description: Number of slots currently held (reservation; not necessarily a live Pi)
+        running:
+          type: array
+          items:
+            $ref: "#/components/schemas/HealthAgentRun"
+          description: Held/running slot detail; empty when idle
+
+    HealthAgentRun:
+      type: object
+      required: [slot, piStatus]
+      properties:
+        slot:
+          type: integer
+          minimum: 0
+          description: Slot index within the pool
+        cardId:
+          type: string
+          description: Card GUID when a card holds the slot
+        project:
+          type: string
+          description: Project id when known
+        piStatus:
+          type: string
+          description: Pi/runner liveness for this slot (e.g. idle, starting, running, stopped, unknown)
+        logUrl:
+          type: string
+          description: Path or URL to this slot's run log when available
+
+    HealthPi:
+      type: object
+      required: [available]
+      properties:
+        available:
+          type: boolean
+          description: Whether a Pi binary appears usable on this host
+        detail:
+          type: string
+          description: Short note (e.g. not probed yet, path, version)
+
+    HealthLogs:
+      type: object
+      required: [root]
+      properties:
+        root:
+          type: string
+          nullable: true
+          description: Base runs/log directory when configured; null if unknown
+        slots:
+          type: array
+          items:
+            $ref: "#/components/schemas/HealthLogLink"
+          description: Per-slot log links when any exist
+
+    HealthLogLink:
+      type: object
+      required: [slot, path]
+      properties:
+        slot:
+          type: integer
+          minimum: 0
+        path:
+          type: string
+          description: Filesystem path (or file URL) to the slot log
 
     Error:
       type: object

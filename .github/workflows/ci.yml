@@ -22,9 +22,16 @@ jobs:
           test -f docs/api/asyncapi.yaml
           test -f docs/runner/protocol.yaml
 
-  # go:
-  #   runs-on: ubuntu-latest
-  #   steps: …  # enable when go.mod + packages exist
+  go:
+    name: go
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Test with 100% coverage
+        run: ./scripts/check-coverage.sh
 
   # runner:
   #   runs-on: ubuntu-latest
