@@ -1,9 +1,9 @@
 # ai-harness — technical design
 
-Draft. Constrained by [conceptual-design.md](conceptual-design.md) and
+Accepted. Constrained by [conceptual-design.md](conceptual-design.md) and
 [architecture.md](architecture.md). Client wire lives in the [API package](api/). Server↔runner
 wire lives in [`docs/runner/`](runner/). This document says how the pieces are built and how
-those packages grow.
+those packages grow. Infrastructure is target (not v0); product surface grows by slice.
 
 What each document is for is in [README.md](README.md).
 

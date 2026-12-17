@@ -6,9 +6,9 @@ design **reference** the API package; they do not re-specify every operation in 
 
 | Document | Answers | Status |
 |---|---|---|
-| [Conceptual design](conceptual-design.md) | What is it? Its parts, vocabulary, invariants, and the contracts between them. Open decisions name which later document must settle them. | Draft |
-| [Architecture](architecture.md) | How do the parts fit and talk? Deployment, runtime ownership of data, failure across components. The API as a system boundary: which interactions are request/response and which are ongoing streams. | Draft — review findings closed |
-| [Technical design](technical-design.md) | How is each part built? Language, process model, persistence, concurrency, and how the server realises the wire packages. | Draft — Go + TS runner; **SQLite + goose** store ([ADR-0007](adr/0007-sqlite-goose-store.md)); infra is target, not v0 |
+| [Conceptual design](conceptual-design.md) | What is it? Its parts, vocabulary, invariants, and the contracts between them. Open decisions name which later document must settle them. | Accepted |
+| [Architecture](architecture.md) | How do the parts fit and talk? Deployment, runtime ownership of data, failure across components. The API as a system boundary: which interactions are request/response and which are ongoing streams. | Accepted |
+| [Technical design](technical-design.md) | How is each part built? Language, process model, persistence, concurrency, and how the server realises the wire packages. | Accepted — Go + TS runner; **SQLite + goose** store ([ADR-0007](adr/0007-sqlite-goose-store.md)); infra target, not v0; product surface by slice |
 | **[API package](api/)** (`docs/api/`) | Client ↔ server wire. Framework first; endpoints by slice ([ADR-0004](adr/0004-incremental-api-package.md)). | Framework (`/health` + schemas); domain TBD |
 | **[Runner protocol](runner/)** (`docs/runner/`) | Server ↔ spawned Pi runner wire ([ADR-0006](adr/0006-typescript-pi-runner-wire.md)). | Framework (envelope); messages TBD |
 

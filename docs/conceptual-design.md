@@ -1,6 +1,6 @@
 # ai-harness — conceptual design
 
-Draft. Frozen decisions are in **Invariants**; everything else is a working proposal.
+Accepted. Frozen decisions are in **Invariants**; open decisions name which later document must settle them.
 
 This is the conceptual design in a set of three design documents plus a separate API package
 (OpenAPI + AsyncAPI). What each is for, how they relate, and where the API (sync and async) is
@@ -243,7 +243,7 @@ and freshen are in **Workspace lifetime** and [ADR-0003](adr/0003-reusable-proje
   `ready`, and no new cards into the project (`card new` / emit targets refused). When every
   in-flight column has drained, the project is **marked removed**: it is no longer served.
   Store, `repos/<project>/`, workspaces, and runs stay on disk. A later **`project purge`**
-  (not in this draft’s command set as a hard requirement yet) deletes those traces; it is not
+  (not in this document’s command set as a hard requirement yet) deletes those traces; it is not
   implied by soft remove.
 - **The project repo carries definitions and product code.** The store carries the board. A git
   clone of the app is not a portable record of cards or state. Portability of a board requires

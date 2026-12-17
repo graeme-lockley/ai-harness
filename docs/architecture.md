@@ -1,6 +1,6 @@
 # ai-harness — architecture
 
-Draft. Constrained by [conceptual-design.md](conceptual-design.md). Wire schemas live in the
+Accepted. Constrained by [conceptual-design.md](conceptual-design.md). Wire schemas live in the
 [API package](api/) (framework first, endpoints by slice — [ADR-0004](adr/0004-incremental-api-package.md));
 this document names the sync/async boundary those specs must cover. Language, store engine, and
 process internals are [Technical design](technical-design.md).
@@ -54,7 +54,7 @@ Server config, model definitions, and `$SYSTEM_HOME` layout follow Conceptual **
 |---|---|
 | **`project add`** | Ensure `repos/<project>/` exists (clone definitions); create empty `store/<project>/` if missing; begin serving. Does not import cards from git. |
 | **`project remove`** | **Soft.** Stop **pull** and **start** on that project; refuse `card new` / emit into it. In-flight cards may finish their **current column** (action → gates → publish). When that drain completes, mark the project **removed** — no longer served. Retain store, `repos/`, workspaces, and runs. |
-| **`project purge`** | **Later.** Hard delete of remaining traces for a removed project. Not required in this Architecture draft; not implied by soft remove. |
+| **`project purge`** | **Later.** Hard delete of remaining traces for a removed project. Not required in this Architecture; not implied by soft remove. |
 
 Per-card workspace purge (disk housekeeping) stays separate from project purge.
 
