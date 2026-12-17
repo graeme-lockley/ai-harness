@@ -1,0 +1,354 @@
+# ai-harness — architecture
+
+Draft. Constrained by [conceptual-design.md](conceptual-design.md). Wire schemas live in the
+[API package](api/) (framework first, endpoints by slice — [ADR-0004](adr/0004-incremental-api-package.md));
+this document names the sync/async boundary those specs must cover. Language, store engine, and
+process internals are [Technical design](technical-design.md).
+
+What each document is for is in [README.md](README.md).
+
+## Purpose of this document
+
+How the runnable pieces sit on a machine, who owns which data, how clients attach, and what
+fails when a piece dies. It settles Architecture-owned rows from Conceptual **Open decisions**
+where a system-boundary answer is enough; exact algorithms stay Technical design.
+
+## Deployment
+
+One **server process** on the operator's machine. It is the only process that:
+
+- opens the harness store;
+- owns definition clones (`repos/<project>/`) and card workspaces (`workspaces/…`);
+- spawns Pi and command subprocesses;
+- serves the client API.
+
+```
+                    operator machine
+  ┌─────────────────────────────────────────────────────────────┐
+  │  clients (same host)                                        │
+  │    CLI ──┐                                                  │
+  │    web ──┼── sync + async API ──► server process            │
+  │    native┘                         │                        │
+  │                                    ├─ store/<project>/      │
+  │                                    ├─ repos/<project>/      │  (main, pull/read)
+  │                                    ├─ workspaces/…/         │  (pool; land here)
+  │                                    ├─ runs/…/               │
+  │                                    └─ child: pi | commands  │
+  └─────────────────────────────────────────────────────────────┘
+```
+
+- **All on one host.** Clients (CLI, web, native) and the server run on the operator’s machine.
+  The API is a local network boundary (e.g. localhost), not a multi-machine deployment. No
+  off-box client requirement and **no cluster** — no remote coordinator, no multi-machine HA, no
+  multi-tenant isolation. Same-host access needs no cluster-style auth; any local binding (e.g.
+  loopback-only listen) is Technical design / API package.
+- **Several servers** only for **disjoint** project sets on that host (Conceptual invariant 3).
+  They must not share a store path. Machine CPU/RAM/Pi capacity is shared; two servers do not
+  double agent capacity.
+
+Server config, model definitions, and `$SYSTEM_HOME` layout follow Conceptual **Topology**.
+
+### Project add and soft remove
+
+| Command | Effect |
+|---|---|
+| **`project add`** | Ensure `repos/<project>/` exists (clone definitions); create empty `store/<project>/` if missing; begin serving. Does not import cards from git. |
+| **`project remove`** | **Soft.** Stop **pull** and **start** on that project; refuse `card new` / emit into it. In-flight cards may finish their **current column** (action → gates → publish). When that drain completes, mark the project **removed** — no longer served. Retain store, `repos/`, workspaces, and runs. |
+| **`project purge`** | **Later.** Hard delete of remaining traces for a removed project. Not required in this Architecture draft; not implied by soft remove. |
+
+Per-card workspace purge (disk housekeeping) stays separate from project purge.
+
+### Agent pool
+
+| Rule | Binding |
+|---|---|
+| **N** | Max **held agent slots** (server runtime config). A slot is a reservation, not a live Pi. |
+| **Pi** | Episodic: spawned only for agent / `llm` work via the runner wrapper. Idle while the slot is still held (command/human gates, between phases, `awaiting_human`, failed hold). |
+| **Workspace** | Holds work in progress for the card across those phases. |
+| **Who counts** | Slots held by columns that run an agent (action, `llm` gate, or agent publish), from `ready → doing` until `published`, including `failed` and `awaiting_human` holds. Command/human-only columns do not consume N. |
+| **Raise N** | Effective on the next `start`. |
+| **Lower N** | **Burn-down.** Do not kill Pi to meet N. Refuse new starts while held slots exceed N; capacity returns as work reaches `published` or `restart` clears a hold. |
+| **Not this** | `terminate` kills for shutdown; pool resize does not. |
+
+Detail and selection interaction stay Conceptual **Agent pool** / **Selection**.
+
+### Workspace phases
+
+At most one delegated execution on a card workspace at a time (Conceptual invariant 11): action
+→ gates → publish/`land` are serial. The held slot may outlive any single Pi run; `land` is the
+publish phase on that workspace, not a parallel git job beside an agent run.
+
+## Runtime ownership of data
+
+| Data | Owner | Location | Writers |
+|---|---|---|---|
+| Board definitions, templates, `harness.yaml` | Project git | Remote + server `repos/<project>/` on `main` | Humans (git); server **pull/read only** on this clone |
+| Card content, positions, facts, flags, allocations, intents, held emit, `seq` | Server | `store/<project>/` | Coordinator only |
+| Card workspace (product clone + gitignored `.harness/card.md`) | Server | `workspaces/<project>/<card>/` | Coordinator (materialize, **`land`**); agent/commands (product + card file); coordinator (harvest) |
+| Run records, run logs, gate evidence | Server | `runs/<project>/<card>/` | Server / runner wrapper |
+| Runtime config, model names | Server | `$SYSTEM_HOME/server.yaml` | Operator via CLI → API |
+| Product commits on `main` / branches | Project git | Hosted remote; workspace clones; `repos/` mirrors `main` after pull | Agents and/or coordinator `land` **in the workspace**; humans |
+
+`repos/<project>/` is a **pull/read mirror** of remote `main`: definitions and on-`main` evidence
+are read there; the harness never merges, commits, pushes, or checks out another branch on that
+clone. All product git work for a card — agent actions and coordinator **`land`** — runs in that
+card’s workspace. After remote `main` moves, the coordinator pulls `repos/<project>/`. Binding:
+[ADR-0002](adr/0002-land-in-workspace-repos-pull-only.md).
+
+**Held emit** is durable store state on the card. Only the coordinator loop applies it (Conceptual
+invariant 16); the API does not. Apply-once / hold / replay rules stay Conceptual.
+
+### Run records
+
+Every delegated execution — Pi (action / `llm` / agent publish), command action or gate, and
+`land` — has a **durable run record** under `runs/<project>/<card>/` (alongside logs and gate
+evidence). The record identifies at least: run id, card, kind, process identity while live, and
+completion. `observe`, `reap`, and restart recovery read these records; they do not invent which
+orphans belong to which card, and they do not infer liveness from a timer alone (Conceptual
+invariant 10 — live liveness still comes from the runner event stream). Exact file/engine shape
+is Technical design.
+
+Portability: a board moves with the **store** (and any pushed product branches). A bare app clone
+is definitions only.
+
+## Control plane vs data plane
+
+Inside the server process (logical; not a process-model choice):
+
+- **Control plane** — coordinator loop: observe completions, verify/publish/pull/start/reap,
+  apply store transitions, evaluate `next`, lifecycle (`pause` / `stop` / `terminate`). Never
+  blocks on Pi (Conceptual invariant 12).
+- **Data / execution plane** — delegated work: Pi via the runner wrapper, command actions/gates,
+  `land` git work **in the card workspace**, workspace housekeeping, pull of `repos/<project>/`.
+  Completions are observed on a later loop pass.
+- **API plane** — accepts sync commands/queries and async subscriptions; presents the same
+  coordinator authority to clients; reads store and run logs for queries and streams.
+
+Clients never touch the store or git directly.
+
+### Store mutation authority
+
+Clients never write the harness store. Mutations enter only through the **server**: the
+coordinator loop and the API both use **domain resources** that own board-clock rules
+(Conceptual invariant 1). Handlers and clients are not peer writers beside those resources.
+
+Property Architecture requires:
+
+- No store writes outside server domain resources (no client-direct SQL, no ad-hoc handler SQL
+  that bypasses resources).
+- A client never observes board state that could only arise from racing the API against the
+  coordinator as unstructured peers.
+- Resources may be invoked concurrently from the API and the loop; how each resource and the DB
+  handle that concurrency is **Technical design**.
+
+Architecture does not require a single-threaded process or a single DB connection. It requires
+the authority boundary above. Engine choice (SQLite, migrations, pooling) is Technical design.
+
+## Client–server API boundary
+
+All clients use the same operations (Conceptual **API**). Wire form is the API package.
+
+### Synchronous
+
+One request, one reply. Used for:
+
+- All **commands**: `card new` / `edit`, `answer`, `reorder`, `restart`, `park`, `interrupt`,
+  `move`, project add/remove, agent count, `pause` / `resume` / `stop` / `terminate`.
+- **Point-in-time queries**: board snapshot, one card, one history page, agent list at a moment,
+  a bounded log read without follow.
+
+A sync command is accepted or rejected with a structured result. Acceptance means the mutation
+(or recorded intent) has been applied **under coordinator authority** as defined for that
+command — not that a delegated Pi run finished (unless the command is inherently about that
+completion, e.g. `answer`).
+
+### Asynchronous
+
+Ongoing channels. Used for:
+
+- **Board stream** — positions, facts, flags, full/starved/saturated signals as the store changes.
+- **Agents stream** — which slots are live, which card each holds, liveness from the runner event
+  stream (relayed, not invented by a timer alone).
+- **Log follow** — run log and gate evidence as bytes/events append (`logs -f`).
+
+Async does not replace sync commands. A UI that “clicks answer” still uses sync `answer`; the
+board stream then shows the effect.
+
+### Transport
+
+| Channel | Protocol | Carries |
+|---|---|---|
+| Sync | **HTTP** | All commands and point-in-time queries (request/response) |
+| Async | **WebSocket** | Board stream, agents stream, log follow |
+
+OpenAPI describes the HTTP surface. AsyncAPI (or an async companion) describes the WebSocket
+streams and message shapes. Framing, multiplexing (one socket vs many), resume/catch-up, and
+auth are API package + Technical design. Decision record: [ADR-0001](adr/0001-http-websocket-transport.md).
+
+### Failure at the API boundary
+
+| Event | Behaviour |
+|---|---|
+| Sync request, server up | Reply success or structured error. No partial store write visible unless Conceptual recovery allows that window. |
+| Sync request, server down | Client connection error; retry is client policy. |
+| Async stream disconnect | Client resubscribes; must be able to catch up from a sync snapshot + stream, or from stream resume tokens if the API package defines them. |
+| Server `pause` | Allocate/start commands are **rejected**. Other sync commands (`park`, `interrupt`, `answer`, `card edit`, `reorder`, `restart`, `move`, …) still apply. In-flight delegated work drains. Streams still reflect state. |
+| Server `stop` / `terminate` | Streams close; sync fails. After `stop` drain, process exits. After `terminate`, children are killed then process exits. |
+
+## Integration and git (boundary, not recipes)
+
+This section fixes **who** does what when product code reaches `main`, and **which clone** each
+action uses. Exact `git` invocations (merge vs rebase, conflict loops, forge API calls) are
+Technical design. Binding: [ADR-0002](adr/0002-land-in-workspace-repos-pull-only.md).
+
+### Working copies
+
+| Clone | Role |
+|---|---|
+| `repos/<project>/` | Always on `main`. **Pull/read only.** Board definitions and on-`main` evidence. The harness never merges, commits, pushes, or checks out another branch here. |
+| `workspaces/<project>/<card>/` | Full clone for that card. Agent product work, push/PR prep, and coordinator **`land`** all run here. |
+
+Card content is not part of the product path: it is harvested into the store; the workspace card
+file is gitignored. `land` merges **product** code only.
+
+### Roles
+
+| Actor | Responsibility |
+|---|---|
+| Agent (workspace clone) | Prepares product work on the card branch, and/or opens a PR, and/or pushes — according to the project’s `integration` mode and the column’s actions. Always in the workspace. |
+| Coordinator | Runs `land` in the **card workspace** when integration is `branch`; pulls `repos/<project>/` after product arrives on the remote; decides completion from **on-`main` evidence** read from that mirror (and forge metadata when a fact points there). |
+| Harness | Does **not** serialize agents behind a global lock on `main`. Does **not** use `repos/<project>/` as a land working tree. |
+
+### Agents collide like people
+
+Each card workspace is a full clone. Agents may use any branch, push, or open a PR the way a
+human would on the same remote. Concurrent pushes and merges are ordinary git contention
+(rejected push, conflict). The harness records failure evidence and retries per the board; it
+does not invent a project-wide mutex so only one agent can integrate at a time.
+
+### How product reaches `main`
+
+- **`integration: branch`** — the agent prepares a card branch (and may open a PR) in the
+  workspace. The coordinator’s **`land`** integrates that work onto `main` **in the same
+  workspace** (then pushes as required). It then pulls `repos/<project>/` so the definition
+  mirror matches the remote.
+- **`integration: main`** — the agent may commit and push `main` from the workspace. There is no
+  `land`. The coordinator pulls `repos/<project>/` and observes arrival via evidence.
+
+### Completion
+
+A land or publish is complete when the product change is **on remote `main`**, not merely when a
+subprocess exits successfully. The coordinator records evidence (facts or intents), pulls
+`repos/<project>/`, and confirms that evidence against the refreshed mirror (and forge metadata
+when a fact points there).
+
+### On-`main` evidence
+
+Allowed evidence families (Technical design picks the concrete checks):
+
+- a **commit identity** on the card (`facts.sha` or equivalent) that is reachable from `main`
+  on the refreshed `repos/<project>/` mirror;
+- a **pull request identity** (`facts.pr`) reported merged, with the merged result on `main`;
+- for `integration: main`, the action’s reported commit identity reachable from `main` after
+  pull.
+
+Ancestry of an arbitrary branch tip alone is not the rule.
+
+### Workspace housekeeping
+
+Workspaces are a **reusable pool** of full project clones ([ADR-0003](adr/0003-reusable-project-workspaces.md)).
+An allocation binds one workspace to one card; when the allocation ends, the workspace returns to
+the pool.
+
+**Freshen** at **start** (Conceptual **Workspace lifetime**):
+
+1. Discard uncommitted changes.
+2. Remove prior materialized card and that workspace’s run logs from the previous binding.
+3. Check out the needed branch and pull.
+4. Materialize the current card from the store.
+
+Further materialize while bound keeps `$HARNESS_CARD` aligned with the store. Exact git commands
+and pool sizing are Technical design.
+
+**Purge** may shrink the pool (operator or scheduled) — not implied by `closed`, `stranded`, or
+soft **`project remove`**, and not the primary disk strategy (reuse is). Project-level hard delete
+is **`project purge`** (later); see **Project add and soft remove**.
+
+### `land` and conflicts
+
+`land` runs in the execution plane, in the **card workspace**, delegated like other long work.
+It never uses `repos/<project>/` as its working tree. Conflict and retry loops stay Technical
+design; Architecture requires that conflicts surface as action/publish failure evidence fed back
+into the card’s retry path (Conceptual failure table), not as silent coordinator guesses.
+
+## Card history (event kinds)
+
+History is a **append-only sequence of events** per card, queryable via sync API (and optionally
+summarised on the board stream). Technical design owns storage and retention.
+
+Architecture freezes **what counts as an event** (minimum set):
+
+| Kind | When |
+|---|---|
+| `created` | `card new` or emit apply |
+| `transition` | column/sub-column change (including pull, start, publish, move from stranded, restart) |
+| `flag` | `failed`, `awaiting_human` set or cleared |
+| `attempt` | action/gate/publish attempt started or finished (`ok` / `stuck` / fail), with summary reference |
+| `facts` | facts map changed (keys written) |
+| `content` | harvest or `card edit` changed stored content (hash or revision id, not necessarily full body) |
+| `allocation` | agent slot taken or released |
+| `intent` | irreversible intent recorded or resolved |
+| `lifecycle` | `interrupt`, `park` requested |
+
+Run log lines are **not** history events; they are linked by attempt/run id. Clients that need
+prose open the log stream or a bounded log query.
+
+## Failure across components
+
+| Failure | Effect | Recovery |
+|---|---|---|
+| Server process crash | Children may be orphaned; store may have open intent | On restart: reconcile per Conceptual **Recovery**; identify orphans via **run records**; kill orphans; refuse loop if `seq`/git disagree unresolvably |
+| Pi hang / death | Slot stays held (Conceptual) | `reap` → failed attempt or `failed` card; `interrupt` for human stop-now |
+| Command gate crash | Same class as action failure | Retry / escalate per board |
+| Store write tear | Incomplete mutation | `seq` + replay; refuse to start if unrecoverable |
+| Git remote unavailable | Fetch/land/push fail | Card stays; attempt fails with evidence; operator fixes network/credentials |
+| Definition clone corrupt | Live boards unreadable | Server reports; do not guess board shape; operator repair |
+| Client crash | Server continues | Client reconnects; sync snapshot + async catch-up |
+| Disk full (workspaces/logs) | Spawns/writes fail | Operator purge/housekeeping; cards may `failed` with evidence |
+
+Isolation: Pi is not a sandbox (Conceptual). Delegated processes get the Conceptual
+**Environment** contract — including **`$SYSTEM_HOME`** exported so agents need not guess the
+harness root. Architecture requires: no dedicated store-path variable, no board-mutation
+credentials, and no agent write path to the store. Narrowing forge credentials for agents vs
+coordinator is Technical design.
+
+## Consistency with Conceptual clocks
+
+| Clock | Architectural locus |
+|---|---|
+| Definition | Pulled into `repos/<project>/` (read-only mirror); **board shape** read by control plane each pass. Prompt files are resolved in the card workspace. Live edits and `stranded` on a missing column are Conceptual **Fetching**. |
+| Board | Store only; mutated by control plane; observed by sync query + board stream |
+| Product | Workspace clones + remotes; `land`/push in the workspace (execution plane); evidence confirmed after pull of `repos/` |
+
+## Open decisions (Architecture → Technical / API package)
+
+Settled here for the boundary; remaining detail:
+
+| Topic | Remains for |
+|---|---|
+| Concrete on-`main` git/forge checks | Technical design |
+| Exact freshen git commands and workspace pool sizing | Technical design |
+| History storage engine and retention | Technical design |
+| Run-record file/engine shape (Architecture requires the record exists) | Technical design |
+| Store engine and `seq` implementation | Technical design |
+| Store engine, migrations, resource concurrency at the DB | Technical design ([ADR-0007](adr/0007-sqlite-goose-store.md)); Architecture requires resource authority only |
+| OpenAPI / AsyncAPI domain paths/channels (framework exists); framing/multiplex/resume; local listen | API package (incremental) + Technical design |
+| Predicate language for `next.when` | Technical design |
+| Whether agent forge credentials differ from coordinator | Technical design |
+
+## What this is not
+
+- Not a language or framework choice.
+- Not the OpenAPI/AsyncAPI documents.
+- Not a multi-region, multi-tenant, or clustered deployment — all on one host.
+- Not client visual design.

@@ -1,0 +1,74 @@
+openapi: 3.1.0
+info:
+  title: ai-harness sync API
+  description: |
+    HTTP request/response surface for ai-harness.
+    Grown incrementally — see docs/api/README.md and ADR-0004.
+    Conceptual owns which operations exist; this file owns the wire.
+  version: 0.1.0
+
+servers:
+  - url: http://127.0.0.1:8741
+    description: Default local server (port may change in Technical design)
+
+tags:
+  - name: meta
+    description: Package and process health — not board domain
+
+paths:
+  /health:
+    get:
+      tags: [meta]
+      operationId: getHealth
+      summary: Liveness
+      description: |
+        Process is up and accepting HTTP. Does not imply the coordinator loop is running
+        or that any project store is open.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+components:
+  schemas:
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+        version:
+          type: string
+          description: Server or package version string when known
+
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          $ref: "#/components/schemas/ErrorBody"
+
+    ErrorBody:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          description: Stable machine-readable code (e.g. not_found, conflict, rejected)
+        message:
+          type: string
+          description: Human-readable detail
+        details:
+          type: object
+          additionalProperties: true
+          description: Optional structured context

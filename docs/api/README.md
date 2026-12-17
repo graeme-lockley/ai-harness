@@ -1,0 +1,58 @@
+# API package
+
+Normative **wire** contract for ai-harness clients and server. Built **incrementally** —
+framework first, then one path or channel at a time ([ADR-0004](../adr/0004-incremental-api-package.md)).
+Protocols: **HTTP + OpenAPI** (sync), **WebSocket + AsyncAPI** (async) —
+[ADR-0001](../adr/0001-http-websocket-transport.md).
+
+Operations (what exists) are Conceptual. Boundary (sync vs async) is Architecture. This tree is
+only the wire.
+
+## Layout
+
+```
+docs/api/
+├── README.md           # this file — how to grow the package
+├── openapi.yaml        # sync HTTP — shared components + paths we have shipped
+└── asyncapi.yaml       # async WebSocket — shared messages + channels we have shipped
+```
+
+Absent paths/channels are **not implemented** on the wire. Do not add empty stubs.
+
+## Framework (already in place)
+
+- **OpenAPI 3.1** root: `info`, localhost `servers`, shared `Error` / `ErrorBody` schemas,
+  `problem+json`-style error responses. Paths grow under `paths:`.
+- **AsyncAPI 3** root: `info`, localhost WebSocket `servers`, shared envelope schemas. Channels
+  grow under `channels:`.
+
+Same-host only (Architecture). No cluster auth in this package.
+
+## Dropping in a sync endpoint
+
+1. Confirm the operation exists in Conceptual (command or query).
+2. Confirm Architecture treats it as **sync** (or add a stream under AsyncAPI instead).
+3. Add the path (and any new schemas) to `openapi.yaml` — request/response bodies, status codes,
+   reuse `$ref` to `#/components/schemas/Error` for failures.
+4. Realise it in the server under Technical design (coordinator authority for mutations).
+5. Do not document the path only in Technical prose.
+
+## Dropping in an async channel
+
+1. Confirm Architecture lists the need (board stream, agents stream, or log follow — or a
+   justified new channel).
+2. Add the channel and message payloads to `asyncapi.yaml`.
+3. Realise subscription/publish in the server; catch-up remains sync snapshot + stream (or resume
+   tokens if/when defined here).
+
+## Conventions
+
+- JSON request/response for HTTP; structured messages on WebSocket.
+- Errors: HTTP uses `Error` schema; prefer stable `code` strings clients can switch on.
+- Card ids: GUID strings; clients may send unique prefixes where Conceptual allows — wire fields
+  stay full ids in resources unless a slice defines prefix resolution.
+- Version the package via `info.version` when breaking wire; bump when adding required fields.
+
+## Status
+
+Framework only. No domain paths or channels yet — add them with vertical slices.

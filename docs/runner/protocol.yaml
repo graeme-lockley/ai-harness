@@ -1,0 +1,43 @@
+# Server ↔ Pi runner wire (framework)
+# Not the client API — see docs/api/.
+# Grown incrementally — docs/runner/README.md, ADR-0006.
+
+version: 0.1.0
+title: ai-harness runner protocol
+
+description: |
+  Bidirectional sync + async messages between the Go server and a spawned TypeScript Pi
+  runner over WebSocket (runner connects back to the server).
+
+transport:
+  kind: websocket
+  direction: runner_dials_server
+  note: Path, port, and run-scoped auth are Technical design.
+
+envelope:
+  type: object
+  required: [type, ts]
+  properties:
+    type:
+      type: string
+      description: Stable message type name
+    ts:
+      type: string
+      format: date-time
+    run_id:
+      type: string
+      description: Correlates to Architecture run record
+    # Sync only: correlate request/response
+    id:
+      type: string
+      description: Correlation id for sync request/response pairs
+    payload:
+      description: Type-specific body
+
+# Sync = request/response (use envelope.id). Async = push (no required reply).
+# Domain messages added per slice — none yet.
+sync:
+  messages: {}
+
+async:
+  messages: {}

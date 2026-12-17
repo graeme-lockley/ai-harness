@@ -1,0 +1,1152 @@
+# ai-harness — conceptual design
+
+Draft. Frozen decisions are in **Invariants**; everything else is a working proposal.
+
+This is the conceptual design in a set of three design documents plus a separate API package
+(OpenAPI + AsyncAPI). What each is for, how they relate, and where the API (sync and async) is
+designed, is in [README.md](README.md).
+
+## Purpose
+
+Run one or more kanban-style boards against application repositories. Board definitions,
+templates, and project harness config live in the project under `.ai-harness/`; a board belongs
+to exactly one project and is never shared. Cards and mutable board state live in a **harness
+store** owned by the server — not in the project repo. Every agent run is **Pi**
+([pi.dev](https://pi.dev)), spawned by the server inside the card's workspace through one thin
+runner wrapper. A second backend is not a product requirement.
+
+Two flows share one card model:
+
+```
+flow 1 — ideation / refinement                  flow 2 — delivery
+
+  capture ─► shape ─► refine                    intake ─► build ─► review ─► merge ─► closed
+    │        │         │                           ▲
+    │        │         └── closed; emits cards ────┘
+    │        └── human / agent
+    └── human, external tool, validated against a template
+```
+
+A card that emits moves to `closed`. The content stays in the store, the child ids are recorded
+on it, and the children enter the target board's `ready`.
+
+Three clocks, deliberately separate:
+
+- **Definition clock** — boards, templates, `harness.yaml`: in the project repo, reviewed with
+  the app, read live on every coordinator pass.
+- **Board clock** — card content, position, facts, flags, allocations: harness store only. Status
+  and content move together; neither waits on a product merge.
+- **Product clock** — application code in the card's workspace clone until it reaches `main`
+  through the project's integration (`branch` + `land`, or the agent pushing `main`). Never
+  carries card content or board state.
+
+## Components
+
+Three runnable pieces. The server is the only one that holds the store or touches a repo.
+
+```
+                     ┌────────────────────────────┐
+        CLI ──API───►│  server                    │
+        web ──API───►│    coordinator loop        │──► project repos
+       native──API──►│    agent pool              │──► harness store
+                     │    store (cards + state)   │
+                     │    run logs                │
+                     └────────────────────────────┘
+```
+
+- **Server.** Hosts the coordinator loop, the agent pool, the harness store, and run logs. It is
+  the only writer of the store. It exposes an API. Humans push board definitions; they do not
+  write the store.
+- **CLI.** A client. Starts and configures the server, performs human transitions, shows running
+  agents, tails their logs.
+- **Web app.** A client. Same API: board visualisation, live agent activity, and the human
+  commands.
+- **Native apps** (e.g. iOS). Clients of the same API. Same queries and commands as the CLI and
+  web app.
+
+Clients hold no business logic and never write the store; every mutation is an API call. That is
+what keeps invariant 1 true no matter how many clients there are. Every client exposes the same
+operations; presentation is outside this document set.
+
+### API
+
+Queries:
+
+- boards, cards (content from the store), positions and facts;
+- running agents, and which card each holds;
+- one card's history (required; event shape is an open decision);
+- an agent's run log.
+
+Commands:
+
+- `card new`, `card edit` — create a card, or replace its content (rematerializes the workspace);
+- `answer` (optional facts), `reorder`, `restart`, `park`, `interrupt`, `move`;
+- `project add`, soft `project remove` (drain then mark removed; purge later); set the agent count;
+- `pause`, `resume`, `stop`, `terminate` — server lifecycle (see **Server lifecycle**).
+
+Nothing here fixes a transport. Keeping a board view current and following a log as it grows are
+**async** API needs; ordinary commands and point-in-time queries are **sync**. Architecture
+places that split at the client–server boundary. The normative wire contract lives in the **API
+package** — HTTP + OpenAPI for sync, WebSocket + AsyncAPI for streams — which Architecture and
+Technical design reference. See [README.md](README.md#where-the-api-is-designed).
+
+### Server config vs project config
+
+The repo owns **definitions** — boards, templates, which boards run and in what order. Prompt
+files are ordinary project files in that same repo; at run time they are read from the workspace.
+The server owns **runtime config** — which repos to serve, how many agents, what credentials are
+available, and **model definitions** — and the **harness store** — every card's content, position,
+facts, flags, and allocations. Neither the repo nor the runtime config is the store's source of
+truth. Board definitions are edited like the rest of the repo and pushed. Every change to a card
+is an API call or a coordinator transition, and the server writes the store. The CLI does not
+write the store except through the API.
+
+Model names used on boards (`cheap`, `strong`, and any others) are introduced in server setup,
+not in the project. A board only refers to those names; the server maps each name to whatever Pi
+must be invoked with. Adding or renaming a model is a server config change.
+
+Prompt paths on a board are **project-relative**: they are resolved inside the card's
+**workspace** — the clone of the project under development — from that clone's root. Where an
+absolute path is needed, the board may use `$PROJECT_HOME` / `$SYSTEM_HOME` (see
+**Environment**). The coordinator expands those names when resolving prompts before a run.
+
+## Environment
+
+Normative. These variables are the contract for **delegated** Pi and command processes (cwd =
+the card workspace). The coordinator exports them into that environment so agents and commands
+do not guess paths.
+
+| Variable | Meaning |
+|---|---|
+| **`$PROJECT_HOME`** | Root of the project under development — the card workspace clone. |
+| **`$SYSTEM_HOME`** | Harness root (e.g. `~/.ai-harness`). Exported on purpose; an agent that needs the harness root must not invent it. |
+| **`$HARNESS_CARD`** | Path to the materialized card file (gitignored under the workspace; not a product path). |
+| **`$HARNESS_FACTS`** | The card's facts as JSON. |
+| **`$HARNESS_OUTPUT`** | Path where a command (or wrapper collection) may write structured `{ "summary", "facts" }` (and emit/verdict shapes as applicable). |
+
+Not part of this contract: a dedicated store-path variable, board mutation credentials, or any
+handle that lets a process write the harness store. Agents never see the board (invariant 5);
+`$SYSTEM_HOME` may contain the store on disk, but the store is not an agent API.
+
+## Language
+
+Normative. Use these words and no others. The **not** column lists the synonyms this design
+deliberately rejects; using one of them is a defect in the document, not a style choice.
+
+### Objects
+
+| Term | Means | Not |
+|---|---|---|
+| **harness** | the whole system: server, CLI, web app, native apps | tool, engine, orchestrator |
+| **server** | the process hosting the coordinator and the API | daemon, service |
+| **client** | CLI, web app, or native app; reads and commands, never writes the store | frontend |
+| **coordinator** | the loop inside the server: selection, transitions, the only writer of the store | scheduler, controller, daemon |
+| **store** | server-owned board data: card content and state. Not in the project repo | database, backlog, repo |
+| **runner** | the server's Pi wrapper: spawn, stream, collect. The only agent backend | provider, adapter, Cursor |
+| **agent** | one running Pi process, allocated to a card | worker |
+| **agent slot** | one unit of agent capacity in the pool | worker slot |
+| **project** | one git repo containing `.ai-harness/` definitions | app |
+| **board** | one flow definition inside a project | pipeline, workflow |
+| **column** | a position on a board: one action, zero or more gates, an optional publish, a `next` | lane, stage |
+| **card** | the unit of work; content lives in the store | ticket, issue, item, task |
+| **template** | the shape of a card's content (`story`, `epic`) | type, kind |
+| **id** | a GUID on every card, with no semantic value | number, key |
+| **fact** | a key/value the coordinator records on a card, set by the coordinator or from an action's output | metadata, meta, attribute |
+| **model** | a named Pi configuration in server setup (`cheap`, `strong`, …). Boards only use the name | provider model id, LLM |
+| **`$PROJECT_HOME`** | env: root of the project under development (the card workspace) | |
+| **`$SYSTEM_HOME`** | env: harness root (e.g. `~/.ai-harness`) | |
+| **action** | the work performed at a column | step, task |
+| **publish** | the action that turns `done` into `published`, or moves an emitting card to `closed` | post-step, handoff |
+| **land** | the coordinator integrating a card's product commits onto `main` for a `branch` project, run in that card's **workspace**, then pulling `repos/<project>/` | agent merge; land on the definition clone |
+| **held emit** | a validated emit recorded on the card until every target has room | retry, partial fill |
+| **materialize** | copy the card from the store into the workspace when the card enters `ready`, and whenever the store copy changes | checkout |
+| **harvest** | copy that file back into the store at the end of the action, the gates, and publish | commit, sync, push |
+| **stranded** | holding column for cards whose column disappeared | failed, orphan, lost |
+| **gate** | an executable acceptance criterion | check, test |
+| **workspace** | a reusable full clone of the **project**. Bound to at most one card while allocated; freshened on start. Not a worktree | worktree, sandbox, per-card forever clone |
+| **state** | positions, facts, flags, and allocations inside the store | status, state.yaml |
+| **status** | the output of `harness status` | state |
+
+`story` and `epic` are template names, not domain types. There is no card hierarchy.
+
+### Sub-columns
+
+| Term | Means | Not |
+|---|---|---|
+| **ready** | this column has accepted the card; not started | pending, queued, backlog, inbox |
+| **doing** | started; an agent is allocated | in progress, wip |
+| **done** | every gate passed; publish pending | complete, verified |
+| **published** | the publish action succeeded; waiting for the selected `next` | complete, finished, delivered |
+
+### Ordering
+
+| Term | Means | Not |
+|---|---|---|
+| **card priority** | deliberately rare: `high` or `normal`. `high` is selected first | urgency, importance, weight |
+| **board priority** | the project's ordering of its boards; higher wins | board order |
+| **rank** | derived from position: further right first, then nearer the top of its sub-column. Never stored. | order, index |
+
+`closed` and `stranded` are holding columns, not sub-columns. A card in `closed` has left the
+flow. A card in `stranded` lost its column; a human moves it into a named column with
+`harness move`. `failed` and `awaiting_human` are flags, not sub-columns. A failed card cannot
+continue. It keeps its sub-column, its WIP, and its allocation until a human clears it; the
+runner is dead and the agent slot stays taken. A waiting card is blocked on a human. It stays
+exactly where it is and keeps its WIP.
+
+### Moves
+
+| Term | Means | Not |
+|---|---|---|
+| **next** | exclusive successor(s) of a column, each with an optional predicate. Default: the next declared column | graph, edge, branch |
+| **predicate** | condition on the card (facts and content) that selects one `next`. First match wins | rule, guard, query |
+| **pull** | `published(here) → ready(selected next)` | promote, advance, push |
+| **start** | `ready → doing`, allocating an agent | claim, dispatch, begin |
+| **park** | mark a card `awaiting_human` after the current delegated phase; it keeps its sub-column | suspend, block |
+| **interrupt** | kill the card's Pi run now, harvest, set `awaiting_human`, so a human can edit immediately | pause, cancel |
+| **pause** | finish in-flight agent work, then stop allocating; the server stays up | suspend |
+| **stop** | like pause, then bring the server down | shutdown, quit |
+| **terminate** | hard-stop all agents and bring the server down | kill, abort |
+| **full** | a column at its WIP limit | closed, blocked |
+
+## Topology
+
+One server on the developer's machine, given a list of repositories. Definitions are discovered
+from each repo. Cards and state are not: they live in the harness store on the server host.
+
+```
+harness server --repos aurora,rivermark,ledger
+
+~/.ai-harness/
+├── server.yaml                     # runtime config: repos, agent count, model definitions
+├── store/<project>/                # harness store: SQLite (ADR-0007)
+├── repos/<project>/                # server's clone, always on main; pull/read only
+│   └── .ai-harness/
+│       ├── boards/*.board.yaml     # definitions only; not shared
+│       ├── templates/*.md
+│       └── harness.yaml            # which boards, in what order
+├── workspaces/<project>/<ws>/      # pool of full clones of the project — reused across cards
+│   ├── …                           # project under development; agent work and land happen here
+│   └── .harness/card.md            # gitignored copy of the bound card; never a product commit
+└── runs/<project>/<card>/          # run records, logs, gate evidence — never committed
+```
+
+The store engine is **SQLite** with goose migrations ([ADR-0007](adr/0007-sqlite-goose-store.md);
+schema detail is Technical design). Ownership and the clocks are Conceptual. Workspace pooling
+and freshen are in **Workspace lifetime** and [ADR-0003](adr/0003-reusable-project-workspaces.md).
+
+- **Project add / soft remove.** A repo that contains `.ai-harness/` becomes a project when
+  added: the server clones definitions into `repos/<project>/`, creates an empty store for that
+  project if none exists, and starts serving it. Cloning does not bring in-flight cards; those
+  live in the store. **`project remove` is soft.** The coordinator stops **pull** on that
+  project (no `published → ready(next)`). Cards already in a column may **finish that column**
+  (action, gates, publish — including `land` when that is the publish). No new **start** from
+  `ready`, and no new cards into the project (`card new` / emit targets refused). When every
+  in-flight column has drained, the project is **marked removed**: it is no longer served.
+  Store, `repos/<project>/`, workspaces, and runs stay on disk. A later **`project purge`**
+  (not in this draft’s command set as a hard requirement yet) deletes those traces; it is not
+  implied by soft remove.
+- **The project repo carries definitions and product code.** The store carries the board. A git
+  clone of the app is not a portable record of cards or state. Portability of a board requires
+  the store (and, for in-flight product work, any card branches that were pushed). What a restart
+  can replay is in **Recovery**.
+- **The server keeps one clone of each repo on `main` under `repos/<project>/`.** It is a
+  **pull/read mirror**: definitions are read from it; the harness never merges, commits, pushes,
+  or checks out another branch there. After product reaches remote `main` (or definitions are
+  pushed), the coordinator pulls this clone. **Workspaces** are a pool of **full clones of the
+  project**, reused across cards (not one forever-clone per card). While allocated, a card is
+  bound to one workspace; agents work there without worktree restrictions: any branch, push
+  `main`, or a PR. Coordinator **`land`** runs in that bound workspace, not in `repos/<project>/`.
+  The card file in a workspace is a gitignored copy. Neither clone holds board state. See
+  [ADR-0002](adr/0002-land-in-workspace-repos-pull-only.md) and
+  [ADR-0003](adr/0003-reusable-project-workspaces.md).
+- **Projects are served in the order you list them.** `--repos ledger,aurora` serves `ledger`
+  first; within a project, board priority decides. **Selection** is the whole order.
+- **Repository access is `git` and `gh`**, with whatever rights the host has granted them.
+- **Agent runs are Pi**, installed on the host. The server spawns them through the runner wrapper
+  in each card's workspace; see **Runner wrapper (Pi)**.
+- **Several servers are fine across disjoint repos**, which is the escape hatch when a project
+  needs dedicated attention. They share machine resources, so two servers do not double your
+  agent capacity. One store per project; two coordinators must not share a store.
+
+## Fetching
+
+The human pushes board definitions to `main`. Product commits reach remote `main` through the
+project's integration — a card branch the coordinator `land`s **in the card workspace**, or an
+agent that pushes `main` from that workspace. The coordinator does not commit cards or state to
+the project repo, and it does not mutate `repos/<project>/` except by pull. After product or
+definitions move on the remote, it pulls `repos/<project>/`. It pulls (or fetches) before each
+pass so board edits and on-`main` evidence are visible.
+
+Board **shape** (columns, WIP, `next`, gates, publish) is what the coordinator reads from
+`repos/<project>/` on every pass — not from the card workspace. Prompt files and product code
+live in the workspace; the board YAML that governs the card is the definition-clock mirror.
+Definitions are **live**: an edit takes effect at each card's next decision point — its next
+attempt, its next start, its next publish — and never mid-run, because a running action already
+has its prompt and its gates. When that run finishes, the coordinator takes over again and uses
+the current board. That means a board fix reaches cards without ceremony at the next decision.
+The one hard case is a column that disappears while cards are in it: those cards are harvested,
+their agent slot is released, the workspace returns to the pool, and they are moved to
+`stranded`. Pushed branches remain on the remote. A human sends each one to a named column with
+`harness move`.
+
+## Recovery
+
+The coordinator writes the store while doing things to git that git will not undo. There is no
+transaction spanning the two, so the design does not pretend there is one. Instead it bounds the
+damage:
+
+- **Git is the judge for product effects.** Anything irreversible in the repo leaves a trace in
+  git. On start, the coordinator reconciles store allocations and open intents against the repo
+  rather than trusting the store alone for those effects.
+- **Write-ahead intent.** Before an irreversible transition — a `land`, an emit, a close — the
+  coordinator records the intent in the same store write. After the effect it replaces the intent
+  with the result. An intent found at startup is resolved by asking git (for `land`) or the store
+  (for emit/close) what actually happened.
+- **Idempotent effects.** Creating a workspace, creating a branch, creating store card entries,
+  and landing a branch all check whether they already happened before doing anything.
+- **Optimistic store writes.** Store mutations are guarded by a monotonic `seq`. A write that
+  finds `seq` has moved when this coordinator did not move it means something else wrote the
+  store, and the server refuses rather than overwrites.
+- **Refuse to guess.** If reconciliation finds a disagreement it cannot resolve, the server does
+  not start the loop. It reports and waits.
+
+### Same host, new host
+
+The table below is a restart on the same host. The store, workspace clones, card branches, and
+run logs are still on disk, and reconciliation can ask them what happened.
+
+A new host has definitions from the project repo once it clones. It does not have the store,
+workspaces, run logs, or card-branch commits that were never pushed. Without a restored store
+there is no board to run. Where a restored store describes an allocation whose branch is not
+available, the effect cannot be replayed. The server reports those cards and does not start the
+loop.
+
+What each window resolves to:
+
+| Crash point | On start |
+|---|---|
+| After an apply intent is written, before the child store entries | The intent names the children; create the missing store entries. A held emit is not an apply: the ids are recorded and the entries wait until every target has room. |
+| After a product push or land, before the store write | Remote `main` has the work; after pull, `repos/<project>/` shows it — complete the transition in the store. |
+| After a store write that did not finish | Re-read `seq` and replay; refuse if `seq` moved elsewhere. |
+| After the store write, before the git effect | The intent is open; re-run the effect. |
+
+None of this is correct unless every effect is idempotent. That is the property to enforce in
+code, and it is worth more than any amount of store-file structure.
+
+## Invariants
+
+These are the load-bearing rules. Everything else is negotiable.
+
+1. **Single writer, through the coordinator only.** The server owns the harness store: every
+   card's content, facts, position, flags, and allocations. Clients call the API and never write
+   the store. Actions return facts; the coordinator records them and harvests card content after
+   a run. The loop's own transitions — pull, start, gates, publish, `land`, an emit — are the
+   same process. WIP, a failed card holding its slot, a held emit, and recovery by replay are
+   true because board-clock data changes only in those writes. If `seq` moved and this
+   coordinator did not move it, the server does not start the loop.
+2. **Product `main` holds definitions and code, not the board.** Card content and state live only
+   in the store. The workspace copy of a card sits in a gitignored directory and is never a
+   product commit. Workspaces are reusable full clones of the project, so agents are unrestricted
+   like people: any branch, push to `main`, or a PR. How product commits reach remote `main` is
+   the project's integration. `branch`: the agent prepares a card branch; the coordinator's
+   `land` integrates that work onto `main` **in the bound workspace**, then pulls
+   `repos/<project>/`. `main`: the agent may commit and push `main` from the workspace; there is
+   no `land`. `repos/<project>/` is pull/read only. Agents on the same project **collide like
+   people** — concurrent pushes and merges are ordinary git contention, not something the harness
+   serializes away. Detailed git mechanics (merge vs rebase, conflict loops, how “on `main`” is
+   detected) are not conceptual; see **Open decisions**,
+   [ADR-0002](adr/0002-land-in-workspace-repos-pull-only.md), and
+   [ADR-0003](adr/0003-reusable-project-workspaces.md).
+3. **One coordinator per project store.** Two would both write the store and clobber each other.
+   Several servers across disjoint repos (and stores) are fine.
+4. **Cards are self-contained context packets.** Scope, designs, tasks, and acceptance criteria
+   are all in the card. An agent needs no conversational memory to work one.
+5. **Agents never see the board.** An agent is handed one materialized card, one column's action,
+   one workspace. It does not know or care what else is in flight, and it does not call the API
+   for board mutations.
+6. **Agents do; the coordinator verifies.** Gates never run inside the agent's run.
+7. **WIP gates entry, and `unlimited` disables it.** All four sub-columns count. No card enters a
+   column while its total is at `wip`. A column at its limit is **full**, which is what makes
+   published-but-unpulled work block new starts.
+8. **A card enters `doing` only when work actually starts on it.** A column that runs an agent —
+   an agent action, an `llm` gate, or an agent publish — takes its allocation with the
+   `ready → doing` move and holds it until the card reaches `published`. A `failed` card has not
+   reached `published`; invariant 17 says only `restart` releases that agent slot. The bound
+   workspace is held for that allocation; after release it returns to the pool and the next start
+   freshens (possibly another workspace). Columns are never pre-filled with cards nobody is
+   working on.
+9. **The pull is separate from the start.** `published(here) → ready(selected next)` moves a
+   published card without an agent, as soon as the selected successor has room. The successor is
+   exclusive: one card, one column, one `next` at a time. `ready → doing` is the start, and only
+   that move allocates.
+10. **One owner per card.** Ownership is an explicit record. Liveness is observed from the
+    runner's event stream, not guessed from a timer.
+11. **One owner per workspace, one phase at a time.** The **workspace** holds work in progress
+    for the card. An **agent slot** may be held for the whole column while **Pi runs only when
+    there is agent/`llm` work** — idle between phases, during command/human gates, while
+    `awaiting_human`, or after a failed run with the slot still held. Delegated phases on that
+    workspace are serial: action → gates → publish (including `land`) never overlap. `interrupt`
+    kills a live Pi run if any; otherwise it applies after the current non-Pi phase.
+12. **The coordinator loop never waits.** It delegates Pi runs, command runs, and gates, then
+    continues. Completions are observed on a later pass. Cards wait; the loop does not.
+13. **Gates, then publish.** A card leaves `doing` only when every gate passes, and leaves `done`
+    only when its publish action succeeds.
+14. **Pi only, behind the runner wrapper.** The coordinator never shells to `pi` itself and never
+    embeds a second agent product. Every agent action, agent publish, and `llm` gate goes through
+    one wrapper the server owns: spawn Pi in the card workspace, stream events, collect structured
+    output. Values crossing that boundary are structured; prose stays inside the card. A later
+    backend is allowed only if it implements that same wrapper — it is not planned.
+15. **Recovery is replay.** Every effect is idempotent, and every irreversible transition records
+    an intent before it runs. Startup reconciles the store against git for product effects and
+    resolves open intents; it never guesses. Replay of an open apply intent creates the children
+    named there and does not mint new ids. A held emit waits.
+16. **An emit is applied once.** The coordinator validates it and records the child ids in that
+    write. If every target has room, one store write moves the parent to `closed` and creates the
+    children in the target `ready`. The parent content stays in the store. If a target lacks room
+    and the emit still fits in its `wip`, the validated emit is held and the action is not run
+    again. If the emit is larger than a target's `wip`, it can never land, and the card is marked
+    `failed`.
+17. **A failed card holds the line.** It keeps its sub-column, its WIP, and its allocation —
+    workspace, branch, and agent slot — until a human clears it with `restart`. The runner is
+    already dead. The slot stays taken so the pool cannot spend it on another card. Releasing
+    the slot, or moving the card aside, hides a process defect and lets the board keep
+    producing it.
+18. **Card content and status share the board clock.** The server owns the card. While a
+    workspace is bound, freshen/materialize copies the card into the workspace; the end of the
+    action, the gates, and publish each harvest it back. A human edit writes the store and
+    rematerializes so both stay in sync. Content never waits on a product merge. Ordinary
+    `card edit` is refused while a Pi run is in progress; `interrupt` then `card edit` is the
+    stop-now path.
+19. **Workspaces are reusable project clones.** They are full clones of the project (not
+    worktrees), pooled and bound to a card only while allocated. On **start**, the coordinator
+    **freshens** the workspace (discard uncommitted changes; clear prior card file and that
+    workspace’s run logs; check out the needed branch and pull; materialize the card). When the
+    allocation ends, the workspace returns to the pool. Disk is managed by reuse; operator purge
+    may shrink the pool but is not the primary valve. See [ADR-0003](adr/0003-reusable-project-workspaces.md).
+
+## Domain model
+
+| Concept | Meaning |
+|---|---|
+| **Project** | One application, one git repo. Holds `.ai-harness/` definitions. |
+| **Store** | Server-owned board data for one project: card content and state. |
+| **Board** | Per-project flow: columns, WIP, actions, gates. Never shared. |
+| **Card** | The unit of work. Content and position both in the store. |
+| **Card priority** | `high` or `normal`, default `normal`. Deliberately rare. Never creates room. |
+| **Fact** | `key → value` recorded on the card. Written only by the coordinator. |
+| **Rank** | Derived from position, never stored: further right first, then nearer the top of its sub-column. |
+| **Column** | A position on a board: one action, zero or more gates, an optional publish, a `next`. |
+| **next** | Exclusive successor list. Default: the next column in the board's declared order; after the last, `closed`. May name a preceding column (rework). |
+| **Sub-column** | `ready`, `doing`, `done`, `published`. All four count to WIP. |
+| **Holding column** | `closed` and `stranded`. Outside the flow, not subject to WIP. |
+| **failed** | A flag on a card that cannot continue. It stays in its sub-column and keeps its WIP and its allocation, including the agent slot, after the runner is dead. A human clears it with `restart`. |
+| **Runner** | The server's Pi wrapper. Only agent backend. |
+| **Agent** | One running Pi process, allocated to a card. |
+| **Agent slot** | One unit of pool capacity. |
+| **Action** | The work performed at a column: `human`, `agent`, or `command`. |
+| **Publish** | Runs after the gates. Default `keep`. May be `command`, `agent`, `human`, or `land`, and may emit cards. `land` integrates the card's commits onto `main` in the card workspace for a `branch` project. An emit moves the parent to `closed` in the store. |
+| **Integration** | Project choice: `branch` (coordinator `land`) or `main` (the agent may push `main`). |
+| **Gate** | An executable acceptance criterion: `command`, `human`, or `llm`. |
+| **Attempt** | One action run for a card in a column. Counted per column, reset on pull. |
+| **Allocation** | `(card → workspace, branch, agent slot?, started_at)`. Taken at `ready → doing`, held until the card is `published`. Reserves the slot and owns the workspace WIP; it does **not** mean Pi is running the whole time. |
+| **Workspace** | A reusable full clone of the project. Bound to a card while allocated; freshened on start; returned to the pool when the allocation ends. Not a worktree. |
+| **Held emit** | A validated emit recorded on the card until every target has room. Applied once. The action is not run again. |
+| **Verdict** | Structured output of an `llm` gate: pass/fail + reasons. |
+
+## Board definition
+
+Each project carries its own boards under `.ai-harness/boards/`. They are versioned with the
+code they govern, reviewed like any other change, and never shared between projects.
+
+```yaml
+# .ai-harness/boards/delivery.board.yaml
+id: delivery
+version: 1
+entry: intake
+
+columns:
+  - id: intake
+    wip: unlimited              # no limit
+    action:
+      type: human
+      prompt: "Confirm the card is specific enough to build."
+
+  - id: build
+    wip: 2
+    action:
+      type: agent
+      prompt: prompts/build.md
+      budget: 45m
+      escalation:
+        - { attempts: 3, model: cheap }
+        - { attempts: 2, model: strong }
+    gates:
+      - id: unit-tests
+        type: command
+        run: pnpm test
+        timeout: 10m
+      - id: design-fidelity
+        type: llm
+        model: strong
+        prompt: prompts/verify-design.md
+    publish:
+      type: keep                # default: the card itself moves to `published`
+
+  - id: review
+    wip: 1
+    action:
+      type: agent
+      prompt: prompts/review.md
+
+  - id: merge
+    wip: 1
+    action:
+      type: agent
+      prompt: prompts/merge.md      # prepare the branch: rebase, resolve conflicts
+    publish:
+      type: land                     # coordinator lands product onto main in the card workspace
+```
+
+Rules:
+
+- A column with an action requires `wip`; `wip: unlimited` disables the limit.
+- A card is in **exactly one column**. `next` never puts it in two. Parallel occupancy is out of
+  scope; AND-join is out of scope. Several columns may name the same successor (OR-join): that is
+  only “more than one place can pull into this `ready`.”
+- **`next` defaults to serial.** Omit it and the successor is the next column in the board's
+  declared list; after the last column, `closed`. The list order is also rank (“further right”).
+  To choose among successors, declare `next` as an ordered list of `{ column, when }`. `when` is a
+  predicate over the card's facts and content. First match wins. A row with no `when` always
+  matches and is the catch-all. `column` may be any board column or `closed` — including a
+  **preceding** column. That is how rework happens: leave `published` and pull back into an
+  earlier station's `ready`. The board is still not a job graph; the card still occupies one
+  column. Cycles are allowed when a board author writes them.
+
+```yaml
+  - id: review
+    wip: 1
+    action:
+      type: agent
+      prompt: prompts/review.md
+    next:
+      - { column: build, when: "{{facts.needs_rework}}" }   # back to a preceding column
+      - { column: merge, when: "{{facts.pr}}" }
+      - { column: closed }
+```
+
+  The predicate expression language is not frozen here — see **Open decisions**. The coordinator
+  evaluates `next` at pull, on the card as it stands in `published`. The first matching successor
+  is the only candidate. If that column is **full**, the card stays in `published` and waits; later
+  rows are not a bypass of WIP. If no predicate matches, the card is marked `failed` where it
+  stands — the board gave no successor. If the selected column does not exist, the card goes to
+  `stranded`. A pull into any column — forward or back — resets that column's attempt count, same
+  as today.
+- Every board has one holding column, `closed`. It is not declared in the config and is not
+  subject to WIP. `closed` is the drain; if it could fill, the rightmost column could never be
+  emptied. A `next` of `closed` is always open.
+- Gates run in the order the board declares and stop at the first failure. The coordinator
+  never reorders them, so putting cheap `command` gates before expensive `llm` gates is a
+  board design choice, not a harness rule.
+- An `llm` gate is a Pi run with a verdict-only contract, so it uses the same runner wrapper. The
+  prompt carries the criteria: what counts as `pass`, and what each `fail` reason must point at.
+  Without that, the gate invents a different standard on every run and stops being a gate.
+- Boards do not name a runner. `type: agent` and `type: llm` always mean Pi via the server
+  wrapper. Model choice stays on the board as a **server-defined name** (`cheap`, `strong`, …);
+  the server maps that name to the Pi invocation. Prompt paths are relative to the workspace
+  (the project under development), or absolute via `$PROJECT_HOME` (project) /
+  `$SYSTEM_HOME` (harness root).
+- `publish` is optional and defaults to `keep`: the card itself moves to `published` for free.
+  An override can be deterministic (`command`), an agent, or a human, and may emit cards.
+  `land` is the coordinator merging the prepared **product** branch onto `main` **in the card
+  workspace** when the project's integration is `branch`; the card then moves to `published` in
+  the store. When integration is `main`, the agent may push `main` and the column does not use
+  `land`. An emit moves the parent to `closed` and writes the children into the target's `ready`
+  in the store.
+- Boards carry no ordering of their own. Which board is served first is a project decision —
+  see **Project config**.
+- Preparing a branch and landing it are different, and only a `branch` project lands through the
+  coordinator. An action may prepare the card branch and open a PR. `publish: land` is the
+  coordinator integrating that work onto `main` in the **same workspace**, then pulling
+  `repos/<project>/`. `land` merges product code only; the card file is gitignored and already
+  harvested into the store. Agents collide like people: concurrent integration is ordinary git
+  contention. How conflicts are surfaced, how “on `main`” is detected, and merge-vs-rebase detail
+  are open — see **Open decisions**. Binding: [ADR-0002](adr/0002-land-in-workspace-repos-pull-only.md).
+- A `main` project does not use `land`. The last column's agent action may commit and push
+  `main` from its workspace clone; publish is typically `keep`. After a product push, the
+  coordinator pulls `repos/<project>/`. Card content stays in the gitignored directory either way.
+
+### Command actions
+
+A column whose work is deterministic does not need an agent:
+
+```yaml
+  - id: format
+    wip: 1
+    action:
+      type: command
+      run: pnpm prettier --write .
+      timeout: 5m
+```
+
+The command runs in the card's workspace with the **Environment** contract. It may write
+`{ "summary": "...", "facts": { ... } }` to `$HARNESS_OUTPUT`. Exit `0` is `ok`; anything else is
+`stuck`. Gates and publish then run exactly as they do after an agent action. The coordinator
+harvests `$HARNESS_CARD` at the end of the action, the gates, and publish.
+
+Two differences from an agent action: there is no model, so no escalation ladder — attempts
+default to 1 and the board can raise them. And the agent slot belongs to the *column*, not the
+action: a column reserves one if anything in it runs an agent — an agent action, an `llm` gate, or
+an agent publish. A column made only of `command` and `human` steps runs without one. A command
+action followed by an `llm` gate still needs an agent, and will not start without one.
+
+The ideation board is the same shape: `capture` (human + template validation gate), `shape`,
+`refine` (agent whose publish action emits cards into `delivery:intake`).
+
+## Project config
+
+`.ai-harness/harness.yaml` binds a project to its boards and decides how they are ordered.
+
+```yaml
+project: aurora
+integration: branch   # branch | main
+boards:
+  - { id: ideation, priority: 2 }   # higher number is served first
+  - { id: delivery, priority: 1 }
+```
+
+`integration` is the project's philosophy for product commits. `branch` — work stays on the card
+branch until the coordinator `land`s it in that workspace. `main` — the agent may push `main`
+from its workspace clone; there is no `land`. The coordinator only reads the value. Workspaces
+are full clones so either philosophy can run without worktree checkout limits.
+`repos/<project>/` stays a pull/read mirror of `main`. Agents on one project collide like
+people; the harness does not invent a global lock on `main`.
+
+Priority is strict and a higher number is served first. The coordinator works through boards in
+that order and does not look at a lower board while a higher one has an eligible card, so a
+higher board that always has work never yields. Everything about *why* one board is served before
+another — human pace, background throughput, how much WIP a board's columns allow — is board and
+project design. The coordinator only reads the number.
+
+## Card
+
+```markdown
+---
+id: 6f1c2a84-1b3d-7a9e-8c2f-4d5e6f7a8b9c
+title: Board status command
+board: delivery
+priority: normal
+template: story
+created_by: 0190f3b7/refine
+created_at: 2026-12-12T08:40:20Z
+---
+
+## Scope
+...
+
+## Designs
+...
+
+## Tasks
+- [ ] ...
+
+## Acceptance criteria
+- Unit tests cover the pull selection rule
+- `harness status` lists full columns
+```
+
+A card carries no position: no column, no sub-column, no agent, no attempt. Position is state.
+Neither are **facts** — the branch name, PR link, commit SHAs, gate evidence. Authored content
+and state both live in the store. Content and status share the board clock: when an agent ticks
+a task or rewrites Scope, that change is harvested into the store when the action returns, and
+is visible to the next column without waiting for `land`.
+
+`priority` is the one piece of card content that affects selection, and it is meant to be rare:
+`high` or `normal`, defaulting to `normal`. It lifts a card above its position; it never creates
+room. Most ordering should come from position. If everything is `high`, nothing is. Priority
+lives in the store with the rest of the card; changing it is a store write, not a product commit.
+
+Cards are validated against a template by a `command` gate in the entry column. A malformed card
+still enters via `card new` or an emit, reaches the entry column's `doing`, and simply cannot
+leave until it passes.
+
+New cards are created through the server — by `harness card new`, or by a publish action emitting —
+and the coordinator writes the card content and its state entry in one store write. There is no
+card file in the project tree.
+
+### Materialize and harvest
+
+The server owns the card. While a card is bound to a workspace, the coordinator
+**materializes** store content to `<workspace>/.harness/card.md` (on freshen at start, and
+whenever the store copy changes). That directory is listed in the workspace's `.git/info/exclude`,
+so it is gitignored and the ignore rule is not itself a product commit. `$HARNESS_CARD` points at
+that path. The agent, a command, or a human edit may change it.
+
+### Workspace lifetime
+
+A workspace is a **full clone of the project**, not a worktree and not a permanent per-card
+directory. The server keeps a **pool** of them per project. An allocation binds one workspace to
+one card for the hold; when the allocation ends (`published`, or `restart` clearing a failed
+hold), the workspace returns to the pool for another card. Binding: [ADR-0003](adr/0003-reusable-project-workspaces.md).
+
+**Freshen** runs when an agent **starts** a card on a workspace (pick-up for that column):
+
+1. Discard all uncommitted changes in the clone.
+2. Remove the previous materialized card file and that workspace’s run logs from the prior binding.
+3. Check out the branch the card needs and pull.
+4. Materialize the current card from the store.
+
+Uncommitted local work from a previous binding does not survive freshen; pushed remote commits do.
+Pool size and directory naming are Technical design. Operator purge may shrink the pool; it is
+not implied by `closed` or `stranded`, and reuse is the primary disk strategy.
+
+At the end of the action, at the end of the gates, and at the end of publish, the coordinator
+**harvests** the file back into the store and records any returned `facts`. The copy is never
+part of a product commit and is never landed onto `main`.
+
+Store and workspace stay in sync both ways while bound. A harvest updates the store from the
+workspace. A human or coordinator write to the store **materializes** again so the workspace copy
+matches.
+
+Human edits are controlled because an agent may be mid-run on the same file:
+
+- **`harness park`** — takes effect after the current delegated phase (action, gates, or publish)
+  finishes and harvests, then sets `awaiting_human` without leaving the sub-column. The slot
+  stays held. `harness card edit` is then allowed. `harness answer --pass` clears the flag and
+  the card continues where it was. Optional `--fact k=v` values are recorded by the coordinator
+  like any other facts (last write wins).
+- **`harness interrupt`** — the stop-now path. Kills the card's Pi run if one is live, harvests,
+  sets `awaiting_human`, and refuses further starts until cleared. `card edit` is then allowed
+  immediately. Use when the card is wrong and work must not continue on the old content.
+- **`harness card edit`** — writes the store and rematerializes the workspace copy. Refused
+  while a Pi run is in progress unless `interrupt` (or a completed `park`) has already set
+  `awaiting_human`.
+
+Ids are GUIDs with no semantic value. The coordinator generates one when it creates a card —
+`harness card new`, or validating an emit — and records it in that same store write. A replay
+creates the named store entries and does not mint new ids. Nothing has to be counted or reserved.
+A full GUID is unusable on a command line, so every `harness` command accepts any unique prefix
+of an id; the examples below abbreviate ids to eight characters.
+
+## State
+
+State is the positions, facts, flags, and allocations inside the store. The sketch below is
+illustrative; the persistence engine is a technical design choice.
+
+```yaml
+# harness store — written only by the coordinator
+version: 1
+seq: 42
+boards:
+  delivery:
+    columns:
+      intake:
+        ready:     [ { card: 6f1c2a84 } ]
+        doing:     [ ]
+        done:      [ ]
+        published: [ ]
+      build:
+        ready:     [ ]
+        doing:
+          - { card: 0b9e4d12, agent: w2, attempt: 2,
+              facts: { branch: card-0b9e4d12, sha: a1b2c3d } }
+        done:      [ { card: 3c7a10ff, agent: w3 } ]
+        published: [ ]
+    closed:
+      cards: [ { card: 8d2f6b30 } ]
+    stranded:
+      cards: [ ]
+```
+
+The lists are ordered: index 0 is the top of its sub-column, and that position *is* the card's
+rank. A card has exactly one position, `(board, column, sub-column)`, plus an optional
+allocation. A card arriving at a sub-column is appended to the bottom; a human can move it
+within that sub-column afterwards.
+
+- `ready` means the column has accepted the card and nobody has started it. No agent.
+- `doing` means work has started, and the card is allocated. A crash can leave that allocation
+  without a live runner. The slot stays held; recovery starts a new run in it, or marks the card
+  `failed` when the attempts are exhausted.
+- `done` means the action returned and every gate passed. The publish action is pending and
+  **the agent is still held**.
+- `published` means the publish action succeeded and the card is waiting for its selected `next`
+  to take it. No agent.
+- Facts are a flat key/value map on the card's state entry. The coordinator records `branch` when
+  it creates the workspace; actions add and overwrite keys as they go. Last write wins. Facts
+  travel with the card across every transition, including into `closed`. A publish that emits
+  records the child ids as `facts.emitted`.
+- A held emit is stored on the card's state entry: the validated children, already named, waiting
+  until every target has room. The card stays in `done` under its allocation. Applying the hold
+  is one write, and the publish action does not run again.
+- A card marked `failed` stays in its sub-column and keeps counting against WIP. Failure is a
+  flag, not a location.
+- `closed` cards sit outside the flow and are not counted against WIP.
+- `stranded` cards sit outside the flow and are not counted against WIP. The agent slot is
+  released; the workspace returns to the pool; pushed branches remain on the remote.
+  `harness move <card> --column <id>` is the only way out: the column must exist and be open, and
+  the card enters its `ready`.
+- While an irreversible transition is in flight, the card's entry carries an `intent`; **Recovery**
+  explains how an open intent is resolved on startup.
+
+## Flow
+
+Every column has four sub-columns:
+
+```
+                  column (wip: 2)
+   ┌─────────┬─────────┬──────────┬─────────────┐
+   │  ready  │  doing  │   done   │  published  │
+   │ accepted│ working │ criteria │  output is  │
+   │    ,    │         │   met    │    real,    │
+   │ not yet │         │          │  awaiting   │
+   │ started │         │          │  the next   │
+   └─────────┴─────────┴──────────┴─────────────┘
+```
+
+All four count toward `wip`. Six transitions:
+
+| Transition | Rule |
+|---|---|
+| new card → this `ready` | Intake, or a publish action emitting. WIP applies at the target. |
+| `published(here) → ready(selected next)` | The first matching `next` must be open (`closed` always is). The pull. No agent. |
+| `ready → doing` | A free agent. Allocation is fused with this move. |
+| `doing → done` | Every gate passes. Content has been harvested at the end of the action and again at the end of the gates. |
+| `done → published` | The publish action succeeds. Free when `publish` is `keep` (typical after a `main` push). `land` integrates onto `main` in the card workspace on a `branch` project, then the coordinator pulls `repos/<project>/`; the card is `published` in the store. An emit moves the parent to `closed` and writes its children into the target's `ready`, in one store write, once every target has room. |
+
+Default `next` after the last declared column is `closed`, which is always open, so the board can
+always drain. There is no separate last-column transition.
+
+A column is **full** when `ready + doing + done + published >= wip`. A full column cannot be
+entered, so published work whose selected `next` is that column sits in `published` and blocks
+there — including when that `next` is a preceding column (rework). That is the whole point: the
+board physically cannot start (or resume) work when the selected successor cannot take it. A
+later `next` row is not an overflow lane.
+
+The middle band — `doing → done → published` — is governed only by quality. Once a card is
+inside a column, nobody else's WIP can hold it back. Capacity is felt only at the boundaries.
+
+There are two distinct ways for a card to be waiting, and they mean different things:
+
+- **`published`** — the card has been published here and its selected `next` is full. The
+  constraint is downstream.
+- **`ready`** — this column has taken it and no agent is free yet. The constraint is agents.
+
+`status` reporting the two separately is the point of the fourth sub-column: it tells you whether
+to look at a full board or a starved one.
+
+**Cards enter a board at its entry column's `ready`** by `harness card new` or by a publish
+action emitting. Both are coordinator writes to the store: content and state entry in one write.
+Nothing in the project tree creates a card.
+
+## Selection
+
+Two separate coordinator passes, `pull_one()` and `start_one()`. Each pass picks exactly one
+card. The coordinator works through projects in the order given to the server, then through that
+project's boards by board priority. It does not consider a later project while an earlier one
+has an eligible card, and it does not consider a lower-priority board while a higher one has an
+eligible card. Within that board it takes cards in card-priority order, and rank breaks the tie:
+
+1. **project** — the order given with `--repos`;
+2. **board priority** — higher number first;
+3. **card priority** — `high` before `normal`;
+4. **rank** — further right first, then nearer the top of its sub-column.
+
+```
+pull_one():
+  eligible = every card in a `published` sub-column whose selected next is open
+  pull the first of them in the order above
+
+start_one():
+  eligible = every card in a `ready` sub-column that can run
+             (a free agent is needed only when the column runs one)
+  start the first of them in the order above
+```
+
+- `open(column)` is `total(column) < wip(column)`, or `wip == unlimited`, or the target is
+  `closed`. Selected next is the first matching `next` row, or the next declared column when
+  `next` is omitted.
+- Card priority never makes room. A card whose next column is full is not eligible, however
+  urgent it is. That is what "priority does not usurp WIP" means.
+- The pull never allocates; the start does. A card is never moved into `doing` before something
+  is ready to work it.
+- When the column runs an agent, the allocation is held from `ready → doing` until the card reaches
+  `published`. A slow publish blocks its own agent, not anyone else's.
+- A human wait holds the agent slot too, deliberately.
+
+**The cost of prioritisation.** Card priority is compared before rank, so a `high` card at
+`intake` is started ahead of a `normal` card waiting at `merge.ready` — the fresher card wins,
+and the nearly finished one waits. That is precisely what lets a `high` card accelerate through
+every column, and it also means priority can delay finishing. If you would rather rank always
+win, swap rules 3 and 4: priority then reorders cards *within* a column and nothing more.
+
+The same shape applies one level up. A project, or a board, that always has an eligible card
+never yields to the next one.
+
+**Humans reorder; the board moves.** You can move a card up or down inside its current
+sub-column, and that changes its rank immediately. You cannot move it across sub-columns or
+columns by hand — those are transitions, and they exist to apply gates and WIP. Reordering is a
+request to the coordinator (`harness reorder <card> --top|--up|--down`), so invariant 1 still
+holds: the human decides, the coordinator writes.
+
+## Coordinator loop
+
+```
+while running:
+  observe()    # collect completions from delegated Pi, command, and gate runs
+  verify()     # harvest → start next gate or doing → done — never blocks on a run
+  publish()    # harvest; apply held emit or start land/publish — never blocks on a run
+  pull()       # published → ready(selected next) while that column has room; materialize
+  park()       # human action, gate, or publish → awaiting_human
+  start()      # ready → doing; delegate the action; one per free agent
+  reap()       # probe quiet runners, kill dead ones; the allocation stays held
+```
+
+The loop **delegates** and returns. It never waits for Pi, a command, a gate, or a land merge to
+finish. Cards wait on those completions; the coordinator does not. `observe()` is what turns a
+finished run into the next transition on a later pass.
+
+`verify()` and `publish()` come first because they free capacity using agents the board already
+holds. `pull()` moves work into each card's selected `next` before `start()` reaches for
+anything new — forward, back for rework, or into `closed`.
+
+Three distinct idle conditions, which `status` must tell apart:
+
+- **empty** — no cards anywhere on the board;
+- **saturated** — every column is full; the only progress is draining through `next` into
+  `closed` (or waiting on a full rework target);
+- **starved** — a column is open and has a card that can run, but every agent slot is taken. The
+  pool is fully in use. That is a healthy board, not a fault. Human `park` / `awaiting_human`
+  holds a slot on purpose, so the pool can look starved while a person edits.
+
+## Inside a column
+
+```
+ ready ──start──► doing ──gates──► done ──publish──► published ──pull──► selected next.ready
+      ▲                                                         │
+      └──────────────────── board intake ───────────────────────┘
+```
+
+In a column that runs an agent, the **slot** is not released between the action and the publish.
+It holds the card — slot and workspace — from `ready → doing` until the card is `published`. Pi
+runs only for the agent/`llm` stretches; command and human gates run with the slot still held and
+Pi idle. A column that runs no agent holds only the workspace. Gates are delegated by the
+coordinator, not run inside the agent's action (invariant 6). Phases on that workspace stay
+serial (invariant 11). Once published, the slot is released; the next allocation may be this
+same card at its selected `next` (forward or rework), with the workspace already warm.
+
+When the card enters `ready`, the coordinator materializes it. At the end of the action, the
+gates, and publish, it harvests the gitignored copy into the store. Each step returns structured
+output and never edits the board directly:
+
+```json
+// action
+{
+  "outcome": "ok | stuck",
+  "summary": "one line for the run log",
+  "facts": { "sha": "a1b2c3d", "pr": "https://github.com/..." }
+}
+
+// gates: command → exit code
+//        llm     → { "verdict": "pass | fail", "reasons": [...] }
+//        human   → harness answer --pass|--fail --note "..." [--fact k=v ...]
+
+// publish, default — the card moves to published
+{ "emit": ["self"] }
+
+// publish, override — parent moves to closed; children are created in the store
+{ "emit": [
+    { "target": "delivery:intake", "template": "story", "content": { "title": "..." } }
+] }
+```
+
+`land` is not an agent result. On a `branch` project the coordinator integrates the product work
+onto `main` in the card workspace, pulls `repos/<project>/`, and then publishes the card as
+itself in the store. An agent publish returns an emit list; `land` does not. Conflict and
+completion detail are open — see **Open decisions**.
+
+The coordinator validates the output (target exists, template valid) and assigns child ids in
+that validation write. If every target has room, one store write moves the parent to `closed`
+and creates the children together. A crash can leave neither half of that write applied. If a
+target lacks room and the emit still fits in its `wip`, the write records a held emit and the
+card stays in `done`. `publish()` applies the hold later, and the action is not run again. If
+the emit is larger than a target's `wip`, the card is marked `failed`.
+
+An action's `facts` are recorded on the card as-is, so the block above becomes `facts.sha` and
+`facts.pr`. Prompts and gates read them with `{{facts.branch}}` or `{{facts.pr}}`, which is how a
+later column finds the branch or the PR without being told out of band. Last write wins: a later
+column that writes the same key replaces it.
+
+The harness never renames anything. It records `facts.branch` when it creates the workspace, and
+if an action wants a different branch name it renames the branch itself and records the new fact.
+
+Because emitted cards are created in the target column's `ready` in the store, the next start
+moves one into `doing`. They are not pulled from a `published` sub-column. If the target's free
+space cannot take every child, the emit is held until it can. It is not applied in part.
+
+## Failure and escalation
+
+| Event | Response |
+|---|---|
+| Action returns `stuck` | The action stopped short of `ok`. Count a failed attempt, harvest, retry the action with the summary appended, same allocation |
+| `command` gate fails | Retry the action, with the gate output appended to the prompt |
+| `llm` gate returns `fail` | Retry the action, with the verdict and reasons appended |
+| `human` gate returns `fail` | Retry the action, with the human's note appended |
+| Publish fails | Retry the publish action only — the action's work is not thrown away. How `land` surfaces git conflicts is an open decision |
+| Emit does not currently fit | Hold the emit. The action is not retried |
+| Emit larger than the target `wip` | Mark the card `failed`. It can never be applied |
+| Attempt budget exceeded | Kill the agent run, count a failed attempt, retry in the same allocation |
+| Attempts exhausted | Card is marked `failed`. It stays in its sub-column, keeps its WIP and allocation, stops retrying, and waits for a human |
+| Runner silent past threshold | Probe it; no answer → kill the agent run, count a failed attempt, retry in the same allocation. The slot is not released |
+
+Escalation is per column: attempts 1–3 on the cheap model, 4–5 on the strong one, then the card
+is marked `failed` and left where it stands.
+Retries reuse the same workspace and branch so work accumulates rather than restarting.
+Harvested content from a failed attempt stays in the store; the next attempt materializes that
+version.
+
+A failed card holds the line. It keeps its sub-column, its WIP, and its allocation — workspace,
+branch, and agent slot — until a human clears it with `restart`. The runner is dead; the slot
+stays taken, so the pool cannot route around the card. On a column with finite WIP the column
+stops with it. On an `unlimited` column the held slot is what stops the line. Moving the card
+aside, or freeing the slot, hides a process defect and lets the board keep producing it.
+
+`restart` sends the card back to the same column's `ready` and clears `failed`, the attempt
+count, and the agent slot. The workspace returns to the pool; the next start binds (possibly
+another) workspace and freshens.
+
+The single most important signal in the system is the failure evidence fed into the retry prompt.
+Without it, a retry is a re-roll.
+
+## Agent pool
+
+The server’s agent pool size **N** is runtime config (`--agents` at start; changeable via the
+API). **N** caps how many **agent slots** may be held at once. A held slot is a reservation; it
+is not a continuously running Pi process. Pi is spawned through the runner wrapper **only when
+there is agent or `llm` work** for that card; between phases the slot can stay held while the
+**workspace** keeps the work in progress.
+
+- A column **consumes a slot** when it runs an agent — an agent action, an `llm` gate, or an
+  agent publish. That slot is taken at `ready → doing` and held until the card reaches
+  `published` (or is cleared with `restart` from `failed`). `failed` and `awaiting_human` on
+  such a column keep the slot held even when no Pi is live (invariants 8 and 17).
+- A column made only of `command` and/or `human` steps **does not** consume a pool slot.
+- Concurrent Pi runs cannot exceed held slots, and held slots cannot exceed N.
+- **Raising N** takes effect on the next `start`: more free slots become available immediately.
+- **Lowering N** is a **burn-down**, not a kill. If held slots already exceed the new N, in-flight
+  work continues; no Pi is killed to honour N. New starts are refused until held slots fall
+  to ≤ N (cards reach `published`, or `restart` releases a failed hold). `terminate` remains the
+  only path that kills agents for server shutdown — not for resizing the pool.
+
+## Server lifecycle
+
+Three ways to idle or leave, distinct from parking a single card:
+
+| Command | Behaviour |
+|---|---|
+| **`pause`** | Let every in-flight agent (and delegated gate/command) finish. Do not allocate any further cards. The server stays up and ready to **`resume`**, which starts allocating again. |
+| **`stop`** | Same drain as `pause`, then bring the server process down. |
+| **`terminate`** | Hard-stop all agents immediately, then bring the server down. No drain. |
+
+`pause` / `resume` do not clear `failed` or `awaiting_human` cards. They only stop and restart
+allocation. `stop` and `terminate` are how the operator leaves; recovery on the next start is
+unchanged.
+
+## Runner wrapper (Pi)
+
+Pi is the only agent backend. The server owns one wrapper around it. The coordinator calls that
+wrapper and nothing else for agent work.
+
+```
+run({ model, prompt, workspace, budget, output_schema }) → { text, structured, events }
+```
+
+- One path for agent actions, agent publishes, and `llm` gates. Command actions and command gates
+  are plain processes and never touch it.
+- The wrapper spawns Pi in the card's workspace clone (`cwd` = that clone) with the
+  **Environment** contract. Pi does not see the board or other cards and does not write the
+  store. The agent is unrestricted inside the clone, the way a person with a local checkout is.
+- `model` on the call is a server-defined name. The wrapper resolves it through server model
+  definitions before invoking Pi. Prompt paths are resolved inside the workspace (or via
+  `$PROJECT_HOME` / `$SYSTEM_HOME`) and read by the coordinator; the wrapper receives the prompt
+  text (or a resolved path), not an unbound board string.
+- `output_schema` is mandatory: actions return an outcome, agent publishes return an emit list,
+  gates return a verdict. `land` does not cross the wrapper.
+- The wrapper does not write the store. The coordinator harvests card content and records facts
+  after the run returns.
+- Invocation is Pi's machine interface (RPC / structured session — not the Pi UI or ad-hoc CLI
+  as the integration path). The wrapper may be a **spawned** process that speaks a server↔runner
+  wire protocol ([ADR-0006](adr/0006-typescript-pi-runner-wire.md); [`docs/runner/`](runner/)).
+  Per-invocation resolved model makes the escalation ladder a parameter on the same wrapper.
+- Liveness comes from Pi's event stream. The wrapper surfaces events; the coordinator does not
+  guess from a timer.
+- Setup costs sit here: Pi must be installed and authenticated on the host. That is accepted in
+  exchange for one process model and one output path everywhere an agent runs.
+- A second backend is out of scope. If one ever appears, it implements this wrapper; boards and
+  the coordinator do not grow a `runner:` field.
+
+## CLI
+
+```
+harness server --repos <name|url>,... --agents N   # start the server
+harness agents set <N>                             # pool size; lowering burns down (no kill)
+harness status                                     # boards, columns, full/failed/waiting
+harness agents                                     # running agents and the card each holds
+harness logs <agent|card> -f                       # tail a run log
+harness answer <card> --pass|--fail --note "..." [--fact k=v]...  # human action/gate/publish + optional facts
+harness reorder <card> --top|--up|--down           # change rank inside a sub-column
+harness restart <card>                             # back to ready; clear attempts, slot, and failed; workspace returns to pool
+harness card new --board <id> --template <name> [--from <file|->]   # create a card in the store
+harness card edit <card> [--from <file|->]         # write store + rematerialize workspace
+harness park <card>                                # pause after the current delegated phase
+harness interrupt <card>                           # kill Pi now; harvest; awaiting_human; then edit
+harness move <card> --column <id>                  # stranded → that column's ready
+harness project add <name|url>                     # clone definitions; empty store if needed; serve
+harness project remove <name>                      # soft: drain current columns, no pull/start; mark removed
+harness pause / resume                             # drain allocations; stay up / allocate again
+harness stop                                       # drain, then bring the server down
+harness terminate                                  # hard-stop agents, then bring the server down
+```
+
+`<card>` is a GUID or any unique prefix of one. Every command above is a thin call against the
+server's API — none of them reads or writes a repo, or the store, directly. `status`, `agents`
+and `logs` are reads and change nothing; the rest are commands. `move` is legal only from
+`stranded`. `card edit` is refused while a Pi run is in progress unless the card is already
+`awaiting_human` (`park` or `interrupt`). Card content shown to a client comes from the store via
+the API, not from the project repo. Soft **`project remove`** does not delete the store or
+clones; a future **`project purge`** will. Workspace disk purge (per-card housekeeping) remains
+separate from project purge — see **Workspace lifetime**.
+
+Every client — CLI, web app, native app — talks to the same API. The CLI documents the full
+command set in this design; web and native apps expose the same operations. How each client is
+laid out is not part of these design documents.
+
+## Open decisions
+
+Questions this document deliberately does not settle. Each row names the document that must
+answer it. Architecture and technical design may add detail but may not contradict the
+invariants above; if an invariant must move, it moves here first.
+
+| Open question | Why it is open | Responsible |
+|---|---|---|
+| Concrete on-`main` git/forge checks (Architecture: evidence families + coordinator decides) | Boundary settled in [architecture.md](architecture.md); land in workspace / `repos/` pull-only in [ADR-0002](adr/0002-land-in-workspace-repos-pull-only.md); algorithms are not. | Technical design |
+| Exact freshen git invocations and workspace pool sizing (Architecture/Conceptual: freshen steps + reuse) | Steps frozen in Conceptual / ADR-0003; commands and pool size not. | Technical design |
+| History storage and retention (Architecture: event kinds frozen) | Event kinds in Architecture; engine/retention not. | Technical design |
+| Store persistence engine and atomic `seq` writes | Engine frozen: SQLite + goose ([ADR-0007](adr/0007-sqlite-goose-store.md)); schema/`seq` detail is Technical. | Technical design |
+| Normative wire API: OpenAPI on HTTP (sync), AsyncAPI on WebSocket (async) | Protocols ([ADR-0001](adr/0001-http-websocket-transport.md)); package grows by slice ([ADR-0004](adr/0004-incremental-api-package.md)); framework in [api/](api/). | API package; Technical design realises it |
+| Predicate expression language for `next.when` (facts, content, operators) | First-match exclusive successor is frozen; the expression syntax is not. | Technical design |
+| Whether agent forge credentials differ from the coordinator’s | Isolation principle in Architecture; concrete creds not. | Technical design |
+
+## What this is not
+
+- Not a client presentation guide. CLI, web, and native share one API; chrome and layout are out
+  of this document set.
+- Not a review tool — review is whatever a column's action and gates say it is.
+- Not a sandbox. Pi has no permission prompts by design, so isolation has to come from the
+  environment the coordinator runs in (workspace boundaries, what the wrapper exposes).
+- Not a multi-backend agent platform. Pi is the only runner; Cursor and others are not supported.
+- Not a job graph or workflow DAG. A card occupies exactly one column. `next` is exclusive
+  choice when leaving `published` — including back to a preceding column for rework — not
+  parallel occupancy and not AND-join.
+- Not a drag-and-drop board. A card crosses a sub-column only through a transition; a human can
+  only reorder within a sub-column.
+- Not a second copy of the product backlog in git. Cards and state are the harness store; the
+  project repo holds definitions and code.

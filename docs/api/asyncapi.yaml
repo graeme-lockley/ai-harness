@@ -1,0 +1,44 @@
+asyncapi: 3.0.0
+info:
+  title: ai-harness async API
+  description: |
+    WebSocket streams for ai-harness (board, agents, log follow — added per slice).
+    Grown incrementally — see docs/api/README.md and ADR-0004.
+  version: 0.1.0
+
+servers:
+  local:
+    host: 127.0.0.1:8741
+    pathname: /ws
+    protocol: ws
+    description: Default local WebSocket (port/path may change in Technical design)
+
+channels: {}
+
+operations: {}
+
+components:
+  messages:
+    envelope:
+      name: Envelope
+      title: Stream message envelope
+      summary: Common wrapper for server-pushed events; channel-specific payloads use data
+      payload:
+        $ref: "#/components/schemas/Envelope"
+
+  schemas:
+    Envelope:
+      type: object
+      required: [type, ts]
+      properties:
+        type:
+          type: string
+          description: Event type for the channel (stable string)
+        ts:
+          type: string
+          format: date-time
+        data:
+          description: Payload for this type
+        seq:
+          type: integer
+          description: Optional monotonic hint for ordering/catch-up within a stream

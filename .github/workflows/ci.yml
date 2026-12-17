@@ -1,0 +1,31 @@
+# Incremental CI — add jobs as Go / runner / specs land (Technical design).
+name: ci
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  specs:
+    name: specs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check wire package files exist
+        run: |
+          test -f docs/api/openapi.yaml
+          test -f docs/api/asyncapi.yaml
+          test -f docs/runner/protocol.yaml
+
+  # go:
+  #   runs-on: ubuntu-latest
+  #   steps: …  # enable when go.mod + packages exist
+
+  # runner:
+  #   runs-on: ubuntu-latest
+  #   steps: …  # enable when runner/package.json exists

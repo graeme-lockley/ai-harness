@@ -1,0 +1,28 @@
+# Go
+/bin/
+/dist/
+*.exe
+*.test
+*.out
+coverage.out
+vendor/
+
+# Bun / Node (runner)
+runner/node_modules/
+runner/dist/
+**/*.bun-build
+
+# Env / secrets
+.env
+.env.*
+!.env.example
+*.pem
+
+# OS / IDE
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Local harness runtime (if ever under the repo)
+.harness-data/

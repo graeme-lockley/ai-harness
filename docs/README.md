@@ -1,0 +1,93 @@
+# Docs
+
+Three design documents, in order of abstraction, plus a separate **API package** that is the
+normative wire contract. Each design document constrains the next. Architecture and technical
+design **reference** the API package; they do not re-specify every operation in prose.
+
+| Document | Answers | Status |
+|---|---|---|
+| [Conceptual design](conceptual-design.md) | What is it? Its parts, vocabulary, invariants, and the contracts between them. Open decisions name which later document must settle them. | Draft |
+| [Architecture](architecture.md) | How do the parts fit and talk? Deployment, runtime ownership of data, failure across components. The API as a system boundary: which interactions are request/response and which are ongoing streams. | Draft — review findings closed |
+| [Technical design](technical-design.md) | How is each part built? Language, process model, persistence, concurrency, and how the server realises the wire packages. | Draft — Go + TS runner; **SQLite + goose** store ([ADR-0007](adr/0007-sqlite-goose-store.md)); infra is target, not v0 |
+| **[API package](api/)** (`docs/api/`) | Client ↔ server wire. Framework first; endpoints by slice ([ADR-0004](adr/0004-incremental-api-package.md)). | Framework (`/health` + schemas); domain TBD |
+| **[Runner protocol](runner/)** (`docs/runner/`) | Server ↔ spawned Pi runner wire ([ADR-0006](adr/0006-typescript-pi-runner-wire.md)). | Framework (envelope); messages TBD |
+
+There is no UI design document. How CLI, web, or native clients present the API is outside this
+spine.
+
+## Where the API is designed
+
+The API is the only way clients change or observe the board. It is separated into layers and a
+dedicated asset:
+
+| Layer | Where | What it settles |
+|---|---|---|
+| **Operations** | Conceptual | Which **queries** and **commands** exist (`status`, `card new`, `answer`, `pause`, …). Same surface for every client. No wire format. |
+| **Boundary** | Architecture | How clients attach. Which needs are **synchronous** (one request, one reply) and which are **asynchronous** (ongoing: board updates, agent liveness, log tails). Failure and reconnect at that boundary. Points at the API package for the wire. |
+| **Wire contract** | **API package** (normative) | The implementable API: schemas, errors, paths/operations, and stream definitions (same-host). **HTTP** + **OpenAPI** for sync. **WebSocket** + **AsyncAPI** for streams. Grown **incrementally** — [api/README.md](api/README.md), [ADR-0004](adr/0004-incremental-api-package.md). |
+| **Realisation** | Technical design | How the server implements that contract (process model, concurrency, store). Does not invent commands or fields that contradict Conceptual or the API package. |
+
+**Sync** means: client invokes an operation, waits for a result (success, failure, structured
+payload). Commands and ordinary queries are sync unless Architecture says otherwise. Carried over
+**HTTP**; specified in **OpenAPI**.
+
+**Async** means: the server pushes or the client follows a stream over time — live board state,
+running agents, run logs (`-f`). Carried over **WebSocket**; **AsyncAPI** defines the wire.
+
+### Rules for the API package
+
+- The API package is the **source of truth for the wire**. Architecture and technical design
+  reference it; they must not fork a second list of endpoints or schemas in prose.
+- Conceptual must not invent transports or JSON fields.
+- Architecture must not invent wire schemas; it may require that a channel exist (sync vs async).
+- Technical design must not invent new commands that contradict Conceptual, or new wire fields
+  that contradict the API package.
+- If the wire contract must change, the API package changes first; design docs are updated to
+  match.
+- **Incremental:** framework first, then drop in paths/channels with vertical slices. No empty
+  stubs for operations not yet wired ([ADR-0004](adr/0004-incremental-api-package.md)).
+- Write against Architecture’s sync/async split and **HTTP + WebSocket**
+  ([ADR-0001](adr/0001-http-websocket-transport.md)).
+
+## How they relate
+
+The conceptual design is the reference for the domain. The API package is the reference for the
+wire. Architecture and technical design may add detail but may not contradict conceptual
+invariants or the API package. If an invariant has to change, it changes in the conceptual
+design first. If the wire has to change, it changes in the API package first.
+
+## What each is not
+
+- **Conceptual design** is not architecture: no deployment view, no protocol between components,
+  no scaling story. It makes architectural decisions only where the model does not hold without
+  them — one writer, cards and state in the harness store, definitions in git, the API boundary,
+  Pi-only behind the runner wrapper, recovery by replay.
+- **Architecture** is not the technical design: it does not choose a language, a framework, a
+  process model, or wire schemas. It names sync vs async, binds them to **HTTP** and
+  **WebSocket**, and points at the API package.
+- **Technical design** is not operational documentation: no runbooks, no dashboards. It is not a
+  second copy of the OpenAPI/AsyncAPI specs.
+- **API package** is not domain narrative and not deployment architecture. It is the wire only.
+
+## Architecture decision records
+
+Hard-to-reverse choices with real trade-offs live in [`docs/adr/`](adr/). Design documents state
+the decision; ADRs hold context, options, and rationale. Design prose must not argue with itself
+or re-litigate a settled ADR.
+
+| ADR | Title |
+|---|---|
+| [0001](adr/0001-http-websocket-transport.md) | HTTP for sync, WebSocket for async |
+| [0002](adr/0002-land-in-workspace-repos-pull-only.md) | Land in the card workspace; `repos/` is pull-only |
+| [0003](adr/0003-reusable-project-workspaces.md) | Reusable project workspaces; freshen on start |
+| [0004](adr/0004-incremental-api-package.md) | Incremental API package (framework first) |
+| [0005](adr/0005-go-server-and-cli.md) | Go for `server` and `harness` (CLI) |
+| [0006](adr/0006-typescript-pi-runner-wire.md) | TypeScript Pi runner + in-repo wire protocol |
+| [0007](adr/0007-sqlite-goose-store.md) | SQLite + goose store (target infrastructure) |
+
+## Conventions
+
+- No vacuous placeholders. Design documents that have not been started have no file. The API
+  package may exist as a **framework** with only shipped paths/channels — not a fake full catalog.
+- Undecided things are written as undecided, not left out.
+- Settled trade-offs get an ADR; referencing documents state the binding, not the debate.
