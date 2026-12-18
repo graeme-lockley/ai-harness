@@ -1,4 +1,3 @@
-project: ai-harness
 integration: branch
 boards:
   - { id: build, priority: 1 }

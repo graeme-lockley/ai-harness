@@ -15,3 +15,31 @@ Cards in `cards/` are a **prototype** of the backlog shape for humans and early
 slices. In the real product, card content and board position live in the **harness
 store** (board clock), not in the project repo. Do not treat git as the source of
 truth for in-flight position, facts, flags, or allocations.
+
+## Card order
+
+Until cards can be loaded into the store, this list stands in for board position: work the
+cards top to bottom, and do not start a card before the one above it is done. When seed cards
+are loaded with `harness card new`, load them in this order so they land in `intake`'s `ready`
+in the same order. After that, the store holds the order and this list is retired.
+
+| # | Card | Status |
+|---|---|---|
+| 1 | [Set up and service /health](cards/1a52ff8c-652c-4639-b261-56f32589282b-health.md) | done |
+| 2 | [Store foundation and project registration](cards/8f4e09be-f294-48b6-a6e0-b9d4f22105b7-store-and-projects.md) | next |
+| 3 | [Board snapshot and harness status](cards/dc30c7a4-e33d-47ee-9786-c10c7b34f991-board-snapshot.md) | |
+| 4 | [Card new and show](cards/74b3edb2-0c70-4ef6-9dfa-c14573065038-card-new-and-show.md) | |
+| 5 | [Coordinator loop with human columns](cards/a873af34-d7fb-44d1-9196-dc6ab1683824-coordinator-human-columns.md) | |
+| 6 | [Workspaces and command actions](cards/b8336668-a00a-4455-95d6-96c7155dc3f2-workspaces-and-commands.md) | |
+| 7 | [Board stream over WebSocket](cards/5a3cab41-09c1-40b1-a3d7-ccb1d16990cb-board-stream.md) | |
+| 8 | [Pi runner and agent actions](cards/ed103471-ba55-4f78-afd0-b685d4a7076f-pi-runner.md) | |
+| 9 | [Land onto main](cards/e89145ba-df73-4b10-b10b-acb26baf4603-land.md) | |
+
+New cards are added at the bottom unless deliberately reordered, matching how a card arriving in
+a sub-column is appended.
+
+## Working a card
+
+- Commit straight to `main`.
+- Tick the card's tasks as they land and update its status in the table above.
+- Every commit for a card carries a `Card: <guid>` footer.

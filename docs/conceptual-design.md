@@ -214,11 +214,11 @@ One server on the developer's machine, given a list of repositories. Definitions
 from each repo. Cards and state are not: they live in the harness store on the server host.
 
 ```
-harness server --repos aurora,rivermark,ledger
+harness server --repos https://github.com/acme/aurora,https://github.com/acme/rivermark
 
 ~/.ai-harness/
-├── server.yaml                     # runtime config: repos, agent count, model definitions
-├── store/<project>/                # harness store: SQLite (ADR-0007)
+├── server.yaml                     # runtime config: agent count, model definitions
+├── store/harness.db                # harness store: one SQLite database for all projects (ADR-0007)
 ├── repos/<project>/                # server's clone, always on main; pull/read only
 │   └── .ai-harness/
 │       ├── boards/*.board.yaml     # definitions only; not shared
@@ -235,8 +235,10 @@ schema detail is Technical design). Ownership and the clocks are Conceptual. Wor
 and freshen are in **Workspace lifetime** and [ADR-0003](adr/0003-reusable-project-workspaces.md).
 
 - **Project add / soft remove.** A repo that contains `.ai-harness/` becomes a project when
-  added: the server clones definitions into `repos/<project>/`, creates an empty store for that
-  project if none exists, and starts serving it. Cloning does not bring in-flight cards; those
+  added from its GitHub URL: the server clones definitions into `repos/<project>/`, registers the
+  project in the store under a new UUID if it is not already registered, and starts serving it.
+  The project's name is its GitHub `owner/repo`, so `acme/tools` and `other/tools` are different
+  projects. Cloning does not bring in-flight cards; those
   live in the store. **`project remove` is soft.** The coordinator stops **pull** on that
   project (no `published → ready(next)`). Cards already in a column may **finish that column**
   (action, gates, publish — including `land` when that is the publish). No new **start** from
@@ -259,14 +261,14 @@ and freshen are in **Workspace lifetime** and [ADR-0003](adr/0003-reusable-proje
   The card file in a workspace is a gitignored copy. Neither clone holds board state. See
   [ADR-0002](adr/0002-land-in-workspace-repos-pull-only.md) and
   [ADR-0003](adr/0003-reusable-project-workspaces.md).
-- **Projects are served in the order you list them.** `--repos ledger,aurora` serves `ledger`
-  first; within a project, board priority decides. **Selection** is the whole order.
+- **Projects are served in the order you list them.** A `--repos` list naming the `ledger` repo
+  before the `aurora` repo serves `ledger` first; within a project, board priority decides. **Selection** is the whole order.
 - **Repository access is `git` and `gh`**, with whatever rights the host has granted them.
 - **Agent runs are Pi**, installed on the host. The server spawns them through the runner wrapper
   in each card's workspace; see **Runner wrapper (Pi)**.
 - **Several servers are fine across disjoint repos**, which is the escape hatch when a project
   needs dedicated attention. They share machine resources, so two servers do not double your
-  agent capacity. One store per project; two coordinators must not share a store.
+  agent capacity. One store per server; two servers must not share a `$SYSTEM_HOME`.
 
 ## Fetching
 
@@ -606,8 +608,9 @@ The ideation board is the same shape: `capture` (human + template validation gat
 
 `.ai-harness/harness.yaml` binds a project to its boards and decides how they are ordered.
 
+The project's name is its GitHub `owner/repo`, so `harness.yaml` does not name it.
+
 ```yaml
-project: aurora
 integration: branch   # branch | main
 boards:
   - { id: ideation, priority: 2 }   # higher number is served first
@@ -1086,7 +1089,7 @@ run({ model, prompt, workspace, budget, output_schema }) → { text, structured,
 ## CLI
 
 ```
-harness server --repos <name|url>,... --agents N   # start the server
+harness server --repos <github-url>,... --agents N # start the server
 harness agents set <N>                             # pool size; lowering burns down (no kill)
 harness status                                     # boards, columns, full/failed/waiting
 harness agents                                     # running agents and the card each holds
@@ -1099,7 +1102,7 @@ harness card edit <card> [--from <file|->]         # write store + rematerialize
 harness park <card>                                # pause after the current delegated phase
 harness interrupt <card>                           # kill Pi now; harvest; awaiting_human; then edit
 harness move <card> --column <id>                  # stranded → that column's ready
-harness project add <name|url>                     # clone definitions; empty store if needed; serve
+harness project add <github-url>                   # clone definitions; register in store if needed; serve
 harness project remove <name>                      # soft: drain current columns, no pull/start; mark removed
 harness pause / resume                             # drain allocations; stay up / allocate again
 harness stop                                       # drain, then bring the server down

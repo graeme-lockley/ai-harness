@@ -19,13 +19,16 @@ resources may hit the DB concurrently.
 
 ## Decision
 
-- **Engine:** SQLite, **WAL** mode, sensible `busy_timeout`, pooled connections.
+- **Engine:** SQLite, **WAL** mode, sensible `busy_timeout`, pooled connections. Pure-Go driver
+  (`modernc.org/sqlite`) — no cgo.
 - **Migrations:** [pressly/goose](https://github.com/pressly/goose), SQL migrations embedded in
   the server, applied on startup (and in CI).
 - **Access:** multiple resources may issue concurrent DB work; each resource handles its own
   concurrency. Cross-resource consistency uses transactions / `seq` / resource rules — not a
   single global “only one goroutine may touch SQL” rule.
-- **Layout:** per-project DB under the store path (e.g. `$SYSTEM_HOME/store/<project>/…`).
+- **Layout:** one database per server at `$SYSTEM_HOME/store/harness.db`, holding the state of
+  every project that server serves. Each project has a server-generated UUID; project-owned rows
+  reference it as a foreign key. Board definitions stay in the project repos, not the store.
 - **Not Postgres** for this single-host product unless a future ADR says otherwise.
 
 ## Consequences

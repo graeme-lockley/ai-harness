@@ -91,8 +91,10 @@ as code appears.
 |---|---|
 | **Module path** | `github.com/graeme-lockley/ai-harness` |
 | **Client API listen** | `127.0.0.1:8741` by default (loopback); overridable by config/flag |
-| **Store engine** | **SQLite**, WAL, connection pool, concurrent use by domain resources ([ADR-0007](adr/0007-sqlite-goose-store.md)) |
+| **Store engine** | **SQLite**, WAL, connection pool, concurrent use by domain resources; one database per server at `$SYSTEM_HOME/store/harness.db`; pure-Go driver `modernc.org/sqlite` ([ADR-0007](adr/0007-sqlite-goose-store.md)) |
+| **Project identity** | Name = GitHub `owner/repo` (e.g. `acme/tools`; `other/tools` is a different project). Id = server-generated UUID, used as the foreign key for project-owned rows. Projects are registered from GitHub URLs only. Path segments such as `repos/<project>/` use `<owner>/<repo>`. Tests may use local bare repos behind the git seam; operators cannot. |
 | **Migrations** | **goose** embedded SQL migrations; apply on server start and in CI |
+| **Store `seq`** | One global monotonic `seq` for the whole store (not per project); every store mutation advances it |
 | **Concurrency model** | Server is highly threaded. **Domain resources** own their concurrency. API and coordinator **loop** call resources; resources talk to the DB. Concurrent DB requests are expected. Authority = no bypass of resources (Architecture), not “one goroutine may touch SQL.” |
 
 JSON-on-disk store and disposable “v0 infrastructure” are out of scope.

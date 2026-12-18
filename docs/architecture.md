@@ -29,7 +29,7 @@ One **server process** on the operator's machine. It is the only process that:
   │    CLI ──┐                                                  │
   │    web ──┼── sync + async API ──► server process            │
   │    native┘                         │                        │
-  │                                    ├─ store/<project>/      │
+  │                                    ├─ store/harness.db      │
   │                                    ├─ repos/<project>/      │  (main, pull/read)
   │                                    ├─ workspaces/…/         │  (pool; land here)
   │                                    ├─ runs/…/               │
@@ -43,7 +43,7 @@ One **server process** on the operator's machine. It is the only process that:
   multi-tenant isolation. Same-host access needs no cluster-style auth; any local binding (e.g.
   loopback-only listen) is Technical design / API package.
 - **Several servers** only for **disjoint** project sets on that host (Conceptual invariant 3).
-  They must not share a store path. Machine CPU/RAM/Pi capacity is shared; two servers do not
+  They must not share a `$SYSTEM_HOME` (and so a store). Machine CPU/RAM/Pi capacity is shared; two servers do not
   double agent capacity.
 
 Server config, model definitions, and `$SYSTEM_HOME` layout follow Conceptual **Topology**.
@@ -52,7 +52,7 @@ Server config, model definitions, and `$SYSTEM_HOME` layout follow Conceptual **
 
 | Command | Effect |
 |---|---|
-| **`project add`** | Ensure `repos/<project>/` exists (clone definitions); create empty `store/<project>/` if missing; begin serving. Does not import cards from git. |
+| **`project add`** | Takes a GitHub URL. Ensure `repos/<project>/` exists (clone definitions); register the project in the store under a new UUID if missing; begin serving. Does not import cards from git. |
 | **`project remove`** | **Soft.** Stop **pull** and **start** on that project; refuse `card new` / emit into it. In-flight cards may finish their **current column** (action → gates → publish). When that drain completes, mark the project **removed** — no longer served. Retain store, `repos/`, workspaces, and runs. |
 | **`project purge`** | **Later.** Hard delete of remaining traces for a removed project. Not required in this Architecture; not implied by soft remove. |
 
@@ -83,7 +83,7 @@ publish phase on that workspace, not a parallel git job beside an agent run.
 | Data | Owner | Location | Writers |
 |---|---|---|---|
 | Board definitions, templates, `harness.yaml` | Project git | Remote + server `repos/<project>/` on `main` | Humans (git); server **pull/read only** on this clone |
-| Card content, positions, facts, flags, allocations, intents, held emit, `seq` | Server | `store/<project>/` | Coordinator only |
+| Projects, card content, positions, facts, flags, allocations, intents, held emit, `seq` | Server | `store/harness.db` (one per server; rows keyed by project UUID) | Coordinator only |
 | Card workspace (product clone + gitignored `.harness/card.md`) | Server | `workspaces/<project>/<card>/` | Coordinator (materialize, **`land`**); agent/commands (product + card file); coordinator (harvest) |
 | Run records, run logs, gate evidence | Server | `runs/<project>/<card>/` | Server / runner wrapper |
 | Runtime config, model names | Server | `$SYSTEM_HOME/server.yaml` | Operator via CLI → API |
