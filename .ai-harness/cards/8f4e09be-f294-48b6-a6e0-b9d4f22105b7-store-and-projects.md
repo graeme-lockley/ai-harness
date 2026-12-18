@@ -25,20 +25,20 @@ Out of scope: cards, coordinator loop, workspaces, `project remove`, board valid
 
 ## Tasks
 
-- [ ] `$SYSTEM_HOME` resolution (default `~/.ai-harness`) and directory layout from Conceptual **Topology**
-- [ ] Open `store/harness.db` with WAL and `busy_timeout`; goose embedded migrations applied on start
-- [ ] Initial schema: `projects` (UUID id, unique `owner/repo` name, GitHub URL, position, state) and one global store `seq`, advanced by every store mutation
-- [ ] `--repos` accepts `https://github.com/<owner>/<repo>` with or without `.git`, normalised; SSH-style URLs are refused; cloning uses the host's `git`/`gh` credentials
-- [ ] `harness health` prints the health body and exits 1 when the server reports `unavailable`
-- [ ] Project registry as the first domain resource; startup and `project add` both go through it, never straight to SQL
-- [ ] `--repos` accepts GitHub URLs only; anything else is refused. It registers missing projects and sets serving order to the listed order; registered projects not listed keep their place after them
-- [ ] Registering an `owner/repo` that already exists reuses that project (same UUID), whatever URL form was given
-- [ ] Clone or pull each repo into `repos/<owner>/<repo>/` tracking `main`; refuse a repo with no `main` or no `.ai-harness/harness.yaml`
-- [ ] List `.ai-harness/boards/*.board.yaml` file names per project
-- [ ] `harness project add <github-url>` with its sync path in `openapi.yaml`
-- [ ] `/health` adds the store state and each project (id, name, URL, boards found). If the store cannot open, `/health` returns HTTP 503 with `status: unavailable` and the reason; update the `Health` schema to match
-- [ ] Clean shutdown: stop serving, close the store; `run` gains a stop hook tests can trigger
-- [ ] Injectable seams for opening the database and running git, so migration and git failures are covered without the network. Tests point the git seam at local bare repos; the operator-facing `--repos` stays GitHub-only
+- [x] `$SYSTEM_HOME` resolution (default `~/.ai-harness`) and directory layout from Conceptual **Topology**
+- [x] Open `store/harness.db` with WAL and `busy_timeout`; goose embedded migrations applied on start
+- [x] Initial schema: `projects` (UUID id, unique `owner/repo` name, GitHub URL, position, state) and one global store `seq`, advanced by every store mutation
+- [x] `--repos` accepts `https://github.com/<owner>/<repo>` with or without `.git`, normalised; SSH-style URLs are refused; cloning uses the host's `git`/`gh` credentials
+- [x] `harness health` prints the health body and exits 1 when the server reports `unavailable`
+- [x] Project registry as the first domain resource; startup and `project add` both go through it, never straight to SQL
+- [x] `--repos` accepts GitHub URLs only; anything else is refused. It registers missing projects and sets serving order to the listed order; registered projects not listed keep their place after them
+- [x] Registering an `owner/repo` that already exists reuses that project (same UUID), whatever URL form was given
+- [x] Clone or pull each repo into `repos/<owner>/<repo>/` tracking `main`; refuse a repo with no `main` or no `.ai-harness/harness.yaml`
+- [x] List `.ai-harness/boards/*.board.yaml` file names per project
+- [x] `harness project add <github-url>` with its sync path in `openapi.yaml`
+- [x] `/health` adds the store state and each project (id, name, URL, boards found). If the store cannot open, `/health` returns HTTP 503 with `status: unavailable` and the reason; update the `Health` schema to match
+- [x] Clean shutdown: stop serving, close the store; `run` gains a stop hook tests can trigger
+- [x] Injectable seams for opening the database and running git, so migration and git failures are covered without the network. Tests point the git seam at local bare repos; the operator-facing `--repos` stays GitHub-only
 
 ## Acceptance criteria
 

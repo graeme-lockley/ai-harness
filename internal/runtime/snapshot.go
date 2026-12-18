@@ -1,25 +1,27 @@
-// Package runtime holds an in-memory server snapshot for light /health detail.
-// No store or coordinator — allocations stay empty until later slices.
+// Package runtime holds the process-local server snapshot served by GET /health.
+// No coordinator yet — allocations stay empty until later slices.
 package runtime
 
 import (
-	"os"
+	"context"
 	"os/exec"
-	"path/filepath"
 	"sync"
 
 	"github.com/graeme-lockley/ai-harness/api"
+	"github.com/graeme-lockley/ai-harness/internal/project"
 )
 
 const DefaultVersion = "0.1.0"
 const DefaultListen = "127.0.0.1:8741"
 const DefaultAgentSlots = 1
 
-// Test seams — overridden in tests only.
-var (
-	lookPath    = exec.LookPath
-	userHomeDir = os.UserHomeDir
-)
+// Test seam — overridden in tests only.
+var lookPath = exec.LookPath
+
+// ProjectLister lists registered projects in serving order.
+type ProjectLister interface {
+	List(ctx context.Context) ([]project.Project, error)
+}
 
 // Snapshot is the process-local view served by GET /health.
 type Snapshot struct {
@@ -29,9 +31,13 @@ type Snapshot struct {
 	Listen     string
 	AgentSlots int
 	LogRoot    string // empty => null in JSON
+
+	storePath string
+	storeErr  string
+	projects  ProjectLister
 }
 
-// New returns a snapshot with idle defaults.
+// New returns a snapshot with idle defaults. Until SetStore is called the store is unavailable.
 func New(listen string, agentSlots int, logRoot string) *Snapshot {
 	if listen == "" {
 		listen = DefaultListen
@@ -44,6 +50,7 @@ func New(listen string, agentSlots int, logRoot string) *Snapshot {
 		Listen:     listen,
 		AgentSlots: agentSlots,
 		LogRoot:    logRoot,
+		storeErr:   "store not opened",
 	}
 }
 
@@ -54,8 +61,20 @@ func (s *Snapshot) SetListen(listen string) {
 	s.Listen = listen
 }
 
+// SetStore records the store path and whether it opened. projects is nil when it did not.
+func (s *Snapshot) SetStore(path string, openErr error, projects ProjectLister) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.storePath = path
+	s.storeErr = ""
+	if openErr != nil {
+		s.storeErr = openErr.Error()
+	}
+	s.projects = projects
+}
+
 // Health builds the wire Health payload. Running/held stay empty until allocations exist.
-func (s *Snapshot) Health() api.Health {
+func (s *Snapshot) Health(ctx context.Context) api.Health {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
@@ -65,8 +84,8 @@ func (s *Snapshot) Health() api.Health {
 		root = &r
 	}
 
-	return api.Health{
-		Status:  "ok",
+	h := api.Health{
+		Status:  api.StatusOK,
 		Version: s.Version,
 		Listen:  s.Listen,
 		Agents: api.HealthAgents{
@@ -74,9 +93,30 @@ func (s *Snapshot) Health() api.Health {
 			Held:    0,
 			Running: []api.HealthAgentRun{},
 		},
-		Pi:   probePi(),
-		Logs: api.HealthLogs{Root: root, Slots: nil},
+		Pi:       probePi(),
+		Logs:     api.HealthLogs{Root: root, Slots: nil},
+		Store:    api.HealthStore{State: api.StoreOpen, Path: s.storePath},
+		Projects: []api.HealthProject{},
 	}
+
+	storeErr := s.storeErr
+	if storeErr == "" {
+		ps, err := s.projects.List(ctx)
+		if err != nil {
+			storeErr = err.Error()
+		}
+		for _, p := range ps {
+			h.Projects = append(h.Projects, api.HealthProject{
+				ID: p.ID, Name: p.Name, URL: p.URL, State: p.State, Error: p.Error, Boards: p.Boards,
+			})
+		}
+	}
+	if storeErr != "" {
+		h.Status = api.StatusUnavailable
+		h.Store.State = api.StoreUnavailable
+		h.Store.Error = storeErr
+	}
+	return h
 }
 
 func probePi() api.HealthPi {
@@ -91,13 +131,4 @@ func probePi() api.HealthPi {
 		Available: true,
 		Detail:    path,
 	}
-}
-
-// DefaultLogRoot returns ~/.ai-harness/runs when home is known.
-func DefaultLogRoot() string {
-	home, err := userHomeDir()
-	if err != nil || home == "" {
-		return ""
-	}
-	return filepath.Join(home, ".ai-harness", "runs")
 }

@@ -99,6 +99,15 @@ as code appears.
 
 JSON-on-disk store and disposable “v0 infrastructure” are out of scope.
 
+## Settled by slices
+
+| Topic | Binding |
+|---|---|
+| **`$SYSTEM_HOME` resolution** | `server --home`, else env `SYSTEM_HOME`, else `~/.ai-harness`. `store/`, `repos/`, `workspaces/` and `runs/` are created on start. The run log root is `$SYSTEM_HOME/runs`. |
+| **Definition clones** | First registration: `git clone --branch main -- <github-url> repos/<owner>/<repo>` (a repo without `main` is refused). Later starts and re-registration: `git -C repos/<owner>/<repo> pull --ff-only origin main`. Uses the host's `git` credentials. |
+| **Startup failures** | If the store cannot open, the server still serves HTTP so `/health` can report it; project registration is refused. Invalid `--repos` input (bad URL, clone failure, no `.ai-harness/harness.yaml`) exits the server with code 1. A pull failure for an already registered project is recorded on that project and does not stop the server. |
+| **Health semantics** | `GET /health` returns `status: unavailable` with HTTP 503 when the store cannot be opened or read; otherwise 200 and `ok`. Per-project refresh failures show as that project's `state: error` and do not change the top-level status. `harness health` prints the body either way and exits 1 on 503. |
+
 ## Open Technical topics — triage
 
 Infrastructure above is **target**, locked. Remaining items wait on a **product slice** trigger —

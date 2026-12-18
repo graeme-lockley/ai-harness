@@ -1,0 +1,104 @@
+// Package store is the harness store: one SQLite database per server (ADR-0007).
+package store
+
+import (
+	"context"
+	"database/sql"
+	"embed"
+	"fmt"
+	"io/fs"
+	"net/url"
+
+	"github.com/pressly/goose/v3"
+	_ "modernc.org/sqlite"
+)
+
+//go:embed migrations/*.sql
+var embedded embed.FS
+
+var migrationFS, _ = fs.Sub(embedded, "migrations")
+
+var (
+	sqlOpen       = sql.Open
+	newProvider   = goose.NewProvider
+	runMigrations = gooseUp
+)
+
+// Store is an open harness store. Mutations go through Mutate so the global seq advances
+// in the same transaction as the change.
+type Store struct {
+	db   *sql.DB
+	path string
+}
+
+// Open opens (creating if needed) the database at path and applies migrations.
+func Open(ctx context.Context, path string) (*Store, error) {
+	db, err := sqlOpen("sqlite", dsn(path))
+	if err != nil {
+		return nil, fmt.Errorf("open store %s: %w", path, err)
+	}
+	if err := db.PingContext(ctx); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("open store %s: %w", path, err)
+	}
+	if err := runMigrations(ctx, db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("migrate store %s: %w", path, err)
+	}
+	return &Store{db: db, path: path}, nil
+}
+
+func dsn(path string) string {
+	q := url.Values{}
+	q.Add("_pragma", "journal_mode(WAL)")
+	q.Add("_pragma", "busy_timeout(5000)")
+	q.Add("_pragma", "foreign_keys(1)")
+	return "file:" + path + "?" + q.Encode()
+}
+
+func gooseUp(ctx context.Context, db *sql.DB) error {
+	p, err := newProvider(goose.DialectSQLite3, db, migrationFS)
+	if err != nil {
+		return err
+	}
+	_, err = p.Up(ctx)
+	return err
+}
+
+// Path is the database file path.
+func (s *Store) Path() string { return s.path }
+
+// DB is for reads by domain resources. Writes go through Mutate.
+func (s *Store) DB() *sql.DB { return s.db }
+
+// Close closes the database.
+func (s *Store) Close() error { return s.db.Close() }
+
+// Mutate runs fn in a transaction and advances the global seq in the same transaction.
+// It returns the new seq.
+func (s *Store) Mutate(ctx context.Context, fn func(*sql.Tx) error) (int64, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	if err := fn(tx); err != nil {
+		return 0, err
+	}
+	var seq int64
+	if err := tx.QueryRowContext(ctx,
+		`UPDATE store_meta SET seq = seq + 1 WHERE id = 1 RETURNING seq`).Scan(&seq); err != nil {
+		return 0, fmt.Errorf("advance seq: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return seq, nil
+}
+
+// Seq reads the current global seq.
+func (s *Store) Seq(ctx context.Context) (int64, error) {
+	var seq int64
+	err := s.db.QueryRowContext(ctx, `SELECT seq FROM store_meta WHERE id = 1`).Scan(&seq)
+	return seq, err
+}

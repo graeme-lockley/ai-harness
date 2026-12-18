@@ -55,6 +55,7 @@ Same-host only (Architecture). No cluster auth in this package.
 
 ## Status
 
-Framework plus first meta path: **`GET /health`** (liveness + light runtime detail —
-agent slots, Pi, logs). No board/card domain paths or AsyncAPI channels yet — add
-them with vertical slices.
+Shipped paths: **`GET /health`** (liveness and runtime detail — agent slots, Pi, logs,
+store, registered projects; 503 when the store is unavailable) and **`POST /projects`**
+(register a project from its GitHub URL). No board/card paths or AsyncAPI channels yet —
+add them with vertical slices.

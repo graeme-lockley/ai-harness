@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,6 +17,11 @@ import (
 
 // Test seam for covering main without ending the process.
 var osExit = os.Exit
+
+var commandUsage = map[string]string{
+	"health":  "Usage: harness health [--addr host:port]",
+	"project": "Usage: harness project add <github-url> [--addr host:port]",
+}
 
 func main() {
 	osExit(run(os.Args[1:], os.Stdout, os.Stderr, os.Getenv, http.DefaultClient))
@@ -30,51 +37,72 @@ func run(
 		usage(stderr)
 		return 2
 	}
-
-	switch args[0] {
-	case "health":
-		base := runtime.DefaultListen
-		if v := getenv("HARNESS_ADDR"); v != "" {
-			base = v
-		}
-		rest := args[1:]
-		for i := 0; i < len(rest); i++ {
-			switch rest[i] {
-			case "--addr":
-				if i+1 >= len(rest) {
-					fmt.Fprintln(stderr, "--addr requires a value")
-					return 2
-				}
-				base = rest[i+1]
-				i++
-			case "-h", "--help":
-				fmt.Fprintln(stdout, "Usage: harness health [--addr host:port]")
-				return 0
-			default:
-				fmt.Fprintf(stderr, "unknown argument: %s\n", rest[i])
-				return 2
-			}
-		}
-		if err := cmdHealth(stdout, client, base); err != nil {
-			fmt.Fprintln(stderr, err)
-			return 1
-		}
-		return 0
+	cmd := args[0]
+	switch cmd {
 	case "help", "-h", "--help":
 		usage(stderr)
 		return 0
-	default:
-		fmt.Fprintf(stderr, "unknown command: %s\n", args[0])
+	}
+	if _, ok := commandUsage[cmd]; !ok {
+		fmt.Fprintf(stderr, "unknown command: %s\n", cmd)
 		usage(stderr)
 		return 2
 	}
+
+	addr := runtime.DefaultListen
+	if v := getenv("HARNESS_ADDR"); v != "" {
+		addr = v
+	}
+	var pos []string
+	rest := args[1:]
+	for i := 0; i < len(rest); i++ {
+		switch {
+		case rest[i] == "--addr":
+			if i+1 >= len(rest) {
+				fmt.Fprintln(stderr, "--addr requires a value")
+				return 2
+			}
+			addr = rest[i+1]
+			i++
+		case rest[i] == "-h" || rest[i] == "--help":
+			fmt.Fprintln(stdout, commandUsage[cmd])
+			return 0
+		case strings.HasPrefix(rest[i], "-"):
+			fmt.Fprintf(stderr, "unknown argument: %s\n", rest[i])
+			return 2
+		default:
+			pos = append(pos, rest[i])
+		}
+	}
+
+	var err error
+	switch cmd {
+	case "health":
+		if len(pos) != 0 {
+			fmt.Fprintln(stderr, commandUsage[cmd])
+			return 2
+		}
+		err = cmdHealth(stdout, client, addr)
+	case "project":
+		if len(pos) != 2 || pos[0] != "add" {
+			fmt.Fprintln(stderr, commandUsage[cmd])
+			return 2
+		}
+		err = cmdProjectAdd(stdout, client, addr, pos[1])
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	return 0
 }
 
 func usage(w io.Writer) {
 	fmt.Fprintf(w, `Usage: harness <command>
 
 Commands:
-  health [--addr host:port]   GET /health and print JSON
+  health [--addr host:port]                    GET /health and print JSON
+  project add <github-url> [--addr host:port]  register a project
 
 Environment:
   HARNESS_ADDR   default server address (default %s)
@@ -82,6 +110,49 @@ Environment:
 }
 
 func cmdHealth(stdout io.Writer, client *http.Client, addr string) error {
+	url := baseURL(addr) + "/health"
+	status, body, err := send(client, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK && status != http.StatusServiceUnavailable {
+		return fmt.Errorf("GET %s: %d\n%s", url, status, body)
+	}
+	var h api.Health
+	if err := json.Unmarshal(body, &h); err != nil {
+		return fmt.Errorf("decode health: %w\n%s", err, body)
+	}
+	if err := printJSON(stdout, h); err != nil {
+		return err
+	}
+	if status == http.StatusServiceUnavailable {
+		return errors.New("server reports the store is unavailable")
+	}
+	return nil
+}
+
+func cmdProjectAdd(stdout io.Writer, client *http.Client, addr, githubURL string) error {
+	url := baseURL(addr) + "/projects"
+	req, _ := json.Marshal(api.ProjectAddRequest{URL: githubURL})
+	status, body, err := send(client, http.MethodPost, url, req)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK && status != http.StatusCreated {
+		var e api.Error
+		if json.Unmarshal(body, &e) == nil && e.Error.Code != "" {
+			return fmt.Errorf("%s: %s", e.Error.Code, e.Error.Message)
+		}
+		return fmt.Errorf("POST %s: %d\n%s", url, status, body)
+	}
+	var p api.Project
+	if err := json.Unmarshal(body, &p); err != nil {
+		return fmt.Errorf("decode project: %w\n%s", err, body)
+	}
+	return printJSON(stdout, p)
+}
+
+func send(client *http.Client, method, url string, body []byte) (int, []byte, error) {
 	if client == nil {
 		client = &http.Client{Timeout: 5 * time.Second}
 	} else if client.Timeout == 0 {
@@ -89,35 +160,33 @@ func cmdHealth(stdout io.Writer, client *http.Client, addr string) error {
 		c.Timeout = 5 * time.Second
 		client = &c
 	}
-	url := healthURL(addr)
-	resp, err := client.Get(url)
+	req, err := http.NewRequest(method, url, bytes.NewReader(body))
 	if err != nil {
-		return fmt.Errorf("GET %s: %w", url, err)
+		return 0, nil, fmt.Errorf("%s %s: %w", method, url, err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, nil, fmt.Errorf("%s %s: %w", method, url, err)
 	}
 	defer resp.Body.Close()
-
-	body, err := io.ReadAll(resp.Body)
+	b, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return fmt.Errorf("read body: %w", err)
+		return 0, nil, fmt.Errorf("read body: %w", err)
 	}
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("GET %s: %s\n%s", url, resp.Status, string(body))
-	}
-
-	var h api.Health
-	if err := json.Unmarshal(body, &h); err != nil {
-		return fmt.Errorf("decode health: %w\n%s", err, string(body))
-	}
-
-	enc := json.NewEncoder(stdout)
-	enc.SetIndent("", "  ")
-	return enc.Encode(h)
+	return resp.StatusCode, b, nil
 }
 
-func healthURL(addr string) string {
+func printJSON(w io.Writer, v any) error {
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	return enc.Encode(v)
+}
+
+func baseURL(addr string) string {
 	addr = strings.TrimSpace(addr)
 	if strings.HasPrefix(addr, "http://") || strings.HasPrefix(addr, "https://") {
-		return strings.TrimRight(addr, "/") + "/health"
+		return strings.TrimRight(addr, "/")
 	}
-	return "http://" + addr + "/health"
+	return "http://" + addr
 }

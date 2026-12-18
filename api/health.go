@@ -1,14 +1,22 @@
 // Package api holds wire types matching docs/api/openapi.yaml for the shipped surface.
 package api
 
+// Health statuses.
+const (
+	StatusOK          = "ok"
+	StatusUnavailable = "unavailable"
+)
+
 // Health is the GET /health response body.
 type Health struct {
-	Status  string       `json:"status"`
-	Version string       `json:"version,omitempty"`
-	Listen  string       `json:"listen"`
-	Agents  HealthAgents `json:"agents"`
-	Pi      HealthPi     `json:"pi"`
-	Logs    HealthLogs   `json:"logs"`
+	Status   string          `json:"status"`
+	Version  string          `json:"version,omitempty"`
+	Listen   string          `json:"listen"`
+	Agents   HealthAgents    `json:"agents"`
+	Pi       HealthPi        `json:"pi"`
+	Logs     HealthLogs      `json:"logs"`
+	Store    HealthStore     `json:"store"`
+	Projects []HealthProject `json:"projects"`
 }
 
 // HealthAgents is the agent-slot pool snapshot.
@@ -43,4 +51,27 @@ type HealthLogs struct {
 type HealthLogLink struct {
 	Slot int    `json:"slot"`
 	Path string `json:"path"`
+}
+
+// HealthStore reports whether the store is usable.
+type HealthStore struct {
+	State string `json:"state"`
+	Path  string `json:"path,omitempty"`
+	Error string `json:"error,omitempty"`
+}
+
+// Store states.
+const (
+	StoreOpen        = "open"
+	StoreUnavailable = "unavailable"
+)
+
+// HealthProject is one registered project.
+type HealthProject struct {
+	ID     string   `json:"id"`
+	Name   string   `json:"name"`
+	URL    string   `json:"url"`
+	State  string   `json:"state"`
+	Error  string   `json:"error,omitempty"`
+	Boards []string `json:"boards"`
 }

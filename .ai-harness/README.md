@@ -26,8 +26,8 @@ in the same order. After that, the store holds the order and this list is retire
 | # | Card | Status |
 |---|---|---|
 | 1 | [Set up and service /health](cards/1a52ff8c-652c-4639-b261-56f32589282b-health.md) | done |
-| 2 | [Store foundation and project registration](cards/8f4e09be-f294-48b6-a6e0-b9d4f22105b7-store-and-projects.md) | next |
-| 3 | [Board snapshot and harness status](cards/dc30c7a4-e33d-47ee-9786-c10c7b34f991-board-snapshot.md) | |
+| 2 | [Store foundation and project registration](cards/8f4e09be-f294-48b6-a6e0-b9d4f22105b7-store-and-projects.md) | done |
+| 3 | [Board snapshot and harness status](cards/dc30c7a4-e33d-47ee-9786-c10c7b34f991-board-snapshot.md) | next |
 | 4 | [Card new and show](cards/74b3edb2-0c70-4ef6-9dfa-c14573065038-card-new-and-show.md) | |
 | 5 | [Coordinator loop with human columns](cards/a873af34-d7fb-44d1-9196-dc6ab1683824-coordinator-human-columns.md) | |
 | 6 | [Workspaces and command actions](cards/b8336668-a00a-4455-95d6-96c7155dc3f2-workspaces-and-commands.md) | |

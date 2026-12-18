@@ -14,6 +14,8 @@ servers:
 tags:
   - name: meta
     description: Package and process health — not board domain
+  - name: projects
+    description: Project registration
 
 paths:
   /health:
@@ -23,11 +25,18 @@ paths:
       summary: Liveness and light runtime snapshot
       description: |
         Process is up and accepting HTTP. Returns idle-friendly detail about the
-        agent slot pool, Pi availability, and log locations. Does not imply the
-        coordinator loop is running or that any project store is open.
+        agent slot pool, Pi availability, log locations, the store, and registered
+        projects. Does not imply the coordinator loop is running. When the store
+        cannot be opened or read, the status is `unavailable` and the response is 503.
       responses:
         "200":
           description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Health"
+        "503":
+          description: Store unavailable; body still describes the process
           content:
             application/json:
               schema:
@@ -39,15 +48,109 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /projects:
+    post:
+      tags: [projects]
+      operationId: addProject
+      summary: Register a project from its GitHub URL
+      description: |
+        Clones (or pulls) the repository's `main` into `repos/<owner>/<repo>/`, checks it
+        has `.ai-harness/harness.yaml`, and registers it in the store under a new UUID.
+        Registering an already registered `owner/repo` returns the existing project.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProjectAddRequest"
+      responses:
+        "201":
+          description: Registered
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+        "200":
+          description: Already registered
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+        "400":
+          description: "`invalid_request` (malformed body) or `invalid_url` (not https://github.com/<owner>/<repo>)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: "`not_a_harness_project` — no `.ai-harness/harness.yaml` on `main`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "502":
+          description: "`git_failed` — clone or pull failed (including no `main` branch)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "`store_unavailable`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
 components:
   schemas:
+    ProjectAddRequest:
+      type: object
+      required: [url]
+      properties:
+        url:
+          type: string
+          description: https://github.com/<owner>/<repo>, with or without .git
+
+    Project:
+      type: object
+      required: [id, name, url, position, state, boards]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Server-generated project id
+        name:
+          type: string
+          description: GitHub owner/repo
+        url:
+          type: string
+          description: Canonical https://github.com/<owner>/<repo>
+        position:
+          type: integer
+          minimum: 0
+          description: Serving order; lower is served first
+        state:
+          type: string
+          enum: [serving, error]
+        boards:
+          type: array
+          items:
+            type: string
+          description: Board definition file names found under .ai-harness/boards/
+
     Health:
       type: object
-      required: [status, listen, agents, pi, logs]
+      required: [status, listen, agents, pi, logs, store, projects]
       properties:
         status:
           type: string
-          enum: [ok]
+          enum: [ok, unavailable]
         version:
           type: string
           description: Server or package version string when known
@@ -60,6 +163,50 @@ components:
           $ref: "#/components/schemas/HealthPi"
         logs:
           $ref: "#/components/schemas/HealthLogs"
+        store:
+          $ref: "#/components/schemas/HealthStore"
+        projects:
+          type: array
+          items:
+            $ref: "#/components/schemas/HealthProject"
+          description: Registered projects in serving order; empty when none or the store is unavailable
+
+    HealthStore:
+      type: object
+      required: [state]
+      properties:
+        state:
+          type: string
+          enum: [open, unavailable]
+        path:
+          type: string
+          description: Database file path
+        error:
+          type: string
+          description: Why the store is unavailable
+
+    HealthProject:
+      type: object
+      required: [id, name, url, state, boards]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          description: GitHub owner/repo
+        url:
+          type: string
+        state:
+          type: string
+          enum: [serving, error]
+        error:
+          type: string
+          description: Last refresh failure when state is error
+        boards:
+          type: array
+          items:
+            type: string
 
     HealthAgents:
       type: object

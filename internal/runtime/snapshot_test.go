@@ -1,10 +1,20 @@
 package runtime
 
 import (
+	"context"
 	"errors"
-	"path/filepath"
 	"testing"
+
+	"github.com/graeme-lockley/ai-harness/api"
+	"github.com/graeme-lockley/ai-harness/internal/project"
 )
+
+type stubLister struct {
+	ps  []project.Project
+	err error
+}
+
+func (s stubLister) List(context.Context) ([]project.Project, error) { return s.ps, s.err }
 
 func TestNew_Defaults(t *testing.T) {
 	s := New("", -1, "")
@@ -28,14 +38,14 @@ func TestNew_Explicit(t *testing.T) {
 
 func TestSetListen(t *testing.T) {
 	s := New("127.0.0.1:1", 1, "")
+	s.SetStore("/db", nil, stubLister{})
 	s.SetListen("127.0.0.1:2")
-	h := s.Health()
-	if h.Listen != "127.0.0.1:2" {
+	if h := s.Health(context.Background()); h.Listen != "127.0.0.1:2" {
 		t.Errorf("listen = %q, want 127.0.0.1:2", h.Listen)
 	}
 }
 
-func TestHealth_WithLogRootAndPiAvailable(t *testing.T) {
+func TestHealth_StoreOpenWithProjects(t *testing.T) {
 	orig := lookPath
 	t.Cleanup(func() { lookPath = orig })
 	lookPath = func(file string) (string, error) {
@@ -46,9 +56,20 @@ func TestHealth_WithLogRootAndPiAvailable(t *testing.T) {
 	}
 
 	s := New("127.0.0.1:8741", 2, "/tmp/runs")
-	h := s.Health()
-	if h.Status != "ok" {
+	s.SetStore("/home/store/harness.db", nil, stubLister{ps: []project.Project{
+		{ID: "u1", Name: "acme/tools", URL: "https://github.com/acme/tools", State: project.StateServing, Boards: []string{"build.board.yaml"}},
+		{ID: "u2", Name: "other/tools", URL: "https://github.com/other/tools", State: project.StateError, Error: "pull failed", Boards: []string{}},
+	}})
+	h := s.Health(context.Background())
+
+	if h.Status != api.StatusOK {
 		t.Errorf("status = %q", h.Status)
+	}
+	if h.Store.State != api.StoreOpen || h.Store.Path != "/home/store/harness.db" || h.Store.Error != "" {
+		t.Errorf("store = %+v", h.Store)
+	}
+	if len(h.Projects) != 2 || h.Projects[0].Name != "acme/tools" || h.Projects[1].Error != "pull failed" {
+		t.Errorf("projects = %+v", h.Projects)
 	}
 	if h.Agents.Slots != 2 || h.Agents.Held != 0 || len(h.Agents.Running) != 0 {
 		t.Errorf("agents = %+v", h.Agents)
@@ -61,41 +82,44 @@ func TestHealth_WithLogRootAndPiAvailable(t *testing.T) {
 	}
 }
 
+func TestHealth_StoreNotOpened(t *testing.T) {
+	h := New("127.0.0.1:8741", 1, "").Health(context.Background())
+	if h.Status != api.StatusUnavailable || h.Store.State != api.StoreUnavailable || h.Store.Error == "" {
+		t.Fatalf("health = %+v", h)
+	}
+	if h.Projects == nil || len(h.Projects) != 0 {
+		t.Fatalf("projects = %v, want empty", h.Projects)
+	}
+}
+
+func TestHealth_StoreOpenFailed(t *testing.T) {
+	s := New("127.0.0.1:8741", 1, "")
+	s.SetStore("/db", errors.New("disk full"), nil)
+	h := s.Health(context.Background())
+	if h.Status != api.StatusUnavailable || h.Store.Error != "disk full" || h.Store.Path != "/db" {
+		t.Fatalf("health = %+v", h)
+	}
+}
+
+func TestHealth_ListFails(t *testing.T) {
+	s := New("127.0.0.1:8741", 1, "")
+	s.SetStore("/db", nil, stubLister{err: errors.New("database is locked")})
+	h := s.Health(context.Background())
+	if h.Status != api.StatusUnavailable || h.Store.Error != "database is locked" {
+		t.Fatalf("health = %+v", h)
+	}
+}
+
 func TestHealth_PiUnavailable(t *testing.T) {
 	orig := lookPath
 	t.Cleanup(func() { lookPath = orig })
 	lookPath = func(string) (string, error) { return "", errors.New("missing") }
 
-	h := New("127.0.0.1:8741", 1, "").Health()
-	if h.Pi.Available {
-		t.Fatal("expected pi unavailable")
-	}
-	if h.Pi.Detail != "pi not found on PATH" {
-		t.Errorf("detail = %q", h.Pi.Detail)
+	h := New("127.0.0.1:8741", 1, "").Health(context.Background())
+	if h.Pi.Available || h.Pi.Detail != "pi not found on PATH" {
+		t.Fatalf("pi = %+v", h.Pi)
 	}
 	if h.Logs.Root != nil {
 		t.Errorf("logs.root = %v, want nil", *h.Logs.Root)
-	}
-}
-
-func TestDefaultLogRoot(t *testing.T) {
-	orig := userHomeDir
-	t.Cleanup(func() { userHomeDir = orig })
-
-	userHomeDir = func() (string, error) { return "/home/op", nil }
-	got := DefaultLogRoot()
-	want := filepath.Join("/home/op", ".ai-harness", "runs")
-	if got != want {
-		t.Errorf("DefaultLogRoot() = %q, want %q", got, want)
-	}
-
-	userHomeDir = func() (string, error) { return "", errors.New("no home") }
-	if DefaultLogRoot() != "" {
-		t.Error("expected empty when home errors")
-	}
-
-	userHomeDir = func() (string, error) { return "", nil }
-	if DefaultLogRoot() != "" {
-		t.Error("expected empty when home empty")
 	}
 }
