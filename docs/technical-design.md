@@ -95,6 +95,7 @@ as code appears.
 | **Project identity** | Name = GitHub `owner/repo` (e.g. `acme/tools`; `other/tools` is a different project). Id = server-generated UUID, used as the foreign key for project-owned rows. Projects are registered from GitHub URLs only. Path segments such as `repos/<project>/` use `<owner>/<repo>`. Tests may use local bare repos behind the git seam; operators cannot. |
 | **Migrations** | **goose** embedded SQL migrations; apply on server start and in CI |
 | **Store `seq`** | One global monotonic `seq` for the whole store (not per project); every store mutation advances it |
+| **OpenAPI codegen** | [oapi-codegen](https://github.com/oapi-codegen/oapi-codegen) v2.9.0, pinned as a Go `tool` in `go.mod`. `docs/api/openapi.yaml` is **OpenAPI 3.0.3** (what the generator supports). `go generate ./api` writes models and the typed HTTP client to `api/api.gen.go` (config `api/oapi-codegen.yaml`: optional fields as values, enum constants prefixed). The server mounts its own handlers and uses the generated types; the CLI uses the generated client. CI fails if `api/` is out of date with the spec. `*.gen.go` is excluded from the 100% coverage gate; hand-written code is not. |
 | **Concurrency model** | Server is highly threaded. **Domain resources** own their concurrency. API and coordinator **loop** call resources; resources talk to the DB. Concurrent DB requests are expected. Authority = no bypass of resources (Architecture), not “one goroutine may touch SQL.” |
 
 JSON-on-disk store and disposable “v0 infrastructure” are out of scope.
@@ -118,15 +119,15 @@ The server log (Architecture **Server log**) follows one standard so every slice
 | Level | Use for | Examples |
 |---|---|---|
 | `ERROR` | The server cannot do its job | store will not open; serve fails |
-| `WARN` | Something failed and the server carries on | pull fails for a registered project; registration refused; shutdown did not complete cleanly |
-| `INFO` | Lifecycle and every state change | start/stop; pi probed; store opened (schema version from/to); project registered (new or existing); repo cloned; repo pulled; mutating requests such as `POST /projects` |
+| `WARN` | Something failed and the server carries on | pull fails for a registered project; registration refused; board invalid; project config invalid; shutdown did not complete cleanly |
+| `INFO` | Lifecycle and every state change | start/stop; pi probed; store opened (schema version from/to); project registered (new or existing); repo cloned; repo pulled; board loaded; mutating requests such as `POST /projects` |
 | `DEBUG` | Detail | exact git command lines; read-only requests such as `GET /health`; timings |
 
 - **Messages** are short lowercase event names (`clone`, `pull`, `project registered`); detail
   goes in fields, not in the message text.
 - **Field names** are stable: `project` (`owner/repo`), `project_id`, `url`, `dir`, `commit`,
   `from`, `to`, `up_to_date`, `from_version`, `to_version`, `found`, `path`, `method`, `status`,
-  `duration_ms`, `err`; later slices add `card`, `run_id`, `seq`.
+  `board`, `columns`, `errors`, `duration_ms`, `err`; later slices add `card`, `run_id`, `seq`.
 - **Never logged:** credentials (including tokens embedded in URLs) and card content. URLs pass
   through `githubrepo.Redact` before they are logged or echoed; request bodies are not logged.
 - **Every slice** adds `INFO` records for the state changes it introduces, with tests that assert
@@ -139,6 +140,7 @@ The server log (Architecture **Server log**) follows one standard so every slice
 | **`$SYSTEM_HOME` resolution** | `server --home`, else env `SYSTEM_HOME`, else `~/.ai-harness`. `store/`, `repos/`, `workspaces/`, `runs/` and `logs/` are created on start. The run log root is `$SYSTEM_HOME/runs`. |
 | **Definition clones** | First registration: `git clone --branch main -- <github-url> repos/<owner>/<repo>` (a repo without `main` is refused). Later starts and re-registration: `git -C repos/<owner>/<repo> pull --ff-only origin main`. Uses the host's `git` credentials. |
 | **Startup failures** | If the store cannot open, the server still serves HTTP so `/health` can report it; project registration is refused. Invalid `--repos` input (bad URL, clone failure, no `.ai-harness/harness.yaml`) exits the server with code 1. A pull failure for an already registered project is recorded on that project and does not stop the server. |
+| **Board definitions** | Read from `repos/<owner>/<repo>/.ai-harness/` at registration and after every pull, then cached; `GET /boards` serves the cache, never the disk. `harness.yaml` lists the served boards (`integration` is `branch` or `main`; at least one board; ids present and unique); boards are ordered by priority, highest first. Unknown keys in either file are errors. A board is invalid when its `id` does not match `<id>.board.yaml`, `version` is not 1, it has no columns, a column id is empty, duplicated or `closed`/`stranded`, `entry` is not a column, a column with an action lacks `wip`, `wip` is not a positive integer or `unlimited`, an action/gate/publish type is unknown, a gate id is empty or duplicated, or a `next` target is neither a column nor `closed`. `when` predicates are kept as strings until the predicate language is settled. An invalid or missing board is reported in the snapshot with its errors and the server keeps serving. A missing `harness.yaml` refuses registration (`not_a_harness_project`); an invalid one refuses it (`invalid_harness_config`) or, on refresh, puts the project in `state: error`. |
 | **Health semantics** | `GET /health` returns `status: unavailable` with HTTP 503 when the store cannot be opened or read; otherwise 200 and `ok`. Per-project refresh failures show as that project's `state: error` and do not change the top-level status. `harness health` prints the body either way and exits 1 on 503. |
 
 ## Open Technical topics — triage
@@ -150,7 +152,6 @@ not because we plan to swap foundations later.
 
 | Topic | Resolve when |
 |---|---|
-| **OpenAPI codegen tool** + generated `api/` layout | First **domain** sync path beyond hand-wired `/health` (or typed CLI client) |
 | **Bun tooling inside `runner/`** | Scaffolding the TypeScript runner package |
 | **Runner WebSocket path, port, run-scoped credentials** | First **Pi** slice (spawn + dial-back WS) |
 | **Run-record file/engine shape** | First delegated execution that must survive crash/reap |

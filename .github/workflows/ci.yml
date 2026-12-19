@@ -30,6 +30,8 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - name: Generated API code matches the spec
+        run: go generate ./api && git diff --exit-code api/
       - name: Test with 100% coverage
         run: ./scripts/check-coverage.sh
 

@@ -8,6 +8,11 @@ profile="$(mktemp)"
 trap 'rm -f "$profile"' EXIT
 
 go test ./... -covermode=atomic -coverprofile="$profile"
+# Generated code (*.gen.go, from `go generate`) is excluded; everything hand-written is held to 100%.
+filtered="$(mktemp)"
+trap 'rm -f "$profile" "$filtered"' EXIT
+grep -v '\.gen\.go:' "$profile" > "$filtered"
+profile="$filtered"
 # Packages with no statements (e.g. types-only) appear as "no statements" — ignore.
 # Fail on any function or total line that is not 100.0% when statements exist.
 bad="$(go tool cover -func="$profile" | awk '

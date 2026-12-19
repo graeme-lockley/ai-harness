@@ -1,0 +1,9 @@
+package: api
+generate:
+  models: true
+  client: true
+compatibility:
+  always-prefix-enum-values: true
+output-options:
+  prefer-skip-optional-pointer: true
+output: api.gen.go

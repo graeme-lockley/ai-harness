@@ -10,8 +10,8 @@ import (
 
 // HarnessFiles is a minimal ai-harness project tree.
 var HarnessFiles = map[string]string{
-	".ai-harness/harness.yaml":             "integration: branch\nboards:\n  - { id: build, priority: 1 }\n",
-	".ai-harness/boards/build.board.yaml": "id: build\nversion: 1\nentry: intake\ncolumns: []\n",
+	".ai-harness/harness.yaml":            "integration: branch\nboards:\n  - { id: build, priority: 1 }\n",
+	".ai-harness/boards/build.board.yaml": "id: build\nversion: 1\nentry: intake\ncolumns:\n  - id: intake\n    wip: unlimited\n    action: { type: human }\n",
 }
 
 // Bare creates a bare repository whose branch holds files, and returns its path.

@@ -1,7 +1,7 @@
 package main
 
 import (
-	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"text/tabwriter"
 	"time"
 
 	"github.com/graeme-lockley/ai-harness/api"
@@ -21,6 +22,7 @@ var osExit = os.Exit
 var commandUsage = map[string]string{
 	"health":  "Usage: harness health [--addr host:port]",
 	"project": "Usage: harness project add <github-url> [--addr host:port]",
+	"status":  "Usage: harness status [--json] [--addr host:port]",
 }
 
 func main() {
@@ -54,9 +56,12 @@ func run(
 		addr = v
 	}
 	var pos []string
+	jsonOut := false
 	rest := args[1:]
 	for i := 0; i < len(rest); i++ {
 		switch {
+		case rest[i] == "--json" && cmd == "status":
+			jsonOut = true
 		case rest[i] == "--addr":
 			if i+1 >= len(rest) {
 				fmt.Fprintln(stderr, "--addr requires a value")
@@ -89,6 +94,12 @@ func run(
 			return 2
 		}
 		err = cmdProjectAdd(stdout, client, addr, pos[1])
+	case "status":
+		if len(pos) != 0 {
+			fmt.Fprintln(stderr, commandUsage[cmd])
+			return 2
+		}
+		err = cmdStatus(stdout, client, addr, jsonOut)
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, err)
@@ -103,6 +114,7 @@ func usage(w io.Writer) {
 Commands:
   health [--addr host:port]                    GET /health and print JSON
   project add <github-url> [--addr host:port]  register a project
+  status [--json] [--addr host:port]           boards and columns of every project
 
 Environment:
   HARNESS_ADDR   default server address (default %s)
@@ -110,49 +122,117 @@ Environment:
 }
 
 func cmdHealth(stdout io.Writer, client *http.Client, addr string) error {
-	url := baseURL(addr) + "/health"
-	status, body, err := send(client, http.MethodGet, url, nil)
+	resp, err := newClient(client, addr).GetHealthWithResponse(context.Background())
 	if err != nil {
-		return err
+		return fmt.Errorf("GET /health: %w", err)
 	}
-	if status != http.StatusOK && status != http.StatusServiceUnavailable {
-		return fmt.Errorf("GET %s: %d\n%s", url, status, body)
+	var h *api.Health
+	switch resp.StatusCode() {
+	case http.StatusOK:
+		h = resp.JSON200
+	case http.StatusServiceUnavailable:
+		h = resp.JSON503
+	default:
+		return fmt.Errorf("GET /health: %d\n%s", resp.StatusCode(), resp.Body)
 	}
-	var h api.Health
-	if err := json.Unmarshal(body, &h); err != nil {
-		return fmt.Errorf("decode health: %w\n%s", err, body)
+	if h == nil {
+		return fmt.Errorf("decode health: not JSON\n%s", resp.Body)
 	}
 	if err := printJSON(stdout, h); err != nil {
 		return err
 	}
-	if status == http.StatusServiceUnavailable {
+	if resp.StatusCode() == http.StatusServiceUnavailable {
 		return errors.New("server reports the store is unavailable")
 	}
 	return nil
 }
 
 func cmdProjectAdd(stdout io.Writer, client *http.Client, addr, githubURL string) error {
-	url := baseURL(addr) + "/projects"
-	req, _ := json.Marshal(api.ProjectAddRequest{URL: githubURL})
-	status, body, err := send(client, http.MethodPost, url, req)
+	resp, err := newClient(client, addr).AddProjectWithResponse(context.Background(), api.ProjectAddRequest{Url: githubURL})
 	if err != nil {
-		return err
+		return fmt.Errorf("POST /projects: %w", err)
 	}
-	if status != http.StatusOK && status != http.StatusCreated {
-		var e api.Error
-		if json.Unmarshal(body, &e) == nil && e.Error.Code != "" {
-			return fmt.Errorf("%s: %s", e.Error.Code, e.Error.Message)
-		}
-		return fmt.Errorf("POST %s: %d\n%s", url, status, body)
+	var p *api.Project
+	switch resp.StatusCode() {
+	case http.StatusOK:
+		p = resp.JSON200
+	case http.StatusCreated:
+		p = resp.JSON201
+	default:
+		return apiError("POST /projects", resp.StatusCode(), resp.Body)
 	}
-	var p api.Project
-	if err := json.Unmarshal(body, &p); err != nil {
-		return fmt.Errorf("decode project: %w\n%s", err, body)
+	if p == nil {
+		return fmt.Errorf("decode project: not JSON\n%s", resp.Body)
 	}
 	return printJSON(stdout, p)
 }
 
-func send(client *http.Client, method, url string, body []byte) (int, []byte, error) {
+func cmdStatus(stdout io.Writer, client *http.Client, addr string, jsonOut bool) error {
+	resp, err := newClient(client, addr).GetBoardsWithResponse(context.Background())
+	if err != nil {
+		return fmt.Errorf("GET /boards: %w", err)
+	}
+	if resp.StatusCode() != http.StatusOK {
+		return apiError("GET /boards", resp.StatusCode(), resp.Body)
+	}
+	if resp.JSON200 == nil {
+		return fmt.Errorf("decode boards: not JSON\n%s", resp.Body)
+	}
+	if jsonOut {
+		return printJSON(stdout, resp.JSON200)
+	}
+	_, err = io.WriteString(stdout, renderStatus(*resp.JSON200))
+	return err
+}
+
+// renderStatus lays out every project's boards: one line per column with its WIP limit and
+// sub-column counts, then the holding columns.
+func renderStatus(snap api.BoardsSnapshot) string {
+	if len(snap.Projects) == 0 {
+		return "no projects registered\n"
+	}
+	var buf strings.Builder
+	tw := tabwriter.NewWriter(&buf, 0, 0, 2, ' ', 0)
+	for _, p := range snap.Projects {
+		fmt.Fprintf(tw, "%s\n", p.Name)
+		if len(p.Boards) == 0 {
+			fmt.Fprintf(tw, "  no boards\n")
+		}
+		for _, b := range p.Boards {
+			if b.State == api.BoardStateInvalid {
+				fmt.Fprintf(tw, "  %s (priority %d) invalid:\n", b.Id, b.Priority)
+				for _, e := range b.Errors {
+					fmt.Fprintf(tw, "    - %s\n", e)
+				}
+				continue
+			}
+			fmt.Fprintf(tw, "  %s (priority %d)\n", b.Id, b.Priority)
+			for _, c := range b.Columns {
+				wip := "unlimited"
+				if c.Wip != nil {
+					wip = fmt.Sprint(*c.Wip)
+				}
+				fmt.Fprintf(tw, "    %s\twip %s\tready %d\tdoing %d\tdone %d\tpublished %d\n",
+					c.Id, wip, len(c.Ready), len(c.Doing), len(c.Done), len(c.Published))
+			}
+			fmt.Fprintf(tw, "    closed %d\tstranded %d\n", len(b.Closed), len(b.Stranded))
+		}
+	}
+	tw.Flush()
+	return buf.String()
+}
+
+// apiError reports an error response, using its code and message when it is an api.Error.
+func apiError(op string, status int, body []byte) error {
+	var e api.Error
+	if json.Unmarshal(body, &e) == nil && e.Error.Code != "" {
+		return fmt.Errorf("%s: %s", e.Error.Code, e.Error.Message)
+	}
+	return fmt.Errorf("%s: %d\n%s", op, status, body)
+}
+
+// newClient builds the generated API client, giving client a 5s timeout when it has none.
+func newClient(client *http.Client, addr string) *api.ClientWithResponses {
 	if client == nil {
 		client = &http.Client{Timeout: 5 * time.Second}
 	} else if client.Timeout == 0 {
@@ -160,21 +240,8 @@ func send(client *http.Client, method, url string, body []byte) (int, []byte, er
 		c.Timeout = 5 * time.Second
 		client = &c
 	}
-	req, err := http.NewRequest(method, url, bytes.NewReader(body))
-	if err != nil {
-		return 0, nil, fmt.Errorf("%s %s: %w", method, url, err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := client.Do(req)
-	if err != nil {
-		return 0, nil, fmt.Errorf("%s %s: %w", method, url, err)
-	}
-	defer resp.Body.Close()
-	b, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return 0, nil, fmt.Errorf("read body: %w", err)
-	}
-	return resp.StatusCode, b, nil
+	c, _ := api.NewClientWithResponses(baseURL(addr), api.WithHTTPClient(client))
+	return c
 }
 
 func printJSON(w io.Writer, v any) error {

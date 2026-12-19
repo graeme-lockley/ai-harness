@@ -3,7 +3,9 @@
 ## Test coverage (mandatory)
 
 Every change that touches Go code must leave **100% statement coverage** across all
-packages that have statements (`api` may be types-only).
+packages that have statements. Generated `*.gen.go` files (`api/api.gen.go`, from
+`docs/api/openapi.yaml` via `go generate ./api`) are excluded; hand-written code never is.
+CI also fails if the generated code is out of date with the spec.
 
 Before finishing a Go change:
 

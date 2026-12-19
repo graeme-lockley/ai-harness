@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -108,7 +109,7 @@ func TestRegister_NewThenReuse(t *testing.T) {
 	if p.Name != "acme/tools" || p.URL != "https://github.com/acme/tools" || p.ID == "" || p.State != StateServing {
 		t.Fatalf("project = %+v", p)
 	}
-	if !reflect.DeepEqual(p.Boards, []string{"build.board.yaml"}) {
+	if !reflect.DeepEqual(p.Boards, []string{"build"}) {
 		t.Fatalf("boards = %v", p.Boards)
 	}
 	if _, err := os.Stat(filepath.Join(f.reposDir, "acme", "tools", ".ai-harness", "harness.yaml")); err != nil {
@@ -198,6 +199,82 @@ func TestRegister_Errors(t *testing.T) {
 	}
 	if strings.Contains(f.logs.String(), "s3cret") || strings.Contains(f.logs.String(), "bob") {
 		t.Errorf("credentials logged:\n%s", f.logs.String())
+	}
+}
+
+func TestRegister_LoadsBoards(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	files := map[string]string{
+		".ai-harness/harness.yaml":            "integration: branch\nboards:\n  - { id: build, priority: 1 }\n  - { id: ideas, priority: 2 }\n",
+		".ai-harness/boards/build.board.yaml": testgit.HarnessFiles[".ai-harness/boards/build.board.yaml"],
+		".ai-harness/boards/ideas.board.yaml": "id: ideas\nversion: 1\nentry: nope\ncolumns:\n  - id: a\n",
+	}
+	f.remotes["acme/tools"] = testgit.Bare(t, "main", files)
+	p, _, err := f.reg.Register(ctx, "https://github.com/acme/tools")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(p.Boards, []string{"ideas", "build"}) {
+		t.Errorf("boards = %v, want priority order", p.Boards)
+	}
+	if l := f.only(t, "board loaded"); l["level"] != "INFO" || l["project"] != "acme/tools" || l["board"] != "build" || l["columns"] != float64(1) {
+		t.Errorf("board loaded = %v", l)
+	}
+	inv := f.only(t, "board invalid")
+	if inv["level"] != "WARN" || inv["board"] != "ideas" || !strings.Contains(fmt.Sprint(inv["errors"]), `entry "nope"`) {
+		t.Errorf("board invalid = %v", inv)
+	}
+
+	pbs, err := f.reg.Boards(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pbs) != 1 || pbs[0].Project.ID != p.ID || len(pbs[0].Boards) != 2 || pbs[0].Boards[0].Valid() || !pbs[0].Boards[1].Valid() {
+		t.Fatalf("boards = %+v", pbs)
+	}
+}
+
+func TestRegister_InvalidConfigRefused(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.remotes["acme/tools"] = testgit.Bare(t, "main", map[string]string{".ai-harness/harness.yaml": "integration: trunk\nboards: []\n"})
+	if _, _, err := f.reg.Register(ctx, "https://github.com/acme/tools"); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("err = %v", err)
+	}
+	if ps, _ := f.reg.List(ctx); len(ps) != 0 {
+		t.Errorf("invalid project was registered: %+v", ps)
+	}
+	if r := f.only(t, "registration refused"); !strings.Contains(r["err"].(string), "integration") {
+		t.Errorf("refused = %v", r)
+	}
+}
+
+func TestStart_RefreshInvalidConfigRecorded(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.remote(t, "acme/a")
+	if _, _, err := f.reg.Register(ctx, "https://github.com/acme/a"); err != nil {
+		t.Fatal(err)
+	}
+	testgit.Commit(t, f.remotes["acme/a"], "main", ".ai-harness/harness.yaml", "integration: trunk\nboards: []\n")
+	if err := f.reg.Start(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	ps, _ := f.reg.List(ctx)
+	if ps[0].State != StateError || !strings.Contains(ps[0].Error, "invalid harness.yaml") || len(ps[0].Boards) != 0 {
+		t.Fatalf("project = %+v", ps[0])
+	}
+	if w := f.only(t, "project config invalid"); w["level"] != "WARN" || w["project"] != "acme/a" {
+		t.Errorf("config invalid = %v", w)
+	}
+}
+
+func TestBoards_StoreError(t *testing.T) {
+	f := newFixture(t)
+	f.st.Close()
+	if _, err := f.reg.Boards(context.Background()); err == nil {
+		t.Fatal("expected error on closed store")
 	}
 }
 

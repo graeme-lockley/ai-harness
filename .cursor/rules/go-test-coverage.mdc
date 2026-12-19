@@ -6,6 +6,8 @@ alwaysApply: true
 # Go test coverage
 
 This repo requires **100% statement coverage** for all Go packages with statements.
+Generated `*.gen.go` files (from `go generate`, e.g. `api/api.gen.go`) are excluded; every
+hand-written file is held to 100%. Never hand-edit generated files.
 
 When changing Go code:
 

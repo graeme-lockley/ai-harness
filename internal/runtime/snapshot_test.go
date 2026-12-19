@@ -62,10 +62,10 @@ func TestHealth_StoreOpenWithProjects(t *testing.T) {
 	}})
 	h := s.Health(context.Background())
 
-	if h.Status != api.StatusOK {
+	if h.Status != api.HealthStatusOk {
 		t.Errorf("status = %q", h.Status)
 	}
-	if h.Store.State != api.StoreOpen || h.Store.Path != "/home/store/harness.db" || h.Store.Error != "" {
+	if h.Store.State != api.HealthStoreStateOpen || h.Store.Path != "/home/store/harness.db" || h.Store.Error != "" {
 		t.Errorf("store = %+v", h.Store)
 	}
 	if len(h.Projects) != 2 || h.Projects[0].Name != "acme/tools" || h.Projects[1].Error != "pull failed" {
@@ -87,7 +87,7 @@ func TestHealth_StoreOpenWithProjects(t *testing.T) {
 
 func TestHealth_StoreNotOpened(t *testing.T) {
 	h := New("127.0.0.1:8741", 1, "", "").Health(context.Background())
-	if h.Status != api.StatusUnavailable || h.Store.State != api.StoreUnavailable || h.Store.Error == "" {
+	if h.Status != api.HealthStatusUnavailable || h.Store.State != api.HealthStoreStateUnavailable || h.Store.Error == "" {
 		t.Fatalf("health = %+v", h)
 	}
 	if h.Projects == nil || len(h.Projects) != 0 {
@@ -99,7 +99,7 @@ func TestHealth_StoreOpenFailed(t *testing.T) {
 	s := New("127.0.0.1:8741", 1, "", "")
 	s.SetStore("/db", errors.New("disk full"), nil)
 	h := s.Health(context.Background())
-	if h.Status != api.StatusUnavailable || h.Store.Error != "disk full" || h.Store.Path != "/db" {
+	if h.Status != api.HealthStatusUnavailable || h.Store.Error != "disk full" || h.Store.Path != "/db" {
 		t.Fatalf("health = %+v", h)
 	}
 }
@@ -108,7 +108,7 @@ func TestHealth_ListFails(t *testing.T) {
 	s := New("127.0.0.1:8741", 1, "", "")
 	s.SetStore("/db", nil, stubLister{err: errors.New("database is locked")})
 	h := s.Health(context.Background())
-	if h.Status != api.StatusUnavailable || h.Store.Error != "database is locked" {
+	if h.Status != api.HealthStatusUnavailable || h.Store.Error != "database is locked" {
 		t.Fatalf("health = %+v", h)
 	}
 }

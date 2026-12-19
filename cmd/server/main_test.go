@@ -159,7 +159,7 @@ func TestRun_ReposRegisteredAndServed(t *testing.T) {
 	}, d, addrs)
 
 	code, h := health(t, r.addr)
-	if code != http.StatusOK || h.Status != api.StatusOK {
+	if code != http.StatusOK || h.Status != api.HealthStatusOk {
 		t.Fatalf("health %d %+v", code, h)
 	}
 	if h.Store.Path != filepath.Join(home, "store", "harness.db") {
@@ -178,6 +178,20 @@ func TestRun_ReposRegisteredAndServed(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, []string{"other/tools", "acme/tools"}) {
 		t.Fatalf("projects = %v", got)
+	}
+
+	bresp, err := http.Get("http://" + r.addr + "/boards")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snap api.BoardsSnapshot
+	if err := json.NewDecoder(bresp.Body).Decode(&snap); err != nil {
+		t.Fatal(err)
+	}
+	bresp.Body.Close()
+	if bresp.StatusCode != http.StatusOK || len(snap.Projects) != 2 || snap.Projects[0].Name != "other/tools" ||
+		len(snap.Projects[0].Boards) != 1 || snap.Projects[0].Boards[0].Id != "build" || snap.Projects[0].Boards[0].State != api.BoardStateValid {
+		t.Fatalf("GET /boards %d %+v", bresp.StatusCode, snap)
 	}
 
 	resp, err := http.Post("http://"+r.addr+"/projects", "application/json",
@@ -226,7 +240,7 @@ func TestRun_ReposRegisteredAndServed(t *testing.T) {
 	d2, addrs2 := testDeps(remotes)
 	r2 := start(t, []string{"-home", home, "-log-format", "json"}, d2, addrs2)
 	_, h2 := health(t, r2.addr)
-	if len(h2.Projects) != 2 || h2.Projects[0].ID != h.Projects[0].ID {
+	if len(h2.Projects) != 2 || h2.Projects[0].Id != h.Projects[0].Id {
 		t.Fatalf("after restart projects = %+v", h2.Projects)
 	}
 	r2.stop(t)
@@ -306,6 +320,14 @@ func TestRun_StoreUnavailableStillServesHealth(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("POST /projects = %d, want 503", resp.StatusCode)
+	}
+	bresp, err := http.Get("http://" + r.addr + "/boards")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bresp.Body.Close()
+	if bresp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("GET /boards = %d, want 503", bresp.StatusCode)
 	}
 	r.stop(t)
 	if !strings.Contains(r.stderr.String(), `level=ERROR msg="store will not open"`) ||

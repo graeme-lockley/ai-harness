@@ -1,0 +1,295 @@
+// Package board parses and validates a project's definitions: `.ai-harness/harness.yaml` and
+// `.ai-harness/boards/<id>.board.yaml` (Conceptual: Board definition, Project config).
+// Unknown keys are errors, so a typo cannot silently change a board.
+package board
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"go.yaml.in/yaml/v3"
+)
+
+// ProjectConfig is `.ai-harness/harness.yaml`.
+type ProjectConfig struct {
+	Integration string     `yaml:"integration"`
+	Boards      []BoardRef `yaml:"boards"`
+}
+
+// BoardRef lists one board the project serves. A higher priority is served first.
+type BoardRef struct {
+	ID       string `yaml:"id"`
+	Priority int    `yaml:"priority"`
+}
+
+// Board is one `<id>.board.yaml`.
+type Board struct {
+	ID      string   `yaml:"id"`
+	Version int      `yaml:"version"`
+	Entry   string   `yaml:"entry"`
+	Columns []Column `yaml:"columns"`
+}
+
+// Column is one position on a board.
+type Column struct {
+	ID      string   `yaml:"id"`
+	WIP     *WIP     `yaml:"wip"`
+	Action  *Action  `yaml:"action"`
+	Gates   []Gate   `yaml:"gates"`
+	Publish *Publish `yaml:"publish"`
+	Next    []Next   `yaml:"next"`
+}
+
+// WIP is a column's limit: a positive integer, or `unlimited`.
+type WIP struct {
+	Limit     int
+	Unlimited bool
+	invalid   string
+}
+
+// UnmarshalYAML records the raw value; validation reports anything that is not a positive
+// integer or `unlimited`, so every problem in a board is reported together.
+func (w *WIP) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind == yaml.ScalarNode && node.Value == "unlimited" {
+		w.Unlimited = true
+		return nil
+	}
+	if node.Decode(&w.Limit) != nil || w.Limit < 1 {
+		w.invalid = node.Value
+	}
+	return nil
+}
+
+// Action is the work performed at a column.
+type Action struct {
+	Type       string       `yaml:"type"`
+	Prompt     string       `yaml:"prompt"`
+	Run        string       `yaml:"run"`
+	Budget     string       `yaml:"budget"`
+	Timeout    string       `yaml:"timeout"`
+	Attempts   int          `yaml:"attempts"`
+	Escalation []Escalation `yaml:"escalation"`
+}
+
+// Escalation is one rung of an agent action's model ladder.
+type Escalation struct {
+	Attempts int    `yaml:"attempts"`
+	Model    string `yaml:"model"`
+}
+
+// Gate is an executable acceptance criterion.
+type Gate struct {
+	ID      string `yaml:"id"`
+	Type    string `yaml:"type"`
+	Run     string `yaml:"run"`
+	Timeout string `yaml:"timeout"`
+	Model   string `yaml:"model"`
+	Prompt  string `yaml:"prompt"`
+}
+
+// Publish turns done into published.
+type Publish struct {
+	Type    string `yaml:"type"`
+	Run     string `yaml:"run"`
+	Timeout string `yaml:"timeout"`
+	Prompt  string `yaml:"prompt"`
+}
+
+// Next is one successor row; When is a predicate, not yet interpreted.
+type Next struct {
+	Column string `yaml:"column"`
+	When   string `yaml:"when"`
+}
+
+// Closed and Stranded are the holding columns every board has; boards may not declare them.
+const (
+	Closed   = "closed"
+	Stranded = "stranded"
+)
+
+var (
+	actionTypes  = set("human", "agent", "command")
+	gateTypes    = set("command", "llm")
+	publishTypes = set("keep", "land", "command", "agent", "human")
+	integrations = set("branch", "main")
+)
+
+func set(vs ...string) map[string]bool {
+	m := map[string]bool{}
+	for _, v := range vs {
+		m[v] = true
+	}
+	return m
+}
+
+// Loaded is one listed board and the problems found with it. Board is partial when invalid.
+type Loaded struct {
+	Ref    BoardRef
+	Board  Board
+	Errors []string
+}
+
+// Valid reports whether the board has no problems.
+func (l Loaded) Valid() bool { return len(l.Errors) == 0 }
+
+// LoadProject reads harness.yaml and every board it lists from repoDir, ordered by priority
+// (highest first, then declaration order). A bad board is reported in its Loaded; the error is
+// only for a missing or invalid harness.yaml.
+func LoadProject(repoDir string) (ProjectConfig, []Loaded, error) {
+	dir := filepath.Join(repoDir, ".ai-harness")
+	data, err := os.ReadFile(filepath.Join(dir, "harness.yaml"))
+	if err != nil {
+		return ProjectConfig{}, nil, fmt.Errorf("read harness.yaml: %w", err)
+	}
+	cfg, err := ParseConfig(data)
+	if err != nil {
+		return ProjectConfig{}, nil, err
+	}
+	refs := append([]BoardRef(nil), cfg.Boards...)
+	sort.SliceStable(refs, func(i, j int) bool { return refs[i].Priority > refs[j].Priority })
+
+	loaded := make([]Loaded, 0, len(refs))
+	for _, ref := range refs {
+		name := ref.ID + ".board.yaml"
+		data, err := os.ReadFile(filepath.Join(dir, "boards", name))
+		if err != nil {
+			loaded = append(loaded, Loaded{Ref: ref, Board: Board{ID: ref.ID}, Errors: []string{"read boards/" + name + ": " + rootCause(err)}})
+			continue
+		}
+		b, errs := ParseBoard(ref.ID, data)
+		loaded = append(loaded, Loaded{Ref: ref, Board: b, Errors: errs})
+	}
+	return cfg, loaded, nil
+}
+
+func rootCause(err error) string {
+	var pe *os.PathError
+	if errors.As(err, &pe) {
+		return pe.Err.Error()
+	}
+	return err.Error()
+}
+
+// ParseConfig decodes and validates harness.yaml.
+func ParseConfig(data []byte) (ProjectConfig, error) {
+	var cfg ProjectConfig
+	if err := decode(data, &cfg); err != nil {
+		return ProjectConfig{}, fmt.Errorf("harness.yaml: %w", err)
+	}
+	var errs []string
+	if !integrations[cfg.Integration] {
+		errs = append(errs, fmt.Sprintf("integration must be branch or main, not %q", cfg.Integration))
+	}
+	if len(cfg.Boards) == 0 {
+		errs = append(errs, "boards must list at least one board")
+	}
+	seen := map[string]bool{}
+	for i, ref := range cfg.Boards {
+		switch {
+		case ref.ID == "":
+			errs = append(errs, fmt.Sprintf("boards[%d]: id is required", i))
+		case seen[ref.ID]:
+			errs = append(errs, fmt.Sprintf("boards[%d]: duplicate board id %q", i, ref.ID))
+		}
+		seen[ref.ID] = true
+	}
+	if len(errs) > 0 {
+		return ProjectConfig{}, fmt.Errorf("harness.yaml: %s", strings.Join(errs, "; "))
+	}
+	return cfg, nil
+}
+
+// ParseBoard decodes and validates one board whose file name is `<wantID>.board.yaml`.
+func ParseBoard(wantID string, data []byte) (Board, []string) {
+	var b Board
+	if err := decode(data, &b); err != nil {
+		return Board{ID: wantID}, []string{err.Error()}
+	}
+	return b, validate(b, wantID)
+}
+
+func decode(data []byte, v any) error {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(v); err != nil {
+		if errors.Is(err, io.EOF) {
+			return errors.New("file is empty")
+		}
+		return err
+	}
+	return nil
+}
+
+func validate(b Board, wantID string) []string {
+	var errs []string
+	add := func(format string, args ...any) { errs = append(errs, fmt.Sprintf(format, args...)) }
+
+	if b.ID != wantID {
+		add("id %q does not match the file name %s.board.yaml", b.ID, wantID)
+	}
+	if b.Version != 1 {
+		add("version must be 1, not %d", b.Version)
+	}
+	if len(b.Columns) == 0 {
+		add("at least one column is required")
+	}
+
+	ids := map[string]bool{}
+	for i, c := range b.Columns {
+		label := fmt.Sprintf("column %q", c.ID)
+		switch {
+		case c.ID == "":
+			label = fmt.Sprintf("columns[%d]", i)
+			add("%s: id is required", label)
+		case c.ID == Closed || c.ID == Stranded:
+			add("%s: %s is a reserved holding column", label, c.ID)
+		case ids[c.ID]:
+			add("%s: duplicate column id", label)
+		}
+		ids[c.ID] = true
+
+		switch {
+		case c.WIP == nil && c.Action != nil:
+			add("%s: wip is required when the column has an action", label)
+		case c.WIP != nil && c.WIP.invalid != "":
+			add("%s: wip must be a positive integer or unlimited, not %q", label, c.WIP.invalid)
+		}
+		if c.Action != nil && !actionTypes[c.Action.Type] {
+			add("%s: action type must be human, agent or command, not %q", label, c.Action.Type)
+		}
+		gates := map[string]bool{}
+		for j, g := range c.Gates {
+			switch {
+			case g.ID == "":
+				add("%s: gates[%d]: id is required", label, j)
+			case gates[g.ID]:
+				add("%s: duplicate gate id %q", label, g.ID)
+			}
+			gates[g.ID] = true
+			if !gateTypes[g.Type] {
+				add("%s: gate %q type must be command or llm, not %q", label, g.ID, g.Type)
+			}
+		}
+		if c.Publish != nil && !publishTypes[c.Publish.Type] {
+			add("%s: publish type must be keep, land, command, agent or human, not %q", label, c.Publish.Type)
+		}
+	}
+
+	if !ids[b.Entry] || b.Entry == Closed || b.Entry == Stranded {
+		add("entry %q is not a column of this board", b.Entry)
+	}
+	for _, c := range b.Columns {
+		for _, n := range c.Next {
+			if n.Column != Closed && !ids[n.Column] {
+				add("column %q: next column %q does not exist", c.ID, n.Column)
+			}
+		}
+	}
+	return errs
+}

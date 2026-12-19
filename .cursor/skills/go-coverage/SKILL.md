@@ -7,7 +7,9 @@ description: >-
 
 # Go coverage (ai-harness)
 
-This project requires **100% statement coverage** on every Go change.
+This project requires **100% statement coverage** on every Go change. Generated `*.gen.go`
+files are excluded by `scripts/check-coverage.sh`; hand-written code is not. Change
+`docs/api/openapi.yaml` and run `go generate ./api` rather than editing `api/api.gen.go`.
 
 ## Required before done
 

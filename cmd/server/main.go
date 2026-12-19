@@ -108,6 +108,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 	log.InfoContext(ctx, "pi probed", "found", pi.Available, "path", piPath)
 
 	var registrar httpserver.ProjectRegistrar
+	var boards httpserver.BoardLister
 	st, err := d.openStore(ctx, layout.StoreDB())
 	if err != nil {
 		log.ErrorContext(ctx, "store will not open", "path", layout.StoreDB(), "err", err)
@@ -123,6 +124,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 		}
 		snap.SetStore(layout.StoreDB(), nil, reg)
 		registrar = reg
+		boards = reg
 	}
 
 	ln, err := d.listen("tcp", *listenAddr)
@@ -132,7 +134,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 	}
 	snap.SetListen(ln.Addr().String())
 
-	hs := &http.Server{Handler: httpserver.New(snap, registrar, log).Handler()}
+	hs := &http.Server{Handler: httpserver.New(snap, registrar, boards, log).Handler()}
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- hs.Serve(ln) }()
 

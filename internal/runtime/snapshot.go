@@ -87,7 +87,7 @@ func (s *Snapshot) Health(ctx context.Context) api.Health {
 	}
 
 	h := api.Health{
-		Status:  api.StatusOK,
+		Status:  api.HealthStatusOk,
 		Version: s.Version,
 		Listen:  s.Listen,
 		Agents: api.HealthAgents{
@@ -97,7 +97,7 @@ func (s *Snapshot) Health(ctx context.Context) api.Health {
 		},
 		Pi:       ProbePi(),
 		Logs:     api.HealthLogs{Root: root, Server: s.ServerLog, Slots: nil},
-		Store:    api.HealthStore{State: api.StoreOpen, Path: s.storePath},
+		Store:    api.HealthStore{State: api.HealthStoreStateOpen, Path: s.storePath},
 		Projects: []api.HealthProject{},
 	}
 
@@ -109,13 +109,13 @@ func (s *Snapshot) Health(ctx context.Context) api.Health {
 		}
 		for _, p := range ps {
 			h.Projects = append(h.Projects, api.HealthProject{
-				ID: p.ID, Name: p.Name, URL: p.URL, State: p.State, Error: p.Error, Boards: p.Boards,
+				Id: api.ID(p.ID), Name: p.Name, Url: p.URL, State: api.HealthProjectState(p.State), Error: p.Error, Boards: p.Boards,
 			})
 		}
 	}
 	if storeErr != "" {
-		h.Status = api.StatusUnavailable
-		h.Store.State = api.StoreUnavailable
+		h.Status = api.HealthStatusUnavailable
+		h.Store.State = api.HealthStoreStateUnavailable
 		h.Store.Error = storeErr
 	}
 	return h

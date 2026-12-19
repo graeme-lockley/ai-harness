@@ -10,12 +10,12 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"sort"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/graeme-lockley/ai-harness/internal/board"
 	"github.com/graeme-lockley/ai-harness/internal/gitclient"
 	"github.com/graeme-lockley/ai-harness/internal/githubrepo"
 	"github.com/graeme-lockley/ai-harness/internal/store"
@@ -26,6 +26,8 @@ var (
 	ErrNotHarnessProject = errors.New("not an ai-harness project")
 	// ErrGit: cloning or pulling the repo failed.
 	ErrGit = errors.New("git failed")
+	// ErrInvalidConfig: .ai-harness/harness.yaml is present but invalid.
+	ErrInvalidConfig = errors.New("invalid harness.yaml")
 )
 
 const (
@@ -54,7 +56,14 @@ type Registry struct {
 	newID     func() string
 	now       func() time.Time
 	errs      map[string]string
+	boards    map[string][]board.Loaded
 	log       *slog.Logger
+}
+
+// ProjectBoards is a project and the boards it serves, in priority order.
+type ProjectBoards struct {
+	Project Project
+	Boards  []board.Loaded
 }
 
 // New builds a registry. remoteFor maps a repo to the git remote to clone; nil means its
@@ -71,6 +80,7 @@ func New(st *store.Store, git gitclient.Git, reposDir string, remoteFor func(git
 		newID:     uuid.NewString,
 		now:       time.Now,
 		errs:      map[string]string{},
+		boards:    map[string][]board.Loaded{},
 		log:       log,
 	}
 }
@@ -129,15 +139,71 @@ func (r *Registry) Start(ctx context.Context, urls []string) error {
 			continue
 		}
 		repo, _ := githubrepo.Parse(p.URL)
-		if err := r.ensureClone(ctx, repo); err != nil {
-			r.log.WarnContext(ctx, "pull failed", "project", p.Name, "project_id", p.ID, "err", err)
-			r.errs[p.ID] = err.Error()
-		} else {
+		pullErr := r.ensureClone(ctx, repo)
+		if pullErr != nil {
+			r.log.WarnContext(ctx, "pull failed", "project", p.Name, "project_id", p.ID, "err", pullErr)
+		}
+		loaded, cfgErr := loadBoards(r.dir(repo))
+		if cfgErr != nil {
+			r.log.WarnContext(ctx, "project config invalid", "project", p.Name, "project_id", p.ID, "err", cfgErr)
+		}
+		r.cacheBoards(ctx, p, loaded)
+		switch {
+		case pullErr != nil:
+			r.errs[p.ID] = pullErr.Error()
+		case cfgErr != nil:
+			r.errs[p.ID] = cfgErr.Error()
+		default:
 			delete(r.errs, p.ID)
 		}
 		order = append(order, p.ID)
 	}
 	return r.setOrder(ctx, order)
+}
+
+// Boards returns registered projects in serving order, each with its boards in priority order
+// as last loaded from its definition clone.
+func (r *Registry) Boards(ctx context.Context) ([]ProjectBoards, error) {
+	ps, err := r.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]ProjectBoards, 0, len(ps))
+	for _, p := range ps {
+		out = append(out, ProjectBoards{Project: p, Boards: r.boards[p.ID]})
+	}
+	return out, nil
+}
+
+// loadBoards reads a definition clone's harness.yaml and boards. A bad board is reported on its
+// board.Loaded; the error is for a missing or invalid harness.yaml.
+func loadBoards(dir string) ([]board.Loaded, error) {
+	_, loaded, err := board.LoadProject(dir)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidConfig, err)
+	}
+	return loaded, nil
+}
+
+func (r *Registry) cacheBoards(ctx context.Context, p Project, loaded []board.Loaded) {
+	r.boards[p.ID] = loaded
+	for _, l := range loaded {
+		if l.Valid() {
+			r.log.InfoContext(ctx, "board loaded", "project", p.Name, "board", l.Ref.ID, "columns", len(l.Board.Columns))
+		} else {
+			r.log.WarnContext(ctx, "board invalid", "project", p.Name, "board", l.Ref.ID, "errors", l.Errors)
+		}
+	}
+}
+
+func (r *Registry) boardIDs(id string) []string {
+	ids := []string{}
+	for _, l := range r.boards[id] {
+		ids = append(ids, l.Ref.ID)
+	}
+	return ids
 }
 
 // List returns registered projects in serving order.
@@ -149,8 +215,7 @@ func (r *Registry) List(ctx context.Context) ([]Project, error) {
 		return nil, err
 	}
 	for i := range ps {
-		repo, _ := githubrepo.Parse(ps[i].URL)
-		ps[i].Boards = listBoards(r.dir(repo))
+		ps[i].Boards = r.boardIDs(ps[i].ID)
 		if msg, ok := r.errs[ps[i].ID]; ok {
 			ps[i].State = StateError
 			ps[i].Error = msg
@@ -166,6 +231,10 @@ func (r *Registry) register(ctx context.Context, repo githubrepo.Repo) (Project,
 	dir := r.dir(repo)
 	if _, err := os.Stat(filepath.Join(dir, ".ai-harness", "harness.yaml")); err != nil {
 		return Project{}, false, fmt.Errorf("%w: %s has no .ai-harness/harness.yaml on main", ErrNotHarnessProject, repo.Name())
+	}
+	loaded, err := loadBoards(dir)
+	if err != nil {
+		return Project{}, false, err
 	}
 
 	p, found, err := r.find(ctx, repo.Name())
@@ -186,7 +255,8 @@ func (r *Registry) register(ctx context.Context, repo githubrepo.Repo) (Project,
 		}
 	}
 	delete(r.errs, p.ID)
-	p.Boards = listBoards(dir)
+	r.cacheBoards(ctx, p, loaded)
+	p.Boards = r.boardIDs(p.ID)
 	r.log.InfoContext(ctx, "project registered", "project", p.Name, "project_id", p.ID, "created", created)
 	return p, created, nil
 }
@@ -258,14 +328,4 @@ func (r *Registry) setOrder(ctx context.Context, ids []string) error {
 		return nil
 	})
 	return err
-}
-
-func listBoards(dir string) []string {
-	matches, _ := filepath.Glob(filepath.Join(dir, ".ai-harness", "boards", "*.board.yaml"))
-	boards := []string{}
-	for _, m := range matches {
-		boards = append(boards, filepath.Base(m))
-	}
-	sort.Strings(boards)
-	return boards
 }

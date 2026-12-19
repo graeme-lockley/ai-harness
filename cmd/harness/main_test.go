@@ -85,6 +85,7 @@ func healthServer(t *testing.T, status int) *httptest.Server {
 		if r.URL.Path != "/health" {
 			t.Errorf("path = %s", r.URL.Path)
 		}
+		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
 		_ = json.NewEncoder(w).Encode(api.Health{Status: "ok", Listen: "127.0.0.1:1", Projects: []api.HealthProject{}})
 	}))
@@ -147,6 +148,15 @@ func TestCmdHealth_Errors(t *testing.T) {
 	}))
 	defer bad.Close()
 	if err := cmdHealth(io.Discard, bad.Client(), bad.URL); err == nil || !strings.Contains(err.Error(), "decode health") {
+		t.Errorf("not json: %v", err)
+	}
+
+	badJSON := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte("{"))
+	}))
+	defer badJSON.Close()
+	if err := cmdHealth(io.Discard, badJSON.Client(), badJSON.URL); err == nil || !strings.Contains(err.Error(), "GET /health") {
 		t.Errorf("bad json: %v", err)
 	}
 
@@ -159,23 +169,39 @@ func TestCmdHealth_Errors(t *testing.T) {
 	}
 }
 
-func TestSend_Errors(t *testing.T) {
-	if _, _, err := send(nil, http.MethodGet, "http://a b/", nil); err == nil {
-		t.Error("expected request build error")
+func TestNewClient_Timeout(t *testing.T) {
+	var got time.Duration
+	seen := func(c *http.Client) *http.Client {
+		c.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			dl, _ := r.Context().Deadline()
+			got = time.Until(dl)
+			return nil, errors.New("stop")
+		})
+		return c
 	}
+	_ = cmdHealth(io.Discard, seen(&http.Client{}), "example.test")
+	if got <= 0 || got > 5*time.Second {
+		t.Errorf("default timeout not applied: %v", got)
+	}
+}
+
+func TestCmdHealth_ReadBodyError(t *testing.T) {
 	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(errReader{}), Header: make(http.Header)}, nil
 	})}
-	if _, _, err := send(client, http.MethodGet, "http://example.test", nil); err == nil || !strings.Contains(err.Error(), "read body") {
-		t.Errorf("read body: %v", err)
+	if err := cmdHealth(io.Discard, client, "example.test"); err == nil {
+		t.Error("expected read body error")
 	}
 }
 
 func projectServer(t *testing.T, status int, body string) *httptest.Server {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req api.ProjectAddRequest
-		if r.Method != http.MethodPost || r.URL.Path != "/projects" || json.NewDecoder(r.Body).Decode(&req) != nil || req.URL == "" {
+		if r.Method != http.MethodPost || r.URL.Path != "/projects" || json.NewDecoder(r.Body).Decode(&req) != nil || req.Url == "" {
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+		if strings.HasPrefix(body, "{") {
+			w.Header().Set("Content-Type", "application/json")
 		}
 		w.WriteHeader(status)
 		_, _ = w.Write([]byte(body))
@@ -185,11 +211,14 @@ func projectServer(t *testing.T, status int, body string) *httptest.Server {
 }
 
 func TestRun_ProjectAdd(t *testing.T) {
-	ts := projectServer(t, http.StatusCreated, `{"id":"u1","name":"acme/tools","url":"https://github.com/acme/tools","position":0,"state":"serving","boards":[]}`)
-	var stdout bytes.Buffer
-	code := run([]string{"project", "add", "https://github.com/acme/tools", "--addr", ts.URL}, &stdout, io.Discard, getenvEmpty, ts.Client())
-	if code != 0 || !strings.Contains(stdout.String(), `"acme/tools"`) {
-		t.Fatalf("code=%d stdout=%q", code, stdout.String())
+	body := `{"id":"6e492a7c-bb12-46a1-bf88-c96427f02a33","name":"acme/tools","url":"https://github.com/acme/tools","position":0,"state":"serving","boards":[]}`
+	for _, status := range []int{http.StatusCreated, http.StatusOK} {
+		ts := projectServer(t, status, body)
+		var stdout bytes.Buffer
+		code := run([]string{"project", "add", "https://github.com/acme/tools", "--addr", ts.URL}, &stdout, io.Discard, getenvEmpty, ts.Client())
+		if code != 0 || !strings.Contains(stdout.String(), `"acme/tools"`) {
+			t.Fatalf("%d: code=%d stdout=%q", status, code, stdout.String())
+		}
 	}
 }
 
@@ -202,7 +231,8 @@ func TestRun_ProjectAddErrors(t *testing.T) {
 	}{
 		{"api error", http.StatusUnprocessableEntity, `{"error":{"code":"not_a_harness_project","message":"no harness.yaml"}}`, "not_a_harness_project: no harness.yaml"},
 		{"non-api error", http.StatusInternalServerError, `oops`, "500"},
-		{"bad json", http.StatusOK, `nope`, "decode project"},
+		{"not json", http.StatusOK, `nope`, "decode project"},
+		{"bad json", http.StatusOK, `{`, "POST /projects"},
 	}
 	for _, tc := range cases {
 		ts := projectServer(t, tc.status, tc.body)
@@ -248,3 +278,98 @@ func (errWriter) Write([]byte) (int, error) { return 0, errors.New("write fail")
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func boardsServer(t *testing.T, status int, body string) *httptest.Server {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/boards" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+		if strings.HasPrefix(body, "{") {
+			w.Header().Set("Content-Type", "application/json")
+		}
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(ts.Close)
+	return ts
+}
+
+const boardsBody = `{"projects":[
+ {"id":"6e492a7c-bb12-46a1-bf88-c96427f02a33","name":"acme/tools","boards":[
+  {"id":"build","priority":2,"state":"valid","errors":[],"entry":"intake","closed":[],"stranded":[{"id":"c9"}],"columns":[
+   {"id":"intake","wip":null,"action":"human","gates":[],"ready":[{"id":"c1"}],"doing":[],"done":[],"published":[]},
+   {"id":"implement","wip":2,"action":"agent","gates":["unit"],"ready":[],"doing":[],"done":[],"published":[]}]},
+  {"id":"ideas","priority":1,"state":"invalid","errors":["entry \"x\" is not a column of this board"],"entry":"","closed":[],"stranded":[],"columns":[]}]},
+ {"id":"7e492a7c-bb12-46a1-bf88-c96427f02a33","name":"other/empty","boards":[]}]}`
+
+func TestRun_Status(t *testing.T) {
+	ts := boardsServer(t, http.StatusOK, boardsBody)
+	var stdout bytes.Buffer
+	if code := run([]string{"status", "--addr", ts.URL}, &stdout, io.Discard, getenvEmpty, ts.Client()); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	want := `acme/tools
+  build (priority 2)
+    intake     wip unlimited  ready 1  doing 0  done 0  published 0
+    implement  wip 2          ready 0  doing 0  done 0  published 0
+    closed 0   stranded 1
+  ideas (priority 1) invalid:
+    - entry "x" is not a column of this board
+other/empty
+  no boards
+`
+	if stdout.String() != want {
+		t.Errorf("status output:\n%s\nwant:\n%s", stdout.String(), want)
+	}
+}
+
+func TestRun_StatusJSON(t *testing.T) {
+	ts := boardsServer(t, http.StatusOK, boardsBody)
+	var stdout bytes.Buffer
+	if code := run([]string{"status", "--json", "--addr", ts.URL}, &stdout, io.Discard, getenvEmpty, ts.Client()); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	var snap api.BoardsSnapshot
+	if err := json.Unmarshal(stdout.Bytes(), &snap); err != nil || len(snap.Projects) != 2 {
+		t.Fatalf("stdout %q err %v", stdout.String(), err)
+	}
+}
+
+func TestRun_StatusNoProjects(t *testing.T) {
+	ts := boardsServer(t, http.StatusOK, `{"projects":[]}`)
+	var stdout bytes.Buffer
+	if code := run([]string{"status", "--addr", ts.URL}, &stdout, io.Discard, getenvEmpty, ts.Client()); code != 0 || stdout.String() != "no projects registered\n" {
+		t.Fatalf("code=%d stdout=%q", code, stdout.String())
+	}
+}
+
+func TestRun_StatusErrors(t *testing.T) {
+	cases := []struct {
+		name, body string
+		status     int
+		msg        string
+	}{
+		{"store unavailable", `{"error":{"code":"store_unavailable","message":"the store is not open"}}`, http.StatusServiceUnavailable, "store_unavailable: the store is not open"},
+		{"not json", "nope", http.StatusOK, "decode boards"},
+		{"bad json", "{", http.StatusOK, "GET /boards"},
+	}
+	for _, tc := range cases {
+		ts := boardsServer(t, tc.status, tc.body)
+		var stderr bytes.Buffer
+		if code := run([]string{"status", "--addr", ts.URL}, io.Discard, &stderr, getenvEmpty, ts.Client()); code != 1 || !strings.Contains(stderr.String(), tc.msg) {
+			t.Errorf("%s: code=%d stderr=%q", tc.name, code, stderr.String())
+		}
+	}
+
+	ok := boardsServer(t, http.StatusOK, boardsBody)
+	if err := cmdStatus(errWriter{}, ok.Client(), ok.URL, false); err == nil {
+		t.Error("expected write error")
+	}
+	var stderr bytes.Buffer
+	if code := run([]string{"status", "extra"}, io.Discard, &stderr, getenvEmpty, nil); code != 2 || !strings.Contains(stderr.String(), "Usage: harness status") {
+		t.Errorf("extra arg: code=%d stderr=%q", code, stderr.String())
+	}
+	if code := run([]string{"health", "--json"}, io.Discard, io.Discard, getenvEmpty, nil); code != 2 {
+		t.Errorf("--json on health: code=%d", code)
+	}
+}

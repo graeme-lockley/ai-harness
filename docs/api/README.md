@@ -21,7 +21,7 @@ Absent paths/channels are **not implemented** on the wire. Do not add empty stub
 
 ## Framework (already in place)
 
-- **OpenAPI 3.1** root: `info`, localhost `servers`, shared `Error` / `ErrorBody` schemas,
+- **OpenAPI 3.0.3** root (the version the Go generator supports; see Technical design): `info`, localhost `servers`, shared `Error` / `ErrorBody` schemas,
   `problem+json`-style error responses. Paths grow under `paths:`.
 - **AsyncAPI 3** root: `info`, localhost WebSocket `servers`, shared envelope schemas. Channels
   grow under `channels:`.
@@ -56,6 +56,8 @@ Same-host only (Architecture). No cluster auth in this package.
 ## Status
 
 Shipped paths: **`GET /health`** (liveness and runtime detail — agent slots, Pi, logs,
-store, registered projects; 503 when the store is unavailable) and **`POST /projects`**
-(register a project from its GitHub URL). No board/card paths or AsyncAPI channels yet —
-add them with vertical slices.
+store, registered projects; 503 when the store is unavailable), **`POST /projects`**
+(register a project from its GitHub URL) and **`GET /boards`** (every project's boards in
+priority order, with columns, WIP limits and sub-columns; invalid boards carry their errors).
+Card lists are empty until cards exist. No card paths or AsyncAPI channels yet — add them with
+vertical slices.
