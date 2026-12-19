@@ -99,6 +99,33 @@ as code appears.
 
 JSON-on-disk store and disposable “v0 infrastructure” are out of scope.
 
+## Server logging
+
+The server log (Architecture **Server log**) follows one standard so every slice logs the same way.
+
+- **Library:** Go `log/slog`. One `*slog.Logger` is built in `cmd/server` and injected into each
+  resource, like the store and git seams. Tests capture it with a buffer handler.
+- **Destinations:** stderr and `$SYSTEM_HOME/logs/server.log` (append; no rotation by the server).
+  Same records, same format, to both.
+- **Flags:** `--log-level` (`debug`, `info`, `warn`, `error`; default `info`) and `--log-format`
+  (`text` or `json`; default `text`).
+- **Levels:**
+
+| Level | Use for | Examples |
+|---|---|---|
+| `ERROR` | The server cannot do its job | store will not open; serve fails |
+| `WARN` | Something failed and the server carries on | pull fails for a registered project |
+| `INFO` | Lifecycle and every state change | start/stop; store opened (migration version); project registered (new or existing); repo cloned; repo pulled |
+| `DEBUG` | Detail | exact git command lines; read-only requests such as `GET /health`; timings |
+
+- **Messages** are short lowercase event names (`clone`, `pull`, `project registered`); detail
+  goes in fields, not in the message text.
+- **Field names** are stable: `project` (`owner/repo`), `project_id`, `url`, `dir`, `from`, `to`,
+  `up_to_date`, `duration_ms`, `err`; later slices add `card`, `run_id`, `seq`.
+- **Never logged:** credentials (including tokens embedded in URLs) and card content.
+- **Every slice** adds `INFO` records for the state changes it introduces, with tests that assert
+  them.
+
 ## Settled by slices
 
 | Topic | Binding |

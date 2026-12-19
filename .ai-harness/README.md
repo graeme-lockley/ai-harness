@@ -27,13 +27,14 @@ in the same order. After that, the store holds the order and this list is retire
 |---|---|---|
 | 1 | [Set up and service /health](cards/1a52ff8c-652c-4639-b261-56f32589282b-health.md) | done |
 | 2 | [Store foundation and project registration](cards/8f4e09be-f294-48b6-a6e0-b9d4f22105b7-store-and-projects.md) | done |
-| 3 | [Board snapshot and harness status](cards/dc30c7a4-e33d-47ee-9786-c10c7b34f991-board-snapshot.md) | next |
-| 4 | [Card new and show](cards/74b3edb2-0c70-4ef6-9dfa-c14573065038-card-new-and-show.md) | |
-| 5 | [Coordinator loop with human columns](cards/a873af34-d7fb-44d1-9196-dc6ab1683824-coordinator-human-columns.md) | |
-| 6 | [Workspaces and command actions](cards/b8336668-a00a-4455-95d6-96c7155dc3f2-workspaces-and-commands.md) | |
-| 7 | [Board stream over WebSocket](cards/5a3cab41-09c1-40b1-a3d7-ccb1d16990cb-board-stream.md) | |
-| 8 | [Pi runner and agent actions](cards/ed103471-ba55-4f78-afd0-b685d4a7076f-pi-runner.md) | |
-| 9 | [Land onto main](cards/e89145ba-df73-4b10-b10b-acb26baf4603-land.md) | |
+| 3 | [Server logging standard](cards/d1578a7c-5d66-4db2-93d1-725d4c14e5eb-server-logging.md) | next |
+| 4 | [Board snapshot and harness status](cards/dc30c7a4-e33d-47ee-9786-c10c7b34f991-board-snapshot.md) | |
+| 5 | [Card new and show](cards/74b3edb2-0c70-4ef6-9dfa-c14573065038-card-new-and-show.md) | |
+| 6 | [Coordinator loop with human columns](cards/a873af34-d7fb-44d1-9196-dc6ab1683824-coordinator-human-columns.md) | |
+| 7 | [Workspaces and command actions](cards/b8336668-a00a-4455-95d6-96c7155dc3f2-workspaces-and-commands.md) | |
+| 8 | [Board stream over WebSocket](cards/5a3cab41-09c1-40b1-a3d7-ccb1d16990cb-board-stream.md) | |
+| 9 | [Pi runner and agent actions](cards/ed103471-ba55-4f78-afd0-b685d4a7076f-pi-runner.md) | |
+| 10 | [Land onto main](cards/e89145ba-df73-4b10-b10b-acb26baf4603-land.md) | |
 
 New cards are added at the bottom unless deliberately reordered, matching how a card arriving in
 a sub-column is appended.

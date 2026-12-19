@@ -227,7 +227,8 @@ harness server --repos https://github.com/acme/aurora,https://github.com/acme/ri
 ├── workspaces/<project>/<ws>/      # pool of full clones of the project — reused across cards
 │   ├── …                           # project under development; agent work and land happen here
 │   └── .harness/card.md            # gitignored copy of the bound card; never a product commit
-└── runs/<project>/<card>/          # run records, logs, gate evidence — never committed
+├── runs/<project>/<card>/          # run records, logs, gate evidence — never committed
+└── logs/server.log                 # the server's own operational log
 ```
 
 The store engine is **SQLite** with goose migrations ([ADR-0007](adr/0007-sqlite-goose-store.md);

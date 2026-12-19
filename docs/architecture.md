@@ -87,6 +87,7 @@ publish phase on that workspace, not a parallel git job beside an agent run.
 | Card workspace (product clone + gitignored `.harness/card.md`) | Server | `workspaces/<project>/<card>/` | Coordinator (materialize, **`land`**); agent/commands (product + card file); coordinator (harvest) |
 | Run records, run logs, gate evidence | Server | `runs/<project>/<card>/` | Server / runner wrapper |
 | Runtime config, model names | Server | `$SYSTEM_HOME/server.yaml` | Operator via CLI → API |
+| Server operational log | Server | stderr and `$SYSTEM_HOME/logs/server.log` | Server |
 | Product commits on `main` / branches | Project git | Hosted remote; workspace clones; `repos/` mirrors `main` after pull | Agents and/or coordinator `land` **in the workspace**; humans |
 
 `repos/<project>/` is a **pull/read mirror** of remote `main`: definitions and on-`main` evidence
@@ -107,6 +108,21 @@ completion. `observe`, `reap`, and restart recovery read these records; they do 
 orphans belong to which card, and they do not infer liveness from a timer alone (Conceptual
 invariant 10 — live liveness still comes from the runner event stream). Exact file/engine shape
 is Technical design.
+
+### Server log
+
+The server keeps an operational log of what it is doing — lifecycle, store, git on `repos/`,
+registrations, and every state change it makes. It is written to stderr and to
+`$SYSTEM_HOME/logs/server.log`. It is one of three distinct records:
+
+| Record | Where | Answers |
+|---|---|---|
+| Run logs | `runs/<project>/<card>/` | What one Pi or command run did; followed with `logs -f` |
+| History events | Store | What happened to a card |
+| Server log | stderr + `logs/server.log` | What the server process did |
+
+The server log is not part of the API, and no client needs it to understand board state. Level,
+format, and field rules are Technical design.
 
 Portability: a board moves with the **store** (and any pushed product branches). A bare app clone
 is definitions only.

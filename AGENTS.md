@@ -25,3 +25,9 @@ Before finishing a Go change:
 - Exercise error paths (encode/write failures, bad JSON, non-200, listen/serve errors).
 
 CI enforces this via the `go` job running `scripts/check-coverage.sh`.
+
+## Server logging
+
+Follow **Server logging** in `docs/technical-design.md`: inject the `*slog.Logger`, log every
+state change the change introduces at `INFO` with the standard field names, never log
+credentials or card content, and assert the records in tests.

@@ -9,7 +9,7 @@ created_at: 2026-12-18T04:42:00Z
 
 ## Scope
 
-Builds on: Store foundation and project registration.
+Builds on: Server logging standard.
 
 Parse and validate board definitions, and serve a read-only board snapshot: columns,
 sub-columns (`ready`, `doing`, `done`, `published`), WIP limits, and the `closed` holding
