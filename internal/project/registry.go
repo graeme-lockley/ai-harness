@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -53,11 +54,12 @@ type Registry struct {
 	newID     func() string
 	now       func() time.Time
 	errs      map[string]string
+	log       *slog.Logger
 }
 
 // New builds a registry. remoteFor maps a repo to the git remote to clone; nil means its
 // canonical GitHub URL. Tests use it to point at local bare repos.
-func New(st *store.Store, git gitclient.Git, reposDir string, remoteFor func(githubrepo.Repo) string) *Registry {
+func New(st *store.Store, git gitclient.Git, reposDir string, remoteFor func(githubrepo.Repo) string, log *slog.Logger) *Registry {
 	if remoteFor == nil {
 		remoteFor = githubrepo.Repo.URL
 	}
@@ -69,6 +71,7 @@ func New(st *store.Store, git gitclient.Git, reposDir string, remoteFor func(git
 		newID:     uuid.NewString,
 		now:       time.Now,
 		errs:      map[string]string{},
+		log:       log,
 	}
 }
 
@@ -76,11 +79,16 @@ func New(st *store.Store, git gitclient.Git, reposDir string, remoteFor func(git
 func (r *Registry) Register(ctx context.Context, rawURL string) (p Project, created bool, err error) {
 	repo, err := githubrepo.Parse(rawURL)
 	if err != nil {
+		r.log.WarnContext(ctx, "registration refused", "url", githubrepo.Redact(rawURL), "err", err)
 		return Project{}, false, err
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.register(ctx, repo)
+	p, created, err = r.register(ctx, repo)
+	if err != nil {
+		r.log.WarnContext(ctx, "registration refused", "project", repo.Name(), "url", repo.URL(), "err", err)
+	}
+	return p, created, err
 }
 
 // Start registers urls in order, serves them first in that order, and refreshes every other
@@ -122,6 +130,7 @@ func (r *Registry) Start(ctx context.Context, urls []string) error {
 		}
 		repo, _ := githubrepo.Parse(p.URL)
 		if err := r.ensureClone(ctx, repo); err != nil {
+			r.log.WarnContext(ctx, "pull failed", "project", p.Name, "project_id", p.ID, "err", err)
 			r.errs[p.ID] = err.Error()
 		} else {
 			delete(r.errs, p.ID)
@@ -178,20 +187,28 @@ func (r *Registry) register(ctx context.Context, repo githubrepo.Repo) (Project,
 	}
 	delete(r.errs, p.ID)
 	p.Boards = listBoards(dir)
+	r.log.InfoContext(ctx, "project registered", "project", p.Name, "project_id", p.ID, "created", created)
 	return p, created, nil
 }
 
 func (r *Registry) ensureClone(ctx context.Context, repo githubrepo.Repo) error {
 	dir := r.dir(repo)
-	var err error
+	start := r.now()
 	if _, statErr := os.Stat(filepath.Join(dir, ".git")); statErr == nil {
-		err = r.git.Pull(ctx, dir)
-	} else {
-		err = r.git.Clone(ctx, r.remoteFor(repo), dir)
+		from, to, err := r.git.Pull(ctx, dir)
+		if err != nil {
+			return fmt.Errorf("%w: %s: %v", ErrGit, repo.Name(), err)
+		}
+		r.log.InfoContext(ctx, "pull", "project", repo.Name(), "dir", dir, "from", from, "to", to,
+			"up_to_date", from == to, "duration_ms", r.now().Sub(start).Milliseconds())
+		return nil
 	}
+	commit, err := r.git.Clone(ctx, r.remoteFor(repo), dir)
 	if err != nil {
 		return fmt.Errorf("%w: %s: %v", ErrGit, repo.Name(), err)
 	}
+	r.log.InfoContext(ctx, "clone", "project", repo.Name(), "url", repo.URL(), "dir", dir, "commit", commit,
+		"duration_ms", r.now().Sub(start).Milliseconds())
 	return nil
 }
 

@@ -20,18 +20,22 @@ Out of scope: log rotation, run logs, history events, exposing the server log ov
 
 ## Tasks
 
-- [ ] `$SYSTEM_HOME/logs/` in the layout; open `logs/server.log` for append
-- [ ] Build one `*slog.Logger` in `cmd/server` writing to stderr and the file; `--log-level` and `--log-format` flags
-- [ ] Inject the logger into the project registry, store open and HTTP server; replace the existing `log.Printf`
-- [ ] `INFO` server start (listen, home, agents) and stop
-- [ ] `INFO` store opened (path, migration version); `ERROR` store will not open
-- [ ] `INFO` clone (project, url, dir, duration_ms)
-- [ ] `INFO` pull with `from`/`to` commits, or `up_to_date=true` when nothing changed
-- [ ] `WARN` pull failure for a registered project (project, err)
-- [ ] `INFO` project registered (project, project_id, created true/false)
-- [ ] `INFO` for `POST /projects`; `DEBUG` for `GET /health` and git command lines
-- [ ] Check no credentials appear in logged URLs
-- [ ] Tests assert the records above with a captured handler
+- [x] `$SYSTEM_HOME/logs/` in the layout; open `logs/server.log` for append (exit 1 if it cannot be opened)
+- [x] Build one `*slog.Logger` in `cmd/server` writing to stderr and the file; `--log-level` and `--log-format` flags
+- [x] Inject the logger into the project registry, store open and HTTP server; replace the existing `log.Printf`
+- [x] `INFO` server start (listen, home, agents) and stop
+- [x] `INFO` store opened (path, schema version from/to); `ERROR` store will not open
+- [x] `INFO` clone (project, url, dir, commit, duration_ms)
+- [x] `INFO` pull with `from`/`to` commits, or `up_to_date=true` when nothing changed
+- [x] `WARN` pull failure for a registered project (project, err)
+- [x] `INFO` project registered (project, project_id, created true/false)
+- [x] `WARN` registration refused (project, url, err)
+- [x] `INFO` pi probed at startup (found, path)
+- [x] `WARN` shutdown failed (err)
+- [x] `INFO` for `POST /projects`; `DEBUG` for `GET /health` and git command lines
+- [x] Check no credentials appear in logged URLs
+- [x] `/health` reports the server log path as `logs.server`
+- [x] Tests assert the records above with a captured handler
 
 ## Acceptance criteria
 

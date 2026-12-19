@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/graeme-lockley/ai-harness/api"
 	"github.com/graeme-lockley/ai-harness/internal/githubrepo"
@@ -23,19 +25,41 @@ type Server struct {
 	Snapshot *runtime.Snapshot
 	projects ProjectRegistrar
 	mux      *http.ServeMux
+	log      *slog.Logger
 }
 
 // New builds a server. projects may be nil when the store did not open.
-func New(snap *runtime.Snapshot, projects ProjectRegistrar) *Server {
-	s := &Server{Snapshot: snap, projects: projects, mux: http.NewServeMux()}
+func New(snap *runtime.Snapshot, projects ProjectRegistrar, log *slog.Logger) *Server {
+	s := &Server{Snapshot: snap, projects: projects, mux: http.NewServeMux(), log: log}
 	s.mux.HandleFunc("GET /health", s.handleHealth)
 	s.mux.HandleFunc("POST /projects", s.handleAddProject)
 	return s
 }
 
-// Handler returns the root HTTP handler.
+// Handler returns the root HTTP handler. Every request is logged: reads at DEBUG,
+// anything else at INFO.
 func (s *Server) Handler() http.Handler {
-	return s.mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
+		s.mux.ServeHTTP(sw, r)
+		level := slog.LevelInfo
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			level = slog.LevelDebug
+		}
+		s.log.Log(r.Context(), level, "request", "method", r.Method, "path", r.URL.Path,
+			"status", sw.status, "duration_ms", time.Since(start).Milliseconds())
+	})
+}
+
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusWriter) WriteHeader(status int) {
+	w.status = status
+	w.ResponseWriter.WriteHeader(status)
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {

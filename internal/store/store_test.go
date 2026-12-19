@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"path/filepath"
 	"testing"
+	"testing/fstest"
 
 	"github.com/pressly/goose/v3"
 )
@@ -32,6 +33,9 @@ func TestOpen_MigratesAndIsIdempotent(t *testing.T) {
 	if s.Path() != path {
 		t.Errorf("Path = %q", s.Path())
 	}
+	if from, to := s.Migrated(); from != 0 || to != 1 {
+		t.Errorf("first open Migrated = %d, %d; want 0, 1", from, to)
+	}
 	if _, err := s.DB().ExecContext(ctx,
 		`INSERT INTO projects (id, name, url, position, state, created_at) VALUES ('u1','a/b','https://github.com/a/b',0,'serving','t')`); err != nil {
 		t.Fatal(err)
@@ -43,6 +47,9 @@ func TestOpen_MigratesAndIsIdempotent(t *testing.T) {
 		t.Fatalf("reopen: %v", err)
 	}
 	defer s2.Close()
+	if from, to := s2.Migrated(); from != 1 || to != 1 {
+		t.Errorf("reopen Migrated = %d, %d; want 1, 1", from, to)
+	}
 	var n int
 	if err := s2.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM projects`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("projects count = %d, err = %v", n, err)
@@ -156,7 +163,7 @@ func TestOpen_PingError(t *testing.T) {
 func TestOpen_MigrateError(t *testing.T) {
 	orig := runMigrations
 	t.Cleanup(func() { runMigrations = orig })
-	runMigrations = func(context.Context, *sql.DB) error { return errors.New("bad migration") }
+	runMigrations = func(context.Context, *sql.DB) (int64, int64, error) { return 0, 0, errors.New("bad migration") }
 	if _, err := Open(context.Background(), filepath.Join(t.TempDir(), "x.db")); err == nil {
 		t.Fatal("expected error")
 	}
@@ -168,18 +175,32 @@ func TestGooseUp_ProviderError(t *testing.T) {
 	newProvider = func(goose.Dialect, *sql.DB, fs.FS, ...goose.ProviderOption) (*goose.Provider, error) {
 		return nil, errors.New("provider")
 	}
-	if err := gooseUp(context.Background(), nil); err == nil {
+	if _, _, err := gooseUp(context.Background(), nil); err == nil {
 		t.Fatal("expected error")
 	}
 }
 
-func TestGooseUp_UpError(t *testing.T) {
+func TestGooseUp_VersionError(t *testing.T) {
 	db, err := sql.Open("sqlite", "file:"+filepath.Join(t.TempDir(), "x.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	db.Close()
-	if err := gooseUp(context.Background(), db); err == nil {
+	if _, _, err := gooseUp(context.Background(), db); err == nil {
 		t.Fatal("expected error on closed db")
+	}
+}
+
+func TestGooseUp_UpError(t *testing.T) {
+	orig := migrationFS
+	t.Cleanup(func() { migrationFS = orig })
+	migrationFS = fstest.MapFS{"00001_bad.sql": {Data: []byte("-- +goose Up\nNOT SQL;\n")}}
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(t.TempDir(), "x.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, _, err := gooseUp(context.Background(), db); err == nil {
+		t.Fatal("expected error from a bad migration")
 	}
 }

@@ -44,13 +44,16 @@ func TestEnsure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, dir := range []string{l.StoreDir(), l.ReposDir(), l.WorkspacesDir(), l.RunsDir()} {
+	for _, dir := range []string{l.StoreDir(), l.ReposDir(), l.WorkspacesDir(), l.RunsDir(), l.LogsDir()} {
 		if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
 			t.Errorf("%s not created: %v", dir, err)
 		}
 	}
 	if l.StoreDB() != filepath.Join(root, "store", "harness.db") {
 		t.Errorf("StoreDB = %q", l.StoreDB())
+	}
+	if l.ServerLog() != filepath.Join(root, "logs", "server.log") {
+		t.Errorf("ServerLog = %q", l.ServerLog())
 	}
 }
 

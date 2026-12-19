@@ -2,6 +2,7 @@ package githubrepo
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -48,6 +49,27 @@ func TestParse_Refused(t *testing.T) {
 		_, err := Parse(in)
 		if !errors.Is(err, ErrInvalidURL) {
 			t.Errorf("Parse(%q) err = %v, want ErrInvalidURL", in, err)
+		}
+	}
+}
+
+func TestParse_ErrorHidesCredentials(t *testing.T) {
+	_, err := Parse("https://bob:s3cret@github.com/acme/tools")
+	if err == nil || strings.Contains(err.Error(), "s3cret") || strings.Contains(err.Error(), "bob") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestRedact(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://bob:s3cret@github.com/acme/tools": "https://github.com/acme/tools",
+		"https://tok@github.com/acme/tools":        "https://github.com/acme/tools",
+		"https://github.com/acme/tools":            "https://github.com/acme/tools",
+		"git@github.com:acme/tools.git":            "github.com:acme/tools.git",
+		"://bad":                                   "://bad",
+	} {
+		if got := Redact(in); got != want {
+			t.Errorf("Redact(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

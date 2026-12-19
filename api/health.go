@@ -41,10 +41,11 @@ type HealthPi struct {
 	Detail    string `json:"detail,omitempty"`
 }
 
-// HealthLogs locates run logs when configured.
+// HealthLogs locates run logs when configured, and the server log.
 type HealthLogs struct {
-	Root  *string         `json:"root"`
-	Slots []HealthLogLink `json:"slots,omitempty"`
+	Root   *string         `json:"root"`
+	Server string          `json:"server,omitempty"`
+	Slots  []HealthLogLink `json:"slots,omitempty"`
 }
 
 // HealthLogLink is a per-slot log path.

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -18,6 +19,7 @@ import (
 	"github.com/graeme-lockley/ai-harness/api"
 	"github.com/graeme-lockley/ai-harness/internal/gitclient"
 	"github.com/graeme-lockley/ai-harness/internal/githubrepo"
+	"github.com/graeme-lockley/ai-harness/internal/logging"
 	"github.com/graeme-lockley/ai-harness/internal/store"
 	"github.com/graeme-lockley/ai-harness/internal/syshome"
 	"github.com/graeme-lockley/ai-harness/internal/testgit"
@@ -55,15 +57,42 @@ func testDeps(remotes map[string]string) (deps, chan string) {
 		getenv:      func(string) string { return "" },
 		resolveHome: syshome.Resolve,
 		openStore:   store.Open,
-		git:         gitclient.Exec{},
+		openLog:     logging.OpenFile,
+		newGit:      func(log *slog.Logger) gitclient.Git { return gitclient.Exec{Log: log} },
 		remoteFor: func(r githubrepo.Repo) string {
 			if p, ok := remotes[r.Name()]; ok {
 				return p
 			}
 			return "/no/such/remote"
 		},
+		probePi:  func() api.HealthPi { return api.HealthPi{Available: true, Detail: "/bin/pi"} },
+		shutdown: (*http.Server).Shutdown,
 	}
 	return d, addrs
+}
+
+// jsonRecords parses JSON-format log output, one object per line.
+func jsonRecords(t *testing.T, out string) []map[string]any {
+	t.Helper()
+	var recs []map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("line %q is not one JSON object: %v", line, err)
+		}
+		recs = append(recs, rec)
+	}
+	return recs
+}
+
+func byMsg(recs []map[string]any, msg string) []map[string]any {
+	var out []map[string]any
+	for _, r := range recs {
+		if r["msg"] == msg {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 type running struct {
@@ -125,7 +154,7 @@ func TestRun_ReposRegisteredAndServed(t *testing.T) {
 	}
 	d, addrs := testDeps(remotes)
 	r := start(t, []string{
-		"-home", home, "-agents", "2",
+		"-home", home, "-agents", "2", "-log-format", "json", "-log-level", "debug",
 		"-repos", "https://github.com/other/tools, https://github.com/acme/tools",
 	}, d, addrs)
 
@@ -138,6 +167,10 @@ func TestRun_ReposRegisteredAndServed(t *testing.T) {
 	}
 	if h.Logs.Root == nil || *h.Logs.Root != filepath.Join(home, "runs") {
 		t.Errorf("logs root = %v", h.Logs.Root)
+	}
+	serverLog := filepath.Join(home, "logs", "server.log")
+	if h.Logs.Server != serverLog {
+		t.Errorf("logs server = %q", h.Logs.Server)
 	}
 	var got []string
 	for _, p := range h.Projects {
@@ -158,14 +191,103 @@ func TestRun_ReposRegisteredAndServed(t *testing.T) {
 	}
 	r.stop(t)
 
-	// Restart without --repos: projects are still registered with the same ids.
+	first := r.stderr.String()
+	recs := jsonRecords(t, first)
+	if clones := byMsg(recs, "clone"); len(clones) != 2 || clones[0]["project"] != "other/tools" ||
+		clones[0]["dir"] != filepath.Join(home, "repos", "other", "tools") || clones[0]["level"] != "INFO" {
+		t.Errorf("clone records = %v", clones)
+	}
+	if s := byMsg(recs, "store opened"); len(s) != 1 || s[0]["from_version"] != float64(0) || s[0]["to_version"] != float64(1) {
+		t.Errorf("store opened = %v", s)
+	}
+	if p := byMsg(recs, "pi probed"); len(p) != 1 || p[0]["found"] != true || p[0]["path"] != "/bin/pi" {
+		t.Errorf("pi probed = %v", p)
+	}
+	if s := byMsg(recs, "server started"); len(s) != 1 || s[0]["listen"] != r.addr || s[0]["home"] != home ||
+		s[0]["agents"] != float64(2) || s[0]["log_level"] != "debug" {
+		t.Errorf("server started = %v", s)
+	}
+	if len(byMsg(recs, "git")) == 0 {
+		t.Error("debug level should log git command lines")
+	}
+	if len(byMsg(recs, "server stopping")) != 1 || len(byMsg(recs, "server stopped")) != 1 {
+		t.Errorf("missing stop records:\n%s", first)
+	}
+	file, err := os.ReadFile(serverLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(file) != first {
+		t.Errorf("server.log differs from stderr:\nfile:\n%s\nstderr:\n%s", file, first)
+	}
+
+	// Restart without --repos at the default level: projects keep their ids and each is pulled.
+	testgit.Commit(t, remotes["acme/tools"], "main", "NEW.md", "x")
 	d2, addrs2 := testDeps(remotes)
-	r2 := start(t, []string{"-home", home}, d2, addrs2)
+	r2 := start(t, []string{"-home", home, "-log-format", "json"}, d2, addrs2)
 	_, h2 := health(t, r2.addr)
 	if len(h2.Projects) != 2 || h2.Projects[0].ID != h.Projects[0].ID {
 		t.Fatalf("after restart projects = %+v", h2.Projects)
 	}
 	r2.stop(t)
+
+	recs2 := jsonRecords(t, r2.stderr.String())
+	pulls := map[string]map[string]any{}
+	for _, p := range byMsg(recs2, "pull") {
+		pulls[p["project"].(string)] = p
+	}
+	if p := pulls["acme/tools"]; p == nil || p["up_to_date"] != false || p["from"] == p["to"] {
+		t.Errorf("changed pull = %v", p)
+	}
+	if p := pulls["other/tools"]; p == nil || p["up_to_date"] != true {
+		t.Errorf("unchanged pull = %v", p)
+	}
+	if len(byMsg(recs2, "git")) != 0 {
+		t.Error("info level must not log git command lines")
+	}
+	if s := byMsg(recs2, "store opened"); len(s) != 1 || s[0]["from_version"] != float64(1) || s[0]["to_version"] != float64(1) {
+		t.Errorf("store opened on restart = %v", s)
+	}
+	file, _ = os.ReadFile(serverLog)
+	if string(file) != first+r2.stderr.String() {
+		t.Error("server.log should append across restarts")
+	}
+}
+
+func TestRun_PullFailureWarnsAndKeepsServing(t *testing.T) {
+	home := t.TempDir()
+	remotes := map[string]string{"acme/tools": testgit.Bare(t, "main", testgit.HarnessFiles)}
+	d, addrs := testDeps(remotes)
+	r := start(t, []string{"-home", home, "-repos", "https://github.com/acme/tools"}, d, addrs)
+	r.stop(t)
+
+	os.RemoveAll(remotes["acme/tools"])
+	d2, addrs2 := testDeps(remotes)
+	d2.probePi = func() api.HealthPi { return api.HealthPi{Available: false, Detail: "pi not found on PATH"} }
+	r2 := start(t, []string{"-home", home, "-log-format", "json"}, d2, addrs2)
+	code, h := health(t, r2.addr)
+	r2.stop(t)
+	if code != http.StatusOK || h.Projects[0].State != "error" {
+		t.Fatalf("health %d %+v", code, h)
+	}
+	recs := jsonRecords(t, r2.stderr.String())
+	if w := byMsg(recs, "pull failed"); len(w) != 1 || w[0]["level"] != "WARN" || w[0]["project"] != "acme/tools" {
+		t.Errorf("pull failed = %v", w)
+	}
+	if p := byMsg(recs, "pi probed"); len(p) != 1 || p[0]["found"] != false || p[0]["path"] != "" {
+		t.Errorf("pi probed = %v", p)
+	}
+}
+
+func TestRun_ShutdownFailureWarns(t *testing.T) {
+	d, addrs := testDeps(nil)
+	d.shutdown = func(*http.Server, context.Context) error { return errors.New("stuck") }
+	r := start(t, []string{"-home", t.TempDir()}, d, addrs)
+	r.stop(t)
+	out := r.stderr.String()
+	if !strings.Contains(out, "level=WARN msg=\"shutdown failed\" err=stuck") || !strings.Contains(out, "msg=\"server stopped\"") {
+		t.Errorf("stderr = %s", out)
+	}
 }
 
 func TestRun_StoreUnavailableStillServesHealth(t *testing.T) {
@@ -186,7 +308,8 @@ func TestRun_StoreUnavailableStillServesHealth(t *testing.T) {
 		t.Fatalf("POST /projects = %d, want 503", resp.StatusCode)
 	}
 	r.stop(t)
-	if !strings.Contains(r.stderr.String(), "store unavailable") {
+	if !strings.Contains(r.stderr.String(), `level=ERROR msg="store will not open"`) ||
+		!strings.Contains(r.stderr.String(), `err="disk on fire"`) {
 		t.Errorf("stderr = %q", r.stderr.String())
 	}
 }
@@ -204,23 +327,30 @@ func TestRun_Errors(t *testing.T) {
 	}{
 		{"bad flag", []string{"-not-a-flag"}, nil, 2, ""},
 		{"negative agents", []string{"-agents", "-1"}, nil, 2, "--agents must be >= 0"},
+		{"bad log level", []string{"-log-level", "loud"}, nil, 2, "--log-level"},
+		{"bad log format", []string{"-log-format", "xml"}, nil, 2, "--log-format"},
+		{"log file fails", []string{"-home", t.TempDir()}, func() deps {
+			dd := d
+			dd.openLog = func(string) (*os.File, error) { return nil, errors.New("read-only") }
+			return dd
+		}, 1, "open server log: read-only"},
 		{"home unresolved", nil, func() deps {
 			dd := d
 			dd.resolveHome = func(string, func(string) string) (string, error) { return "", errors.New("no home") }
 			return dd
 		}, 1, "no home"},
 		{"layout fails", []string{"-home", filepath.Join(fileIn(t), "sub")}, nil, 1, "create"},
-		{"bad repos", []string{"-home", t.TempDir(), "-repos", "git@github.com:acme/tools.git"}, nil, 1, "--repos"},
+		{"bad repos", []string{"-home", t.TempDir(), "-repos", "git@github.com:acme/tools.git"}, nil, 1, `level=ERROR msg="repos failed"`},
 		{"listen fails", []string{"-home", t.TempDir()}, func() deps {
 			dd := d
 			dd.listen = func(string, string) (net.Listener, error) { return nil, errors.New("bind failed") }
 			return dd
-		}, 1, "listen"},
+		}, 1, `level=ERROR msg="listen failed"`},
 		{"serve fails", []string{"-home", t.TempDir()}, func() deps {
 			dd := d
 			dd.listen = func(string, string) (net.Listener, error) { return brokenListener{}, nil }
 			return dd
-		}, 1, "serve:"},
+		}, 1, `level=ERROR msg="serve failed"`},
 	}
 	for _, tc := range cases {
 		dd := d
@@ -246,8 +376,13 @@ func TestSplitRepos(t *testing.T) {
 
 func TestDefaultDeps(t *testing.T) {
 	d := defaultDeps()
-	if d.listen == nil || d.getenv == nil || d.resolveHome == nil || d.openStore == nil || d.git == nil || d.remoteFor != nil {
+	if d.listen == nil || d.getenv == nil || d.resolveHome == nil || d.openStore == nil || d.openLog == nil ||
+		d.probePi == nil || d.shutdown == nil || d.remoteFor != nil {
 		t.Fatalf("deps = %+v", d)
+	}
+	log := logging.Discard()
+	if g, ok := d.newGit(log).(gitclient.Exec); !ok || g.Log != log {
+		t.Fatalf("newGit = %#v", d.newGit(log))
 	}
 }
 

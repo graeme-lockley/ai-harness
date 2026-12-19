@@ -1,10 +1,12 @@
 package httpserver_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,6 +15,7 @@ import (
 	"github.com/graeme-lockley/ai-harness/api"
 	"github.com/graeme-lockley/ai-harness/internal/githubrepo"
 	"github.com/graeme-lockley/ai-harness/internal/httpserver"
+	"github.com/graeme-lockley/ai-harness/internal/logging"
 	"github.com/graeme-lockley/ai-harness/internal/project"
 	"github.com/graeme-lockley/ai-harness/internal/runtime"
 )
@@ -33,6 +36,24 @@ func (s *stubRegistrar) Register(_ context.Context, url string) (project.Project
 	return s.p, s.created, s.err
 }
 
+// newServer builds a server logging to logs, or discarding records when logs is nil.
+func newServer(snap *runtime.Snapshot, reg httpserver.ProjectRegistrar, logs *bytes.Buffer) *httpserver.Server {
+	if logs == nil {
+		return httpserver.New(snap, reg, logging.Discard())
+	}
+	return httpserver.New(snap, reg, slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+}
+
+func lastRecord(t *testing.T, logs *bytes.Buffer) map[string]any {
+	t.Helper()
+	lines := strings.Split(strings.TrimSpace(logs.String()), "\n")
+	var rec map[string]any
+	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &rec); err != nil {
+		t.Fatalf("bad record %q: %v", logs.String(), err)
+	}
+	return rec
+}
+
 func get(t *testing.T, srv *httpserver.Server, path string) *httptest.ResponseRecorder {
 	t.Helper()
 	rec := httptest.NewRecorder()
@@ -48,11 +69,17 @@ func post(t *testing.T, srv *httpserver.Server, path, body string) *httptest.Res
 }
 
 func TestGetHealth_StoreOpen(t *testing.T) {
-	snap := runtime.New("127.0.0.1:8741", 2, "/tmp/ai-harness-runs")
+	snap := runtime.New("127.0.0.1:8741", 2, "/tmp/ai-harness-runs", "/tmp/ai-harness/logs/server.log")
 	snap.SetStore("/tmp/harness.db", nil, stubLister{ps: []project.Project{
 		{ID: "u1", Name: "acme/tools", URL: "https://github.com/acme/tools", State: project.StateServing, Boards: []string{}},
 	}})
-	rec := get(t, httpserver.New(snap, nil), "/health")
+	var logs bytes.Buffer
+	rec := get(t, newServer(snap, nil, &logs), "/health")
+
+	if r := lastRecord(t, &logs); r["msg"] != "request" || r["level"] != "DEBUG" || r["method"] != "GET" ||
+		r["path"] != "/health" || r["status"] != float64(200) || r["duration_ms"] == nil {
+		t.Errorf("request record = %v", r)
+	}
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
@@ -73,12 +100,15 @@ func TestGetHealth_StoreOpen(t *testing.T) {
 	if len(h.Projects) != 1 || h.Projects[0].Name != "acme/tools" {
 		t.Errorf("projects = %+v", h.Projects)
 	}
+	if h.Logs.Server != "/tmp/ai-harness/logs/server.log" {
+		t.Errorf("logs.server = %q", h.Logs.Server)
+	}
 }
 
 func TestGetHealth_StoreUnavailableIs503(t *testing.T) {
-	snap := runtime.New("127.0.0.1:8741", 1, "")
+	snap := runtime.New("127.0.0.1:8741", 1, "", "")
 	snap.SetStore("/tmp/harness.db", errors.New("cannot open"), nil)
-	rec := get(t, httpserver.New(snap, nil), "/health")
+	rec := get(t, newServer(snap, nil, nil), "/health")
 
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status = %d, want 503", rec.Code)
@@ -93,16 +123,24 @@ func TestGetHealth_StoreUnavailableIs503(t *testing.T) {
 }
 
 func TestAddProject_CreatedAndExisting(t *testing.T) {
-	snap := runtime.New("", 1, "")
+	snap := runtime.New("", 1, "", "")
 	reg := &stubRegistrar{
 		p:       project.Project{ID: "u1", Name: "acme/tools", URL: "https://github.com/acme/tools", State: project.StateServing, Boards: []string{"build.board.yaml"}},
 		created: true,
 	}
-	srv := httpserver.New(snap, reg)
+	var logs bytes.Buffer
+	srv := newServer(snap, reg, &logs)
 
 	rec := post(t, srv, "/projects", `{"url":"https://github.com/acme/tools.git"}`)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
+	}
+	if r := lastRecord(t, &logs); r["msg"] != "request" || r["level"] != "INFO" || r["method"] != "POST" ||
+		r["path"] != "/projects" || r["status"] != float64(201) {
+		t.Errorf("request record = %v", r)
+	}
+	if strings.Contains(logs.String(), "acme/tools.git") {
+		t.Errorf("request body logged:\n%s", logs.String())
 	}
 	if reg.got != "https://github.com/acme/tools.git" {
 		t.Errorf("registrar got %q", reg.got)
@@ -129,12 +167,12 @@ func TestAddProject_Errors(t *testing.T) {
 		status int
 		code   string
 	}{
-		{"store unavailable", httpserver.New(runtime.New("", 1, ""), nil), `{"url":"x"}`, 503, "store_unavailable"},
-		{"bad json", httpserver.New(runtime.New("", 1, ""), &stubRegistrar{}), `{`, 400, "invalid_request"},
-		{"invalid url", httpserver.New(runtime.New("", 1, ""), &stubRegistrar{err: fmt.Errorf("%w: x", githubrepo.ErrInvalidURL)}), `{"url":"x"}`, 400, "invalid_url"},
-		{"not harness", httpserver.New(runtime.New("", 1, ""), &stubRegistrar{err: fmt.Errorf("%w: x", project.ErrNotHarnessProject)}), `{"url":"x"}`, 422, "not_a_harness_project"},
-		{"git", httpserver.New(runtime.New("", 1, ""), &stubRegistrar{err: fmt.Errorf("%w: x", project.ErrGit)}), `{"url":"x"}`, 502, "git_failed"},
-		{"other", httpserver.New(runtime.New("", 1, ""), &stubRegistrar{err: errors.New("boom")}), `{"url":"x"}`, 500, "internal"},
+		{"store unavailable", newServer(runtime.New("", 1, "", ""), nil, nil), `{"url":"x"}`, 503, "store_unavailable"},
+		{"bad json", newServer(runtime.New("", 1, "", ""), &stubRegistrar{}, nil), `{`, 400, "invalid_request"},
+		{"invalid url", newServer(runtime.New("", 1, "", ""), &stubRegistrar{err: fmt.Errorf("%w: x", githubrepo.ErrInvalidURL)}, nil), `{"url":"x"}`, 400, "invalid_url"},
+		{"not harness", newServer(runtime.New("", 1, "", ""), &stubRegistrar{err: fmt.Errorf("%w: x", project.ErrNotHarnessProject)}, nil), `{"url":"x"}`, 422, "not_a_harness_project"},
+		{"git", newServer(runtime.New("", 1, "", ""), &stubRegistrar{err: fmt.Errorf("%w: x", project.ErrGit)}, nil), `{"url":"x"}`, 502, "git_failed"},
+		{"other", newServer(runtime.New("", 1, "", ""), &stubRegistrar{err: errors.New("boom")}, nil), `{"url":"x"}`, 500, "internal"},
 	}
 	for _, tc := range cases {
 		rec := post(t, tc.srv, "/projects", tc.body)

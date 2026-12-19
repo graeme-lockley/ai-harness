@@ -27,8 +27,10 @@ var (
 // Store is an open harness store. Mutations go through Mutate so the global seq advances
 // in the same transaction as the change.
 type Store struct {
-	db   *sql.DB
-	path string
+	db          *sql.DB
+	path        string
+	fromVersion int64
+	toVersion   int64
 }
 
 // Open opens (creating if needed) the database at path and applies migrations.
@@ -41,11 +43,12 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("open store %s: %w", path, err)
 	}
-	if err := runMigrations(ctx, db); err != nil {
+	from, to, err := runMigrations(ctx, db)
+	if err != nil {
 		db.Close()
 		return nil, fmt.Errorf("migrate store %s: %w", path, err)
 	}
-	return &Store{db: db, path: path}, nil
+	return &Store{db: db, path: path, fromVersion: from, toVersion: to}, nil
 }
 
 func dsn(path string) string {
@@ -56,17 +59,32 @@ func dsn(path string) string {
 	return "file:" + path + "?" + q.Encode()
 }
 
-func gooseUp(ctx context.Context, db *sql.DB) error {
+func gooseUp(ctx context.Context, db *sql.DB) (from, to int64, err error) {
 	p, err := newProvider(goose.DialectSQLite3, db, migrationFS)
 	if err != nil {
-		return err
+		return 0, 0, err
 	}
-	_, err = p.Up(ctx)
-	return err
+	from, err = p.GetDBVersion(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	results, err := p.Up(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	to = from
+	if n := len(results); n > 0 {
+		to = results[n-1].Source.Version
+	}
+	return from, to, nil
 }
 
 // Path is the database file path.
 func (s *Store) Path() string { return s.path }
+
+// Migrated reports the schema version before and after Open applied migrations.
+// They are equal when nothing was applied.
+func (s *Store) Migrated() (from, to int64) { return s.fromVersion, s.toVersion }
 
 // DB is for reads by domain resources. Writes go through Mutate.
 func (s *Store) DB() *sql.DB { return s.db }

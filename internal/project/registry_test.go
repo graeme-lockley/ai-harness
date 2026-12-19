@@ -1,15 +1,20 @@
 package project
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/graeme-lockley/ai-harness/internal/gitclient"
 	"github.com/graeme-lockley/ai-harness/internal/githubrepo"
+	"github.com/graeme-lockley/ai-harness/internal/logging"
 	"github.com/graeme-lockley/ai-harness/internal/store"
 	"github.com/graeme-lockley/ai-harness/internal/testgit"
 )
@@ -19,6 +24,36 @@ type fixture struct {
 	st       *store.Store
 	reposDir string
 	remotes  map[string]string
+	logs     *bytes.Buffer
+}
+
+// records returns the captured log records with message msg.
+func (f *fixture) records(t *testing.T, msg string) []map[string]any {
+	t.Helper()
+	var out []map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(f.logs.String()), "\n") {
+		if line == "" {
+			continue
+		}
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("bad record %q: %v", line, err)
+		}
+		if rec["msg"] == msg {
+			out = append(out, rec)
+		}
+	}
+	return out
+}
+
+// only asserts exactly one record with msg and returns it.
+func (f *fixture) only(t *testing.T, msg string) map[string]any {
+	t.Helper()
+	recs := f.records(t, msg)
+	if len(recs) != 1 {
+		t.Fatalf("want one %q record, got %d:\n%s", msg, len(recs), f.logs.String())
+	}
+	return recs[0]
 }
 
 // newFixture maps each owner/repo to a local bare repo.
@@ -30,13 +65,14 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	f := &fixture{st: st, reposDir: filepath.Join(root, "repos"), remotes: map[string]string{}}
+	f := &fixture{st: st, reposDir: filepath.Join(root, "repos"), remotes: map[string]string{}, logs: &bytes.Buffer{}}
+	log := slog.New(slog.NewJSONHandler(f.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	f.reg = New(st, gitclient.Exec{}, f.reposDir, func(r githubrepo.Repo) string {
 		if p, ok := f.remotes[r.Name()]; ok {
 			return p
 		}
 		return filepath.Join(root, "no-such-remote")
-	})
+	}, log)
 	return f
 }
 
@@ -53,7 +89,7 @@ func names(ps []Project) []string {
 }
 
 func TestNew_DefaultRemoteIsCanonicalURL(t *testing.T) {
-	r := New(nil, gitclient.Exec{}, t.TempDir(), nil)
+	r := New(nil, gitclient.Exec{}, t.TempDir(), nil, logging.Discard())
 	repo, _ := githubrepo.Parse("https://github.com/acme/tools.git")
 	if got := r.remoteFor(repo); got != "https://github.com/acme/tools" {
 		t.Fatalf("remote = %q", got)
@@ -79,9 +115,27 @@ func TestRegister_NewThenReuse(t *testing.T) {
 		t.Fatalf("clone missing: %v", err)
 	}
 
+	clone := f.only(t, "clone")
+	if clone["level"] != "INFO" || clone["project"] != "acme/tools" || clone["url"] != "https://github.com/acme/tools" ||
+		clone["dir"] != filepath.Join(f.reposDir, "acme", "tools") || len(clone["commit"].(string)) != 40 ||
+		clone["duration_ms"] == nil {
+		t.Errorf("clone record = %v", clone)
+	}
+
 	again, created, err := f.reg.Register(ctx, "https://github.com/acme/tools.git/")
 	if err != nil || created || again.ID != p.ID {
 		t.Fatalf("re-register: created=%v id=%s err=%v", created, again.ID, err)
+	}
+
+	pull := f.only(t, "pull")
+	if pull["level"] != "INFO" || pull["project"] != "acme/tools" || pull["up_to_date"] != true ||
+		pull["from"] != clone["commit"] || pull["to"] != clone["commit"] {
+		t.Errorf("pull record = %v", pull)
+	}
+	regs := f.records(t, "project registered")
+	if len(regs) != 2 || regs[0]["created"] != true || regs[1]["created"] != false ||
+		regs[0]["project_id"] != p.ID || regs[1]["project"] != "acme/tools" || regs[0]["level"] != "INFO" {
+		t.Errorf("project registered records = %v", regs)
 	}
 }
 
@@ -123,6 +177,27 @@ func TestRegister_Errors(t *testing.T) {
 	f.remotes["acme/plain"] = testgit.Bare(t, "main", map[string]string{"README.md": "x"})
 	if _, _, err := f.reg.Register(ctx, "https://github.com/acme/plain"); !errors.Is(err, ErrNotHarnessProject) {
 		t.Errorf("no harness.yaml: %v", err)
+	}
+
+	if _, _, err := f.reg.Register(ctx, "https://bob:s3cret@github.com/acme/tools"); !errors.Is(err, githubrepo.ErrInvalidURL) {
+		t.Errorf("credentials url: %v", err)
+	}
+
+	refused := f.records(t, "registration refused")
+	if len(refused) != 5 {
+		t.Fatalf("want 5 refused records, got %d:\n%s", len(refused), f.logs.String())
+	}
+	if refused[0]["level"] != "WARN" || refused[0]["url"] != "github.com:acme/tools.git" || refused[0]["project"] != nil {
+		t.Errorf("invalid url record = %v", refused[0])
+	}
+	if refused[1]["project"] != "acme/missing" || refused[1]["url"] != "https://github.com/acme/missing" || refused[1]["err"] == nil {
+		t.Errorf("git failure record = %v", refused[1])
+	}
+	if refused[3]["project"] != "acme/plain" {
+		t.Errorf("not harness record = %v", refused[3])
+	}
+	if strings.Contains(f.logs.String(), "s3cret") || strings.Contains(f.logs.String(), "bob") {
+		t.Errorf("credentials logged:\n%s", f.logs.String())
 	}
 }
 
@@ -179,6 +254,18 @@ func TestStart_OrdersListedFirstAndRefreshesOthers(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(f.reposDir, "acme", "a", "NEW.md")); err != nil {
 		t.Fatalf("unlisted project not pulled: %v", err)
 	}
+
+	pulls := map[string]map[string]any{}
+	for _, rec := range f.records(t, "pull") {
+		pulls[rec["project"].(string)] = rec
+	}
+	a := pulls["acme/a"]
+	if a == nil || a["up_to_date"] != false || a["from"] == a["to"] || len(a["to"].(string)) != 40 {
+		t.Errorf("changed pull record = %v", a)
+	}
+	if c := pulls["acme/c"]; c == nil || c["up_to_date"] != true {
+		t.Errorf("unchanged pull record = %v", c)
+	}
 }
 
 func TestStart_RefreshFailureRecordedThenCleared(t *testing.T) {
@@ -197,6 +284,10 @@ func TestStart_RefreshFailureRecordedThenCleared(t *testing.T) {
 	ps, _ := f.reg.List(ctx)
 	if ps[0].State != StateError || ps[0].Error == "" {
 		t.Fatalf("project = %+v, want error state", ps[0])
+	}
+	failed := f.only(t, "pull failed")
+	if failed["level"] != "WARN" || failed["project"] != "acme/a" || failed["project_id"] != ps[0].ID || failed["err"] == nil {
+		t.Errorf("pull failed record = %v", failed)
 	}
 
 	testgit.Run(t, clone, "remote", "set-url", "origin", f.remotes["acme/a"])

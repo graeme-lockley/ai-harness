@@ -121,8 +121,9 @@ registrations, and every state change it makes. It is written to stderr and to
 | History events | Store | What happened to a card |
 | Server log | stderr + `logs/server.log` | What the server process did |
 
-The server log is not part of the API, and no client needs it to understand board state. Level,
-format, and field rules are Technical design.
+The server log is not part of the API, and no client needs it to understand board state; anything
+a client must observe is a history event ([ADR-0008](adr/0008-injected-slog-server-log.md)).
+`/health` reports where the log file is. Level, format, and field rules are Technical design.
 
 Portability: a board moves with the **store** (and any pushed product branches). A bare app clone
 is definitions only.

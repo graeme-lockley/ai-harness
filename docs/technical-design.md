@@ -104,9 +104,13 @@ JSON-on-disk store and disposable “v0 infrastructure” are out of scope.
 The server log (Architecture **Server log**) follows one standard so every slice logs the same way.
 
 - **Library:** Go `log/slog`. One `*slog.Logger` is built in `cmd/server` and injected into each
-  resource, like the store and git seams. Tests capture it with a buffer handler.
+  resource, like the store and git seams; no global logger. Tests capture it with a buffer
+  handler. Outside tools attach as extra handlers in `cmd/server`
+  ([ADR-0008](adr/0008-injected-slog-server-log.md)).
 - **Destinations:** stderr and `$SYSTEM_HOME/logs/server.log` (append; no rotation by the server).
-  Same records, same format, to both.
+  Same records, same format, to both. If the file cannot be opened the server exits with code 1.
+  Failures before `$SYSTEM_HOME` exists (bad flags, unresolvable home) are plain stderr text.
+  `GET /health` reports the file path as `logs.server`.
 - **Flags:** `--log-level` (`debug`, `info`, `warn`, `error`; default `info`) and `--log-format`
   (`text` or `json`; default `text`).
 - **Levels:**
@@ -114,15 +118,17 @@ The server log (Architecture **Server log**) follows one standard so every slice
 | Level | Use for | Examples |
 |---|---|---|
 | `ERROR` | The server cannot do its job | store will not open; serve fails |
-| `WARN` | Something failed and the server carries on | pull fails for a registered project |
-| `INFO` | Lifecycle and every state change | start/stop; store opened (migration version); project registered (new or existing); repo cloned; repo pulled |
+| `WARN` | Something failed and the server carries on | pull fails for a registered project; registration refused; shutdown did not complete cleanly |
+| `INFO` | Lifecycle and every state change | start/stop; pi probed; store opened (schema version from/to); project registered (new or existing); repo cloned; repo pulled; mutating requests such as `POST /projects` |
 | `DEBUG` | Detail | exact git command lines; read-only requests such as `GET /health`; timings |
 
 - **Messages** are short lowercase event names (`clone`, `pull`, `project registered`); detail
   goes in fields, not in the message text.
-- **Field names** are stable: `project` (`owner/repo`), `project_id`, `url`, `dir`, `from`, `to`,
-  `up_to_date`, `duration_ms`, `err`; later slices add `card`, `run_id`, `seq`.
-- **Never logged:** credentials (including tokens embedded in URLs) and card content.
+- **Field names** are stable: `project` (`owner/repo`), `project_id`, `url`, `dir`, `commit`,
+  `from`, `to`, `up_to_date`, `from_version`, `to_version`, `found`, `path`, `method`, `status`,
+  `duration_ms`, `err`; later slices add `card`, `run_id`, `seq`.
+- **Never logged:** credentials (including tokens embedded in URLs) and card content. URLs pass
+  through `githubrepo.Redact` before they are logged or echoed; request bodies are not logged.
 - **Every slice** adds `INFO` records for the state changes it introduces, with tests that assert
   them.
 
@@ -130,7 +136,7 @@ The server log (Architecture **Server log**) follows one standard so every slice
 
 | Topic | Binding |
 |---|---|
-| **`$SYSTEM_HOME` resolution** | `server --home`, else env `SYSTEM_HOME`, else `~/.ai-harness`. `store/`, `repos/`, `workspaces/` and `runs/` are created on start. The run log root is `$SYSTEM_HOME/runs`. |
+| **`$SYSTEM_HOME` resolution** | `server --home`, else env `SYSTEM_HOME`, else `~/.ai-harness`. `store/`, `repos/`, `workspaces/`, `runs/` and `logs/` are created on start. The run log root is `$SYSTEM_HOME/runs`. |
 | **Definition clones** | First registration: `git clone --branch main -- <github-url> repos/<owner>/<repo>` (a repo without `main` is refused). Later starts and re-registration: `git -C repos/<owner>/<repo> pull --ff-only origin main`. Uses the host's `git` credentials. |
 | **Startup failures** | If the store cannot open, the server still serves HTTP so `/health` can report it; project registration is refused. Invalid `--repos` input (bad URL, clone failure, no `.ai-harness/harness.yaml`) exits the server with code 1. A pull failure for an already registered project is recorded on that project and does not stop the server. |
 | **Health semantics** | `GET /health` returns `status: unavailable` with HTTP 503 when the store cannot be opened or read; otherwise 200 and `ok`. Per-project refresh failures show as that project's `state: error` and do not change the top-level status. `harness health` prints the body either way and exits 1 on 503. |

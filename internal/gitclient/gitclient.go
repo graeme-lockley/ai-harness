@@ -4,35 +4,59 @@ package gitclient
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os/exec"
 	"strings"
 )
 
 // Git is the subset of git the project registry uses.
 type Git interface {
-	// Clone clones remote's main branch into dir. It fails if the remote has no main.
-	Clone(ctx context.Context, remote, dir string) error
-	// Pull fast-forwards dir's main from origin.
-	Pull(ctx context.Context, dir string) error
+	// Clone clones remote's main branch into dir and returns the commit checked out.
+	// It fails if the remote has no main.
+	Clone(ctx context.Context, remote, dir string) (commit string, err error)
+	// Pull fast-forwards dir's main from origin and returns HEAD before and after.
+	Pull(ctx context.Context, dir string) (from, to string, err error)
 }
 
 // Exec runs the git binary on the host, using the host's credentials.
-type Exec struct{}
-
-func (Exec) Clone(ctx context.Context, remote, dir string) error {
-	return run(ctx, "", "clone", "--branch", "main", "--", remote, dir)
+// Log, when set, receives each git command line at DEBUG.
+type Exec struct {
+	Log *slog.Logger
 }
 
-func (Exec) Pull(ctx context.Context, dir string) error {
-	return run(ctx, dir, "pull", "--ff-only", "origin", "main")
+var runGit = run
+
+func (e Exec) Clone(ctx context.Context, remote, dir string) (string, error) {
+	if _, err := runGit(ctx, e.Log, "", "clone", "--branch", "main", "--", remote, dir); err != nil {
+		return "", err
+	}
+	return runGit(ctx, e.Log, dir, "rev-parse", "HEAD")
 }
 
-func run(ctx context.Context, dir string, args ...string) error {
+func (e Exec) Pull(ctx context.Context, dir string) (string, string, error) {
+	from, err := runGit(ctx, e.Log, dir, "rev-parse", "HEAD")
+	if err != nil {
+		return "", "", err
+	}
+	if _, err := runGit(ctx, e.Log, dir, "pull", "--ff-only", "origin", "main"); err != nil {
+		return "", "", err
+	}
+	to, err := runGit(ctx, e.Log, dir, "rev-parse", "HEAD")
+	if err != nil {
+		return "", "", err
+	}
+	return from, to, nil
+}
+
+func run(ctx context.Context, log *slog.Logger, dir string, args ...string) (string, error) {
+	if log != nil {
+		log.DebugContext(ctx, "git", "dir", dir, "args", strings.Join(args, " "))
+	}
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}
-	return nil
+	return strings.TrimSpace(string(out)), nil
 }

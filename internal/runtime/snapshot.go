@@ -31,6 +31,7 @@ type Snapshot struct {
 	Listen     string
 	AgentSlots int
 	LogRoot    string // empty => null in JSON
+	ServerLog  string // empty => omitted in JSON
 
 	storePath string
 	storeErr  string
@@ -38,7 +39,7 @@ type Snapshot struct {
 }
 
 // New returns a snapshot with idle defaults. Until SetStore is called the store is unavailable.
-func New(listen string, agentSlots int, logRoot string) *Snapshot {
+func New(listen string, agentSlots int, logRoot, serverLog string) *Snapshot {
 	if listen == "" {
 		listen = DefaultListen
 	}
@@ -50,6 +51,7 @@ func New(listen string, agentSlots int, logRoot string) *Snapshot {
 		Listen:     listen,
 		AgentSlots: agentSlots,
 		LogRoot:    logRoot,
+		ServerLog:  serverLog,
 		storeErr:   "store not opened",
 	}
 }
@@ -93,8 +95,8 @@ func (s *Snapshot) Health(ctx context.Context) api.Health {
 			Held:    0,
 			Running: []api.HealthAgentRun{},
 		},
-		Pi:       probePi(),
-		Logs:     api.HealthLogs{Root: root, Slots: nil},
+		Pi:       ProbePi(),
+		Logs:     api.HealthLogs{Root: root, Server: s.ServerLog, Slots: nil},
 		Store:    api.HealthStore{State: api.StoreOpen, Path: s.storePath},
 		Projects: []api.HealthProject{},
 	}
@@ -119,7 +121,8 @@ func (s *Snapshot) Health(ctx context.Context) api.Health {
 	return h
 }
 
-func probePi() api.HealthPi {
+// ProbePi reports whether the pi binary is on PATH and where.
+func ProbePi() api.HealthPi {
 	path, err := lookPath("pi")
 	if err != nil {
 		return api.HealthPi{

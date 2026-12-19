@@ -266,6 +266,9 @@ components:
           type: string
           nullable: true
           description: Base runs/log directory when configured; null if unknown
+        server:
+          type: string
+          description: Path of the server operational log ($SYSTEM_HOME/logs/server.log). The log itself is not served over the API.
         slots:
           type: array
           items:

@@ -17,7 +17,7 @@ type stubLister struct {
 func (s stubLister) List(context.Context) ([]project.Project, error) { return s.ps, s.err }
 
 func TestNew_Defaults(t *testing.T) {
-	s := New("", -1, "")
+	s := New("", -1, "", "")
 	if s.Listen != DefaultListen {
 		t.Errorf("Listen = %q, want %q", s.Listen, DefaultListen)
 	}
@@ -30,14 +30,14 @@ func TestNew_Defaults(t *testing.T) {
 }
 
 func TestNew_Explicit(t *testing.T) {
-	s := New("127.0.0.1:9", 3, "/logs")
-	if s.Listen != "127.0.0.1:9" || s.AgentSlots != 3 || s.LogRoot != "/logs" {
+	s := New("127.0.0.1:9", 3, "/logs", "/home/logs/server.log")
+	if s.Listen != "127.0.0.1:9" || s.AgentSlots != 3 || s.LogRoot != "/logs" || s.ServerLog != "/home/logs/server.log" {
 		t.Fatalf("unexpected snapshot: %+v", s)
 	}
 }
 
 func TestSetListen(t *testing.T) {
-	s := New("127.0.0.1:1", 1, "")
+	s := New("127.0.0.1:1", 1, "", "")
 	s.SetStore("/db", nil, stubLister{})
 	s.SetListen("127.0.0.1:2")
 	if h := s.Health(context.Background()); h.Listen != "127.0.0.1:2" {
@@ -55,7 +55,7 @@ func TestHealth_StoreOpenWithProjects(t *testing.T) {
 		return "/bin/pi", nil
 	}
 
-	s := New("127.0.0.1:8741", 2, "/tmp/runs")
+	s := New("127.0.0.1:8741", 2, "/tmp/runs", "/tmp/logs/server.log")
 	s.SetStore("/home/store/harness.db", nil, stubLister{ps: []project.Project{
 		{ID: "u1", Name: "acme/tools", URL: "https://github.com/acme/tools", State: project.StateServing, Boards: []string{"build.board.yaml"}},
 		{ID: "u2", Name: "other/tools", URL: "https://github.com/other/tools", State: project.StateError, Error: "pull failed", Boards: []string{}},
@@ -77,13 +77,16 @@ func TestHealth_StoreOpenWithProjects(t *testing.T) {
 	if h.Logs.Root == nil || *h.Logs.Root != "/tmp/runs" {
 		t.Errorf("logs.root = %v", h.Logs.Root)
 	}
+	if h.Logs.Server != "/tmp/logs/server.log" {
+		t.Errorf("logs.server = %q", h.Logs.Server)
+	}
 	if !h.Pi.Available || h.Pi.Detail != "/bin/pi" {
 		t.Errorf("pi = %+v", h.Pi)
 	}
 }
 
 func TestHealth_StoreNotOpened(t *testing.T) {
-	h := New("127.0.0.1:8741", 1, "").Health(context.Background())
+	h := New("127.0.0.1:8741", 1, "", "").Health(context.Background())
 	if h.Status != api.StatusUnavailable || h.Store.State != api.StoreUnavailable || h.Store.Error == "" {
 		t.Fatalf("health = %+v", h)
 	}
@@ -93,7 +96,7 @@ func TestHealth_StoreNotOpened(t *testing.T) {
 }
 
 func TestHealth_StoreOpenFailed(t *testing.T) {
-	s := New("127.0.0.1:8741", 1, "")
+	s := New("127.0.0.1:8741", 1, "", "")
 	s.SetStore("/db", errors.New("disk full"), nil)
 	h := s.Health(context.Background())
 	if h.Status != api.StatusUnavailable || h.Store.Error != "disk full" || h.Store.Path != "/db" {
@@ -102,7 +105,7 @@ func TestHealth_StoreOpenFailed(t *testing.T) {
 }
 
 func TestHealth_ListFails(t *testing.T) {
-	s := New("127.0.0.1:8741", 1, "")
+	s := New("127.0.0.1:8741", 1, "", "")
 	s.SetStore("/db", nil, stubLister{err: errors.New("database is locked")})
 	h := s.Health(context.Background())
 	if h.Status != api.StatusUnavailable || h.Store.Error != "database is locked" {
@@ -115,7 +118,7 @@ func TestHealth_PiUnavailable(t *testing.T) {
 	t.Cleanup(func() { lookPath = orig })
 	lookPath = func(string) (string, error) { return "", errors.New("missing") }
 
-	h := New("127.0.0.1:8741", 1, "").Health(context.Background())
+	h := New("127.0.0.1:8741", 1, "", "").Health(context.Background())
 	if h.Pi.Available || h.Pi.Detail != "pi not found on PATH" {
 		t.Fatalf("pi = %+v", h.Pi)
 	}

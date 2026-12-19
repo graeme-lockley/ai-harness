@@ -84,6 +84,7 @@ or re-litigate a settled ADR.
 | [0005](adr/0005-go-server-and-cli.md) | Go for `server` and `harness` (CLI) |
 | [0006](adr/0006-typescript-pi-runner-wire.md) | TypeScript Pi runner + in-repo wire protocol |
 | [0007](adr/0007-sqlite-goose-store.md) | SQLite + goose store (target infrastructure) |
+| [0008](adr/0008-injected-slog-server-log.md) | Injected slog for the server log, separate from history events |
 
 ## Conventions
 

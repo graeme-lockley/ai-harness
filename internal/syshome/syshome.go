@@ -22,6 +22,8 @@ func (l Layout) StoreDB() string       { return filepath.Join(l.StoreDir(), "har
 func (l Layout) ReposDir() string      { return filepath.Join(l.Root, "repos") }
 func (l Layout) WorkspacesDir() string { return filepath.Join(l.Root, "workspaces") }
 func (l Layout) RunsDir() string       { return filepath.Join(l.Root, "runs") }
+func (l Layout) LogsDir() string       { return filepath.Join(l.Root, "logs") }
+func (l Layout) ServerLog() string     { return filepath.Join(l.LogsDir(), "server.log") }
 
 // Resolve picks the root: explicit flag, else $SYSTEM_HOME, else ~/.ai-harness.
 func Resolve(flag string, getenv func(string) string) (string, error) {
@@ -41,7 +43,7 @@ func Resolve(flag string, getenv func(string) string) (string, error) {
 // Ensure creates the layout directories under root.
 func Ensure(root string) (Layout, error) {
 	l := Layout{Root: root}
-	for _, dir := range []string{l.StoreDir(), l.ReposDir(), l.WorkspacesDir(), l.RunsDir()} {
+	for _, dir := range []string{l.StoreDir(), l.ReposDir(), l.WorkspacesDir(), l.RunsDir(), l.LogsDir()} {
 		if err := mkdirAll(dir, 0o755); err != nil {
 			return Layout{}, fmt.Errorf("create %s: %w", dir, err)
 		}
