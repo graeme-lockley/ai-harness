@@ -52,7 +52,7 @@ type Move struct {
 // Default pacing: a project that moved nothing is visited again after Base, doubling up to Max.
 const (
 	Base = 2 * time.Second
-	Max  = 60 * time.Second
+	Max  = 5 * time.Minute
 )
 
 // Loop is the coordinator loop.

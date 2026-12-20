@@ -249,11 +249,11 @@ func TestPass_BackoffAndWake(t *testing.T) {
 		t.Fatalf("first pass wait = %v", wait)
 	}
 	var waits []time.Duration
-	for range 7 {
+	for range 9 {
 		f.now = f.now.Add(time.Hour)
 		waits = append(waits, f.loop.pass(ctx))
 	}
-	want := []time.Duration{4 * time.Second, 8 * time.Second, 16 * time.Second, 32 * time.Second, Max, Max, Max}
+	want := []time.Duration{4 * time.Second, 8 * time.Second, 16 * time.Second, 32 * time.Second, 64 * time.Second, 128 * time.Second, 256 * time.Second, Max, Max}
 	if !reflect.DeepEqual(waits, want) {
 		t.Errorf("idle waits = %v, want %v", waits, want)
 	}
