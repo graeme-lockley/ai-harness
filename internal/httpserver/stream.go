@@ -17,6 +17,9 @@ import (
 // SetHub serves the board stream through h; until it is called the stream is unavailable.
 func (s *Server) SetHub(h *boardstream.Hub) { s.hub = h }
 
+// SetRunner serves the Pi runners' WebSocket (not part of the client API) through h.
+func (s *Server) SetRunner(h http.Handler) { s.mux.Handle("GET /runner", h) }
+
 // handleBoardStream upgrades to a WebSocket that streams one board. The request is checked
 // before the upgrade, so a bad one gets an ordinary error response.
 func (s *Server) handleBoardStream(w http.ResponseWriter, r *http.Request) {

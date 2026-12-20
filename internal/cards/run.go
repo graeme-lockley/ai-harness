@@ -1,6 +1,7 @@
 package cards
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -23,8 +24,9 @@ const (
 // Interrupted is the outcome of a run the server stopped before it reported.
 const Interrupted = "interrupted"
 
-// Workspaces says where command steps run: at most Agents workspaces per project under Dir
-// (`$SYSTEM_HOME/workspaces`), with run logs under RunLogs (`$SYSTEM_HOME/runs`).
+// Workspaces says where command and agent steps run: at most Agents workspaces per project
+// under Dir (`$SYSTEM_HOME/workspaces`), with run logs under RunLogs (`$SYSTEM_HOME/runs`).
+// Agents is also the number of harness-wide agent slots.
 type Workspaces struct {
 	Agents  int
 	Dir     string
@@ -70,6 +72,72 @@ func (s *Service) bind(ctx context.Context, tx *sql.Tx, c Card) (name, dir strin
 	return name, dir, err
 }
 
+// FreeSlots is how many more cards can take an agent slot. Lowering Agents below the slots
+// held leaves none free until enough are released.
+func (s *Service) FreeSlots(ctx context.Context) (int, error) {
+	var held int
+	if err := s.store.DB().QueryRowContext(ctx, `SELECT COUNT(slot) FROM cards`).Scan(&held); err != nil {
+		return 0, err
+	}
+	return max(0, s.ws.Agents-held), nil
+}
+
+// HeldSlot is an agent slot a card holds: Running when the card has a run in flight, and Log
+// the log of its current or latest run, if any.
+type HeldSlot struct {
+	Slot    int
+	Card    string
+	Project string
+	Running bool
+	Log     string
+}
+
+// Slots lists the held agent slots, lowest first.
+func (s *Service) Slots(ctx context.Context) ([]HeldSlot, error) {
+	rows, err := s.store.DB().QueryContext(ctx,
+		`SELECT c.slot, c.id, p.name, c.run_id IS NOT NULL,
+		        COALESCE((SELECT r.log FROM runs r WHERE r.card_id = c.id AND r.log != ''
+		                  ORDER BY r.started_at DESC, r.rowid DESC LIMIT 1), '')
+		 FROM cards c JOIN projects p ON p.id = c.project_id WHERE c.slot IS NOT NULL ORDER BY c.slot`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []HeldSlot
+	for rows.Next() {
+		var h HeldSlot
+		if err := rows.Scan(&h.Slot, &h.Card, &h.Project, &h.Running, &h.Log); err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
+
+// takeSlot gives c the lowest free agent slot while fewer than Agents are held.
+func (s *Service) takeSlot(ctx context.Context, tx *sql.Tx, c Card) (*int, error) {
+	var slot int
+	err := tx.QueryRowContext(ctx,
+		`UPDATE cards SET slot = (
+		     SELECT MIN(n) FROM (SELECT 0 AS n UNION SELECT slot + 1 FROM cards WHERE slot IS NOT NULL)
+		     WHERE n NOT IN (SELECT slot FROM cards WHERE slot IS NOT NULL))
+		 WHERE id = ? AND (SELECT COUNT(slot) FROM cards) < ? RETURNING slot`, c.ID, s.ws.Agents).Scan(&slot)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("%w: all %d agent slots are held", ErrNoSlot, s.ws.Agents)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &slot, nil
+}
+
+// logSlot records an agent slot taken or released by c; slot is nil when there was none.
+func (s *Service) logSlot(ctx context.Context, msg string, c Card, slot *int) {
+	if slot != nil {
+		s.log.InfoContext(ctx, msg, "slot", *slot, "card", c.ID, "project", c.ProjectName)
+	}
+}
+
 // release frees the workspace bound to a card, returning its name, or "" when it had none.
 func release(ctx context.Context, tx *sql.Tx, cardID string) (string, error) {
 	var name string
@@ -102,7 +170,7 @@ func commandStep(b board.Board, col board.Column, c Card) (board.Step, string, b
 	if st.Name == board.ActionStep {
 		kind = KindAction
 	}
-	return st, kind, ok && st.Kind == board.Command
+	return st, kind, ok && (st.Kind == board.Command || st.Kind == board.Agent)
 }
 
 // Dispatch records a run of the command a card is waiting on and returns the job to run it in
@@ -120,14 +188,30 @@ func (s *Service) Dispatch(ctx context.Context, id string) (execute.Job, error) 
 		return execute.Job{}, fmt.Errorf("%w: card %s is not waiting on a command in %s", ErrWrongPosition, c.ID, label(c.Position))
 	}
 	job := execute.Job{
-		RunID: s.newID(), Project: c.ProjectName, Card: c.ID, Step: st.Name, Run: st.Run, Timeout: st.Timeout,
-		Remote: d.Remote, Branch: branch(c.Facts), Content: c.File, Facts: c.Facts,
-		Requirements: jobRequirements(col, c, d),
+		RunID: s.newID(), Project: c.ProjectName, Card: c.ID, Step: st.Name, Kind: execute.KindCommand, Run: st.Run,
+		Timeout: st.Timeout, Remote: d.Remote, Branch: branch(c.Facts), Content: c.File, Facts: c.Facts,
+		Requirements: jobRequirements(col, c, d), Slot: -1,
+	}
+	if st.Kind == board.Agent {
+		job.Kind, job.PromptPath = execute.KindAgent, st.Prompt
+		if job.Appendix, err = s.appendix(ctx, col, c, d); err != nil {
+			return execute.Job{}, err
+		}
+		if job.Model, err = s.cfg.Model(st.Model); err != nil {
+			job.ModelError = err.Error()
+		}
 	}
 	job.Log = filepath.Join(s.ws.RunLogs, filepath.FromSlash(c.ProjectName), c.ID, job.RunID+".log")
 	bound := false
+	var slot *int
 	at := s.now().UTC()
 	if _, err := s.store.Mutate(ctx, func(tx *sql.Tx, seq int64) error {
+		if st.Kind == board.Agent && c.Slot == nil {
+			var err error
+			if slot, err = s.takeSlot(ctx, tx, c); err != nil {
+				return err
+			}
+		}
 		err := tx.QueryRowContext(ctx, `SELECT name, dir, freshen FROM workspaces WHERE card_id = ?`, c.ID).
 			Scan(&job.Workspace, &job.Dir, &job.Freshen)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -138,9 +222,10 @@ func (s *Service) Dispatch(ctx context.Context, id string) (execute.Job, error) 
 			return err
 		}
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO runs (id, card_id, project_id, column_id, step, kind, attempt, started_at, log)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			job.RunID, c.ID, c.ProjectID, col.ID, st.Name, kind, c.Attempts+1, at.Format(time.RFC3339Nano), job.Log); err != nil {
+			`INSERT INTO runs (id, card_id, project_id, column_id, step, kind, attempt, started_at, log, model)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			job.RunID, c.ID, c.ProjectID, col.ID, st.Name, kind, c.Attempts+1, at.Format(time.RFC3339Nano), job.Log,
+			job.Model); err != nil {
 			return err
 		}
 		err = tx.QueryRowContext(ctx,
@@ -158,6 +243,10 @@ func (s *Service) Dispatch(ctx context.Context, id string) (execute.Job, error) 
 	}); err != nil {
 		return execute.Job{}, err
 	}
+	if st.Kind == board.Agent {
+		job.Slot = *cmp.Or(slot, c.Slot)
+	}
+	s.logSlot(ctx, "slot taken", c, slot)
 	if bound {
 		s.logWorkspace(ctx, "workspace bound", c, job.Workspace)
 	}
@@ -234,11 +323,11 @@ func (s *Service) Complete(ctx context.Context, res execute.Result) error {
 		err := tx.QueryRowContext(ctx,
 			`UPDATE cards SET title = ?, priority = ?, fields = ?, body = ?, revision = revision + ?, facts = ?,
 			        step = ?, attempts = ?, failed = ?, run_id = NULL, sub_column = ?,
-			        rank = CASE WHEN ? THEN `+nextRank+` ELSE rank END
+			        rank = CASE WHEN ? THEN `+nextRank+` ELSE rank END, slot = CASE WHEN ? THEN NULL ELSE slot END
 			 WHERE id = ? AND run_id = ? RETURNING revision, rank`,
 			c.Title, c.Priority, toJSON(c.Fields), c.Body, harvested, toJSON(c.Facts),
 			c.Step, c.Attempts, c.Failed, c.Position.SubColumn,
-			moved, c.ProjectID, c.Board, c.Position.Column, c.Position.SubColumn,
+			moved, c.ProjectID, c.Board, c.Position.Column, c.Position.SubColumn, moved,
 			c.ID, res.RunID).Scan(&c.Revision, &c.Rank)
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("%w: card %s is not running %s", ErrWrongPosition, c.ID, res.RunID)
@@ -279,6 +368,9 @@ func (s *Service) Complete(ctx context.Context, res execute.Result) error {
 	}
 	if moved {
 		s.log.InfoContext(ctx, "card moved", "card", c.ID, "from", label(from), "to", label(c.Position))
+	}
+	if moved {
+		s.logSlot(ctx, "slot released", c, c.Slot)
 	}
 	s.logWorkspace(ctx, "workspace released", c, ws)
 	s.logFailure(ctx, c)
@@ -338,7 +430,7 @@ func exitCode(code int) any {
 }
 
 // Restart sends a failed card to the bottom of its column's ready with its attempts cleared,
-// releasing its workspace.
+// releasing its workspace and agent slot.
 func (s *Service) Restart(ctx context.Context, ref string) (Card, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -367,6 +459,7 @@ func (s *Service) Restart(ctx context.Context, ref string) (Card, error) {
 	}
 	c.Position.SubColumn, c.Step, c.Attempts, c.Failed = Ready, 0, 0, false
 	s.log.InfoContext(ctx, "card restarted", "card", c.ID, "column", c.Position.Column)
+	s.logSlot(ctx, "slot released", c, c.Slot)
 	s.logWorkspace(ctx, "workspace released", c, ws)
 	s.notify(c.ProjectID)
 	s.decorate(ctx, &c)
@@ -374,11 +467,11 @@ func (s *Service) Restart(ctx context.Context, ref string) (Card, error) {
 }
 
 // requeue sends c to the bottom of its column's ready, cleared to start again, and releases its
-// workspace — provided the card is still where c was read, failed as c is, and running run (""
+// workspace and agent slot — provided the card is still where c was read, failed as c is, and running run (""
 // for none). Otherwise it returns sql.ErrNoRows.
 func requeue(ctx context.Context, tx *sql.Tx, c Card, run string) (string, error) {
 	err := tx.QueryRowContext(ctx,
-		`UPDATE cards SET sub_column = 'ready', rank = `+nextRank+`, step = 0, attempts = 0, failed = 0, run_id = NULL
+		`UPDATE cards SET sub_column = 'ready', rank = `+nextRank+`, step = 0, attempts = 0, failed = 0, run_id = NULL, slot = NULL
 		 WHERE id = ? AND column_id = ? AND sub_column = ? AND failed = ? AND COALESCE(run_id, '') = ? RETURNING rank`,
 		c.ProjectID, c.Board, c.Position.Column, Ready,
 		c.ID, c.Position.Column, c.Position.SubColumn, c.Failed, run).Scan(new(int))
@@ -395,7 +488,7 @@ type inFlight struct {
 }
 
 // Requeue recovers from a stop with runs in flight: each such run is marked interrupted and its
-// card goes back to the bottom of its column's ready, releasing its workspace. The server calls
+// card goes back to the bottom of its column's ready, releasing its workspace and agent slot. The server calls
 // it before the coordinator starts.
 func (s *Service) Requeue(ctx context.Context) error {
 	s.mu.Lock()
@@ -427,6 +520,7 @@ func (s *Service) Requeue(ctx context.Context) error {
 		to.SubColumn = Ready
 		s.log.WarnContext(ctx, "run interrupted", "card", f.c.ID, "run_id", f.run, "step", f.step)
 		s.log.InfoContext(ctx, "card moved", "card", f.c.ID, "from", label(f.c.Position), "to", label(to))
+		s.logSlot(ctx, "slot released", f.c, f.c.Slot)
 		s.logWorkspace(ctx, "workspace released", f.c, ws)
 		s.notify(f.c.ProjectID)
 	}
@@ -436,7 +530,7 @@ func (s *Service) Requeue(ctx context.Context) error {
 // inFlight lists the runs in flight, top of the board first.
 func (s *Service) inFlight(ctx context.Context) ([]inFlight, error) {
 	rows, err := s.store.DB().QueryContext(ctx,
-		`SELECT c.id, c.project_id, p.name, c.board, c.column_id, c.sub_column, r.id, r.step
+		`SELECT c.id, c.project_id, p.name, c.board, c.column_id, c.sub_column, c.slot, r.id, r.step
 		 FROM cards c JOIN runs r ON r.id = c.run_id JOIN projects p ON p.id = c.project_id ORDER BY c.rank, c.id`)
 	if err != nil {
 		return nil, err
@@ -446,7 +540,7 @@ func (s *Service) inFlight(ctx context.Context) ([]inFlight, error) {
 	for rows.Next() {
 		var f inFlight
 		if err := rows.Scan(&f.c.ID, &f.c.ProjectID, &f.c.ProjectName, &f.c.Board, &f.c.Position.Column,
-			&f.c.Position.SubColumn, &f.run, &f.step); err != nil {
+			&f.c.Position.SubColumn, &f.c.Slot, &f.run, &f.step); err != nil {
 			return nil, err
 		}
 		found = append(found, f)

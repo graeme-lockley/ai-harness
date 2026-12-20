@@ -35,8 +35,9 @@ point at it. After that, the store holds the order and this list is retired.
 | 7 | [Workspaces and command actions](cards/b8336668-a00a-4455-95d6-96c7155dc3f2-workspaces-and-commands.md) | done |
 | 8 | [Card requirements gate](cards/e6a4f031-9909-4619-aebd-69d45fdda1b5-card-requirements-gate.md) | done |
 | 9 | [Board stream over WebSocket](cards/5a3cab41-09c1-40b1-a3d7-ccb1d16990cb-board-stream.md) | done |
-| 10 | [Pi runner and agent actions](cards/ed103471-ba55-4f78-afd0-b685d4a7076f-pi-runner.md) | next |
-| 11 | [Land onto main](cards/e89145ba-df73-4b10-b10b-acb26baf4603-land.md) | |
+| 10 | [Pi runner and agent actions](cards/ed103471-ba55-4f78-afd0-b685d4a7076f-pi-runner.md) | done |
+| 11 | [Agents and log follow](cards/0595c339-68ab-4a6b-9ff2-6d757fd54aac-agents-and-logs.md) | next |
+| 12 | [Land onto main](cards/e89145ba-df73-4b10-b10b-acb26baf4603-land.md) | |
 
 New cards are added at the bottom unless deliberately reordered, matching how a card arriving in
 a sub-column is appended.

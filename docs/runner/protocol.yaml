@@ -1,18 +1,25 @@
-# Server ↔ Pi runner wire (framework)
+# Server ↔ Pi runner wire
 # Not the client API — see docs/api/.
 # Grown incrementally — docs/runner/README.md, ADR-0006.
 
-version: 0.1.0
+version: 0.2.0
 title: ai-harness runner protocol
 
 description: |
   Bidirectional sync + async messages between the Go server and a spawned TypeScript Pi
-  runner over WebSocket (runner connects back to the server).
+  runner over WebSocket (runner connects back to the server). One runner process, one
+  connection and one run: the runner exits when the run ends or the connection closes.
 
 transport:
   kind: websocket
   direction: runner_dials_server
-  note: Path, port, and run-scoped auth are Technical design.
+  path: /runner
+  url_env: HARNESS_RUNNER_URL
+  auth: |
+    `Authorization: Bearer <token>`, the token in HARNESS_RUNNER_TOKEN. The server makes 32
+    random bytes, hex-encoded, for each run; a token works for one connection and dies with
+    its run. A missing, unknown or used token gets 401. The path is on the server's listener
+    but is not part of the client API.
 
 envelope:
   type: object
@@ -26,18 +33,85 @@ envelope:
       format: date-time
     run_id:
       type: string
-      description: Correlates to Architecture run record
-    # Sync only: correlate request/response
+      description: The run record's id (HARNESS_RUN_ID)
     id:
       type: string
-      description: Correlation id for sync request/response pairs
+      description: Correlation id; a sync request carries one and its `ack` repeats it
     payload:
       description: Type-specific body
 
-# Sync = request/response (use envelope.id). Async = push (no required reply).
-# Domain messages added per slice — none yet.
+# Sync = request/response: the receiver answers each request with an `ack` carrying its id.
 sync:
-  messages: {}
+  ack:
+    description: Receipt of a sync request; no payload.
+  messages:
+    run:
+      direction: server_to_runner
+      description: Start Pi in the workspace with the prompt. Sent once, after `ready`.
+      payload:
+        type: object
+        required: [prompt, cwd]
+        properties:
+          prompt:
+            type: string
+            description: The prompt file followed by the harness appendix
+          model:
+            type: string
+            description: Pi model as provider/id; absent or empty for Pi's default
+          cwd:
+            type: string
+            description: The card workspace
+    cancel:
+      direction: server_to_runner
+      description: |
+        Stop the run (budget exceeded or server stopping). The runner aborts Pi, closes its
+        stdin and sends SIGTERM, then SIGKILL after a grace period, and reports `result`
+        stuck. The server kills the runner's process group if it lingers.
+    result:
+      direction: runner_to_server
+      description: |
+        How the run ended; sent once. `ok` when Pi settled normally; `stuck` when Pi was
+        aborted, its last assistant message stopped with an error, it refused the prompt,
+        could not start, exited before settling, or the run was cancelled. After the ack the
+        runner shuts Pi down and closes the connection.
+      payload:
+        type: object
+        required: [outcome, summary]
+        properties:
+          outcome:
+            type: string
+            enum: [ok, stuck]
+          summary:
+            type: string
+            description: Why the run is stuck; empty for ok
 
+# Async = push, no reply.
 async:
-  messages: {}
+  messages:
+    ready:
+      direction: runner_to_server
+      description: First message after connecting.
+      payload:
+        type: object
+        required: [pid]
+        properties:
+          pid:
+            type: integer
+            description: The runner's process id
+    pi_event:
+      direction: runner_to_server
+      description: |
+        One record from Pi's RPC stdout (`pi --mode rpc`), as Pi wrote it: events such as
+        agent_start, message_update, tool_execution_start/_end, auto_retry_start/_end,
+        agent_end and agent_settled, and command responses. Records are split on LF only.
+      payload:
+        type: object
+    pi_stderr:
+      direction: runner_to_server
+      description: One line of Pi's stderr, or a stdout line that is not JSON.
+      payload:
+        type: object
+        required: [line]
+        properties:
+          line:
+            type: string

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fail unless every Go package with statements reports 100% coverage.
+# Fail unless every Go package with statements, and the TypeScript runner, reports 100% coverage.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
@@ -35,3 +35,9 @@ bad="$(go tool cover -func="$profile" | awk '
 }
 
 echo "coverage: 100% of statements"
+
+# runner/bunfig.toml holds the runner to 100% of lines and functions; bun test fails below it.
+# CI's go job sets SKIP_RUNNER, its runner job runs these.
+[ -n "${SKIP_RUNNER:-}" ] && exit 0
+(cd runner && bun test)
+echo "runner coverage: 100%"

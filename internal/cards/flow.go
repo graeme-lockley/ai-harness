@@ -36,8 +36,9 @@ type FlowCard struct {
 	// Failed cards wait for a restart; Running cards wait for their run to complete.
 	Failed  bool
 	Running bool
-	// Bound cards hold a workspace.
-	Bound bool
+	// Bound cards hold a workspace; Slotted cards hold an agent slot.
+	Bound   bool
+	Slotted bool
 }
 
 // AnswerRequest resolves the human step a card waits on. Facts are recorded on the card, last
@@ -52,7 +53,7 @@ type AnswerRequest struct {
 func (s *Service) Flow(ctx context.Context, projectID, boardID string) ([]FlowCard, error) {
 	rows, err := s.store.DB().QueryContext(ctx,
 		`SELECT id, priority, column_id, sub_column, rank, step, attempts, failed, run_id IS NOT NULL,
-		        EXISTS (SELECT 1 FROM workspaces w WHERE w.card_id = cards.id)
+		        EXISTS (SELECT 1 FROM workspaces w WHERE w.card_id = cards.id), slot IS NOT NULL
 		 FROM cards WHERE project_id = ? AND board = ? AND sub_column IS NOT NULL ORDER BY rank, id`, projectID, boardID)
 	if err != nil {
 		return nil, err
@@ -62,7 +63,7 @@ func (s *Service) Flow(ctx context.Context, projectID, boardID string) ([]FlowCa
 	for rows.Next() {
 		var c FlowCard
 		if err := rows.Scan(&c.ID, &c.Priority, &c.Position.Column, &c.Position.SubColumn, &c.Rank, &c.Step,
-			&c.Attempts, &c.Failed, &c.Running, &c.Bound); err != nil {
+			&c.Attempts, &c.Failed, &c.Running, &c.Bound, &c.Slotted); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -71,11 +72,13 @@ func (s *Service) Flow(ctx context.Context, projectID, boardID string) ([]FlowCa
 }
 
 // Start moves a card from ready to doing in a column the coordinator can work. A column with
-// command steps binds the card to a workspace of its project, refusing with ErrNoWorkspace
-// when the project already has every agent's worth bound.
+// command or agent steps binds the card to a workspace of its project, refusing with
+// ErrNoWorkspace when the project already has every agent's worth bound; an agent column also
+// takes the lowest free agent slot, refusing with ErrNoSlot when every slot is held.
 func (s *Service) Start(ctx context.Context, id string) error {
 	var c Card
 	var ws string
+	var slot *int
 	err := s.advance(ctx, id, Ready, func(_ Card, col board.Column, _ board.Board) (Position, error) {
 		if !col.Workable() {
 			return Position{}, fmt.Errorf("%w: column %q cannot be worked yet", ErrWrongPosition, col.ID)
@@ -83,12 +86,19 @@ func (s *Service) Start(ctx context.Context, id string) error {
 		return Position{Column: col.ID, SubColumn: Doing}, nil
 	}, func(ctx context.Context, tx *sql.Tx, card Card, b board.Board, _ Position) (err error) {
 		c = card
-		if col, _, _ := b.Column(c.Position.Column); col.NeedsWorkspace() {
+		col, _, _ := b.Column(c.Position.Column)
+		if col.NeedsSlot() {
+			if slot, err = s.takeSlot(ctx, tx, c); err != nil {
+				return err
+			}
+		}
+		if col.NeedsWorkspace() {
 			ws, _, err = s.bind(ctx, tx, c)
 		}
 		return err
 	})
 	if err == nil {
+		s.logSlot(ctx, "slot taken", c, slot)
 		s.logWorkspace(ctx, "workspace bound", c, ws)
 	}
 	return err
@@ -105,7 +115,7 @@ func (s *Service) Finish(ctx context.Context, id string) error {
 }
 
 // Publish moves a card from done to published when the column keeps its output, releasing
-// its workspace. A command publish goes through Dispatch and Complete instead.
+// its workspace and agent slot. A command publish goes through Dispatch and Complete instead.
 func (s *Service) Publish(ctx context.Context, id string) error {
 	var c Card
 	var ws string
@@ -120,6 +130,7 @@ func (s *Service) Publish(ctx context.Context, id string) error {
 		return err
 	})
 	if err == nil {
+		s.logSlot(ctx, "slot released", c, c.Slot)
 		s.logWorkspace(ctx, "workspace released", c, ws)
 	}
 	return err
@@ -189,9 +200,10 @@ func (s *Service) advance(
 		}
 		err := tx.QueryRowContext(ctx,
 			`UPDATE cards SET column_id = ?, sub_column = ?, rank = `+nextRank+`, step = 0,
-			        attempts = CASE WHEN ? THEN 0 ELSE attempts END
+			        attempts = CASE WHEN ? THEN 0 ELSE attempts END, slot = CASE WHEN ? THEN NULL ELSE slot END
 			 WHERE id = ? AND column_id = ? AND sub_column = ? AND failed = 0 AND run_id IS NULL RETURNING id`,
 			to.Column, nullable(to.SubColumn), c.ProjectID, c.Board, to.Column, to.SubColumn, to.Column != c.Position.Column,
+			to.SubColumn == Published,
 			c.ID, c.Position.Column, c.Position.SubColumn).Scan(new(string))
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("%w: card %s moved", ErrWrongPosition, c.ID)

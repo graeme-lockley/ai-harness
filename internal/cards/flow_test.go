@@ -164,7 +164,7 @@ func TestFlow_WIP(t *testing.T) {
 func TestFlow_WrongPositions(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
-	f.useBoard(t, flowBoard+"  - id: implement\n    wip: 1\n    action: { type: agent }\n  - id: last\n    next:\n      - { column: intake, when: facts.rework }\n")
+	f.useBoard(t, flowBoard+"  - id: implement\n    wip: 1\n    action: { type: human }\n    gates:\n      - { id: judge, type: llm }\n  - id: last\n    next:\n      - { column: intake, when: facts.rework }\n")
 
 	if err := f.svc.Start(ctx, "abc"); !errors.Is(err, ErrCardNotFound) {
 		t.Errorf("unknown card: %v", err)

@@ -3,9 +3,11 @@ package runtime
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 
 	"github.com/graeme-lockley/ai-harness/api"
+	"github.com/graeme-lockley/ai-harness/internal/cards"
 	"github.com/graeme-lockley/ai-harness/internal/project"
 )
 
@@ -124,5 +126,41 @@ func TestHealth_PiUnavailable(t *testing.T) {
 	}
 	if h.Logs.Root != nil {
 		t.Errorf("logs.root = %v, want nil", *h.Logs.Root)
+	}
+}
+
+type stubSlots struct {
+	held []cards.HeldSlot
+	err  error
+}
+
+func (s stubSlots) Slots(context.Context) ([]cards.HeldSlot, error) { return s.held, s.err }
+
+func TestHealth_Slots(t *testing.T) {
+	s := New("127.0.0.1:1", 3, "/runs", "")
+	s.SetStore("/db", nil, stubLister{})
+	status := map[string]string{"c0": "running", "c1": "stopped"}
+	s.SetSlots(stubSlots{held: []cards.HeldSlot{
+		{Slot: 0, Card: "c0", Project: "acme/tools", Running: true, Log: "/runs/c0/r1.log"},
+		{Slot: 1, Card: "c1", Project: "acme/tools", Running: false, Log: "/runs/c1/r2.log"},
+		{Slot: 2, Card: "c2", Project: "acme/web", Running: true},
+	}}, func(card string) string { return status[card] })
+	h := s.Health(context.Background())
+	want := []api.HealthAgentRun{
+		{Slot: 0, CardId: "c0", Project: "acme/tools", PiStatus: "running", LogUrl: "/runs/c0/r1.log"},
+		{Slot: 1, CardId: "c1", Project: "acme/tools", PiStatus: Idle, LogUrl: "/runs/c1/r2.log"},
+		{Slot: 2, CardId: "c2", Project: "acme/web", PiStatus: Idle},
+	}
+	if h.Agents.Held != 3 || h.Agents.Slots != 3 || !reflect.DeepEqual(h.Agents.Running, want) {
+		t.Errorf("agents = %+v", h.Agents)
+	}
+	links := []api.HealthLogLink{{Slot: 0, Path: "/runs/c0/r1.log"}, {Slot: 1, Path: "/runs/c1/r2.log"}}
+	if !reflect.DeepEqual(h.Logs.Slots, links) {
+		t.Errorf("log links = %+v", h.Logs.Slots)
+	}
+
+	s.SetSlots(stubSlots{err: errors.New("locked")}, nil)
+	if h := s.Health(context.Background()); h.Status != api.HealthStatusUnavailable || h.Store.Error != "locked" {
+		t.Errorf("slots failing = %+v", h)
 	}
 }

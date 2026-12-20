@@ -70,7 +70,7 @@ func fc(id, priority, column, sub string, rank, step int) cards.FlowCard {
 
 func TestNextMove(t *testing.T) {
 	b := parse(t, twoHuman)
-	agent := parse(t, twoHuman+"  - id: build\n    wip: 1\n    action: { type: agent }\n")
+	agent := parse(t, twoHuman+"  - id: build\n    wip: 1\n    action: { type: human }\n    gates:\n      - { id: judge, type: llm }\n")
 	cases := []struct {
 		name  string
 		b     board.Board
@@ -104,7 +104,7 @@ func TestNextMove(t *testing.T) {
 		{"cards in unknown columns are ignored", b, []cards.FlowCard{fc("s", "normal", "gone", "ready", 0, 0)}, Move{}, false},
 	}
 	for _, tc := range cases {
-		got, found := NextMove(tc.b, tc.flow, 1)
+		got, found := NextMove(tc.b, tc.flow, 1, 1)
 		if got != tc.want || found != tc.found {
 			t.Errorf("%s: got %+v %v, want %+v %v", tc.name, got, found, tc.want, tc.found)
 		}
@@ -126,7 +126,7 @@ func TestNextMove_CardGates(t *testing.T) {
 		{"the human action waits", []cards.FlowCard{fc("a", "normal", "intake", "doing", 0, 0), running}, Move{}},
 	}
 	for _, tc := range cases {
-		got, found := NextMove(b, tc.flow, 0)
+		got, found := NextMove(b, tc.flow, 0, 0)
 		if got != tc.want || found != (tc.want != Move{}) {
 			t.Errorf("%s: got %+v %v, want %+v", tc.name, got, found, tc.want)
 		}
@@ -168,7 +168,47 @@ func TestNextMove_Commands(t *testing.T) {
 		{"a failed card still holds WIP", []cards.FlowCard{failed, fc("p", "normal", "intake", "published", 0, 0)}, 1, Move{}},
 	}
 	for _, tc := range cases {
-		got, found := NextMove(b, tc.flow, tc.free)
+		got, found := NextMove(b, tc.flow, tc.free, 0)
+		if got != tc.want || found != (tc.want != Move{}) {
+			t.Errorf("%s: got %+v %v, want %+v", tc.name, got, found, tc.want)
+		}
+	}
+}
+
+// withAgent is an agent column after intake.
+const withAgent = `id: build
+version: 1
+entry: intake
+columns:
+  - id: intake
+    wip: unlimited
+    action: { type: human }
+  - id: build
+    wip: unlimited
+    action: { type: agent, prompt: prompts/implement.md }
+    gates:
+      - { id: sign, type: human }
+`
+
+func TestNextMove_Agents(t *testing.T) {
+	b := parse(t, withAgent)
+	held := func(c cards.FlowCard) cards.FlowCard { c.Bound, c.Slotted = true, true; return c }
+	cases := []struct {
+		name        string
+		flow        []cards.FlowCard
+		free, slots int
+		want        Move
+	}{
+		{"start needs a free slot", []cards.FlowCard{fc("a", "normal", "build", "ready", 0, 0)}, 1, 0, Move{}},
+		{"start needs a free workspace", []cards.FlowCard{fc("a", "normal", "build", "ready", 0, 0)}, 0, 1, Move{}},
+		{"start with a slot and a workspace", []cards.FlowCard{fc("a", "normal", "build", "ready", 0, 0)}, 1, 1, Move{Start, "a"}},
+		{"a card holding both dispatches", []cards.FlowCard{held(fc("a", "normal", "build", "doing", 0, 0))}, 0, 0, Move{Dispatch, "a"}},
+		{"a card without a slot dispatches while one is free", []cards.FlowCard{fc("a", "normal", "build", "doing", 0, 0)}, 1, 1, Move{Dispatch, "a"}},
+		{"a card without a slot waits for one", []cards.FlowCard{fc("a", "normal", "build", "doing", 0, 0)}, 1, 0, Move{}},
+		{"a human gate in an agent column waits", []cards.FlowCard{held(fc("a", "normal", "build", "doing", 0, 1))}, 1, 1, Move{}},
+	}
+	for _, tc := range cases {
+		got, found := NextMove(b, tc.flow, tc.free, tc.slots)
 		if got != tc.want || found != (tc.want != Move{}) {
 			t.Errorf("%s: got %+v %v, want %+v", tc.name, got, found, tc.want)
 		}
@@ -186,6 +226,9 @@ type fakeCards struct {
 	flowErr error
 	free    int
 	freeErr error
+	// slots is the free agent slots, slotsErr what FreeSlots fails with.
+	slots    int
+	slotsErr error
 	// completeCtx is the context the last Complete was given.
 	completeCtx context.Context
 }
@@ -265,6 +308,8 @@ func (f *fakeCards) Complete(ctx context.Context, res execute.Result) error {
 }
 
 func (f *fakeCards) FreeWorkspaces(context.Context, string) (int, error) { return f.free, f.freeErr }
+
+func (f *fakeCards) FreeSlots(context.Context) (int, error) { return f.slots, f.slotsErr }
 
 // fakeExec holds each run until the test reports it.
 type fakeExec struct {
@@ -508,7 +553,14 @@ func TestPass_Errors(t *testing.T) {
 		t.Errorf("free workspaces failure records = %v", recs)
 	}
 
-	for _, err := range []error{cards.ErrColumnFull, cards.ErrWrongPosition, cards.ErrNoWorkspace} {
+	f = newFixture(t, "p1")
+	f.cards.slotsErr = errors.New("busy")
+	f.loop.pass(ctx)
+	if recs := f.records(t, "coordinator pass failed"); len(recs) != 1 || recs[0]["err"] != "busy" {
+		t.Errorf("free slots failure records = %v", recs)
+	}
+
+	for _, err := range []error{cards.ErrColumnFull, cards.ErrWrongPosition, cards.ErrNoWorkspace, cards.ErrNoSlot} {
 		f = newFixture(t, "p1")
 		f.cards.flow["p1"] = []cards.FlowCard{fc("a", "normal", "intake", "ready", 0, 0)}
 		f.cards.fail[Start] = fmt.Errorf("%w: raced", err)

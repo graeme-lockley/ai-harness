@@ -278,6 +278,7 @@ func validate(b Board, wantID string) []string {
 				add("%s: action attempts must not be negative", label)
 			}
 			step(add, label+": action", c.Action.Type, c.Action.Run, c.Action.Timeout)
+			agent(add, label+": action", *c.Action)
 		}
 		gates := map[string]bool{}
 		for j, g := range c.Gates {
@@ -344,6 +345,30 @@ func require(add func(string, ...any), label string, g Gate) {
 				add("%s: require %s: %q is listed twice", label, l.kind, n)
 			}
 			seen[n] = true
+		}
+	}
+}
+
+// agent checks what an agent action needs: a prompt, a budget that is a positive Go duration
+// when given, and a model on every escalation rung.
+func agent(add func(string, ...any), label string, a Action) {
+	if a.Type != Agent {
+		return
+	}
+	if strings.TrimSpace(a.Prompt) == "" {
+		add("%s: an agent needs prompt", label)
+	}
+	if a.Budget != "" {
+		if d, err := time.ParseDuration(a.Budget); err != nil || d <= 0 {
+			add("%s: budget must be a positive duration such as 45m, not %q", label, a.Budget)
+		}
+	}
+	for i, e := range a.Escalation {
+		if strings.TrimSpace(e.Model) == "" {
+			add("%s: escalation[%d]: model is required", label, i)
+		}
+		if e.Attempts < 0 {
+			add("%s: escalation[%d]: attempts must not be negative", label, i)
 		}
 	}
 }

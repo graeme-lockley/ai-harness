@@ -672,7 +672,7 @@ components:
           description: "The human step the card waits on in `doing`: `action` or a gate id; empty otherwise"
         running:
           type: string
-          description: "The step of the command run in flight: `action`, a gate id or `publish`; empty otherwise"
+          description: "The step of the command or agent run in flight: `action`, a gate id or `publish`; empty otherwise"
         facts:
           type: object
           additionalProperties: true
@@ -776,7 +776,7 @@ components:
           description: Failed tries in the current column
         running:
           type: string
-          description: "The step of the command run in flight: `action`, a gate id or `publish`; empty otherwise"
+          description: "The step of the command or agent run in flight: `action`, a gate id or `publish`; empty otherwise"
         last_run:
           $ref: "#/components/schemas/CardRun"
           x-go-type-skip-optional-pointer: false
@@ -968,7 +968,7 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/HealthAgentRun"
-          description: Held/running slot detail; empty when idle
+          description: Each held slot, lowest first; empty when no slot is held
 
     HealthAgentRun:
       type: object
@@ -983,13 +983,17 @@ components:
           description: Card GUID when a card holds the slot
         project:
           type: string
-          description: Project id when known
+          description: Name (owner/repo) of the project of the card holding the slot
         piStatus:
           type: string
-          description: Pi/runner liveness for this slot (e.g. idle, starting, running, stopped, unknown)
+          description: |
+            Pi/runner liveness for this slot: `idle` when the card has no run in flight (it
+            waits on a human step, or has failed and keeps its slot); otherwise the agent's
+            live status — `starting` (runner spawned, not yet running Pi), `running` (Pi has
+            the prompt) or `stopped` (the agent run ended; a command gate may be running).
         logUrl:
           type: string
-          description: Path or URL to this slot's run log when available
+          description: Path of the card's current or latest run log, when it has one
 
     HealthPi:
       type: object

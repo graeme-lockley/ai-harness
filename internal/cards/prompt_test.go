@@ -1,0 +1,169 @@
+package cards
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/graeme-lockley/ai-harness/internal/execute"
+	"github.com/graeme-lockley/ai-harness/internal/serverconfig"
+)
+
+// promptBoard has an agent column with card, command and human gates, and an agent column
+// whose model is not defined.
+const promptBoard = `id: build
+version: 1
+entry: intake
+columns:
+  - id: intake
+    wip: unlimited
+    action: { type: human }
+  - id: build
+    wip: unlimited
+    action: { type: agent, prompt: prompts/implement.md, budget: 45m, escalation: [{ model: cheap, attempts: 9 }] }
+    gates:
+      - { id: shape, type: card, require: { fields: [estimate, owner], sections: [Scope], checklists: [Tasks] } }
+      - { id: unit, type: command, run: go test }
+      - { id: sign, type: human }
+  - id: fix
+    wip: unlimited
+    action: { type: agent, prompt: prompts/fix.md, escalation: [{ model: missing }] }
+`
+
+func promptFixture(t *testing.T) *fixture {
+	t.Helper()
+	f := newFixture(t)
+	f.useBoard(t, promptBoard)
+	f.svc.SetWorkspaces(Workspaces{Agents: 9, Dir: t.TempDir(), RunLogs: t.TempDir()})
+	f.svc.SetServerConfig(serverconfig.Config{Models: map[string]string{"cheap": "litellm/deepseek-v4-flash"}})
+	return f
+}
+
+// doing places a new card in column's doing at step.
+func (f *fixture) doing(t *testing.T, column string, step int) string {
+	t.Helper()
+	id := f.at(t, column)
+	f.exec(t, `UPDATE cards SET sub_column = 'doing', step = ? WHERE id = ?`, step, id)
+	return id
+}
+
+func contains(t *testing.T, what, s string, want ...string) {
+	t.Helper()
+	for _, w := range want {
+		if !strings.Contains(s, w) {
+			t.Errorf("%s lacks %q:\n%s", what, w, s)
+		}
+	}
+}
+
+func TestDispatch_AgentJob(t *testing.T) {
+	f := promptFixture(t)
+	id := f.doing(t, "build", 0)
+	job := f.dispatch(t, id)
+	if job.Kind != execute.KindAgent || job.PromptPath != "prompts/implement.md" || job.Model != "litellm/deepseek-v4-flash" ||
+		job.ModelError != "" || job.Timeout != 45*time.Minute || job.Slot != 0 || job.Run != "" || job.Requirements == "" {
+		t.Errorf("job = %+v", job)
+	}
+	contains(t, "appendix", job.Appendix,
+		"## Card requirements\n\nThe card must meet these before it leaves build.\n",
+		"### Gate shape\n\n- Field `estimate` (enum: s, m, l)\n- Field `owner` (not declared by template story)\n",
+		"- Section `## Scope`\n",
+		"- Checklist `## Tasks`, every item ticked (not declared by template story)\n",
+		"## Harness contract", "`$HARNESS_CARD`", "`$HARNESS_OUTPUT`", `{"outcome": "stuck", "summary": "why"}`)
+	if strings.Contains(job.Appendix, "Previous attempt") || strings.Contains(job.Appendix, "cannot be checked") {
+		t.Errorf("a first attempt carries no evidence:\n%s", job.Appendix)
+	}
+	if n := f.count(t, `SELECT COUNT(*) FROM runs WHERE id = ? AND model = 'litellm/deepseek-v4-flash'`, job.RunID); n != 1 {
+		t.Error("the run records its model")
+	}
+
+	fix := f.dispatch(t, f.doing(t, "fix", 0))
+	if fix.Model != "" || fix.ModelError != `model "missing" is not defined in server.yaml` || fix.Timeout != 30*time.Minute {
+		t.Errorf("unknown model job = %+v", fix)
+	}
+	if strings.Contains(fix.Appendix, "Card requirements") || !strings.HasPrefix(fix.Appendix, "## Harness contract") {
+		t.Errorf("a column without card gates has no requirements:\n%s", fix.Appendix)
+	}
+
+	ghost := f.doing(t, "build", 0)
+	f.exec(t, `UPDATE cards SET template = 'ghost' WHERE id = ?`, ghost)
+	contains(t, "template problem", f.dispatch(t, ghost).Appendix, `The requirements cannot be checked yet: template "ghost" is not defined.`)
+}
+
+func TestDispatch_RetryEvidence(t *testing.T) {
+	ctx := context.Background()
+	f := promptFixture(t)
+	retry := func(id string) string {
+		t.Helper()
+		return f.dispatch(t, id).Appendix
+	}
+
+	stuck := f.doing(t, "build", 0)
+	job := f.dispatch(t, stuck)
+	var log strings.Builder
+	for i := range 400 {
+		log.WriteString(strings.Repeat("x", 10) + " line " + string(rune('a'+i%26)) + "\n")
+	}
+	log.WriteString("FAIL: TestLast\n")
+	must(t, os.MkdirAll(filepath.Dir(job.Log), 0o755))
+	must(t, os.WriteFile(job.Log, []byte(log.String()), 0o644))
+	f.complete(t, execute.Result{RunID: job.RunID, Outcome: execute.Stuck, Summary: "budget 45m exceeded"})
+	got := retry(stuck)
+	contains(t, "stuck evidence", got, "## Previous attempt\n\nThe action run was stuck: budget 45m exceeded\n",
+		"The end of its log:\n\n```\n", "FAIL: TestLast\n```\n")
+	if start := strings.Index(got, "```\n") + 4; !strings.HasPrefix(got[start:], "xxxxxxxxxx line ") {
+		t.Errorf("the tail starts at a line: %q", got[start:start+20])
+	}
+	if strings.Count(got, " line ") > LogTail/10 {
+		t.Error("the tail is bounded")
+	}
+
+	gate := f.doing(t, "build", 0)
+	job = f.dispatch(t, gate)
+	f.complete(t, execute.Result{RunID: job.RunID, Outcome: execute.OK})
+	must(t, f.svc.Check(ctx, gate))
+	contains(t, "card gate evidence", retry(gate), "The card gate shape found these unmet:\n\n- ")
+
+	command := f.doing(t, "build", 2)
+	job = f.dispatch(t, command)
+	f.complete(t, execute.Result{RunID: job.RunID, Outcome: execute.Stuck})
+	got = retry(command)
+	contains(t, "command gate evidence", got, "The unit run was stuck: no summary\n")
+	if strings.Contains(got, "end of its log") {
+		t.Errorf("a missing log is left out:\n%s", got)
+	}
+
+	human := f.doing(t, "build", 3)
+	_, err := f.svc.Answer(ctx, human, AnswerRequest{Note: "needs tests\nand docs"})
+	must(t, err)
+	contains(t, "answer evidence", retry(human), "The human step sign failed the card with this note:\n\n> needs tests\n> and docs\n")
+	silent := f.doing(t, "build", 3)
+	_, err = f.svc.Answer(ctx, silent, AnswerRequest{})
+	must(t, err)
+	contains(t, "silent answer evidence", retry(silent), "> (no note)\n")
+
+	quiet := f.doing(t, "build", 0)
+	f.exec(t, `UPDATE cards SET attempts = 1 WHERE id = ?`, quiet)
+	if got := retry(quiet); strings.Contains(got, "Previous attempt") {
+		t.Errorf("no failure in the column, no evidence:\n%s", got)
+	}
+
+	broken := f.doing(t, "build", 0)
+	f.exec(t, `UPDATE cards SET attempts = 1 WHERE id = ?`, broken)
+	f.exec(t, `ALTER TABLE card_events RENAME TO events_gone`)
+	if _, err := f.svc.Dispatch(ctx, broken); err == nil {
+		t.Error("unreadable events must fail the dispatch")
+	}
+}
+
+func TestDeclared_Guidance(t *testing.T) {
+	if got := declared(true, "", "Say why it matters.", "story"); got != ": Say why it matters." {
+		t.Errorf("guidance = %q", got)
+	}
+	if got := declared(true, "string", "", "story"); got != " (string)" {
+		t.Errorf("kind = %q", got)
+	}
+}

@@ -19,6 +19,7 @@ import (
 	"github.com/graeme-lockley/ai-harness/internal/board"
 	"github.com/graeme-lockley/ai-harness/internal/cardfile"
 	"github.com/graeme-lockley/ai-harness/internal/project"
+	"github.com/graeme-lockley/ai-harness/internal/serverconfig"
 	"github.com/graeme-lockley/ai-harness/internal/store"
 )
 
@@ -41,6 +42,8 @@ var (
 	ErrWrongPosition = errors.New("wrong position")
 	// ErrNoWorkspace: the project has no workspace free for the card.
 	ErrNoWorkspace = errors.New("no workspace")
+	// ErrNoSlot: every agent slot is held.
+	ErrNoSlot = errors.New("no agent slot")
 	// ErrNotFailed: restart is only for failed cards.
 	ErrNotFailed = errors.New("not failed")
 	// ErrRunning: a command is running for the card.
@@ -96,6 +99,8 @@ type Card struct {
 	// Running is the step of the run in flight, if any; LastRun is the card's latest run.
 	Running string
 	LastRun *Run
+	// Slot is the agent slot the card holds, if any.
+	Slot *int
 }
 
 // Run is a record of one command step run for a card.
@@ -153,6 +158,7 @@ type Service struct {
 	newID  func() string
 	now    func() time.Time
 	ws     Workspaces
+	cfg    serverconfig.Config
 }
 
 // New builds the card resource.
@@ -357,7 +363,7 @@ func (s *Service) Get(ctx context.Context, ref string) (Card, error) {
 		`SELECT c.id, c.project_id, p.name, c.board, c.template, c.title, c.priority, c.created_by,
 		        c.created_at, c.fields, c.facts, c.body, c.column_id, COALESCE(c.sub_column, ''), c.revision,
 		        c.step, c.rank, c.failed, c.attempts,
-		        COALESCE((SELECT r.step FROM runs r WHERE r.id = c.run_id), '')
+		        COALESCE((SELECT r.step FROM runs r WHERE r.id = c.run_id), ''), c.slot
 		 FROM cards c JOIN projects p ON p.id = c.project_id
 		 WHERE c.id LIKE ? ORDER BY c.id LIMIT 2`, ref+"%")
 	if err != nil {
@@ -371,7 +377,7 @@ func (s *Service) Get(ctx context.Context, ref string) (Card, error) {
 		if err := rows.Scan(&c.ID, &c.ProjectID, &c.ProjectName, &c.Board, &c.Template, &c.Title,
 			&c.Priority, &c.CreatedBy, &c.CreatedAt, &fields, &facts, &c.Body,
 			&c.Position.Column, &c.Position.SubColumn, &c.Revision, &c.Step, &c.Rank,
-			&c.Failed, &c.Attempts, &c.Running); err != nil {
+			&c.Failed, &c.Attempts, &c.Running, &c.Slot); err != nil {
 			return Card{}, err
 		}
 		if err := json.Unmarshal([]byte(fields), &c.Fields); err != nil {

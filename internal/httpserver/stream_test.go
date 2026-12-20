@@ -285,3 +285,15 @@ func TestBoardStream_Rejected(t *testing.T) {
 		t.Errorf("a plain GET was upgraded: %d", rec.Code)
 	}
 }
+
+func TestSetRunner(t *testing.T) {
+	srv := httpserver.New(runtime.New("x", 1, "", ""), nil, nil, nil, slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)))
+	srv.SetRunner(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) }))
+	for method, want := range map[string]int{http.MethodGet: http.StatusTeapot, http.MethodPost: http.StatusMethodNotAllowed} {
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, httptest.NewRequest(method, "/runner", nil))
+		if rec.Code != want {
+			t.Errorf("%s /runner = %d, want %d", method, rec.Code, want)
+		}
+	}
+}

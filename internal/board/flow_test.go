@@ -24,7 +24,13 @@ func TestColumnSteps(t *testing.T) {
 			{Name: "unit", Kind: Command, Run: "go test", Timeout: DefaultTimeout},
 			{Name: "sign", Kind: Human, Timeout: DefaultTimeout},
 		}},
-		{"agent action is not a step", Column{Action: &Action{Type: "agent"}}, nil},
+		{"agent action", Column{Action: &Action{Type: "agent", Prompt: "p.md"}}, []Step{
+			{Name: ActionStep, Kind: Agent, Prompt: "p.md", Timeout: DefaultBudget},
+		}},
+		{"agent action with budget and ladder", Column{Action: &Action{Type: "agent", Prompt: "p.md", Budget: "45m",
+			Escalation: []Escalation{{Attempts: 3, Model: "cheap"}, {Attempts: 2, Model: "strong"}}}}, []Step{
+			{Name: ActionStep, Kind: Agent, Prompt: "p.md", Model: "cheap", Timeout: 45 * time.Minute},
+		}},
 		{"card gate", Column{Action: human, Gates: []Gate{{ID: "shape", Type: "card", Require: shape}}}, []Step{
 			{Name: ActionStep, Kind: Human, Timeout: DefaultTimeout},
 			{Name: "shape", Kind: Card, Require: shape},
@@ -38,22 +44,24 @@ func TestColumnSteps(t *testing.T) {
 }
 
 func TestColumnKinds(t *testing.T) {
-	human, command, agent := &Action{Type: "human"}, &Action{Type: "command", Run: "x"}, &Action{Type: "agent"}
+	human, command, agent := &Action{Type: "human"}, &Action{Type: "command", Run: "x"}, &Action{Type: "agent", Prompt: "p.md"}
 	cases := []struct {
-		name                string
-		col                 Column
-		workable, workspace bool
+		name                      string
+		col                       Column
+		workable, workspace, slot bool
 	}{
-		{"empty", Column{}, true, false},
-		{"human", Column{Action: human, Publish: &Publish{Type: Keep}}, true, false},
-		{"command action", Column{Action: command}, true, true},
-		{"human with command gate", Column{Action: human, Gates: []Gate{{ID: "g", Type: "command"}}}, true, true},
-		{"command publish", Column{Action: human, Publish: &Publish{Type: "command", Run: "x"}}, true, true},
-		{"agent action", Column{Action: agent}, false, false},
-		{"llm gate", Column{Action: human, Gates: []Gate{{ID: "g", Type: "llm"}}}, false, false},
-		{"agent publish", Column{Publish: &Publish{Type: "agent"}}, false, false},
-		{"land publish", Column{Publish: &Publish{Type: "land"}}, false, false},
-		{"card gate", Column{Action: human, Gates: []Gate{{ID: "g", Type: Card}}}, true, false},
+		{"empty", Column{}, true, false, false},
+		{"human", Column{Action: human, Publish: &Publish{Type: Keep}}, true, false, false},
+		{"command action", Column{Action: command}, true, true, false},
+		{"human with command gate", Column{Action: human, Gates: []Gate{{ID: "g", Type: "command"}}}, true, true, false},
+		{"command publish", Column{Action: human, Publish: &Publish{Type: "command", Run: "x"}}, true, true, false},
+		{"agent action", Column{Action: agent}, true, true, true},
+		{"agent action with land publish", Column{Action: agent, Publish: &Publish{Type: "land"}}, false, true, true},
+		{"unknown action", Column{Action: &Action{Type: "robot"}}, false, false, false},
+		{"llm gate", Column{Action: human, Gates: []Gate{{ID: "g", Type: "llm"}}}, false, false, false},
+		{"agent publish", Column{Publish: &Publish{Type: "agent"}}, false, false, false},
+		{"land publish", Column{Publish: &Publish{Type: "land"}}, false, false, false},
+		{"card gate", Column{Action: human, Gates: []Gate{{ID: "g", Type: Card}}}, true, false, false},
 	}
 	for _, tc := range cases {
 		if got := tc.col.Workable(); got != tc.workable {
@@ -61,6 +69,9 @@ func TestColumnKinds(t *testing.T) {
 		}
 		if got := tc.col.NeedsWorkspace(); got != tc.workspace {
 			t.Errorf("%s: needs workspace = %v", tc.name, got)
+		}
+		if got := tc.col.NeedsSlot(); got != tc.slot {
+			t.Errorf("%s: needs slot = %v", tc.name, got)
 		}
 	}
 }
@@ -85,6 +96,13 @@ func TestColumnPublishAndAttempts(t *testing.T) {
 	}
 	if c.Attempts() != 3 || (Column{}).Attempts() != 1 || (Column{Action: &Action{Type: "human"}}).Attempts() != 1 {
 		t.Error("attempts default to 1 and come from the action")
+	}
+	ladder := Column{Action: &Action{Type: "agent", Attempts: 9, Escalation: []Escalation{{Attempts: 3, Model: "cheap"}}}}
+	if ladder.Attempts() != 3 {
+		t.Errorf("attempts come from the first rung: %d", ladder.Attempts())
+	}
+	if (Column{Action: &Action{Type: "agent", Attempts: 2, Escalation: []Escalation{{Model: "cheap"}}}}).Attempts() != 2 {
+		t.Error("a rung without attempts falls back to the action's")
 	}
 }
 
@@ -145,6 +163,34 @@ columns:
 		`column "a": gate "unit": a command needs run`,
 		`column "a": gate "unit": timeout must be a positive duration such as 10m, not "0s"`,
 		`column "a": publish: a command needs run`,
+	}
+	if !reflect.DeepEqual(errs, want) {
+		t.Errorf("errors =\n%v\nwant\n%v", errs, want)
+	}
+}
+
+func TestValidate_Agent(t *testing.T) {
+	data := `id: build
+version: 1
+entry: a
+columns:
+  - id: a
+    wip: 1
+    action:
+      type: agent
+      budget: forever
+      escalation:
+        - { attempts: -1, model: " " }
+  - id: b
+    wip: 1
+    action: { type: agent, prompt: p.md, budget: 45m, escalation: [{ attempts: 3, model: cheap }] }
+`
+	_, errs := ParseBoard("build", []byte(data))
+	want := []string{
+		`column "a": action: an agent needs prompt`,
+		`column "a": action: budget must be a positive duration such as 45m, not "forever"`,
+		`column "a": action: escalation[0]: model is required`,
+		`column "a": action: escalation[0]: attempts must not be negative`,
 	}
 	if !reflect.DeepEqual(errs, want) {
 		t.Errorf("errors =\n%v\nwant\n%v", errs, want)

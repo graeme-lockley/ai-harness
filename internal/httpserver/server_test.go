@@ -213,7 +213,7 @@ func getBoardsAt(t *testing.T, path string, boards httpserver.BoardLister, cs ht
 
 func TestGetBoards(t *testing.T) {
 	data := testgit.HarnessFiles[".ai-harness/boards/build.board.yaml"] +
-		"  - id: implement\n    wip: 2\n    action: { type: agent }\n" +
+		"  - id: implement\n    wip: 2\n    action: { type: agent, prompt: p.md }\n" +
 		"    gates:\n      - { id: unit, type: command, run: go test }\n    publish: { type: land }\n  - id: archive\n"
 	valid, errs := board.ParseBoard("build", []byte(data))
 	if len(errs) != 0 {

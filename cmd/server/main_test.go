@@ -68,8 +68,9 @@ func testDeps(remotes map[string]string) (deps, chan string) {
 			}
 			return "/no/such/remote"
 		},
-		probePi:  func() api.HealthPi { return api.HealthPi{Available: true, Detail: "/bin/pi"} },
-		shutdown: (*http.Server).Shutdown,
+		probePi:    func() api.HealthPi { return api.HealthPi{Available: true, Detail: "/bin/pi"} },
+		shutdown:   (*http.Server).Shutdown,
+		executable: func() (string, error) { return "/opt/harness/bin/harness-server", nil },
 	}
 	return d, addrs
 }
@@ -103,6 +104,8 @@ type running struct {
 	cancel context.CancelFunc
 	done   chan int
 	stderr *syncBuffer
+	// stopped is set by the first stop; later ones do nothing.
+	stopped bool
 }
 
 func start(t *testing.T, args []string, d deps, addrs chan string) *running {
@@ -124,6 +127,10 @@ func start(t *testing.T, args []string, d deps, addrs chan string) *running {
 
 func (r *running) stop(t *testing.T) {
 	t.Helper()
+	if r.stopped {
+		return
+	}
+	r.stopped = true
 	r.cancel()
 	select {
 	case code := <-r.done:
@@ -240,11 +247,17 @@ func TestRun_ReposRegisteredAndServed(t *testing.T) {
 		clones[0]["dir"] != filepath.Join(home, "repos", "other", "tools") || clones[0]["level"] != "INFO" {
 		t.Errorf("clone records = %v", clones)
 	}
-	if s := byMsg(recs, "store opened"); len(s) != 1 || s[0]["from_version"] != float64(0) || s[0]["to_version"] != float64(4) {
+	if s := byMsg(recs, "store opened"); len(s) != 1 || s[0]["from_version"] != float64(0) || s[0]["to_version"] != float64(5) {
 		t.Errorf("store opened = %v", s)
 	}
 	if p := byMsg(recs, "pi probed"); len(p) != 1 || p[0]["found"] != true || p[0]["path"] != "/bin/pi" {
 		t.Errorf("pi probed = %v", p)
+	}
+	if p := byMsg(recs, "runner probed"); len(p) != 1 || p[0]["found"] != false || p[0]["path"] != "/opt/harness/bin/harness-runner" {
+		t.Errorf("runner probed = %v", p)
+	}
+	if c := byMsg(recs, "server config loaded"); len(c) != 1 || c[0]["path"] != filepath.Join(home, "server.yaml") {
+		t.Errorf("server config loaded = %v", c)
 	}
 	if s := byMsg(recs, "server started"); len(s) != 1 || s[0]["listen"] != r.addr || s[0]["home"] != home ||
 		s[0]["agents"] != float64(2) || s[0]["log_level"] != "debug" {
@@ -295,7 +308,7 @@ func TestRun_ReposRegisteredAndServed(t *testing.T) {
 	if len(byMsg(recs2, "git")) != 0 {
 		t.Error("info level must not log git command lines")
 	}
-	if s := byMsg(recs2, "store opened"); len(s) != 1 || s[0]["from_version"] != float64(4) || s[0]["to_version"] != float64(4) {
+	if s := byMsg(recs2, "store opened"); len(s) != 1 || s[0]["from_version"] != float64(5) || s[0]["to_version"] != float64(5) {
 		t.Errorf("store opened on restart = %v", s)
 	}
 	file, _ = os.ReadFile(serverLog)
@@ -693,6 +706,7 @@ func TestRun_PullFailureWarnsAndKeepsServing(t *testing.T) {
 	os.RemoveAll(remotes["acme/tools"])
 	d2, addrs2 := testDeps(remotes)
 	d2.probePi = func() api.HealthPi { return api.HealthPi{Available: false, Detail: "pi not found on PATH"} }
+	d2.executable = func() (string, error) { return "", errors.New("no /proc") }
 	r2 := start(t, []string{"-home", home, "-log-format", "json"}, d2, addrs2)
 	code, h := health(t, r2.addr)
 	r2.stop(t)
@@ -705,6 +719,9 @@ func TestRun_PullFailureWarnsAndKeepsServing(t *testing.T) {
 	}
 	if p := byMsg(recs, "pi probed"); len(p) != 1 || p[0]["found"] != false || p[0]["path"] != "" {
 		t.Errorf("pi probed = %v", p)
+	}
+	if p := byMsg(recs, "runner probed"); len(p) != 1 || p[0]["path"] != "harness-runner" {
+		t.Errorf("runner probed = %v", p)
 	}
 }
 
@@ -777,6 +794,7 @@ func TestRun_Errors(t *testing.T) {
 			return dd
 		}, 1, "no home"},
 		{"layout fails", []string{"-home", filepath.Join(fileIn(t), "sub")}, nil, 1, "create"},
+		{"bad server config", []string{"-home", homeWith(t, "server.yaml", "agents: 2\n")}, nil, 1, `level=ERROR msg="server config invalid"`},
 		{"bad repos", []string{"-home", t.TempDir(), "-repos", "git@github.com:acme/tools.git"}, nil, 1, `level=ERROR msg="repos failed"`},
 		{"requeue fails", []string{"-home", t.TempDir()}, func() deps {
 			dd := d
@@ -857,6 +875,15 @@ func fileIn(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return p
+}
+
+// homeWith is a fresh $SYSTEM_HOME holding one file.
+func homeWith(t *testing.T, name, body string) string {
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, name), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return home
 }
 
 type brokenListener struct{}

@@ -352,7 +352,7 @@ type Card struct {
 	// Revision Content revision; 1 at creation
 	Revision int `json:"revision"`
 
-	// Running The step of the command run in flight: `action`, a gate id or `publish`; empty otherwise
+	// Running The step of the command or agent run in flight: `action`, a gate id or `publish`; empty otherwise
 	Running  string `json:"running"`
 	Template string `json:"template"`
 	Title    string `json:"title"`
@@ -431,7 +431,7 @@ type CardRef struct {
 	Id       string          `json:"id"`
 	Priority CardRefPriority `json:"priority"`
 
-	// Running The step of the command run in flight: `action`, a gate id or `publish`; empty otherwise
+	// Running The step of the command or agent run in flight: `action`, a gate id or `publish`; empty otherwise
 	Running string `json:"running"`
 	Title   string `json:"title"`
 }
@@ -551,13 +551,16 @@ type HealthAgentRun struct {
 	// CardId Card GUID when a card holds the slot
 	CardId string `json:"cardId,omitempty"`
 
-	// LogUrl Path or URL to this slot's run log when available
+	// LogUrl Path of the card's current or latest run log, when it has one
 	LogUrl string `json:"logUrl,omitempty"`
 
-	// PiStatus Pi/runner liveness for this slot (e.g. idle, starting, running, stopped, unknown)
+	// PiStatus Pi/runner liveness for this slot: `idle` when the card has no run in flight (it
+	// waits on a human step, or has failed and keeps its slot); otherwise the agent's
+	// live status — `starting` (runner spawned, not yet running Pi), `running` (Pi has
+	// the prompt) or `stopped` (the agent run ended; a command gate may be running).
 	PiStatus string `json:"piStatus"`
 
-	// Project Project id when known
+	// Project Name (owner/repo) of the project of the card holding the slot
 	Project string `json:"project,omitempty"`
 
 	// Slot Slot index within the pool
@@ -569,7 +572,7 @@ type HealthAgents struct {
 	// Held Number of slots currently held (reservation; not necessarily a live Pi)
 	Held int `json:"held"`
 
-	// Running Held/running slot detail; empty when idle
+	// Running Each held slot, lowest first; empty when no slot is held
 	Running []HealthAgentRun `json:"running"`
 
 	// Slots Configured agent slot pool size (N)

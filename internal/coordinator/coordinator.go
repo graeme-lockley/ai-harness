@@ -3,8 +3,9 @@
 // resource to make it; the resource re-checks every rule under its lock, so a decision made
 // on a stale read is refused there rather than applied.
 //
-// Columns made of human and command steps are worked: a card is started (bound to a workspace
-// when the column runs commands), waits in doing for each answer or dispatched command, then
+// Columns made of human, command and agent steps are worked: a card is started (bound to a
+// workspace when the column runs commands or an agent, and holding an agent slot when it runs
+// an agent), waits in doing for each answer or dispatched command, then
 // is finished, published and pulled into its selected next column. Commands run on the
 // executor, off the loop; their results come back through the card resource, which wakes the
 // loop.
@@ -36,6 +37,7 @@ type Cards interface {
 	Dispatch(ctx context.Context, id string) (execute.Job, error)
 	Complete(ctx context.Context, res execute.Result) error
 	FreeWorkspaces(ctx context.Context, projectID string) (int, error)
+	FreeSlots(ctx context.Context) (int, error)
 }
 
 // Executor runs a dispatched job in the background and reports its result through done.
@@ -167,8 +169,8 @@ func (l *Loop) pass(ctx context.Context) time.Duration {
 }
 
 // project makes every move its valid boards allow and returns how many it made. A move the
-// card resource refuses because the board changed under it, or because no workspace is free,
-// ends that board's turn.
+// card resource refuses because the board changed under it, or because no workspace or agent
+// slot is free, ends that board's turn.
 func (l *Loop) project(ctx context.Context, pb project.ProjectBoards) (int, error) {
 	moved := 0
 	for _, b := range pb.Boards {
@@ -184,12 +186,17 @@ func (l *Loop) project(ctx context.Context, pb project.ProjectBoards) (int, erro
 			if err != nil {
 				return moved, err
 			}
-			m, ok := NextMove(b.Board, flow, free)
+			slots, err := l.cards.FreeSlots(ctx)
+			if err != nil {
+				return moved, err
+			}
+			m, ok := NextMove(b.Board, flow, free, slots)
 			if !ok {
 				break
 			}
 			if err := l.apply(ctx, m); err != nil {
-				if errors.Is(err, cards.ErrColumnFull) || errors.Is(err, cards.ErrWrongPosition) || errors.Is(err, cards.ErrNoWorkspace) {
+				if errors.Is(err, cards.ErrColumnFull) || errors.Is(err, cards.ErrWrongPosition) || errors.Is(err, cards.ErrNoWorkspace) ||
+					errors.Is(err, cards.ErrNoSlot) {
 					break
 				}
 				return moved, err
@@ -230,12 +237,13 @@ func (l *Loop) apply(ctx context.Context, m Move) error {
 // NextMove picks the board's next transition: finish a card whose steps have all passed, then
 // check a card at a card gate, then dispatch the command a card in doing is at, then publish a done card (keeping its output, or
 // dispatching its publish command), then pull a published card into an open next column, then
-// start a ready card — in a column that runs commands only while one of the project's free
-// workspaces is left. A command is dispatched for a card without a workspace only while one is
-// free. Failed cards and cards with a run in flight are never chosen, though they count
+// start a ready card — in a column that runs commands or an agent only while one of the
+// project's free workspaces is left, and in an agent column only while an agent slot is free. A
+// command or agent is dispatched for a card without a workspace only while one is free, and an
+// agent for a card without a slot only while one is free. Failed cards and cards with a run in flight are never chosen, though they count
 // against WIP. Within each phase, cards are taken by priority (high first), then further
 // right, then nearer the top.
-func NextMove(b board.Board, flow []cards.FlowCard, freeWorkspaces int) (Move, bool) {
+func NextMove(b board.Board, flow []cards.FlowCard, freeWorkspaces, freeSlots int) (Move, bool) {
 	totals := map[string]int{}
 	index := map[string]int{}
 	for i, c := range b.Columns {
@@ -262,6 +270,7 @@ func NextMove(b board.Board, flow []cards.FlowCard, freeWorkspaces int) (Move, b
 	})
 
 	canRun := func(c cards.FlowCard) bool { return c.Bound || freeWorkspaces > 0 }
+	canRunAgent := func(c cards.FlowCard) bool { return canRun(c) && (c.Slotted || freeSlots > 0) }
 	phases := []struct {
 		sub  string
 		verb func(cards.FlowCard, board.Column) string
@@ -275,7 +284,16 @@ func NextMove(b board.Board, flow []cards.FlowCard, freeWorkspaces int) (Move, b
 		}},
 		{cards.Doing, func(c cards.FlowCard, col board.Column) string {
 			steps := col.Steps()
-			return verbIf(col.Workable() && c.Step < len(steps) && steps[c.Step].Kind == board.Command && canRun(c), Dispatch)
+			if !col.Workable() || c.Step >= len(steps) {
+				return ""
+			}
+			switch steps[c.Step].Kind {
+			case board.Command:
+				return verbIf(canRun(c), Dispatch)
+			case board.Agent:
+				return verbIf(canRunAgent(c), Dispatch)
+			}
+			return ""
 		}},
 		{cards.Done, func(c cards.FlowCard, col board.Column) string {
 			if _, command := col.PublishCommand(); command {
@@ -289,7 +307,7 @@ func NextMove(b board.Board, flow []cards.FlowCard, freeWorkspaces int) (Move, b
 			return verbIf(next == board.Closed || ok && target.Open(totals[next]), Pull)
 		}},
 		{cards.Ready, func(_ cards.FlowCard, col board.Column) string {
-			return verbIf(col.Workable() && (!col.NeedsWorkspace() || freeWorkspaces > 0), Start)
+			return verbIf(col.Workable() && (!col.NeedsWorkspace() || freeWorkspaces > 0) && (!col.NeedsSlot() || freeSlots > 0), Start)
 		}},
 	}
 	for _, ph := range phases {

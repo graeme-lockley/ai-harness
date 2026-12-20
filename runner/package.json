@@ -1,0 +1,9 @@
+{
+  "name": "harness-runner",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "bun test",
+    "build": "bun build --compile src/main.ts --outfile ../bin/harness-runner"
+  }
+}

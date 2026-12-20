@@ -1,5 +1,5 @@
-// Package execute runs command steps in card workspaces, off the coordinator loop and outside
-// the card lock. Each run reports once through its done callback, unless the server is
+// Package execute runs command and agent steps in card workspaces, off the coordinator loop and
+// outside the card lock. Each run reports once through its done callback, unless the server is
 // shutting down.
 package execute
 
@@ -42,15 +42,32 @@ type Git interface {
 	Freshen(ctx context.Context, dir, branch string) (commit string, err error)
 }
 
-// Job is one command step to run for a card.
+// Kinds of job.
+const (
+	KindCommand = "command"
+	KindAgent   = "agent"
+)
+
+// Job is one command or agent step to run for a card.
 type Job struct {
 	RunID   string
 	Project string
 	Card    string
 	Step    string
-	// Run is the shell command, run with `sh -c` in the workspace.
-	Run     string
+	// Kind is KindCommand, or KindAgent for an agent step.
+	Kind string
+	// Run is a command's shell command, run with `sh -c` in the workspace.
+	Run string
+	// Timeout is a command's timeout or an agent's budget.
 	Timeout time.Duration
+	// PromptPath is an agent's prompt file, relative to the workspace, with `$PROJECT_HOME` and
+	// `$SYSTEM_HOME` expanded; Appendix follows it in the prompt. Model is the Pi model
+	// (provider/id, "" for Pi's default); ModelError, when set, says why the step's model name
+	// could not be resolved, and the run is stuck with it as the summary.
+	PromptPath string
+	Appendix   string
+	Model      string
+	ModelError string
 	// Workspace names the clone in Dir; it is cloned from Remote when Dir is missing.
 	Workspace string
 	Dir       string
@@ -64,8 +81,42 @@ type Job struct {
 	// Requirements is the column's card requirements as JSON, written to `$HARNESS_REQUIREMENTS`;
 	// "" when the column has no card gates.
 	Requirements string
-	// Log receives the command's stdout and stderr and the harness's notes.
+	// Log receives the command's stdout and stderr, or the agent's rendered events, and the
+	// harness's notes. An agent's raw events go beside it, in EventsFile(Log).
 	Log string
+	// Slot is the agent slot the card holds; -1 for a command.
+	Slot int
+}
+
+// EventsFile is where an agent run whose log is log keeps its raw events.
+func EventsFile(log string) string { return strings.TrimSuffix(log, ".log") + ".events.jsonl" }
+
+// AgentSpec is one agent run: Prompt goes to Pi, running with Model in Dir, with Env (the
+// workspace's PROJECT_HOME, SYSTEM_HOME and HARNESS_* variables) and at most Budget.
+type AgentSpec struct {
+	RunID   string
+	Project string
+	Card    string
+	Slot    int
+	Model   string
+	Prompt  string
+	Dir     string
+	Env     []string
+	Budget  time.Duration
+	// Log receives the rendered events and the harness's notes; Events is the raw events file.
+	Log    io.Writer
+	Events string
+}
+
+// AgentResult is how an agent run ended: OK or Stuck, with why it is stuck.
+type AgentResult struct {
+	Outcome string
+	Summary string
+}
+
+// Agents runs agents. Run reports false, and nothing else, when ctx ends first.
+type Agents interface {
+	Run(ctx context.Context, spec AgentSpec) (AgentResult, bool)
 }
 
 // Result is what a run reports. ExitCode is -1 when the command did not run or did not exit.
@@ -83,17 +134,21 @@ type Result struct {
 
 // Executor runs jobs in background goroutines.
 type Executor struct {
-	git   Git
-	home  string
-	log   *slog.Logger
-	shell string
-	wg    sync.WaitGroup
+	git    Git
+	agents Agents
+	home   string
+	log    *slog.Logger
+	shell  string
+	wg     sync.WaitGroup
 }
 
 // New builds an executor; home is `$SYSTEM_HOME`.
 func New(git Git, home string, log *slog.Logger) *Executor {
 	return &Executor{git: git, home: home, log: log, shell: "sh"}
 }
+
+// SetAgents gives the executor its agent runner; until it is called every agent run is stuck.
+func (e *Executor) SetAgents(a Agents) { e.agents = a }
 
 // Run starts job and returns at once. done is called with the result from the run's goroutine,
 // and not at all when ctx is cancelled first.
@@ -131,24 +186,104 @@ func (e *Executor) run(ctx context.Context, job Job) (Result, bool) {
 	}
 
 	dir := filepath.Join(job.Dir, HarnessDir)
+	env := []string{
+		"PROJECT_HOME=" + job.Dir,
+		"SYSTEM_HOME=" + e.home,
+		"HARNESS_CARD=" + filepath.Join(dir, CardFile),
+		"HARNESS_FACTS=" + facts(job.Facts),
+		"HARNESS_OUTPUT=" + filepath.Join(dir, OutputFile),
+	}
+	if job.Requirements != "" {
+		env = append(env, "HARNESS_REQUIREMENTS="+filepath.Join(dir, RequirementsFile))
+	}
+	if job.Kind == KindAgent {
+		if !e.runAgent(ctx, job, logf, env, &res) {
+			return Result{}, false
+		}
+	} else if !e.runCommand(ctx, job, logf, env, &res) {
+		return Result{}, false
+	}
+
+	if data, err := os.ReadFile(filepath.Join(dir, OutputFile)); err == nil {
+		var out struct {
+			Outcome string         `json:"outcome"`
+			Summary string         `json:"summary"`
+			Facts   map[string]any `json:"facts"`
+		}
+		if err := json.Unmarshal(data, &out); err != nil {
+			fmt.Fprintf(logf, "harness: ignoring %s: %v\n", OutputFile, err)
+		} else {
+			// An agent's own account of a stuck run (budget, crash) is kept over its output.
+			if out.Summary != "" && (job.Kind != KindAgent || res.Outcome == OK) {
+				res.Summary = out.Summary
+			}
+			if job.Kind == KindAgent && res.Outcome == OK && out.Outcome == Stuck {
+				res.Outcome = Stuck
+			}
+			res.Facts = out.Facts
+		}
+	}
+	content, _ := os.ReadFile(filepath.Join(dir, CardFile))
+	res.Content = string(content)
+	return res, true
+}
+
+// runAgent runs an agent job through the agent runner, reporting false when ctx ended first.
+// A model that could not be resolved or a prompt that cannot be read makes the run stuck.
+func (e *Executor) runAgent(ctx context.Context, job Job, logf io.Writer, env []string, res *Result) bool {
+	prompt, err := e.prompt(job)
+	switch {
+	case job.ModelError != "":
+		res.Summary = job.ModelError
+	case err != nil:
+		res.Summary = err.Error()
+	case e.agents == nil:
+		res.Summary = "no agent runner is configured"
+	default:
+		out, ok := e.agents.Run(ctx, AgentSpec{
+			RunID: job.RunID, Project: job.Project, Card: job.Card, Slot: job.Slot, Model: job.Model, Prompt: prompt,
+			Dir: job.Dir, Env: env, Budget: job.Timeout, Log: logf, Events: EventsFile(job.Log),
+		})
+		res.Outcome, res.Summary = out.Outcome, out.Summary
+		return ok
+	}
+	fmt.Fprintf(logf, "harness: %s\n", res.Summary)
+	return true
+}
+
+// prompt is the agent's prompt file followed by its appendix. The file's path may use
+// $PROJECT_HOME and $SYSTEM_HOME, and is otherwise relative to the workspace.
+func (e *Executor) prompt(job Job) (string, error) {
+	path := os.Expand(job.PromptPath, func(name string) string {
+		switch name {
+		case "PROJECT_HOME":
+			return job.Dir
+		case "SYSTEM_HOME":
+			return e.home
+		}
+		return "$" + name
+	})
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(job.Dir, path)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("prompt: %w", err)
+	}
+	return strings.TrimRight(string(data), "\n") + "\n\n" + job.Appendix, nil
+}
+
+// runCommand runs a command job with `sh -c`, reporting false when ctx ended first.
+func (e *Executor) runCommand(ctx context.Context, job Job, logf io.Writer, env []string, res *Result) bool {
 	tctx, cancel := context.WithTimeout(ctx, job.Timeout)
 	defer cancel()
 	cmd := exec.CommandContext(tctx, e.shell, "-c", job.Run)
 	cmd.Dir = job.Dir
 	cmd.Stdout, cmd.Stderr = logf, logf
-	cmd.Env = append(os.Environ(),
-		"PROJECT_HOME="+job.Dir,
-		"SYSTEM_HOME="+e.home,
-		"HARNESS_CARD="+filepath.Join(dir, CardFile),
-		"HARNESS_FACTS="+facts(job.Facts),
-		"HARNESS_OUTPUT="+filepath.Join(dir, OutputFile),
-	)
-	if job.Requirements != "" {
-		cmd.Env = append(cmd.Env, "HARNESS_REQUIREMENTS="+filepath.Join(dir, RequirementsFile))
-	}
+	cmd.Env = append(os.Environ(), env...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	err = cmd.Run()
+	err := cmd.Run()
 	if cmd.Process != nil {
 		// Whatever the command left running in the background goes with it.
 		syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
@@ -159,7 +294,7 @@ func (e *Executor) run(ctx context.Context, job Job) (Result, bool) {
 	case err == nil:
 		res.Outcome, res.ExitCode = OK, 0
 	case ctx.Err() != nil:
-		return Result{}, false
+		return false
 	case tctx.Err() != nil:
 		res.Summary = fmt.Sprintf("timed out after %s", job.Timeout)
 		fmt.Fprintf(logf, "harness: %s\n", res.Summary)
@@ -169,24 +304,7 @@ func (e *Executor) run(ctx context.Context, job Job) (Result, bool) {
 		res.Summary = err.Error()
 		fmt.Fprintf(logf, "harness: %v\n", err)
 	}
-
-	if data, err := os.ReadFile(filepath.Join(dir, OutputFile)); err == nil {
-		var out struct {
-			Summary string         `json:"summary"`
-			Facts   map[string]any `json:"facts"`
-		}
-		if err := json.Unmarshal(data, &out); err != nil {
-			fmt.Fprintf(logf, "harness: ignoring %s: %v\n", OutputFile, err)
-		} else {
-			if out.Summary != "" {
-				res.Summary = out.Summary
-			}
-			res.Facts = out.Facts
-		}
-	}
-	content, _ := os.ReadFile(filepath.Join(dir, CardFile))
-	res.Content = string(content)
-	return res, true
+	return true
 }
 
 // prepare makes the workspace ready for the command: cloned, `.harness/` excluded from git,

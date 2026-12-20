@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Build every binary under cmd/ into an output directory: the first argument, else $OUT, else
 # bin/ at the repo root.
-# cmd/harness builds as `harness`; every other cmd/<name> as `harness-<name>`.
+# cmd/harness builds as `harness`; every other cmd/<name> as `harness-<name>`. The Pi runner
+# (runner/, Bun) compiles to `harness-runner`.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
@@ -17,3 +18,6 @@ for dir in cmd/*/; do
   go build -o "$out/$bin" "./$dir"
   echo "$out/$bin"
 done
+
+(cd runner && bun build --compile src/main.ts --outfile "$out/harness-runner" >/dev/null)
+echo "$out/harness-runner"

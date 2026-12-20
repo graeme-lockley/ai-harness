@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -24,7 +25,9 @@ import (
 	"github.com/graeme-lockley/ai-harness/internal/httpserver"
 	"github.com/graeme-lockley/ai-harness/internal/logging"
 	"github.com/graeme-lockley/ai-harness/internal/project"
+	"github.com/graeme-lockley/ai-harness/internal/runner"
 	"github.com/graeme-lockley/ai-harness/internal/runtime"
+	"github.com/graeme-lockley/ai-harness/internal/serverconfig"
 	"github.com/graeme-lockley/ai-harness/internal/store"
 	"github.com/graeme-lockley/ai-harness/internal/syshome"
 )
@@ -49,6 +52,7 @@ type deps struct {
 	remoteFor   func(githubrepo.Repo) string
 	probePi     func() api.HealthPi
 	shutdown    func(hs *http.Server, ctx context.Context) error
+	executable  func() (string, error)
 }
 
 func defaultDeps() deps {
@@ -61,6 +65,7 @@ func defaultDeps() deps {
 		newGit:      func(log *slog.Logger) git { return gitclient.Exec{Log: log} },
 		probePi:     runtime.ProbePi,
 		shutdown:    (*http.Server).Shutdown,
+		executable:  os.Executable,
 	}
 }
 
@@ -80,6 +85,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 	repos := fs.String("repos", "", "comma-separated GitHub URLs to serve, in serving order")
 	logLevel := fs.String("log-level", "info", "server log level: debug, info, warn or error")
 	logFormat := fs.String("log-format", "text", "server log format: text or json")
+	runnerPath := fs.String("runner", "", "Pi runner binary; default harness-runner beside this executable")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -110,6 +116,14 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 	defer logFile.Close()
 	log, _ := logging.New(io.MultiWriter(stderr, logFile), *logLevel, *logFormat)
 
+	cfgPath := filepath.Join(layout.Root, serverconfig.FileName)
+	cfg, err := serverconfig.Load(cfgPath)
+	if err != nil {
+		log.ErrorContext(ctx, "server config invalid", "path", cfgPath, "err", err)
+		return 1
+	}
+	log.InfoContext(ctx, "server config loaded", "path", cfgPath, "models", cfg.ModelNames())
+
 	snap := runtime.New(*listenAddr, *agents, layout.RunsDir(), layout.ServerLog())
 	pi := d.probePi()
 	piPath := ""
@@ -117,10 +131,16 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 		piPath = pi.Detail
 	}
 	log.InfoContext(ctx, "pi probed", "found", pi.Available, "path", piPath)
+	if *runnerPath == "" {
+		*runnerPath = besideExecutable(d.executable, "harness-runner")
+	}
+	info, err := os.Stat(*runnerPath)
+	log.InfoContext(ctx, "runner probed", "found", err == nil && info.Mode().IsRegular(), "path", *runnerPath)
 
 	var registrar httpserver.ProjectRegistrar
 	var boards httpserver.BoardLister
 	var cardSvc httpserver.CardService
+	var agentHub *runner.Hub
 	stopLoop := func() {}
 	hub := boardstream.New(log)
 	st, err := d.openStore(ctx, layout.StoreDB())
@@ -142,13 +162,17 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 		boards = reg
 		svc := cards.New(st, reg, log)
 		svc.SetWorkspaces(cards.Workspaces{Agents: *agents, Dir: layout.WorkspacesDir(), RunLogs: layout.RunsDir()})
+		svc.SetServerConfig(cfg)
 		if err := svc.Requeue(ctx); err != nil {
 			log.ErrorContext(ctx, "requeue failed", "err", err)
 			return 1
 		}
 		cardSvc = svc
-		runner := execute.New(g, layout.Root, log)
-		loop := coordinator.New(svc, reg, runner, log)
+		executor := execute.New(g, layout.Root, log)
+		agentHub = runner.New(*runnerPath, log)
+		executor.SetAgents(agentHub)
+		snap.SetSlots(svc, agentHub.Status)
+		loop := coordinator.New(svc, reg, executor, log)
 		svc.SetNotifier(loop.Wake)
 		st.SetCommitted(func(int64) { hub.Changed() })
 		reg.SetNotifier(func(projectID string) {
@@ -164,7 +188,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 		stopLoop = func() {
 			cancelLoop()
 			<-loopDone
-			runner.Wait()
+			executor.Wait()
 		}
 		defer stopLoop()
 	}
@@ -178,6 +202,10 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 
 	srv := httpserver.New(snap, registrar, boards, cardSvc, log)
 	srv.SetHub(hub)
+	if agentHub != nil {
+		agentHub.SetAddr(ln.Addr().String())
+		srv.SetRunner(agentHub)
+	}
 	hs := &http.Server{Handler: srv.Handler()}
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- hs.Serve(ln) }()
@@ -192,6 +220,9 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 	case <-ctx.Done():
 		log.Info("server stopping")
 		hub.Close()
+		if agentHub != nil {
+			agentHub.Close()
+		}
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := d.shutdown(hs, shutdownCtx); err != nil {
@@ -201,6 +232,16 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 		log.Info("server stopped")
 		return 0
 	}
+}
+
+// besideExecutable is name in the directory of the running executable, or name alone when that
+// is unknown.
+func besideExecutable(executable func() (string, error), name string) string {
+	exe, err := executable()
+	if err != nil {
+		return name
+	}
+	return filepath.Join(filepath.Dir(exe), name)
 }
 
 func splitRepos(s string) []string {

@@ -1,0 +1,190 @@
+// Command fakerunner stands in for harness-runner in tests: it dials HARNESS_RUNNER_URL with
+// HARNESS_RUNNER_TOKEN and plays a script instead of running Pi.
+//
+// FAKE_RUNNER is a comma-separated list of scripts; with FAKE_RUNNER_STATE naming a counter
+// file, each run plays the next script (the last one repeats), else every run plays the first.
+// Every run writes the prompt it was sent to $PROJECT_HOME/.harness/prompt.md.
+//
+// Scripts:
+//
+//	ok          events, a card edit, output with a summary and facts, result ok
+//	stuck       events, result stuck "the model fell over"
+//	giveup      output {"outcome":"stuck"}, result ok
+//	odd         result with an unknown outcome
+//	hang        acks the run (and a cancel) but never reports
+//	slow        like ok, after FAKE_RUNNER_DELAY
+//	disconnect  closes the connection after the run is acked
+//	exit        exits 3 without connecting
+//	silent      never connects
+//	plainget    makes a plain HTTP request with its token, then never connects
+//	badtoken    dials with the wrong token, then with its own token twice
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/coder/websocket"
+)
+
+type message struct {
+	Type    string          `json:"type"`
+	TS      string          `json:"ts"`
+	RunID   string          `json:"run_id,omitempty"`
+	ID      string          `json:"id,omitempty"`
+	Payload json.RawMessage `json:"payload,omitempty"`
+}
+
+func main() { os.Exit(run()) }
+
+func script() string {
+	scripts := strings.Split(os.Getenv("FAKE_RUNNER"), ",")
+	state := os.Getenv("FAKE_RUNNER_STATE")
+	if state == "" {
+		return scripts[0]
+	}
+	b, _ := os.ReadFile(state)
+	n, _ := strconv.Atoi(strings.TrimSpace(string(b)))
+	os.WriteFile(state, []byte(strconv.Itoa(n+1)), 0o644)
+	return scripts[min(n, len(scripts)-1)]
+}
+
+func dial(ctx context.Context, token string) (*websocket.Conn, error) {
+	c, _, err := websocket.Dial(ctx, os.Getenv("HARNESS_RUNNER_URL"), &websocket.DialOptions{
+		HTTPHeader: http.Header{"Authorization": []string{"Bearer " + token}},
+	})
+	return c, err
+}
+
+func run() int {
+	ctx := context.Background()
+	mode := script()
+	token := os.Getenv("HARNESS_RUNNER_TOKEN")
+	switch mode {
+	case "exit":
+		return 3
+	case "silent":
+		time.Sleep(time.Hour)
+	case "plainget":
+		// A plain request with the right token is no WebSocket; the run never connects.
+		url := "http" + strings.TrimPrefix(os.Getenv("HARNESS_RUNNER_URL"), "ws")
+		req, _ := http.NewRequest(http.MethodGet, url, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		if resp, err := http.DefaultClient.Do(req); err == nil {
+			fmt.Println("fakerunner: plain get", resp.StatusCode)
+		}
+		time.Sleep(time.Hour)
+	case "badtoken":
+		if _, err := dial(ctx, "wrong"); err == nil {
+			fmt.Println("fakerunner: wrong token accepted")
+		}
+		c, err := dial(ctx, token)
+		if err != nil {
+			fmt.Println("fakerunner: own token refused")
+			return 1
+		}
+		if _, err := dial(ctx, token); err == nil {
+			fmt.Println("fakerunner: token used twice")
+		} else {
+			fmt.Println("fakerunner: second use refused")
+		}
+		c.Close(websocket.StatusNormalClosure, "")
+		return 0
+	}
+	c, err := dial(ctx, token)
+	if err != nil {
+		fmt.Println("fakerunner:", err)
+		return 1
+	}
+	defer c.CloseNow()
+	runID := os.Getenv("HARNESS_RUN_ID")
+	send := func(typ, id string, payload any) {
+		m := message{Type: typ, TS: time.Now().UTC().Format(time.RFC3339Nano), RunID: runID, ID: id}
+		if payload != nil {
+			m.Payload, _ = json.Marshal(payload)
+		}
+		data, _ := json.Marshal(m)
+		c.Write(ctx, websocket.MessageText, data)
+	}
+	read := func() (message, bool) {
+		_, data, err := c.Read(ctx)
+		if err != nil {
+			return message{}, false
+		}
+		var m message
+		json.Unmarshal(data, &m)
+		return m, true
+	}
+
+	send("ready", "", map[string]int{"pid": os.Getpid()})
+	m, ok := read()
+	if !ok || m.Type != "run" {
+		return 1
+	}
+	var p struct{ Prompt, Model, Cwd string }
+	json.Unmarshal(m.Payload, &p)
+	send("ack", m.ID, nil)
+	harness := filepath.Join(os.Getenv("PROJECT_HOME"), ".harness")
+	os.WriteFile(filepath.Join(harness, "prompt.md"), []byte(p.Prompt), 0o644)
+
+	switch mode {
+	case "hang":
+		for {
+			m, ok := read()
+			if !ok {
+				return 1
+			}
+			if m.Type == "cancel" {
+				send("ack", m.ID, nil)
+			}
+		}
+	case "disconnect":
+		c.Close(websocket.StatusNormalClosure, "")
+		return 1
+	case "slow":
+		d, _ := time.ParseDuration(os.Getenv("FAKE_RUNNER_DELAY"))
+		time.Sleep(d)
+		mode = "ok"
+	}
+
+	event := func(e any) { send("pi_event", "", e) }
+	c.Write(ctx, websocket.MessageText, []byte("not json"))
+	event(map[string]any{"type": "agent_start"})
+	event(map[string]any{"type": "message_update", "assistantMessageEvent": map[string]any{"type": "text_delta", "delta": "Working on "}})
+	event(map[string]any{"type": "message_update", "assistantMessageEvent": map[string]any{"type": "text_delta", "delta": "it.\n"}})
+	event(map[string]any{"type": "tool_execution_start", "toolName": "bash", "args": map[string]any{"command": "go test ./..."}})
+	event(map[string]any{"type": "tool_execution_end", "toolName": "bash", "isError": true,
+		"result": map[string]any{"content": []map[string]any{{"type": "text", "text": "FAIL\nexit 1"}}}})
+	send("pi_stderr", "", map[string]string{"line": "model: " + p.Model})
+	event(map[string]any{"type": "message_end", "message": map[string]any{"role": "assistant", "stopReason": "stop"}})
+
+	outcome, summary := "ok", ""
+	switch mode {
+	case "ok":
+		card := os.Getenv("HARNESS_CARD")
+		b, _ := os.ReadFile(card)
+		os.WriteFile(card, append(b, "\nEdited by the agent.\n"...), 0o644)
+		os.WriteFile(os.Getenv("HARNESS_OUTPUT"), []byte(`{"summary":"did it","facts":{"agent":"yes"}}`), 0o644)
+	case "stuck":
+		outcome, summary = "stuck", "the model fell over"
+	case "giveup":
+		os.WriteFile(os.Getenv("HARNESS_OUTPUT"), []byte(`{"outcome":"stuck","summary":"cannot do it"}`), 0o644)
+	case "odd":
+		outcome = "maybe"
+	}
+	event(map[string]any{"type": "agent_settled", "aborted": false})
+	send("result", "result", map[string]string{"outcome": outcome, "summary": summary})
+	for {
+		m, ok := read()
+		if !ok || m.Type == "ack" {
+			return 0
+		}
+	}
+}

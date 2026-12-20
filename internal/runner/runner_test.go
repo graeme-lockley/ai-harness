@@ -1,0 +1,321 @@
+package runner
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/graeme-lockley/ai-harness/internal/execute"
+)
+
+// fake is the fake runner (testdata/fakerunner), built once for the package's tests.
+var fake string
+
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "fakerunner")
+	if err != nil {
+		panic(err)
+	}
+	fake = filepath.Join(dir, "fakerunner")
+	if out, err := exec.Command("go", "build", "-o", fake, "./testdata/fakerunner").CombinedOutput(); err != nil {
+		panic(string(out))
+	}
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+func (s *syncBuffer) records(t *testing.T, msg string) []map[string]any {
+	t.Helper()
+	var out []map[string]any
+	sc := bufio.NewScanner(strings.NewReader(s.String()))
+	for sc.Scan() {
+		var rec map[string]any
+		if err := json.Unmarshal(sc.Bytes(), &rec); err != nil {
+			t.Fatalf("bad record %q", sc.Text())
+		}
+		if rec["msg"] == msg {
+			out = append(out, rec)
+		}
+	}
+	return out
+}
+
+// newHub serves a hub spawning binary, its server log in the returned buffer.
+func newHub(t *testing.T, binary string) (*Hub, *syncBuffer) {
+	t.Helper()
+	logs := &syncBuffer{}
+	h := New(binary, slog.New(slog.NewJSONHandler(logs, nil)))
+	h.grace = 200 * time.Millisecond
+	srv := httptest.NewServer(h)
+	h.SetAddr(srv.Listener.Addr().String())
+	t.Cleanup(func() {
+		h.Close()
+		srv.Close()
+	})
+	return h, logs
+}
+
+// spec is a run in a fresh workspace playing script, logging to a file.
+func spec(t *testing.T, script string) execute.AgentSpec {
+	t.Helper()
+	t.Setenv("FAKE_RUNNER", script)
+	dir := t.TempDir()
+	harness := filepath.Join(dir, ".harness")
+	if err := os.MkdirAll(harness, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	card := filepath.Join(harness, "card.md")
+	os.WriteFile(card, []byte("---\nid: c1\n---\n"), 0o644)
+	logf, err := os.Create(filepath.Join(dir, "r1.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { logf.Close() })
+	return execute.AgentSpec{
+		RunID: "r1", Project: "acme/tools", Card: "c1", Slot: 1, Model: "litellm/deepseek-v4-flash", Prompt: "Do the thing.",
+		Dir: dir, Budget: time.Minute, Log: logf, Events: filepath.Join(dir, "r1.events.jsonl"),
+		Env: []string{"PROJECT_HOME=" + dir, "HARNESS_CARD=" + card, "HARNESS_OUTPUT=" + filepath.Join(harness, "output.json")},
+	}
+}
+
+func logOf(t *testing.T, s execute.AgentSpec) string {
+	t.Helper()
+	b, _ := os.ReadFile(filepath.Join(s.Dir, "r1.log"))
+	return string(b)
+}
+
+func TestRun_OK(t *testing.T) {
+	h, logs := newHub(t, fake)
+	s := spec(t, "ok")
+	res, ok := h.Run(context.Background(), s)
+	if !ok || res != (execute.AgentResult{Outcome: execute.OK}) {
+		t.Fatalf("result = %+v %v\n%s", res, ok, logOf(t, s))
+	}
+	log := logOf(t, s)
+	for _, want := range []string{
+		"assistant: Working on it.\ntool bash: go test ./...\ntool bash failed: FAIL exit 1\npi: model: litellm/deepseek-v4-flash\n",
+		"pi: settled\nharness: agent finished: ok\n",
+	} {
+		if !strings.Contains(log, want) {
+			t.Errorf("log lacks %q:\n%s", want, log)
+		}
+	}
+	events, _ := os.ReadFile(s.Events)
+	lines := strings.Split(strings.TrimSpace(string(events)), "\n")
+	if len(lines) != 7 || !strings.Contains(lines[0], `"agent_start"`) || !strings.Contains(lines[6], `"agent_settled"`) {
+		t.Errorf("events =\n%s", events)
+	}
+	if prompt, _ := os.ReadFile(filepath.Join(s.Dir, ".harness", "prompt.md")); string(prompt) != "Do the thing." {
+		t.Errorf("prompt = %q", prompt)
+	}
+	if card, _ := os.ReadFile(filepath.Join(s.Dir, ".harness", "card.md")); !strings.Contains(string(card), "Edited by the agent.") {
+		t.Errorf("the runner gets the harness variables: %q", card)
+	}
+	if h.Status("c1") != Stopped || h.Status("other") != "" {
+		t.Errorf("status = %q", h.Status("c1"))
+	}
+	started := logs.records(t, "agent started")
+	if len(started) != 1 || started[0]["card"] != "c1" || started[0]["run_id"] != "r1" || started[0]["slot"] != float64(1) ||
+		started[0]["model"] != "litellm/deepseek-v4-flash" || started[0]["pid"].(float64) <= 0 || started[0]["project"] != "acme/tools" {
+		t.Errorf("agent started = %v", started)
+	}
+	if fin := logs.records(t, "agent finished"); len(fin) != 1 || fin[0]["outcome"] != "ok" || fin[0]["card"] != "c1" {
+		t.Errorf("agent finished = %v", fin)
+	}
+	if strings.Contains(logs.String(), "Do the thing.") || strings.Contains(logs.String(), "TOKEN") {
+		t.Error("the server log never carries the prompt or token")
+	}
+}
+
+func TestRun_Outcomes(t *testing.T) {
+	cases := []struct {
+		script string
+		budget time.Duration
+		want   execute.AgentResult
+	}{
+		{"stuck", time.Minute, execute.AgentResult{Outcome: execute.Stuck, Summary: "the model fell over"}},
+		{"odd", time.Minute, execute.AgentResult{Outcome: execute.Stuck}},
+		{"hang", 300 * time.Millisecond, execute.AgentResult{Outcome: execute.Stuck, Summary: "budget 300ms exceeded"}},
+		{"disconnect", time.Minute, execute.AgentResult{Outcome: execute.Stuck, Summary: "runner disconnected before it reported"}},
+		{"exit", time.Minute, execute.AgentResult{Outcome: execute.Stuck, Summary: "runner exited before it connected"}},
+	}
+	for _, tc := range cases {
+		h, logs := newHub(t, fake)
+		s := spec(t, tc.script)
+		s.Budget = tc.budget
+		res, ok := h.Run(context.Background(), s)
+		if !ok || res != tc.want {
+			t.Errorf("%s: %+v %v\n%s", tc.script, res, ok, logOf(t, s))
+		}
+		if !strings.Contains(logOf(t, s), "harness: ") {
+			t.Errorf("%s: the log records how it ended:\n%s", tc.script, logOf(t, s))
+		}
+		if fin := logs.records(t, "agent finished"); len(fin) != 1 || fin[0]["outcome"] != "stuck" {
+			t.Errorf("%s: agent finished = %v", tc.script, fin)
+		}
+	}
+}
+
+func TestRun_ConnectFailures(t *testing.T) {
+	for _, script := range []string{"silent", "plainget"} {
+		h, logs := newHub(t, fake)
+		h.connect = 500 * time.Millisecond
+		s := spec(t, script)
+		res, ok := h.Run(context.Background(), s)
+		if !ok || res.Outcome != execute.Stuck || res.Summary != "runner did not connect within 500ms" {
+			t.Errorf("%s: %+v", script, res)
+		}
+		if w := logs.records(t, "agent failed to connect"); len(w) != 1 || w[0]["level"] != "WARN" || w[0]["card"] != "c1" {
+			t.Errorf("%s: warn = %v", script, w)
+		}
+	}
+}
+
+func TestRun_TokenIsSingleUse(t *testing.T) {
+	h, _ := newHub(t, fake)
+	s := spec(t, "badtoken")
+	h.Run(context.Background(), s)
+	log := logOf(t, s)
+	if !strings.Contains(log, "fakerunner: second use refused") || strings.Contains(log, "accepted") {
+		t.Errorf("log =\n%s", log)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, Path, nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("no token = %d", rec.Code)
+	}
+}
+
+func TestRun_SetupFailures(t *testing.T) {
+	h, _ := newHub(t, filepath.Join(t.TempDir(), "missing"))
+	s := spec(t, "ok")
+	if res, _ := h.Run(context.Background(), s); !strings.HasPrefix(res.Summary, "runner did not start: ") {
+		t.Errorf("missing binary: %+v", res)
+	}
+	h, _ = newHub(t, fake)
+	s = spec(t, "ok")
+	s.Events = filepath.Join(s.Dir, "no", "such", "dir", "e.jsonl")
+	if res, _ := h.Run(context.Background(), s); !strings.HasPrefix(res.Summary, "events file: ") {
+		t.Errorf("events file: %+v", res)
+	}
+}
+
+// waitStatus polls until card's status is want.
+func waitStatus(t *testing.T, h *Hub, card, want string) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); h.Status(card) != want; {
+		if time.Now().After(deadline) {
+			t.Fatalf("status = %q, want %q", h.Status(card), want)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestRun_Stopped(t *testing.T) {
+	stops := []struct {
+		name string
+		stop func(h *Hub, cancel context.CancelFunc)
+	}{
+		{"ctx", func(_ *Hub, cancel context.CancelFunc) { cancel() }},
+		{"close", func(h *Hub, _ context.CancelFunc) { h.Close() }},
+	}
+	for _, script := range []string{"silent", "hang"} {
+		for _, st := range stops {
+			h, logs := newHub(t, fake)
+			s := spec(t, script)
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan bool)
+			go func() {
+				_, ok := h.Run(ctx, s)
+				done <- ok
+			}()
+			if script == "hang" {
+				waitStatus(t, h, "c1", Running)
+			} else {
+				waitStatus(t, h, "c1", Starting)
+			}
+			st.stop(h, cancel)
+			if <-done {
+				t.Errorf("%s/%s: a stopped run reports nothing", script, st.name)
+			}
+			if len(logs.records(t, "agent finished")) != 0 {
+				t.Errorf("%s/%s: no agent finished for a stopped run", script, st.name)
+			}
+			h.Close()
+			cancel()
+		}
+	}
+}
+
+func TestRender(t *testing.T) {
+	var b bytes.Buffer
+	r := newRenderer(&b)
+	for _, e := range []string{
+		`not json`,
+		`{"type":"message_update","assistantMessageEvent":{"type":"thinking_delta","delta":"hmm"}}`,
+		`{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"Hi"}}`,
+		`{"type":"message_end","message":{"role":"user"}}`,
+		`{"type":"message_end","message":{"role":"assistant","stopReason":"error","errorMessage":"429"}}`,
+		`{"type":"tool_execution_start","toolName":"read","args":{"path":"a.go"}}`,
+		`{"type":"tool_execution_start","toolName":"edit","args":{"old":"x","b":"first"}}`,
+		`{"type":"tool_execution_start","toolName":"calc","args":{"n":1}}`,
+		`{"type":"tool_execution_end","toolName":"calc","isError":false}`,
+		`{"type":"tool_execution_end","toolName":"calc","isError":true}`,
+		`{"type":"auto_retry_start","attempt":1,"maxAttempts":3,"errorMessage":"529 overloaded"}`,
+		`{"type":"auto_retry_end","success":true}`,
+		`{"type":"auto_retry_end","success":false,"finalError":"gave up"}`,
+		`{"type":"response","command":"prompt","success":true}`,
+		`{"type":"response","command":"prompt","success":false,"error":"no model"}`,
+		`{"type":"agent_settled","aborted":true}`,
+		`{"type":"agent_end"}`,
+	} {
+		r.event(json.RawMessage(e))
+	}
+	want := `assistant: Hi
+pi: the model stopped with an error: 429
+tool read: a.go
+tool edit: first
+tool calc: {"n":1}
+tool calc failed: 
+pi: retrying (attempt 1 of 3): 529 overloaded
+pi: retries failed: gave up
+pi: prompt refused: no model
+pi: settled (aborted)
+`
+	if b.String() != want {
+		t.Errorf("rendered =\n%s\nwant\n%s", b.String(), want)
+	}
+	long := strings.Repeat("é", ArgWidth+5)
+	if got := clip("a\n  b " + long); got != "a b "+string([]rune(long)[:ArgWidth-4])+"…" {
+		t.Errorf("clip = %q", got)
+	}
+}

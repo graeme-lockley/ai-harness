@@ -22,19 +22,20 @@ of the run, and exits on completion or kill.
 
 Same split as the client API, on one runner WebSocket:
 
-| Mode | Meaning | Examples (when added) |
+| Mode | Meaning | Messages |
 |---|---|---|
-| **Sync** | Request/response correlated by id | Accept run / return structured result; cancel → ack |
-| **Async** | Pushed events, no 1:1 reply required | Pi event stream (liveness, tokens, log lines) |
+| **Sync** | Request/response correlated by id, answered with `ack` | `run` and `cancel` (server → runner), `result` (runner → server) |
+| **Async** | Pushed events, no 1:1 reply required | `ready`, `pi_event` (one Pi RPC record), `pi_stderr` (runner → server) |
 
 This is more moving parts than “spawn and read stdout,” but it matches how Pi actually runs:
 streaming events plus a final structured outcome, with server-initiated interrupt.
 
 ## Transport
 
-**WebSocket**, runner dials the server (localhost callback). Endpoint path, port, and run-scoped
-credentials are Technical design; they must not collide with client AsyncAPI channels in a way
-that exposes runner control to clients.
+**WebSocket**, runner dials the server (localhost callback): `GET /runner` on the server's
+listener, from `HARNESS_RUNNER_URL`, with `Authorization: Bearer $HARNESS_RUNNER_TOKEN`. The token
+is made for one run, works for one connection and dies with the run; anything else gets 401. The
+path is not part of the client API.
 
 ## Layout
 
@@ -52,6 +53,15 @@ Absent message types are not implemented. No empty stubs for future Pi features.
 2. Add it under the right section in `protocol.yaml`.
 3. Implement in the TypeScript runner and the Go spawn/session code together.
 
+## Implementation
+
+- **Runner:** [`runner/`](../../runner/) (Bun). `src/session.ts` speaks this protocol and
+  `src/pi.ts` drives `pi --mode rpc`. `bun test` holds it to 100% coverage; `scripts/build.sh`
+  compiles it to `bin/harness-runner`.
+- **Server:** `internal/runner` (the hub at `/runner`, spawn, log rendering, budget) and
+  `internal/execute` (prompt and result). Technical design rows **Agent runs** and **Runner
+  protocol** hold the rules.
+
 ## Status
 
-Framework only. First run messages TBD with the first Pi slice.
+First run messages in place: one Pi run per runner, with result, cancel and Pi's event stream.

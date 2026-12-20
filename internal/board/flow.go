@@ -5,35 +5,57 @@ import "time"
 // ActionStep names a column's action among its steps; gates are named by their ids.
 const ActionStep = "action"
 
-// Step kinds the coordinator works. A Card step is a `card` gate, checked in-process.
+// Step kinds the coordinator works. A Card step is a `card` gate, checked in-process; an Agent
+// step is an `agent` action, run by Pi through the runner.
 const (
 	Human   = "human"
 	Command = "command"
 	Card    = "card"
+	Agent   = "agent"
 )
 
 // Keep is the publish that keeps a column's output where it is.
 const Keep = "keep"
 
-// DefaultTimeout bounds a command step whose board gives no timeout.
-const DefaultTimeout = 10 * time.Minute
+// DefaultTimeout bounds a command step whose board gives no timeout; DefaultBudget bounds an
+// agent action whose board gives no budget.
+const (
+	DefaultTimeout = 10 * time.Minute
+	DefaultBudget  = 30 * time.Minute
+)
 
 // Step is one thing a card waits on in doing: the column's action, then each gate in order.
 type Step struct {
-	Name    string
-	Kind    string
-	Run     string
+	Name string
+	Kind string
+	Run  string
+	// Timeout bounds a Command step; for an Agent step it is the action's budget.
 	Timeout time.Duration
 	// Require is what a Card step checks.
 	Require *Require
+	// Prompt is an Agent step's prompt file; Model the model name it runs on, "" for Pi's default.
+	Prompt string
+	Model  string
 }
 
-// Steps lists the column's `human` and `command` steps and `card` gates in order: the action,
-// then every gate. Other step types are left out; a column that has any is not Workable.
+// Steps lists the column's steps in order: its `human`, `command` or `agent` action, then each
+// `human`, `command` or `card` gate. Other gate types are left out; a column that has any is not
+// Workable. An agent action runs on its first escalation rung's model.
 func (c Column) Steps() []Step {
 	var steps []Step
-	if c.Action != nil && (c.Action.Type == Human || c.Action.Type == Command) {
+	switch {
+	case c.Action == nil:
+	case c.Action.Type == Human || c.Action.Type == Command:
 		steps = append(steps, Step{Name: ActionStep, Kind: c.Action.Type, Run: c.Action.Run, Timeout: timeout(c.Action.Timeout)})
+	case c.Action.Type == Agent:
+		st := Step{Name: ActionStep, Kind: Agent, Prompt: c.Action.Prompt, Timeout: DefaultBudget}
+		if d, err := time.ParseDuration(c.Action.Budget); err == nil {
+			st.Timeout = d
+		}
+		if len(c.Action.Escalation) > 0 {
+			st.Model = c.Action.Escalation[0].Model
+		}
+		steps = append(steps, st)
 	}
 	for _, g := range c.Gates {
 		switch g.Type {
@@ -66,8 +88,12 @@ func (c Column) PublishCommand() (Step, bool) {
 }
 
 // Attempts is how many times the column's action may be tried before the card is failed: the
-// action's `attempts`, or 1.
+// first escalation rung's `attempts` when the action has a ladder, else the action's
+// `attempts`, or 1.
 func (c Column) Attempts() int {
+	if c.Action != nil && len(c.Action.Escalation) > 0 && c.Action.Escalation[0].Attempts > 0 {
+		return c.Action.Escalation[0].Attempts
+	}
 	if c.Action != nil && c.Action.Attempts > 0 {
 		return c.Action.Attempts
 	}
@@ -75,10 +101,10 @@ func (c Column) Attempts() int {
 }
 
 // Workable reports whether the coordinator can work a card through this column today: its
-// action is absent, `human` or `command`, every gate is `human`, `command` or `card`, and
-// publish is absent, `keep` or `command`.
+// action is absent, `human`, `command` or `agent`, every gate is `human`, `command` or `card`,
+// and publish is absent, `keep` or `command`.
 func (c Column) Workable() bool {
-	if c.Action != nil && c.Action.Type != Human && c.Action.Type != Command {
+	if c.Action != nil && c.Action.Type != Human && c.Action.Type != Command && c.Action.Type != Agent {
 		return false
 	}
 	for _, g := range c.Gates {
@@ -89,18 +115,24 @@ func (c Column) Workable() bool {
 	return c.Publish == nil || c.Publish.Type == Keep || c.Publish.Type == Command
 }
 
-// NeedsWorkspace reports whether a card in this column runs a command, and so binds a
-// workspace from start until it is published.
+// NeedsWorkspace reports whether a card in this column runs a command or an agent, and so binds
+// a workspace from start until it is published.
 func (c Column) NeedsWorkspace() bool {
 	if _, ok := c.PublishCommand(); ok {
 		return true
 	}
 	for _, s := range c.Steps() {
-		if s.Kind == Command {
+		if s.Kind == Command || s.Kind == Agent {
 			return true
 		}
 	}
 	return false
+}
+
+// NeedsSlot reports whether the column runs an agent, and so holds an agent slot from start
+// until the card is published.
+func (c Column) NeedsSlot() bool {
+	return c.Action != nil && c.Action.Type == Agent
 }
 
 // timeout parses a validated board timeout, defaulting when it is absent.

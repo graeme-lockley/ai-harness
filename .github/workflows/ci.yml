@@ -34,7 +34,20 @@ jobs:
         run: go generate ./api && git diff --exit-code api/
       - name: Test with 100% coverage
         run: ./scripts/check-coverage.sh
+        env:
+          SKIP_RUNNER: "1"
 
-  # runner:
-  #   runs-on: ubuntu-latest
-  #   steps: …  # enable when runner/package.json exists
+  runner:
+    name: runner
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - name: Test with 100% coverage
+        working-directory: runner
+        run: bun test
+      - name: Compile
+        working-directory: runner
+        run: bun build --compile src/main.ts --outfile /tmp/harness-runner

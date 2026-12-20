@@ -143,9 +143,9 @@ func TestRun_CommandColumn(t *testing.T) {
 	before := f.position(t, id)
 	job := f.dispatch(t, id)
 	want := execute.Job{
-		RunID: job.RunID, Project: "acme/tools", Card: id, Step: "action", Run: "make", Timeout: time.Minute,
+		RunID: job.RunID, Project: "acme/tools", Card: id, Step: "action", Kind: execute.KindCommand, Run: "make", Timeout: time.Minute,
 		Workspace: "ws1", Dir: "/ws/acme/tools/ws1", Remote: "remote", Freshen: true, Branch: "main",
-		Content: before.File, Facts: map[string]any{}, Log: "/runs/acme/tools/" + id + "/" + job.RunID + ".log",
+		Content: before.File, Facts: map[string]any{}, Log: "/runs/acme/tools/" + id + "/" + job.RunID + ".log", Slot: -1,
 	}
 	if !reflect.DeepEqual(job, want) {
 		t.Fatalf("job =\n%+v\nwant\n%+v", job, want)
