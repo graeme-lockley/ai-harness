@@ -298,7 +298,7 @@ const boardsBody = `{"projects":[
  {"id":"6e492a7c-bb12-46a1-bf88-c96427f02a33","name":"acme/tools","boards":[
   {"id":"build","priority":2,"state":"valid","errors":[],"entry":"intake","draft":[{"id":"d1"},{"id":"d2"}],"closed":[],"stranded":[{"id":"c9"}],"columns":[
    {"id":"intake","wip":null,"action":"human","gates":[],"ready":[{"id":"c1"}],"doing":[],"done":[],"published":[]},
-   {"id":"implement","wip":2,"action":"agent","gates":["unit"],"ready":[],"doing":[{"id":"c2","failed":true}],"done":[{"id":"c3","failed":true}],"published":[]}]},
+   {"id":"implement","wip":2,"action":"agent","gates":["unit"],"ready":[],"doing":[{"id":"c2","failed":true}],"done":[{"id":"c3","failed":true}],"published":[],"full":true}]},
   {"id":"ideas","priority":1,"state":"invalid","errors":["entry \"x\" is not a column of this board"],"entry":"","closed":[],"stranded":[],"columns":[]}]},
  {"id":"7e492a7c-bb12-46a1-bf88-c96427f02a33","name":"other/empty","boards":[]}]}`
 
@@ -310,9 +310,9 @@ func TestRun_Status(t *testing.T) {
 	}
 	want := `acme/tools
   build (priority 2)
-    intake     wip unlimited  ready 1  doing 0  done 0  published 0
-    implement  wip 2          ready 0  doing 1  done 1  published 0  failed 2
-    draft 2    closed 0       stranded 1
+    intake            wip unlimited  ready 1  doing 0  done 0  published 0
+    implement (full)  wip 2          ready 0  doing 1  done 1  published 0  failed 2
+    draft 2           closed 0       stranded 1
   ideas (priority 1) invalid:
     - entry "x" is not a column of this board
 other/empty
@@ -362,7 +362,7 @@ func TestRun_StatusErrors(t *testing.T) {
 	}
 
 	ok := boardsServer(t, http.StatusOK, boardsBody)
-	if err := cmdStatus(errWriter{}, ok.Client(), ok.URL, false); err == nil {
+	if err := cmdStatus(errWriter{}, ok.Client(), ok.URL, api.GetBoardsParams{}, false); err == nil {
 		t.Error("expected write error")
 	}
 	var stderr bytes.Buffer

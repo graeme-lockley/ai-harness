@@ -58,9 +58,11 @@ Same-host only (Architecture). No cluster auth in this package.
 Shipped paths: **`GET /health`** (liveness and runtime detail — agent slots, Pi, logs,
 store, registered projects; 503 when the store is unavailable), **`POST /projects`**
 (register a project from its GitHub URL), **`GET /boards`** (every project's boards in
-priority order, with columns, WIP limits, sub-columns and the cards in each (failed cards
-flagged), plus the
-`draft`, `closed` and `stranded` holding columns; invalid boards carry their errors),
+priority order, with columns, WIP limits, a `full` flag, sub-columns and the cards in each —
+title, priority, attempts, failed flag, the human step it awaits, the step it runs and its
+facts — plus the `draft`, `closed` and `stranded` holding columns; invalid boards carry their
+errors; optional `project` and `board` filters, 404 when one matches nothing; `seq` is the
+store seq the snapshot was read at),
 **`POST /cards`** (create a draft card, or submit it straight away), **`GET /cards/{ref}`**
 (a card by id or unique prefix, with its rendered file, position, attempts, failed flag, the
 step it is running and its last run — a card gate's check is a `gate` run with no log, its
@@ -73,4 +75,8 @@ or fail the human step a card waits on, with a note and optional facts),
 **`POST /cards/{ref}/reorder`** (top, up or down within its sub-column) and
 **`POST /cards/{ref}/restart`** (send a failed card back to its column's `ready`;
 `not_failed` otherwise).
-No AsyncAPI channels yet — add them with vertical slices.
+
+Shipped AsyncAPI channels: **`/ws/board?project=&board=&since=`** (one board: a full snapshot,
+stamped with the store `seq`, whenever it changes after the client's `GET /boards` snapshot at
+`since`; checked before the upgrade with the REST error envelope; pinged every 30s; closed with
+1001, 1008, 1011 or 1013 as `asyncapi.yaml` describes).

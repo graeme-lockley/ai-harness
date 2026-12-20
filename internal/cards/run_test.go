@@ -92,6 +92,33 @@ func (f *fixture) free(t *testing.T) int {
 	return n
 }
 
+func TestPositions_Enriched(t *testing.T) {
+	ctx := context.Background()
+	f := runFixture(t, 1)
+	id := f.at(t, "check")
+	f.exec(t, `UPDATE cards SET title = 'Fix it', priority = 'high', facts = '{"pr":"7"}' WHERE id = ?`, id)
+	must(t, f.svc.Start(ctx, id))
+	job := f.dispatch(t, id)
+	ref := func() Ref {
+		pos, err := f.svc.Positions(ctx, projectID, "build")
+		must(t, err)
+		return pos[Position{"check", Doing}][0]
+	}
+	want := Ref{ID: id, Title: "Fix it", Priority: "high", Running: "action", Facts: map[string]any{"pr": "7"}}
+	if got := ref(); !reflect.DeepEqual(got, want) {
+		t.Errorf("running = %+v", got)
+	}
+	f.complete(t, execute.Result{RunID: job.RunID, Outcome: execute.OK})
+	f.exec(t, `UPDATE cards SET step = 2, attempts = 1 WHERE id = ?`, id)
+	if got := ref(); got.Running != "" || got.Awaiting != "sign" || got.Attempts != 1 {
+		t.Errorf("awaiting = %+v", got)
+	}
+	f.defs.err = errors.New("not served")
+	if got := ref(); got.Awaiting != "" {
+		t.Errorf("an unserved board awaits nothing: %+v", got)
+	}
+}
+
 func TestRun_CommandColumn(t *testing.T) {
 	ctx := context.Background()
 	f := runFixture(t, 2)

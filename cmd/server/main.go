@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/graeme-lockley/ai-harness/api"
+	"github.com/graeme-lockley/ai-harness/internal/boardstream"
 	"github.com/graeme-lockley/ai-harness/internal/cards"
 	"github.com/graeme-lockley/ai-harness/internal/coordinator"
 	"github.com/graeme-lockley/ai-harness/internal/execute"
@@ -121,6 +122,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 	var boards httpserver.BoardLister
 	var cardSvc httpserver.CardService
 	stopLoop := func() {}
+	hub := boardstream.New(log)
 	st, err := d.openStore(ctx, layout.StoreDB())
 	if err != nil {
 		log.ErrorContext(ctx, "store will not open", "path", layout.StoreDB(), "err", err)
@@ -148,7 +150,11 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 		runner := execute.New(g, layout.Root, log)
 		loop := coordinator.New(svc, reg, runner, log)
 		svc.SetNotifier(loop.Wake)
-		reg.SetNotifier(loop.Wake)
+		st.SetCommitted(func(int64) { hub.Changed() })
+		reg.SetNotifier(func(projectID string) {
+			loop.Wake(projectID)
+			hub.Changed()
+		})
 		loopCtx, cancelLoop := context.WithCancel(ctx)
 		loopDone := make(chan struct{})
 		go func() {
@@ -170,7 +176,9 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 	}
 	snap.SetListen(ln.Addr().String())
 
-	hs := &http.Server{Handler: httpserver.New(snap, registrar, boards, cardSvc, log).Handler()}
+	srv := httpserver.New(snap, registrar, boards, cardSvc, log)
+	srv.SetHub(hub)
+	hs := &http.Server{Handler: srv.Handler()}
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- hs.Serve(ln) }()
 
@@ -183,6 +191,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 		return 1
 	case <-ctx.Done():
 		log.Info("server stopping")
+		hub.Close()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := d.shutdown(hs, shutdownCtx); err != nil {

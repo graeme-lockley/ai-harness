@@ -3,9 +3,11 @@ module github.com/graeme-lockley/ai-harness
 go 1.26.0
 
 require (
+	github.com/coder/websocket v1.8.17
 	github.com/google/uuid v1.6.0
 	github.com/oapi-codegen/runtime v1.10.0
 	github.com/pressly/goose/v3 v3.30.2
+	go.yaml.in/yaml/v3 v3.0.6
 	modernc.org/sqlite v1.64.0
 )
 
@@ -24,7 +26,6 @@ require (
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3 // indirect
 	github.com/theory/jsonpath v0.12.3 // indirect
 	go.uber.org/multierr v1.11.0 // indirect
-	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	go.yaml.in/yaml/v4 v4.0.0 // indirect
 	golang.org/x/mod v0.43.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect

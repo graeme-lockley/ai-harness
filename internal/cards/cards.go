@@ -116,10 +116,17 @@ type Run struct {
 	Log string
 }
 
-// Ref is a card as a board lists it.
+// Ref is a card as a board lists it. Awaiting and Running are as on Card; Awaiting is empty
+// when the board is not served.
 type Ref struct {
-	ID     string
-	Failed bool
+	ID       string
+	Title    string
+	Priority string
+	Attempts int
+	Failed   bool
+	Awaiting string
+	Running  string
+	Facts    map[string]any
 }
 
 // Positions lists cards by position, each list in rank order.
@@ -414,20 +421,31 @@ func (s *Service) lastRun(ctx context.Context, cardID string) (*Run, error) {
 // Positions lists a board's cards by position.
 func (s *Service) Positions(ctx context.Context, projectID, boardID string) (Positions, error) {
 	rows, err := s.store.DB().QueryContext(ctx,
-		`SELECT id, column_id, COALESCE(sub_column, ''), failed FROM cards
-		 WHERE project_id = ? AND board = ? ORDER BY rank, id`, projectID, boardID)
+		`SELECT c.id, c.title, c.priority, c.attempts, c.failed, c.facts, c.column_id, COALESCE(c.sub_column, ''), c.step,
+		        COALESCE((SELECT r.step FROM runs r WHERE r.id = c.run_id), '')
+		 FROM cards c WHERE c.project_id = ? AND c.board = ? ORDER BY c.rank, c.id`, projectID, boardID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
+	d, lookupErr := s.defs.Lookup(ctx, projectID, boardID)
 	out := Positions{}
 	for rows.Next() {
 		var r Ref
-		var p Position
-		if err := rows.Scan(&r.ID, &p.Column, &p.SubColumn, &r.Failed); err != nil {
+		var c Card
+		var facts string
+		if err := rows.Scan(&r.ID, &r.Title, &r.Priority, &r.Attempts, &r.Failed, &facts,
+			&c.Position.Column, &c.Position.SubColumn, &c.Step, &r.Running); err != nil {
 			return nil, err
 		}
-		out[p] = append(out[p], r)
+		if err := json.Unmarshal([]byte(facts), &r.Facts); err != nil {
+			return nil, fmt.Errorf("card %s facts: %w", r.ID, err)
+		}
+		if lookupErr == nil {
+			c.Failed = r.Failed
+			r.Awaiting = awaiting(d.Board.Board, c)
+		}
+		out[c.Position] = append(out[c.Position], r)
 	}
 	return out, rows.Err()
 }
@@ -516,3 +534,6 @@ func nullable(s string) any {
 	}
 	return s
 }
+
+// Seq is the store's change counter: every change to a card advances it.
+func (s *Service) Seq(ctx context.Context) (int64, error) { return s.store.Seq(ctx) }

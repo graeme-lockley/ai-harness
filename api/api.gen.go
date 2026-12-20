@@ -93,6 +93,24 @@ func (e CardPositionSubColumn) Valid() bool {
 	}
 }
 
+// Defines values for CardRefPriority.
+const (
+	CardRefPriorityHigh   CardRefPriority = "high"
+	CardRefPriorityNormal CardRefPriority = "normal"
+)
+
+// Valid indicates whether the value is a known member of the CardRefPriority enum.
+func (e CardRefPriority) Valid() bool {
+	switch e {
+	case CardRefPriorityHigh:
+		return true
+	case CardRefPriorityNormal:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CardReorderRequestTo.
 const (
 	CardReorderRequestToDown CardReorderRequestTo = "down"
@@ -288,6 +306,9 @@ type BoardState string
 type BoardsSnapshot struct {
 	// Projects Registered projects in serving order
 	Projects []ProjectBoards `json:"projects"`
+
+	// Seq The store's change counter, read before the snapshot
+	Seq int64 `json:"seq"`
 }
 
 // Card defines model for Card.
@@ -394,12 +415,29 @@ type CardProject struct {
 
 // CardRef defines model for CardRef.
 type CardRef struct {
+	// Attempts Failed tries in the current column
+	Attempts int `json:"attempts"`
+
+	// Awaiting The human step the card waits on in `doing`: `action` or a gate id; empty otherwise
+	Awaiting string `json:"awaiting"`
+
+	// Facts Evidence recorded by the coordinator
+	Facts map[string]any `json:"facts"`
+
 	// Failed The card's attempts in its column are used up; it waits for a restart
 	Failed bool `json:"failed"`
 
 	// Id Card GUID
-	Id string `json:"id"`
+	Id       string          `json:"id"`
+	Priority CardRefPriority `json:"priority"`
+
+	// Running The step of the command run in flight: `action`, a gate id or `publish`; empty otherwise
+	Running string `json:"running"`
+	Title   string `json:"title"`
 }
+
+// CardRefPriority defines model for CardRef.Priority.
+type CardRefPriority string
 
 // CardReorderRequest defines model for CardReorderRequest.
 type CardReorderRequest struct {
@@ -447,6 +485,9 @@ type Column struct {
 	Action ColumnAction `json:"action,omitempty"`
 	Doing  []CardRef    `json:"doing"`
 	Done   []CardRef    `json:"done"`
+
+	// Full The column holds `wip` cards across its four sub-columns, so nothing more can enter it
+	Full bool `json:"full"`
 
 	// Gates Gate ids in run order
 	Gates []string `json:"gates"`
@@ -634,6 +675,15 @@ type ProjectBoards struct {
 // CardRefParam defines model for CardRefParam.
 type CardRefParam = string
 
+// GetBoardsParams defines parameters for GetBoards.
+type GetBoardsParams struct {
+	// Project Only this project (`owner/repo`)
+	Project string `form:"project,omitempty" json:"project,omitempty"`
+
+	// Board Only boards with this id
+	Board string `form:"board,omitempty" json:"board,omitempty"`
+}
+
 // NewCardJSONRequestBody defines body for NewCard for application/json ContentType.
 type NewCardJSONRequestBody = CardNewRequest
 
@@ -730,8 +780,11 @@ type ClientInterface interface {
 	// clone (at registration and after each pull). An invalid board is reported with
 	// `state: invalid` and its errors; it does not hide the others.
 	//
+	// `seq` is the store's change counter as read before the snapshot. A client that follows the
+	// board stream subscribes with `since` set to it, so no change between the two is missed.
+	//
 	// Corresponds with GET /boards (the `GetBoards` operationId).
-	GetBoards(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+	GetBoards(ctx context.Context, params *GetBoardsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// NewCardWithBody Create a card
 	//
@@ -895,9 +948,12 @@ type ClientInterface interface {
 // clone (at registration and after each pull). An invalid board is reported with
 // `state: invalid` and its errors; it does not hide the others.
 //
+// `seq` is the store's change counter as read before the snapshot. A client that follows the
+// board stream subscribes with `since` set to it, so no change between the two is missed.
+//
 // Corresponds with GET /boards (the `GetBoards` operationId).
-func (c *Client) GetBoards(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewGetBoardsRequest(c.Server)
+func (c *Client) GetBoards(ctx context.Context, params *GetBoardsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetBoardsRequest(c.Server, params)
 	if err != nil {
 		return nil, err
 	}
@@ -1203,7 +1259,7 @@ func (c *Client) AddProject(ctx context.Context, body AddProjectJSONRequestBody,
 }
 
 // NewGetBoardsRequest constructs an http.Request for the GetBoards method
-func NewGetBoardsRequest(server string) (*http.Request, error) {
+func NewGetBoardsRequest(server string, params *GetBoardsParams) (*http.Request, error) {
 	var err error
 
 	serverURL, err := url.Parse(server)
@@ -1219,6 +1275,37 @@ func NewGetBoardsRequest(server string) (*http.Request, error) {
 	queryURL, err := serverURL.Parse(operationPath)
 	if err != nil {
 		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "project", params.Project, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "board", params.Board, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
 	}
 
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
@@ -1630,10 +1717,13 @@ type ClientWithResponsesInterface interface {
 	// clone (at registration and after each pull). An invalid board is reported with
 	// `state: invalid` and its errors; it does not hide the others.
 	//
+	// `seq` is the store's change counter as read before the snapshot. A client that follows the
+	// board stream subscribes with `since` set to it, so no change between the two is missed.
+	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /boards (the `GetBoards` operationId).
-	GetBoardsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetBoardsResponse, error)
+	GetBoardsWithResponse(ctx context.Context, params *GetBoardsParams, reqEditors ...RequestEditorFn) (*GetBoardsResponse, error)
 
 	// NewCardWithBodyWithResponse Create a card
 	//
@@ -1803,6 +1893,8 @@ type GetBoardsResponse struct {
 	HTTPResponse *http.Response
 	// JSON200 the response for an HTTP 200 `application/json` response
 	JSON200 *BoardsSnapshot
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
 	// JSON503 the response for an HTTP 503 `application/json` response
 	JSON503 *Error
 	// JSONDefault the response for an HTTP default `application/json` response
@@ -1812,6 +1904,11 @@ type GetBoardsResponse struct {
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
 func (r GetBoardsResponse) GetJSON200() *BoardsSnapshot {
 	return r.JSON200
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetBoardsResponse) GetJSON404() *Error {
+	return r.JSON404
 }
 
 // GetJSON503 returns the response for an HTTP 503 `application/json` response
@@ -2523,11 +2620,14 @@ func (r AddProjectResponse) ContentType() string {
 // clone (at registration and after each pull). An invalid board is reported with
 // `state: invalid` and its errors; it does not hide the others.
 //
+// `seq` is the store's change counter as read before the snapshot. A client that follows the
+// board stream subscribes with `since` set to it, so no change between the two is missed.
+//
 // Returns a wrapper object for the known response body format(s).
 //
 // Corresponds with GET /boards (the `GetBoards` operationId).
-func (c *ClientWithResponses) GetBoardsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetBoardsResponse, error) {
-	rsp, err := c.GetBoards(ctx, reqEditors...)
+func (c *ClientWithResponses) GetBoardsWithResponse(ctx context.Context, params *GetBoardsParams, reqEditors ...RequestEditorFn) (*GetBoardsResponse, error) {
+	rsp, err := c.GetBoards(ctx, params, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -2800,6 +2900,13 @@ func ParseGetBoardsResponse(rsp *http.Response) (*GetBoardsResponse, error) {
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
 		var dest Error

@@ -13,9 +13,45 @@ servers:
     protocol: ws
     description: Default local WebSocket (port/path may change in Technical design)
 
-channels: {}
+channels:
+  boardStream:
+    address: /board
+    title: Board stream
+    description: |
+      `GET /ws/board?project=<owner/repo>&board=<id>&since=<seq>` streams one board. Take a
+      snapshot with `GET /boards?project=&board=` first, then open the socket with its `seq` as
+      `since`. If the store has moved past `since`, the current board is sent at once; otherwise
+      the first message is the next change. After that a message is sent only when the board
+      changed — a full snapshot each time, never a diff.
 
-operations: {}
+      The request is checked before the upgrade, with the HTTP error envelope of the REST API:
+      400 `invalid_request` when project, board or since is missing or invalid, 404
+      `unknown_project` / `unknown_board`, 503 `store_unavailable`.
+
+      The server pings every 30s and drops a subscriber that does not answer. It closes the
+      socket with: 1001 going away (server stopping, or no pong), 1008 policy violation (the
+      board is no longer served), 1011 internal error (the board could not be read), 1013 try
+      again later (16 messages queued unread: the subscriber is too slow). A client reconnects
+      with a fresh snapshot.
+    parameters:
+      project:
+        description: Project name, owner/repo (query parameter)
+      board:
+        description: Board id (query parameter)
+      since:
+        description: Store seq of the client's snapshot (query parameter)
+    messages:
+      board:
+        $ref: "#/components/messages/board"
+
+operations:
+  receiveBoard:
+    action: receive
+    channel:
+      $ref: "#/channels/boardStream"
+    summary: Receive a board snapshot whenever the board changes
+    messages:
+      - $ref: "#/channels/boardStream/messages/board"
 
 components:
   messages:
@@ -25,6 +61,12 @@ components:
       summary: Common wrapper for server-pushed events; channel-specific payloads use data
       payload:
         $ref: "#/components/schemas/Envelope"
+    board:
+      name: board
+      title: Board snapshot
+      summary: The subscribed board after a change
+      payload:
+        $ref: "#/components/schemas/BoardMessage"
 
   schemas:
     Envelope:
@@ -42,3 +84,35 @@ components:
         seq:
           type: integer
           description: Optional monotonic hint for ordering/catch-up within a stream
+
+    BoardMessage:
+      type: object
+      required: [type, ts, seq, data]
+      properties:
+        type:
+          type: string
+          const: board
+        ts:
+          type: string
+          format: date-time
+        seq:
+          type: integer
+          format: int64
+          description: Store seq the board was read at
+        data:
+          type: object
+          required: [project, board]
+          properties:
+            project:
+              type: object
+              required: [id, name]
+              properties:
+                id:
+                  type: string
+                  format: uuid
+                name:
+                  type: string
+                  description: owner/repo
+            board:
+              description: Same shape as a board in GET /boards (Board in openapi.yaml)
+              type: object

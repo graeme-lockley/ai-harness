@@ -7,12 +7,18 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"text/tabwriter"
 	"time"
 
+	"github.com/coder/websocket"
+
 	"github.com/graeme-lockley/ai-harness/api"
+	"github.com/graeme-lockley/ai-harness/internal/boardstream"
 	"github.com/graeme-lockley/ai-harness/internal/cardfile"
 	"github.com/graeme-lockley/ai-harness/internal/requirements"
 	"github.com/graeme-lockley/ai-harness/internal/runtime"
@@ -36,13 +42,15 @@ card at $HARNESS_CARD or --file, prints ok or what the column's card gates find 
 exits 0 when all are met, else 1)`,
 	"health":  "Usage: harness health [--addr host:port]",
 	"project": "Usage: harness project add <github-url> [--addr host:port]",
-	"status":  "Usage: harness status [--json] [--addr host:port]",
+	"status": `Usage: harness status [--project owner/repo] [--board <id>] [--json | --watch] [--addr host:port]
+(--watch needs --project and --board: it redraws the board on every change, reconnecting when the
+stream closes, until Ctrl-C)`,
 }
 
 // commandFlags lists the flags each command or card subcommand accepts besides --addr, marking
 // those that take a value.
 var commandFlags = map[string]map[string]bool{
-	"status":     {"--json": false},
+	"status":     {"--json": false, "--project": true, "--board": true, "--watch": false},
 	"card new":   {"--board": true, "--template": true, "--project": true, "--from": true, "--submit": false},
 	"card edit":  {"--from": true},
 	"card show":  {"--json": false},
@@ -137,11 +145,19 @@ func run(
 		}
 		err = cmdProjectAdd(stdout, client, addr, pos[1])
 	case "status":
-		if len(pos) != 0 {
+		watch := flags["--watch"] != ""
+		if len(pos) != 0 || watch && (jsonOut || flags["--project"] == "" || flags["--board"] == "") {
 			fmt.Fprintln(stderr, commandUsage[cmd])
 			return 2
 		}
-		err = cmdStatus(stdout, client, addr, jsonOut)
+		params := api.GetBoardsParams{Project: flags["--project"], Board: flags["--board"]}
+		if watch {
+			ctx, stop := watchContext()
+			defer stop()
+			err = cmdWatch(ctx, stdout, stderr, client, addr, params)
+		} else {
+			err = cmdStatus(stdout, client, addr, params, jsonOut)
+		}
 	case "card":
 		c := newClient(client, addr)
 		switch {
@@ -199,6 +215,7 @@ Commands:
   health [--addr host:port]                    GET /health and print JSON
   project add <github-url> [--addr host:port]  register a project
   status [--json] [--addr host:port]           boards and columns of every project
+                                               (--project, --board filter; --watch follows one board)
   card new --board <id> --template <id>        create a draft card (--submit to send it to ready)
   card submit <card>                           move a draft to its board's entry column
   card edit <card> [--from <file|->]           replace a draft's content (default stdin)
@@ -261,22 +278,124 @@ func cmdProjectAdd(stdout io.Writer, client *http.Client, addr, githubURL string
 	return printJSON(stdout, p)
 }
 
-func cmdStatus(stdout io.Writer, client *http.Client, addr string, jsonOut bool) error {
-	resp, err := newClient(client, addr).GetBoardsWithResponse(context.Background())
+func cmdStatus(stdout io.Writer, client *http.Client, addr string, params api.GetBoardsParams, jsonOut bool) error {
+	snap, _, err := getBoards(context.Background(), newClient(client, addr), params)
 	if err != nil {
-		return fmt.Errorf("GET /boards: %w", err)
-	}
-	if resp.StatusCode() != http.StatusOK {
-		return apiError("GET /boards", resp.StatusCode(), resp.Body)
-	}
-	if resp.JSON200 == nil {
-		return fmt.Errorf("decode boards: not JSON\n%s", resp.Body)
+		return err
 	}
 	if jsonOut {
-		return printJSON(stdout, resp.JSON200)
+		return printJSON(stdout, snap)
 	}
-	_, err = io.WriteString(stdout, renderStatus(*resp.JSON200))
+	_, err = io.WriteString(stdout, renderStatus(snap))
 	return err
+}
+
+// getBoards reads a boards snapshot, returning the response status as well so a caller can tell
+// an unknown project or board (404) from a server it cannot reach.
+func getBoards(ctx context.Context, c *api.ClientWithResponses, params api.GetBoardsParams) (api.BoardsSnapshot, int, error) {
+	resp, err := c.GetBoardsWithResponse(ctx, &params)
+	if err != nil {
+		return api.BoardsSnapshot{}, 0, fmt.Errorf("GET /boards: %w", err)
+	}
+	if resp.StatusCode() != http.StatusOK {
+		return api.BoardsSnapshot{}, resp.StatusCode(), apiError("GET /boards", resp.StatusCode(), resp.Body)
+	}
+	if resp.JSON200 == nil {
+		return api.BoardsSnapshot{}, resp.StatusCode(), fmt.Errorf("decode boards: not JSON\n%s", resp.Body)
+	}
+	return *resp.JSON200, resp.StatusCode(), nil
+}
+
+// Test seams for watch: the context Ctrl-C cancels, and the wait before reconnecting.
+var (
+	watchContext = func() (context.Context, context.CancelFunc) {
+		return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	}
+	sleep = func(ctx context.Context, d time.Duration) error {
+		t := time.NewTimer(d)
+		defer t.Stop()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-t.C:
+			return nil
+		}
+	}
+)
+
+// Reconnect backoff: the first wait, doubled after each failed round up to the last.
+const (
+	firstWait = time.Second
+	lastWait  = 30 * time.Second
+)
+
+// cmdWatch draws one board and redraws it on every change until ctx ends. Each round takes a
+// snapshot over HTTP and follows the board stream from its seq; when the stream closes it
+// starts a fresh round after a backoff. Only an unknown project or board ends it with an error.
+func cmdWatch(ctx context.Context, stdout, stderr io.Writer, client *http.Client, addr string, params api.GetBoardsParams) error {
+	c := newClient(client, addr)
+	wait := firstWait
+	for {
+		snap, code, err := getBoards(ctx, c, params)
+		switch {
+		case ctx.Err() != nil:
+			return nil
+		case code == http.StatusNotFound:
+			return err
+		case err == nil:
+			draw(stdout, snap)
+			var conn *websocket.Conn
+			conn, err = dialBoard(ctx, addr, params, snap.Seq)
+			if err == nil {
+				wait = firstWait
+				err = follow(ctx, stdout, conn, snap)
+			}
+			if ctx.Err() != nil {
+				return nil
+			}
+		}
+		fmt.Fprintf(stderr, "%v; reconnecting in %s\n", err, wait)
+		if sleep(ctx, wait) != nil {
+			return nil
+		}
+		wait = min(2*wait, lastWait)
+	}
+}
+
+func dialBoard(ctx context.Context, addr string, params api.GetBoardsParams, since int64) (*websocket.Conn, error) {
+	q := url.Values{"project": {params.Project}, "board": {params.Board}, "since": {fmt.Sprint(since)}}
+	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(baseURL(addr), "http")+"/ws/board?"+q.Encode(), nil)
+	if err != nil {
+		return nil, fmt.Errorf("GET /ws/board: %w", err)
+	}
+	return conn, nil
+}
+
+// follow redraws snap's one board from each stream message until the stream closes.
+func follow(ctx context.Context, stdout io.Writer, conn *websocket.Conn, snap api.BoardsSnapshot) error {
+	defer conn.CloseNow()
+	for {
+		_, data, err := conn.Read(ctx)
+		var closed websocket.CloseError
+		if errors.As(err, &closed) {
+			return fmt.Errorf("board stream closed: %s (%d)", closed.Reason, closed.Code)
+		}
+		if err != nil {
+			return fmt.Errorf("board stream: %w", err)
+		}
+		var m boardstream.Message
+		if err := json.Unmarshal(data, &m); err != nil {
+			return fmt.Errorf("decode board message: %w", err)
+		}
+		snap.Seq = m.Seq
+		snap.Projects[0].Boards = []api.Board{m.Data.Board}
+		draw(stdout, snap)
+	}
+}
+
+// draw clears the terminal and renders snap from the top.
+func draw(stdout io.Writer, snap api.BoardsSnapshot) {
+	_, _ = io.WriteString(stdout, "\033[H\033[2J"+renderStatus(snap))
 }
 
 // renderStatus lays out every project's boards: one line per column with its WIP limit and
@@ -306,8 +425,12 @@ func renderStatus(snap api.BoardsSnapshot) string {
 				if c.Wip != nil {
 					wip = fmt.Sprint(*c.Wip)
 				}
+				id := c.Id
+				if c.Full {
+					id += " (full)"
+				}
 				fmt.Fprintf(tw, "    %s\twip %s\tready %d\tdoing %d\tdone %d\tpublished %d",
-					c.Id, wip, len(c.Ready), len(c.Doing), len(c.Done), len(c.Published))
+					id, wip, len(c.Ready), len(c.Doing), len(c.Done), len(c.Published))
 				if n := failed(c); n > 0 {
 					fmt.Fprintf(tw, "\tfailed %d", n)
 				}

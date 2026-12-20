@@ -202,8 +202,13 @@ func (s stubBoards) Boards(context.Context) ([]project.ProjectBoards, error) { r
 
 func getBoards(t *testing.T, boards httpserver.BoardLister, cs httpserver.CardService) *httptest.ResponseRecorder {
 	t.Helper()
+	return getBoardsAt(t, "/boards", boards, cs)
+}
+
+func getBoardsAt(t *testing.T, path string, boards httpserver.BoardLister, cs httpserver.CardService) *httptest.ResponseRecorder {
+	t.Helper()
 	srv := httpserver.New(runtime.New("", 1, "", ""), nil, boards, cs, logging.Discard())
-	return get(t, srv, "/boards")
+	return get(t, srv, path)
 }
 
 func TestGetBoards(t *testing.T) {
@@ -217,13 +222,14 @@ func TestGetBoards(t *testing.T) {
 	const id = "6e492a7c-bb12-46a1-bf88-c96427f02a33"
 	cs := &stubCards{positions: map[string]cards.Positions{
 		"build": {
-			{Column: "intake", SubColumn: "ready"}:    {{ID: "c1"}, {ID: "c2"}},
-			{Column: "implement", SubColumn: "doing"}: {{ID: "c3", Failed: true}},
+			{Column: "intake", SubColumn: "ready"}: {{ID: "c1", Title: "One", Priority: "high", Attempts: 1, Awaiting: "action",
+				Running: "unit", Facts: map[string]any{"pr": "7"}}, {ID: "c2"}},
+			{Column: "implement", SubColumn: "doing"}: {{ID: "c3", Failed: true}, {ID: "c4"}},
 			{Column: cards.Draft}:                     {{ID: "d1"}},
 			{Column: cards.Closed}:                    {{ID: "x1"}},
 		},
 		"ideas": {{Column: cards.Draft}: {{ID: "d2"}}},
-	}}
+	}, seq: 42}
 	rec := getBoards(t, stubBoards{pbs: []project.ProjectBoards{{
 		Project: project.Project{ID: id, Name: "acme/tools"},
 		Boards: []board.Loaded{
@@ -238,7 +244,7 @@ func TestGetBoards(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &snap); err != nil {
 		t.Fatal(err)
 	}
-	if len(snap.Projects) != 1 || snap.Projects[0].Id.String() != id || snap.Projects[0].Name != "acme/tools" {
+	if snap.Seq != 42 || len(snap.Projects) != 1 || snap.Projects[0].Id.String() != id || snap.Projects[0].Name != "acme/tools" {
 		t.Fatalf("projects = %+v", snap.Projects)
 	}
 	b := snap.Projects[0].Boards
@@ -249,8 +255,16 @@ func TestGetBoards(t *testing.T) {
 	if intake.Wip != nil || intake.Action != api.ColumnActionHuman || len(intake.Ready) != 2 || intake.Ready[1].Id != "c2" {
 		t.Errorf("intake = %+v", intake)
 	}
-	if len(impl.Doing) != 1 || impl.Doing[0].Id != "c3" || !impl.Doing[0].Failed || intake.Ready[0].Failed || len(impl.Ready) != 0 {
+	if len(impl.Doing) != 2 || impl.Doing[0].Id != "c3" || !impl.Doing[0].Failed || intake.Ready[0].Failed || len(impl.Ready) != 0 {
 		t.Errorf("implement cards = %+v", impl)
+	}
+	want := api.CardRef{Id: "c1", Title: "One", Priority: api.CardRefPriorityHigh, Attempts: 1, Awaiting: "action", Running: "unit",
+		Facts: map[string]any{"pr": "7"}}
+	if !reflect.DeepEqual(intake.Ready[0], want) || intake.Ready[1].Facts == nil {
+		t.Errorf("card refs = %+v", intake.Ready)
+	}
+	if intake.Full || !impl.Full || archive.Full {
+		t.Errorf("full: intake %v implement %v archive %v", intake.Full, impl.Full, archive.Full)
 	}
 	if len(b[0].Draft) != 1 || b[0].Draft[0].Id != "d1" || len(b[0].Closed) != 1 || len(b[0].Stranded) != 0 {
 		t.Errorf("holding columns = %+v %+v %+v", b[0].Draft, b[0].Closed, b[0].Stranded)
@@ -275,6 +289,56 @@ func TestGetBoards(t *testing.T) {
 	}
 }
 
+func TestGetBoards_Filters(t *testing.T) {
+	loaded := func(ids ...string) []board.Loaded {
+		var out []board.Loaded
+		for _, id := range ids {
+			out = append(out, board.Loaded{Ref: board.BoardRef{ID: id}, Errors: []string{"x"}})
+		}
+		return out
+	}
+	boards := stubBoards{pbs: []project.ProjectBoards{
+		{Project: project.Project{ID: "p1", Name: "acme/tools"}, Boards: loaded("build", "ideas")},
+		{Project: project.Project{ID: "p2", Name: "acme/web"}, Boards: loaded("build")},
+	}}
+	cases := []struct {
+		query string
+		want  string
+	}{
+		{"", "acme/tools:build,ideas acme/web:build"},
+		{"?project=acme/web", "acme/web:build"},
+		{"?board=build", "acme/tools:build acme/web:build"},
+		{"?project=acme/tools&board=ideas", "acme/tools:ideas"},
+		{"?project=acme/nope", "404 unknown_project"},
+		{"?board=nope", "404 unknown_board"},
+		{"?project=acme/web&board=ideas", "404 unknown_board"},
+	}
+	for _, tc := range cases {
+		rec := getBoardsAt(t, "/boards"+tc.query, boards, &stubCards{})
+		var got string
+		if rec.Code != http.StatusOK {
+			var e api.Error
+			_ = json.Unmarshal(rec.Body.Bytes(), &e)
+			got = fmt.Sprint(rec.Code, " ", e.Error.Code)
+		} else {
+			var snap api.BoardsSnapshot
+			_ = json.Unmarshal(rec.Body.Bytes(), &snap)
+			var parts []string
+			for _, p := range snap.Projects {
+				var ids []string
+				for _, b := range p.Boards {
+					ids = append(ids, b.Id)
+				}
+				parts = append(parts, p.Name+":"+strings.Join(ids, ","))
+			}
+			got = strings.Join(parts, " ")
+		}
+		if got != tc.want {
+			t.Errorf("%q: got %q, want %q", tc.query, got, tc.want)
+		}
+	}
+}
+
 func TestGetBoards_StoreUnavailable(t *testing.T) {
 	for name, boards := range map[string]httpserver.BoardLister{
 		"not open":    nil,
@@ -293,6 +357,7 @@ func TestGetBoards_StoreUnavailable(t *testing.T) {
 	for name, cs := range map[string]httpserver.CardService{
 		"no card service":  nil,
 		"positions failed": &stubCards{err: errors.New("database is locked")},
+		"seq failed":       &stubCards{seqErr: errors.New("database is locked")},
 	} {
 		if rec := getBoards(t, one, cs); rec.Code != http.StatusServiceUnavailable {
 			t.Errorf("%s: %d %s", name, rec.Code, rec.Body.String())
@@ -305,6 +370,8 @@ type stubCards struct {
 	card      cards.Card
 	err       error
 	positions map[string]cards.Positions
+	seq       int64
+	seqErr    error
 	got       []string
 	req       cards.NewRequest
 }
@@ -347,6 +414,8 @@ func (s *stubCards) Restart(_ context.Context, ref string) (cards.Card, error) {
 func (s *stubCards) Positions(_ context.Context, _, boardID string) (cards.Positions, error) {
 	return s.positions[boardID], s.err
 }
+
+func (s *stubCards) Seq(context.Context) (int64, error) { return s.seq, s.seqErr }
 
 func cardServer(cs httpserver.CardService) *httpserver.Server {
 	return httpserver.New(runtime.New("", 1, "", ""), nil, nil, cs, logging.Discard())

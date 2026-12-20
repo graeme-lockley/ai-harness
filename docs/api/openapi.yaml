@@ -121,6 +121,22 @@ paths:
         lists, highest priority first. Boards are as last loaded from the project's definition
         clone (at registration and after each pull). An invalid board is reported with
         `state: invalid` and its errors; it does not hide the others.
+
+        `seq` is the store's change counter as read before the snapshot. A client that follows the
+        board stream subscribes with `since` set to it, so no change between the two is missed.
+      parameters:
+        - name: project
+          in: query
+          required: false
+          schema:
+            type: string
+          description: "Only this project (`owner/repo`)"
+        - name: board
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Only boards with this id
       responses:
         "200":
           description: OK
@@ -128,6 +144,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/BoardsSnapshot"
+        "404":
+          description: "`unknown_project` or `unknown_board` — a filter names nothing served"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "503":
           description: "`store_unavailable`"
           content:
@@ -513,8 +535,12 @@ components:
   schemas:
     BoardsSnapshot:
       type: object
-      required: [projects]
+      required: [seq, projects]
       properties:
+        seq:
+          type: integer
+          format: int64
+          description: The store's change counter, read before the snapshot
         projects:
           type: array
           items:
@@ -580,10 +606,13 @@ components:
 
     Column:
       type: object
-      required: [id, wip, gates, ready, doing, done, published]
+      required: [id, wip, full, gates, ready, doing, done, published]
       properties:
         id:
           type: string
+        full:
+          type: boolean
+          description: The column holds `wip` cards across its four sub-columns, so nothing more can enter it
         wip:
           type: integer
           minimum: 1
@@ -622,14 +651,32 @@ components:
 
     CardRef:
       type: object
-      required: [id, failed]
+      required: [id, title, priority, attempts, failed, awaiting, running, facts]
       properties:
         id:
           type: string
           description: Card GUID
+        title:
+          type: string
+        priority:
+          type: string
+          enum: [high, normal]
+        attempts:
+          type: integer
+          description: Failed tries in the current column
         failed:
           type: boolean
           description: The card's attempts in its column are used up; it waits for a restart
+        awaiting:
+          type: string
+          description: "The human step the card waits on in `doing`: `action` or a gate id; empty otherwise"
+        running:
+          type: string
+          description: "The step of the command run in flight: `action`, a gate id or `publish`; empty otherwise"
+        facts:
+          type: object
+          additionalProperties: true
+          description: Evidence recorded by the coordinator
 
     CardNewRequest:
       type: object

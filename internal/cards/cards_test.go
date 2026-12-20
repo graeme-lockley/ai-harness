@@ -233,7 +233,11 @@ func TestNew_Submit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(pos[Position{"intake", Ready}], []Ref{{ID: a.ID}, {ID: b.ID}}) {
+	if seq, err := f.svc.Seq(ctx); err != nil || seq != 2 {
+		t.Errorf("seq = %d %v", seq, err)
+	}
+	want := []Ref{{ID: a.ID, Priority: "normal", Facts: map[string]any{}}, {ID: b.ID, Priority: "normal", Facts: map[string]any{}}}
+	if !reflect.DeepEqual(pos[Position{"intake", Ready}], want) {
 		t.Errorf("positions = %v", pos)
 	}
 	if recs := f.records(t, "card submitted"); len(recs) != 2 || recs[0]["column"] != "intake" {
@@ -463,6 +467,10 @@ func TestPositions_Errors(t *testing.T) {
 	}
 	if _, err := f.svc.Positions(ctx, projectID, "build"); err == nil {
 		t.Error("expected scan error for a NULL id")
+	}
+	f.exec(t, `UPDATE cards SET id = 'x', facts = 'not json'`)
+	if _, err := f.svc.Positions(ctx, projectID, "build"); err == nil || !strings.Contains(err.Error(), "card x facts") {
+		t.Errorf("bad facts: %v", err)
 	}
 	f.st.Close()
 	if _, err := f.svc.Positions(ctx, projectID, "build"); err == nil {

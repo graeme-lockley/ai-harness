@@ -19,11 +19,11 @@ Out of scope: agents stream, log follow, resume tokens.
 
 ## Tasks
 
-- [ ] Board stream channel and message payloads in `asyncapi.yaml`
-- [ ] Server-side publish on store changes; per-subscriber fan-out
-- [ ] Snapshot-then-stream catch-up
-- [ ] CLI watch mode
-- [ ] Tests with an in-process WebSocket client; disconnect and slow-consumer handling
+- [x] Board stream channel and message payloads in `asyncapi.yaml`
+- [x] Server-side publish on store changes; per-subscriber fan-out
+- [x] Snapshot-then-stream catch-up
+- [x] CLI watch mode
+- [x] Tests with an in-process WebSocket client; disconnect and slow-consumer handling
 
 ## Acceptance criteria
 

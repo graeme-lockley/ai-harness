@@ -31,6 +31,7 @@ type Store struct {
 	path        string
 	fromVersion int64
 	toVersion   int64
+	committed   func(seq int64)
 }
 
 // Open opens (creating if needed) the database at path and applies migrations.
@@ -48,7 +49,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("migrate store %s: %w", path, err)
 	}
-	return &Store{db: db, path: path, fromVersion: from, toVersion: to}, nil
+	return &Store{db: db, path: path, fromVersion: from, toVersion: to, committed: func(int64) {}}, nil
 }
 
 func dsn(path string) string {
@@ -92,6 +93,10 @@ func (s *Store) DB() *sql.DB { return s.db }
 // Close closes the database.
 func (s *Store) Close() error { return s.db.Close() }
 
+// SetCommitted registers fn to be told the seq of every mutation once it has committed. fn runs
+// on the mutating goroutine, often under a resource's lock, so it must not block.
+func (s *Store) SetCommitted(fn func(seq int64)) { s.committed = fn }
+
 // Mutate advances the global seq and runs fn in the same transaction, passing it the new seq so
 // history events can record it. It returns the new seq.
 func (s *Store) Mutate(ctx context.Context, fn func(tx *sql.Tx, seq int64) error) (int64, error) {
@@ -111,6 +116,7 @@ func (s *Store) Mutate(ctx context.Context, fn func(tx *sql.Tx, seq int64) error
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
+	s.committed(seq)
 	return seq, nil
 }
 

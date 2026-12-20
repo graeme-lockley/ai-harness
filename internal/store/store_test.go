@@ -72,9 +72,15 @@ func TestMutate_AdvancesSeq(t *testing.T) {
 	if err != nil || seq != 1 || seen != 1 {
 		t.Fatalf("Mutate seq = %d (fn saw %d), %v", seq, seen, err)
 	}
+	var committed []int64
+	s.SetCommitted(func(seq int64) { committed = append(committed, seq) })
 	seq, _ = s.Mutate(ctx, func(tx *sql.Tx, _ int64) error { return nil })
 	if seq != 2 {
 		t.Fatalf("second Mutate seq = %d", seq)
+	}
+	s.Mutate(ctx, func(*sql.Tx, int64) error { return errors.New("boom") })
+	if len(committed) != 1 || committed[0] != 2 {
+		t.Fatalf("committed = %v, want only the committed seq 2", committed)
 	}
 }
 
