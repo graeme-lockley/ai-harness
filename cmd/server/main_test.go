@@ -420,11 +420,16 @@ columns:
       attempts: 2
       run: |
         echo '{"summary":"checked","facts":{"checked":"yes"}}' > "$HARNESS_OUTPUT"
+        echo '- [x] checked' >> "$HARNESS_CARD"
     gates:
       - id: verify
         type: command
         run: |
           if grep -q fail-me "$HARNESS_CARD"; then echo failing; exit 1; fi
+    publish:
+      type: command
+      run: |
+        echo '{"summary":"shipped"}' > "$HARNESS_OUTPUT"
 `
 
 func commandRepo(t *testing.T, boardYAML string) map[string]string {
@@ -460,7 +465,7 @@ func waitCard(t *testing.T, addr, id string, ok func(api.Card) bool) api.Card {
 			return c
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("card never matched: %+v", c)
+			t.Fatalf("card never matched: %+v\nlast run: %+v", c, c.LastRun)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -484,8 +489,11 @@ func TestRun_CommandColumn(t *testing.T) {
 
 	a := submit("fine")
 	c := waitCard(t, r.addr, a, closed)
-	if c.Facts["checked"] != "yes" || c.LastRun == nil || c.LastRun.Step != "verify" || c.LastRun.Outcome != "ok" {
+	if c.Facts["checked"] != "yes" || c.LastRun == nil || c.LastRun.Step != "publish" || c.LastRun.Outcome != "ok" || c.LastRun.Summary != "shipped" {
 		t.Fatalf("passing card = %+v %+v", c.Facts, c.LastRun)
+	}
+	if !strings.HasSuffix(c.Body, "fine\n- [x] checked\n") || c.Revision != 2 {
+		t.Errorf("the action's card edit was not taken back: revision %d\n%s", c.Revision, c.Body)
 	}
 	if _, err := os.Stat(c.LastRun.Log); err != nil {
 		t.Errorf("run log: %v", err)
@@ -493,29 +501,36 @@ func TestRun_CommandColumn(t *testing.T) {
 
 	b := submit("fail-me")
 	c = waitCard(t, r.addr, b, func(c api.Card) bool { return c.Failed })
-	if c.Attempts != 2 || c.Position.Column != "check" || c.LastRun.Outcome != "stuck" || *c.LastRun.ExitCode != 1 {
+	if c.Attempts != 2 || c.Position.Column != "check" || c.LastRun.Outcome != "stuck" || c.LastRun.ExitCode == nil || *c.LastRun.ExitCode != 1 {
 		t.Fatalf("failing card = %+v %+v", c, c.LastRun)
 	}
 	if log, _ := os.ReadFile(c.LastRun.Log); string(log) != "failing\n" {
 		t.Errorf("failing log = %q", log)
 	}
 
-	// The failed card holds the only workspace, so the next card waits in ready.
+	// The failed card holds the only workspace, so the next card waits in ready until it is
+	// restarted.
 	next := submit("fine")
 	waitBoards(t, r.addr, func(s api.BoardsSnapshot) bool {
 		return containsCard(s.Projects[0].Boards[0].Columns[1].Ready, next)
 	})
-	time.Sleep(200 * time.Millisecond)
-	if c := getCard(t, r.addr, next); *c.Position.SubColumn != "ready" {
-		t.Fatalf("a card started past the workspace cap: %+v", c.Position)
-	}
-
 	postCard(t, r.addr, "/cards/"+next+"/restart", "", http.StatusConflict)
 	if c := postCard(t, r.addr, "/cards/"+b[:8]+"/restart", "", http.StatusOK); c.Failed || c.Attempts != 0 {
 		t.Errorf("restarted = %+v", c)
 	}
 	waitCard(t, r.addr, next, closed)
 	waitCard(t, r.addr, b, func(c api.Card) bool { return c.Failed })
+	order := func(msg, card string) int {
+		for i, rec := range jsonRecords(t, r.stderr.String()) {
+			if rec["msg"] == msg && rec["card"] == card {
+				return i
+			}
+		}
+		return -1
+	}
+	if restarted, bound := order("card restarted", b), order("workspace bound", next); restarted < 0 || bound < restarted {
+		t.Errorf("a card started past the workspace cap: restarted at %d, bound at %d", restarted, bound)
+	}
 
 	entries, err := os.ReadDir(filepath.Join(home, "workspaces", "acme", "tools"))
 	if err != nil || len(entries) != 1 || entries[0].Name() != "ws1" {
@@ -554,8 +569,15 @@ func TestRun_RestartRequeuesInterruptedRun(t *testing.T) {
 	if c.Position.Column != "check" {
 		t.Errorf("requeued card = %+v", c.Position)
 	}
-	if i := byMsg(jsonRecords(t, r2.stderr.String()), "run interrupted"); len(i) != 1 || i[0]["run_id"] != run {
+	recs := jsonRecords(t, r2.stderr.String())
+	if i := byMsg(recs, "run interrupted"); len(i) != 1 || i[0]["run_id"] != run {
 		t.Errorf("run interrupted = %v", i)
+	}
+	if w := byMsg(recs, "workspace released"); len(w) != 1 || w[0]["card"] != id || w[0]["workspace"] != "ws1" {
+		t.Errorf("workspace released = %v", w)
+	}
+	if w := byMsg(recs, "workspace bound"); len(w) != 1 || w[0]["workspace"] != "ws1" {
+		t.Errorf("the requeued card did not get its workspace back: %v", w)
 	}
 }
 

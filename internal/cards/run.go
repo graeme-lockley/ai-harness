@@ -15,7 +15,7 @@ import (
 
 // Run kinds.
 const (
-	KindAction  = "action"
+	KindAction  = board.ActionStep
 	KindGate    = "gate"
 	KindPublish = "publish"
 )
@@ -24,11 +24,11 @@ const (
 const Interrupted = "interrupted"
 
 // Workspaces says where command steps run: at most Agents workspaces per project under Dir
-// (`$SYSTEM_HOME/workspaces`), with run logs under Runs (`$SYSTEM_HOME/runs`).
+// (`$SYSTEM_HOME/workspaces`), with run logs under RunLogs (`$SYSTEM_HOME/runs`).
 type Workspaces struct {
-	Agents int
-	Dir    string
-	Runs   string
+	Agents  int
+	Dir     string
+	RunLogs string
 }
 
 // SetWorkspaces configures workspaces; until it is called no workspace can be bound.
@@ -45,28 +45,29 @@ func (s *Service) FreeWorkspaces(ctx context.Context, projectID string) (int, er
 }
 
 // bind gives c an idle workspace of its project, or a new one while the project has fewer
-// than Agents, marked to be freshened before its first run.
-func (s *Service) bind(ctx context.Context, tx *sql.Tx, c Card) (string, error) {
+// than Agents, marked to be freshened before its first run. It returns the workspace's name
+// and directory.
+func (s *Service) bind(ctx context.Context, tx *sql.Tx, c Card) (name, dir string, err error) {
 	var bound, total int
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(card_id), COUNT(*) FROM workspaces WHERE project_id = ?`,
 		c.ProjectID).Scan(&bound, &total); err != nil {
-		return "", err
+		return "", "", err
 	}
 	if bound >= s.ws.Agents {
-		return "", fmt.Errorf("%w: %s has %d of %d workspaces bound", ErrNoWorkspace, c.ProjectName, bound, s.ws.Agents)
+		return "", "", fmt.Errorf("%w: %s has %d of %d workspaces bound", ErrNoWorkspace, c.ProjectName, bound, s.ws.Agents)
 	}
-	var name string
-	err := tx.QueryRowContext(ctx,
+	err = tx.QueryRowContext(ctx,
 		`UPDATE workspaces SET card_id = ?, freshen = 1
 		 WHERE project_id = ? AND name = (SELECT name FROM workspaces WHERE project_id = ? AND card_id IS NULL ORDER BY name LIMIT 1)
-		 RETURNING name`, c.ID, c.ProjectID, c.ProjectID).Scan(&name)
+		 RETURNING name, dir`, c.ID, c.ProjectID, c.ProjectID).Scan(&name, &dir)
 	if !errors.Is(err, sql.ErrNoRows) {
-		return name, err
+		return name, dir, err
 	}
 	name = fmt.Sprintf("ws%d", total+1)
+	dir = filepath.Join(s.ws.Dir, filepath.FromSlash(c.ProjectName), name)
 	_, err = tx.ExecContext(ctx, `INSERT INTO workspaces (project_id, name, dir, card_id, freshen) VALUES (?, ?, ?, ?, 1)`,
-		c.ProjectID, name, filepath.Join(s.ws.Dir, filepath.FromSlash(c.ProjectName), name), c.ID)
-	return name, err
+		c.ProjectID, name, dir, c.ID)
+	return name, dir, err
 }
 
 // release frees the workspace bound to a card, returning its name, or "" when it had none.
@@ -77,6 +78,13 @@ func release(ctx context.Context, tx *sql.Tx, cardID string) (string, error) {
 		return "", nil
 	}
 	return name, err
+}
+
+// logWorkspace records a workspace bound to or released from c; ws is "" when there was none.
+func (s *Service) logWorkspace(ctx context.Context, msg string, c Card, ws string) {
+	if ws != "" {
+		s.log.InfoContext(ctx, msg, "project", c.ProjectName, "card", c.ID, "workspace", ws)
+	}
 }
 
 // commandStep is the command c is waiting to run: its current step in doing, or the column's
@@ -98,31 +106,32 @@ func commandStep(b board.Board, col board.Column, c Card) (board.Step, string, b
 }
 
 // Dispatch records a run of the command a card is waiting on and returns the job to run it in
-// the card's workspace. The run stays in flight until Complete.
+// the card's workspace, binding one first if the card holds none (its column gained commands
+// after it started). The run stays in flight until Complete.
 func (s *Service) Dispatch(ctx context.Context, id string) (execute.Job, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	c, col, b, err := s.inColumn(ctx, id)
+	c, col, d, err := s.inColumn(ctx, id)
 	if err != nil {
 		return execute.Job{}, err
 	}
-	st, kind, ok := commandStep(b, col, c)
+	st, kind, ok := commandStep(d.Board.Board, col, c)
 	if !ok {
 		return execute.Job{}, fmt.Errorf("%w: card %s is not waiting on a command in %s", ErrWrongPosition, c.ID, label(c.Position))
 	}
-	d, _ := s.defs.Lookup(ctx, c.ProjectID, c.Board)
 	job := execute.Job{
-		RunID: s.newID(), Card: c.ID, Step: st.Name, Run: st.Run, Timeout: st.Timeout,
+		RunID: s.newID(), Project: c.ProjectName, Card: c.ID, Step: st.Name, Run: st.Run, Timeout: st.Timeout,
 		Remote: d.Remote, Branch: branch(c.Facts), Content: c.File, Facts: c.Facts,
 	}
-	job.Log = filepath.Join(s.ws.Runs, filepath.FromSlash(c.ProjectName), c.ID, job.RunID+".log")
-	var ws string
+	job.Log = filepath.Join(s.ws.RunLogs, filepath.FromSlash(c.ProjectName), c.ID, job.RunID+".log")
+	bound := false
 	at := s.now().UTC()
 	if _, err := s.store.Mutate(ctx, func(tx *sql.Tx, seq int64) error {
 		err := tx.QueryRowContext(ctx, `SELECT name, dir, freshen FROM workspaces WHERE card_id = ?`, c.ID).
-			Scan(&ws, &job.Workspace, &job.Freshen)
+			Scan(&job.Workspace, &job.Dir, &job.Freshen)
 		if errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("%w: card %s holds no workspace", ErrNoWorkspace, c.ID)
+			job.Workspace, job.Dir, err = s.bind(ctx, tx, c)
+			job.Freshen, bound = true, true
 		}
 		if err != nil {
 			return err
@@ -142,17 +151,17 @@ func (s *Service) Dispatch(ctx context.Context, id string) (execute.Job, error) 
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE workspaces SET freshen = 0 WHERE card_id = ?`, c.ID); err != nil {
-			return err
-		}
 		return addEvents(ctx, tx, c.ID, seq, at.Format(time.RFC3339), []event{{"run", map[string]any{
 			"run_id": job.RunID, "column": col.ID, "step": st.Name, "kind": kind, "attempt": c.Attempts + 1,
 		}}})
 	}); err != nil {
 		return execute.Job{}, err
 	}
+	if bound {
+		s.logWorkspace(ctx, "workspace bound", c, job.Workspace)
+	}
 	s.log.InfoContext(ctx, "run started", "card", c.ID, "run_id", job.RunID, "column", col.ID, "step", st.Name,
-		"kind", kind, "attempt", c.Attempts+1, "workspace", ws)
+		"kind", kind, "attempt", c.Attempts+1, "workspace", job.Workspace)
 	return job, nil
 }
 
@@ -168,7 +177,7 @@ func branch(facts map[string]any) string {
 // Complete ends a run in flight. The card file the command left is taken back as an edit (the
 // fixed header kept) and its facts are merged. ok moves the card to its next step, or for a
 // publish to published, releasing its workspace; anything else counts an attempt as Answer's
-// fail does.
+// fail does. A card that can no longer be placed on its board is failed instead.
 func (s *Service) Complete(ctx context.Context, res execute.Result) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -182,18 +191,23 @@ func (s *Service) Complete(ctx context.Context, res execute.Result) error {
 	if err != nil {
 		return err
 	}
-	c, col, _, err := s.inColumn(ctx, cardID)
+	c, err := s.Get(ctx, cardID)
 	if err != nil {
 		return err
+	}
+	col, _, err := s.column(ctx, c)
+	if err != nil {
+		return s.abandon(ctx, c, res, step, err)
 	}
 	from := c.Position
 
 	harvested := false
+	var notes []string
 	if res.Content != "" && res.Content != c.File {
 		if front, body, err := cardfile.Parse([]byte(res.Content)); err != nil {
 			s.log.WarnContext(ctx, "card harvest refused", "card", c.ID, "run_id", res.RunID, "err", err)
 		} else {
-			c.Header, c.Fields, _ = cardfile.Apply(c.Header, front)
+			c.Header, c.Fields, notes = cardfile.Apply(c.Header, front)
 			c.Body, harvested = body, true
 		}
 	}
@@ -202,20 +216,18 @@ func (s *Service) Complete(ctx context.Context, res execute.Result) error {
 	}
 	switch {
 	case res.Outcome == execute.OK && kind == KindPublish:
-		c.Position, c.Step, c.Attempts = Position{Column: col.ID, SubColumn: Published}, 0, 0
+		c.Position, c.Step = Position{Column: col.ID, SubColumn: Published}, 0
 	case res.Outcome == execute.OK:
 		c.Step++
 	default:
-		c.Step, c.Attempts, c.Failed = miss(c, col)
+		c.Step, c.Attempts, c.Failed = failAttempt(c, col)
 	}
 	moved := c.Position != from
 
 	now := s.now().UTC()
 	var ws string
 	if _, err := s.store.Mutate(ctx, func(tx *sql.Tx, seq int64) error {
-		if _, err := tx.ExecContext(ctx,
-			`UPDATE runs SET ended_at = ?, outcome = ?, exit_code = ?, summary = ? WHERE id = ?`,
-			now.Format(time.RFC3339Nano), res.Outcome, exitCode(res.ExitCode), res.Summary, res.RunID); err != nil {
+		if err := endRun(ctx, tx, now, res); err != nil {
 			return err
 		}
 		err := tx.QueryRowContext(ctx,
@@ -233,11 +245,18 @@ func (s *Service) Complete(ctx context.Context, res execute.Result) error {
 		if err != nil {
 			return err
 		}
-		events := []event{{"run", map[string]any{
-			"run_id": res.RunID, "column": col.ID, "step": step, "outcome": res.Outcome, "exit_code": res.ExitCode,
-		}}}
+		if res.Freshened {
+			if _, err := tx.ExecContext(ctx, `UPDATE workspaces SET freshen = 0 WHERE card_id = ?`, c.ID); err != nil {
+				return err
+			}
+		}
+		events := []event{runEnded(res, col.ID, step)}
 		if harvested {
-			events = append(events, event{"content", map[string]any{"revision": c.Revision}})
+			content := map[string]any{"revision": c.Revision}
+			if len(notes) > 0 {
+				content["notes"] = notes
+			}
+			events = append(events, event{"content", content})
 		}
 		if moved {
 			if ws, err = release(ctx, tx, c.ID); err != nil {
@@ -247,7 +266,7 @@ func (s *Service) Complete(ctx context.Context, res execute.Result) error {
 				"from": from.Column, "from_sub_column": from.SubColumn, "to": c.Position.Column, "sub_column": c.Position.SubColumn,
 			}})
 		}
-		return addEvents(ctx, tx, c.ID, seq, now.Format(time.RFC3339), append(events, failure(c)...))
+		return addEvents(ctx, tx, c.ID, seq, now.Format(time.RFC3339), append(events, failedEvent(c)...))
 	}); err != nil {
 		return err
 	}
@@ -260,12 +279,53 @@ func (s *Service) Complete(ctx context.Context, res execute.Result) error {
 	if moved {
 		s.log.InfoContext(ctx, "card moved", "card", c.ID, "from", label(from), "to", label(c.Position))
 	}
-	if ws != "" {
-		s.log.InfoContext(ctx, "workspace released", "project", c.ProjectName, "card", c.ID, "workspace", ws)
-	}
+	s.logWorkspace(ctx, "workspace released", c, ws)
 	s.logFailure(ctx, c)
 	s.notify(c.ProjectID)
 	return nil
+}
+
+// abandon ends a run whose card can no longer be placed on its board — the board turned invalid
+// or lost the card's column while the command ran — and fails the card, keeping its workspace,
+// so a restart recovers it once the board is fixed. Nothing the run returned is kept.
+func (s *Service) abandon(ctx context.Context, c Card, res execute.Result, step string, cause error) error {
+	now := s.now().UTC()
+	c.Failed = true
+	if _, err := s.store.Mutate(ctx, func(tx *sql.Tx, seq int64) error {
+		if err := endRun(ctx, tx, now, res); err != nil {
+			return err
+		}
+		err := tx.QueryRowContext(ctx, `UPDATE cards SET failed = 1, run_id = NULL WHERE id = ? AND run_id = ? RETURNING id`,
+			c.ID, res.RunID).Scan(new(string))
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: card %s is not running %s", ErrWrongPosition, c.ID, res.RunID)
+		}
+		if err != nil {
+			return err
+		}
+		return addEvents(ctx, tx, c.ID, seq, now.Format(time.RFC3339),
+			append([]event{runEnded(res, c.Position.Column, step)}, failedEvent(c)...))
+	}); err != nil {
+		return err
+	}
+	s.log.WarnContext(ctx, "card failed", "card", c.ID, "column", c.Position.Column, "attempts", c.Attempts,
+		"run_id", res.RunID, "err", cause)
+	s.notify(c.ProjectID)
+	return nil
+}
+
+// endRun records how a run in flight ended.
+func endRun(ctx context.Context, tx *sql.Tx, at time.Time, res execute.Result) error {
+	_, err := tx.ExecContext(ctx, `UPDATE runs SET ended_at = ?, outcome = ?, exit_code = ?, summary = ? WHERE id = ?`,
+		at.Format(time.RFC3339Nano), res.Outcome, exitCode(res.ExitCode), res.Summary, res.RunID)
+	return err
+}
+
+// runEnded is the event recording how a run ended.
+func runEnded(res execute.Result, column, step string) event {
+	return event{"run", map[string]any{
+		"run_id": res.RunID, "column": column, "step": step, "outcome": res.Outcome, "exit_code": res.ExitCode,
+	}}
 }
 
 // exitCode stores -1 (did not run or did not exit) as no exit code.
@@ -288,49 +348,49 @@ func (s *Service) Restart(ctx context.Context, ref string) (Card, error) {
 	if !c.Failed {
 		return Card{}, fmt.Errorf("%w: card %s is in %s and has not failed", ErrNotFailed, c.ID, label(c.Position))
 	}
-	from := c.Position
-	c.Position.SubColumn, c.Step, c.Attempts, c.Failed = Ready, 0, 0, false
 	at := s.now().UTC().Format(time.RFC3339)
 	var ws string
-	if _, err := s.store.Mutate(ctx, func(tx *sql.Tx, seq int64) error {
-		ws, err = s.requeue(ctx, tx, seq, at, c, from, `failed = 1`, event{"restart", map[string]any{
-			"column": c.Position.Column, "from_sub_column": from.SubColumn,
-		}})
-		return err
+	if _, err := s.store.Mutate(ctx, func(tx *sql.Tx, seq int64) (err error) {
+		ws, err = requeue(ctx, tx, c, "")
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: card %s moved", ErrNotFailed, c.ID)
+		}
+		if err != nil {
+			return err
+		}
+		return addEvents(ctx, tx, c.ID, seq, at, []event{{"restart", map[string]any{
+			"column": c.Position.Column, "from_sub_column": c.Position.SubColumn,
+		}}})
 	}); err != nil {
 		return Card{}, err
 	}
+	c.Position.SubColumn, c.Step, c.Attempts, c.Failed = Ready, 0, 0, false
 	s.log.InfoContext(ctx, "card restarted", "card", c.ID, "column", c.Position.Column)
-	s.logReleased(ctx, c, ws)
+	s.logWorkspace(ctx, "workspace released", c, ws)
 	s.notify(c.ProjectID)
 	s.decorate(ctx, &c)
 	return c, nil
 }
 
-// requeue moves c from `from` to the bottom of its column's ready, cleared to start again, when
-// the card still matches cond, and releases its workspace.
-func (s *Service) requeue(ctx context.Context, tx *sql.Tx, seq int64, at string, c Card, from Position, cond string, ev event) (string, error) {
+// requeue sends c to the bottom of its column's ready, cleared to start again, and releases its
+// workspace — provided the card is still where c was read, failed as c is, and running run (""
+// for none). Otherwise it returns sql.ErrNoRows.
+func requeue(ctx context.Context, tx *sql.Tx, c Card, run string) (string, error) {
 	err := tx.QueryRowContext(ctx,
 		`UPDATE cards SET sub_column = 'ready', rank = `+nextRank+`, step = 0, attempts = 0, failed = 0, run_id = NULL
-		 WHERE id = ? AND sub_column = ? AND `+cond+` RETURNING rank`,
-		c.ProjectID, c.Board, c.Position.Column, Ready, c.ID, from.SubColumn).Scan(new(int))
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", fmt.Errorf("%w: card %s moved", ErrNotFailed, c.ID)
-	}
+		 WHERE id = ? AND column_id = ? AND sub_column = ? AND failed = ? AND COALESCE(run_id, '') = ? RETURNING rank`,
+		c.ProjectID, c.Board, c.Position.Column, Ready,
+		c.ID, c.Position.Column, c.Position.SubColumn, c.Failed, run).Scan(new(int))
 	if err != nil {
 		return "", err
 	}
-	ws, err := release(ctx, tx, c.ID)
-	if err != nil {
-		return "", err
-	}
-	return ws, addEvents(ctx, tx, c.ID, seq, at, []event{ev})
+	return release(ctx, tx, c.ID)
 }
 
-func (s *Service) logReleased(ctx context.Context, c Card, ws string) {
-	if ws != "" {
-		s.log.InfoContext(ctx, "workspace released", "project", c.ProjectName, "card", c.ID, "workspace", ws)
-	}
+// inFlight is a run the store still has in flight, with its card.
+type inFlight struct {
+	c         Card
+	run, step string
 }
 
 // Requeue recovers from a stop with runs in flight: each such run is marked interrupted and its
@@ -339,48 +399,56 @@ func (s *Service) logReleased(ctx context.Context, c Card, ws string) {
 func (s *Service) Requeue(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	found, err := s.inFlight(ctx)
+	if err != nil {
+		return err
+	}
+	for _, f := range found {
+		now := s.now().UTC()
+		var ws string
+		if _, err := s.store.Mutate(ctx, func(tx *sql.Tx, seq int64) (err error) {
+			res := execute.Result{RunID: f.run, Outcome: Interrupted, ExitCode: -1}
+			if err := endRun(ctx, tx, now, res); err != nil {
+				return err
+			}
+			ws, err = requeue(ctx, tx, f.c, f.run)
+			if errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("%w: card %s moved", ErrWrongPosition, f.c.ID)
+			}
+			if err != nil {
+				return err
+			}
+			return addEvents(ctx, tx, f.c.ID, seq, now.Format(time.RFC3339), []event{runEnded(res, f.c.Position.Column, f.step)})
+		}); err != nil {
+			return err
+		}
+		to := f.c.Position
+		to.SubColumn = Ready
+		s.log.WarnContext(ctx, "run interrupted", "card", f.c.ID, "run_id", f.run, "step", f.step)
+		s.log.InfoContext(ctx, "card moved", "card", f.c.ID, "from", label(f.c.Position), "to", label(to))
+		s.logWorkspace(ctx, "workspace released", f.c, ws)
+		s.notify(f.c.ProjectID)
+	}
+	return nil
+}
+
+// inFlight lists the runs in flight, top of the board first.
+func (s *Service) inFlight(ctx context.Context) ([]inFlight, error) {
 	rows, err := s.store.DB().QueryContext(ctx,
 		`SELECT c.id, c.project_id, p.name, c.board, c.column_id, c.sub_column, r.id, r.step
 		 FROM cards c JOIN runs r ON r.id = c.run_id JOIN projects p ON p.id = c.project_id ORDER BY c.rank, c.id`)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	type inFlight struct {
-		c         Card
-		run, step string
-	}
+	defer rows.Close()
 	var found []inFlight
 	for rows.Next() {
 		var f inFlight
 		if err := rows.Scan(&f.c.ID, &f.c.ProjectID, &f.c.ProjectName, &f.c.Board, &f.c.Position.Column,
 			&f.c.Position.SubColumn, &f.run, &f.step); err != nil {
-			rows.Close()
-			return err
+			return nil, err
 		}
 		found = append(found, f)
 	}
-	rows.Close()
-	for _, f := range found {
-		c, from := f.c, f.c.Position
-		c.Position.SubColumn = Ready
-		now := s.now().UTC()
-		var ws string
-		if _, err := s.store.Mutate(ctx, func(tx *sql.Tx, seq int64) error {
-			if _, err := tx.ExecContext(ctx, `UPDATE runs SET ended_at = ?, outcome = ? WHERE id = ?`,
-				now.Format(time.RFC3339Nano), Interrupted, f.run); err != nil {
-				return err
-			}
-			ws, err = s.requeue(ctx, tx, seq, now.Format(time.RFC3339), c, from, `run_id IS NOT NULL`, event{"run", map[string]any{
-				"run_id": f.run, "column": c.Position.Column, "step": f.step, "outcome": Interrupted,
-			}})
-			return err
-		}); err != nil {
-			return err
-		}
-		s.log.WarnContext(ctx, "run interrupted", "card", c.ID, "run_id", f.run, "step", f.step)
-		s.log.InfoContext(ctx, "card moved", "card", c.ID, "from", label(from), "to", label(c.Position))
-		s.logReleased(ctx, c, ws)
-		s.notify(c.ProjectID)
-	}
-	return nil
+	return found, rows.Err()
 }

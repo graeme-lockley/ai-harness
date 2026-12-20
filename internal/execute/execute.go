@@ -14,6 +14,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -40,14 +42,16 @@ type Git interface {
 
 // Job is one command step to run for a card.
 type Job struct {
-	RunID string
-	Card  string
-	Step  string
+	RunID   string
+	Project string
+	Card    string
+	Step    string
 	// Run is the shell command, run with `sh -c` in the workspace.
 	Run     string
 	Timeout time.Duration
-	// Workspace is the clone's directory; it is cloned from Remote when missing.
+	// Workspace names the clone in Dir; it is cloned from Remote when Dir is missing.
 	Workspace string
+	Dir       string
 	Remote    string
 	// Freshen resets the workspace to origin's Branch before the run.
 	Freshen bool
@@ -60,14 +64,16 @@ type Job struct {
 }
 
 // Result is what a run reports. ExitCode is -1 when the command did not run or did not exit.
-// Content is the card file as the command left it.
+// Content is the card file as the command left it. Freshened is set once a job asking for a
+// freshen has had one, so the next run need not.
 type Result struct {
-	RunID    string
-	Outcome  string
-	ExitCode int
-	Summary  string
-	Facts    map[string]any
-	Content  string
+	RunID     string
+	Outcome   string
+	ExitCode  int
+	Summary   string
+	Facts     map[string]any
+	Content   string
+	Freshened bool
 }
 
 // Executor runs jobs in background goroutines.
@@ -103,13 +109,14 @@ func (e *Executor) run(ctx context.Context, job Job) (Result, bool) {
 	res := Result{RunID: job.RunID, Outcome: Stuck, ExitCode: -1}
 	logf, err := openLog(job.Log)
 	if err != nil {
-		e.log.WarnContext(ctx, "run log unavailable", "card", job.Card, "run_id", job.RunID, "err", err)
+		e.log.WarnContext(ctx, "run log unavailable", "project", job.Project, "card", job.Card, "run_id", job.RunID, "err", err)
 		res.Summary = err.Error()
 		return res, true
 	}
 	defer logf.Close()
 
-	if err := e.prepare(ctx, job); err != nil {
+	res.Freshened, err = e.prepare(ctx, job)
+	if err != nil {
 		if ctx.Err() != nil {
 			return Result{}, false
 		}
@@ -118,14 +125,14 @@ func (e *Executor) run(ctx context.Context, job Job) (Result, bool) {
 		return res, true
 	}
 
-	dir := filepath.Join(job.Workspace, HarnessDir)
+	dir := filepath.Join(job.Dir, HarnessDir)
 	tctx, cancel := context.WithTimeout(ctx, job.Timeout)
 	defer cancel()
 	cmd := exec.CommandContext(tctx, e.shell, "-c", job.Run)
-	cmd.Dir = job.Workspace
+	cmd.Dir = job.Dir
 	cmd.Stdout, cmd.Stderr = logf, logf
 	cmd.Env = append(os.Environ(),
-		"PROJECT_HOME="+job.Workspace,
+		"PROJECT_HOME="+job.Dir,
 		"SYSTEM_HOME="+e.home,
 		"HARNESS_CARD="+filepath.Join(dir, CardFile),
 		"HARNESS_FACTS="+facts(job.Facts),
@@ -134,16 +141,20 @@ func (e *Executor) run(ctx context.Context, job Job) (Result, bool) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	err = cmd.Run()
+	if cmd.Process != nil {
+		// Whatever the command left running in the background goes with it.
+		syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+	}
 
 	var exit *exec.ExitError
 	switch {
+	case err == nil:
+		res.Outcome, res.ExitCode = OK, 0
 	case ctx.Err() != nil:
 		return Result{}, false
 	case tctx.Err() != nil:
 		res.Summary = fmt.Sprintf("timed out after %s", job.Timeout)
 		fmt.Fprintf(logf, "harness: %s\n", res.Summary)
-	case err == nil:
-		res.Outcome, res.ExitCode = OK, 0
 	case errors.As(err, &exit):
 		res.ExitCode = exit.ExitCode()
 	default:
@@ -170,37 +181,47 @@ func (e *Executor) run(ctx context.Context, job Job) (Result, bool) {
 	return res, true
 }
 
-// prepare makes the workspace ready for the command: cloned, freshened when asked, with the
-// card written and no output left from an earlier step.
-func (e *Executor) prepare(ctx context.Context, job Job) error {
-	if _, err := os.Stat(job.Workspace); errors.Is(err, fs.ErrNotExist) {
-		if _, err := e.git.Clone(ctx, job.Remote, job.Workspace); err != nil {
-			return err
+// prepare makes the workspace ready for the command: cloned, `.harness/` excluded from git,
+// freshened when asked, with the card written and no output left from an earlier step. It
+// reports whether the workspace was freshened.
+func (e *Executor) prepare(ctx context.Context, job Job) (freshened bool, err error) {
+	if _, err := os.Stat(job.Dir); errors.Is(err, fs.ErrNotExist) {
+		// Cloned aside and moved into place, so a clone cut short never passes for a workspace.
+		tmp := job.Dir + ".clone"
+		os.RemoveAll(tmp)
+		if _, err := e.git.Clone(ctx, job.Remote, tmp); err != nil {
+			return false, err
 		}
-		if err := exclude(job.Workspace); err != nil {
-			return err
+		if err := os.Rename(tmp, job.Dir); err != nil {
+			return false, err
 		}
-		e.log.InfoContext(ctx, "workspace created", "card", job.Card, "workspace", job.Workspace)
+		e.log.InfoContext(ctx, "workspace created", "project", job.Project, "card", job.Card,
+			"workspace", job.Workspace, "dir", job.Dir)
+	}
+	if err := exclude(job.Dir); err != nil {
+		return false, err
 	}
 	if job.Freshen {
-		commit, err := e.git.Freshen(ctx, job.Workspace, job.Branch)
+		commit, err := e.git.Freshen(ctx, job.Dir, job.Branch)
 		if err != nil {
-			return err
+			return false, err
 		}
-		e.log.InfoContext(ctx, "workspace freshened", "card", job.Card, "workspace", job.Workspace,
-			"branch", job.Branch, "commit", commit)
+		freshened = true
+		e.log.InfoContext(ctx, "workspace freshened", "project", job.Project, "card", job.Card,
+			"workspace", job.Workspace, "branch", job.Branch, "commit", commit)
 	}
-	dir := filepath.Join(job.Workspace, HarnessDir)
+	dir := filepath.Join(job.Dir, HarnessDir)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
+		return freshened, err
 	}
 	if err := os.Remove(filepath.Join(dir, OutputFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
+		return freshened, err
 	}
-	return os.WriteFile(filepath.Join(dir, CardFile), []byte(job.Content), 0o644)
+	return freshened, os.WriteFile(filepath.Join(dir, CardFile), []byte(job.Content), 0o644)
 }
 
-// exclude keeps `.harness/` out of git in a new clone.
+// exclude keeps `.harness/` out of git in a clone, adding it to `.git/info/exclude` unless it
+// is already there.
 func exclude(workspace string) error {
 	info := filepath.Join(workspace, ".git", "info")
 	if err := os.MkdirAll(info, 0o755); err != nil {
@@ -208,7 +229,11 @@ func exclude(workspace string) error {
 	}
 	path := filepath.Join(info, "exclude")
 	old, _ := os.ReadFile(path)
-	return os.WriteFile(path, append(old, "\n"+HarnessDir+"/\n"...), 0o644)
+	line := HarnessDir + "/"
+	if slices.Contains(strings.Split(string(old), "\n"), line) {
+		return nil
+	}
+	return os.WriteFile(path, append(old, "\n"+line+"\n"...), 0o644)
 }
 
 func openLog(path string) (io.WriteCloser, error) {

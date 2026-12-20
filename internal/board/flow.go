@@ -11,6 +11,9 @@ const (
 	Command = "command"
 )
 
+// Keep is the publish that keeps a column's output where it is.
+const Keep = "keep"
+
 // DefaultTimeout bounds a command step whose board gives no timeout.
 const DefaultTimeout = 10 * time.Minute
 
@@ -66,7 +69,7 @@ func (c Column) Workable() bool {
 			return false
 		}
 	}
-	return c.Publish == nil || c.Publish.Type == "keep" || c.Publish.Type == Command
+	return c.Publish == nil || c.Publish.Type == Keep || c.Publish.Type == Command
 }
 
 // NeedsWorkspace reports whether a card in this column runs a command, and so binds a
@@ -77,20 +80,6 @@ func (c Column) NeedsWorkspace() bool {
 	}
 	for _, s := range c.Steps() {
 		if s.Kind == Command {
-			return true
-		}
-	}
-	return false
-}
-
-// NeedsAgent reports whether anything in the column runs an agent — an `agent` action, an `llm`
-// gate or an `agent` publish — so a card holds an agent slot while it is here.
-func (c Column) NeedsAgent() bool {
-	if c.Action != nil && c.Action.Type == "agent" || c.Publish != nil && c.Publish.Type == "agent" {
-		return true
-	}
-	for _, g := range c.Gates {
-		if g.Type == "llm" {
 			return true
 		}
 	}

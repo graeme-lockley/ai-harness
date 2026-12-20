@@ -35,19 +35,19 @@ func TestColumnSteps(t *testing.T) {
 func TestColumnKinds(t *testing.T) {
 	human, command, agent := &Action{Type: "human"}, &Action{Type: "command", Run: "x"}, &Action{Type: "agent"}
 	cases := []struct {
-		name                         string
-		col                          Column
-		workable, workspace, needsAI bool
+		name                string
+		col                 Column
+		workable, workspace bool
 	}{
-		{"empty", Column{}, true, false, false},
-		{"human", Column{Action: human, Publish: &Publish{Type: "keep"}}, true, false, false},
-		{"command action", Column{Action: command}, true, true, false},
-		{"human with command gate", Column{Action: human, Gates: []Gate{{ID: "g", Type: "command"}}}, true, true, false},
-		{"command publish", Column{Action: human, Publish: &Publish{Type: "command", Run: "x"}}, true, true, false},
-		{"agent action", Column{Action: agent}, false, false, true},
-		{"llm gate", Column{Action: human, Gates: []Gate{{ID: "g", Type: "llm"}}}, false, false, true},
-		{"agent publish", Column{Publish: &Publish{Type: "agent"}}, false, false, true},
-		{"land publish", Column{Publish: &Publish{Type: "land"}}, false, false, false},
+		{"empty", Column{}, true, false},
+		{"human", Column{Action: human, Publish: &Publish{Type: Keep}}, true, false},
+		{"command action", Column{Action: command}, true, true},
+		{"human with command gate", Column{Action: human, Gates: []Gate{{ID: "g", Type: "command"}}}, true, true},
+		{"command publish", Column{Action: human, Publish: &Publish{Type: "command", Run: "x"}}, true, true},
+		{"agent action", Column{Action: agent}, false, false},
+		{"llm gate", Column{Action: human, Gates: []Gate{{ID: "g", Type: "llm"}}}, false, false},
+		{"agent publish", Column{Publish: &Publish{Type: "agent"}}, false, false},
+		{"land publish", Column{Publish: &Publish{Type: "land"}}, false, false},
 	}
 	for _, tc := range cases {
 		if got := tc.col.Workable(); got != tc.workable {
@@ -55,9 +55,6 @@ func TestColumnKinds(t *testing.T) {
 		}
 		if got := tc.col.NeedsWorkspace(); got != tc.workspace {
 			t.Errorf("%s: needs workspace = %v", tc.name, got)
-		}
-		if got := tc.col.NeedsAgent(); got != tc.needsAI {
-			t.Errorf("%s: needs agent = %v", tc.name, got)
 		}
 	}
 }

@@ -38,8 +38,25 @@ func runFixture(t *testing.T, agents int) *fixture {
 	f := newFixture(t)
 	f.useBoard(t, runBoard)
 	f.defs.d.Remote = "remote"
-	f.svc.SetWorkspaces(Workspaces{Agents: agents, Dir: "/ws", Runs: "/runs"})
+	f.svc.SetWorkspaces(Workspaces{Agents: agents, Dir: "/ws", RunLogs: "/runs"})
 	return f
+}
+
+// exit is a run's exit code, or -1 when it has none.
+func exit(r *Run) int {
+	if r == nil || r.ExitCode == nil {
+		return -1
+	}
+	return *r.ExitCode
+}
+
+func (f *fixture) count(t *testing.T, query string, args ...any) int {
+	t.Helper()
+	var n int
+	if err := f.st.DB().QueryRow(query, args...).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
 }
 
 // at submits a card and places it in column's ready.
@@ -86,6 +103,9 @@ func TestRun_CommandColumn(t *testing.T) {
 	if f.free(t) != 1 {
 		t.Errorf("free = %d after one bind", f.free(t))
 	}
+	if flow, err := f.svc.Flow(ctx, projectID, "build"); err != nil || len(flow) != 1 || !flow[0].Bound {
+		t.Errorf("flow = %+v %v", flow, err)
+	}
 	if c := f.position(t, id); c.Awaiting != "" || c.Running != "" || c.LastRun != nil {
 		t.Errorf("a card at a command step awaits no answer: %+v", c)
 	}
@@ -96,8 +116,8 @@ func TestRun_CommandColumn(t *testing.T) {
 	before := f.position(t, id)
 	job := f.dispatch(t, id)
 	want := execute.Job{
-		RunID: job.RunID, Card: id, Step: "action", Run: "make", Timeout: time.Minute,
-		Workspace: "/ws/acme/tools/ws1", Remote: "remote", Freshen: true, Branch: "main",
+		RunID: job.RunID, Project: "acme/tools", Card: id, Step: "action", Run: "make", Timeout: time.Minute,
+		Workspace: "ws1", Dir: "/ws/acme/tools/ws1", Remote: "remote", Freshen: true, Branch: "main",
 		Content: before.File, Facts: map[string]any{}, Log: "/runs/acme/tools/" + id + "/" + job.RunID + ".log",
 	}
 	if !reflect.DeepEqual(job, want) {
@@ -117,12 +137,12 @@ func TestRun_CommandColumn(t *testing.T) {
 	edited := strings.Replace(job.Content, "priority: normal", "priority: high", 1)
 	edited = strings.Replace(edited, "id: "+id, "id: 99999999-0000-4000-8000-000000000000", 1) + "narrowed\n"
 	f.complete(t, execute.Result{RunID: job.RunID, Outcome: execute.OK, ExitCode: 0, Summary: "built",
-		Facts: map[string]any{"branch": "feat"}, Content: edited})
+		Facts: map[string]any{"branch": "feat"}, Content: edited, Freshened: true})
 	c = f.position(t, id)
 	if c.Step != 1 || c.Revision != 2 || c.Priority != "high" || c.ID != id || !strings.HasSuffix(c.Body, "narrowed\n") || c.Facts["branch"] != "feat" {
 		t.Errorf("after action: %+v", c)
 	}
-	if c.Running != "" || c.LastRun.Outcome != execute.OK || *c.LastRun.ExitCode != 0 || c.LastRun.Summary != "built" || c.LastRun.EndedAt == "" {
+	if c.Running != "" || c.LastRun.Outcome != execute.OK || exit(c.LastRun) != 0 || c.LastRun.Summary != "built" || c.LastRun.EndedAt == "" {
 		t.Errorf("last run = %+v", c.LastRun)
 	}
 	if err := f.svc.Complete(ctx, execute.Result{RunID: job.RunID, Outcome: execute.OK}); !errors.Is(err, ErrWrongPosition) {
@@ -164,7 +184,8 @@ func TestRun_CommandColumn(t *testing.T) {
 
 	ev := f.events(t, id)
 	if len(ev) != 13 || !strings.Contains(ev[3], `"kind":"action"`) || !strings.HasPrefix(ev[4], `run@4 {"column":"check","exit_code":0,"outcome":"ok"`) ||
-		!strings.HasPrefix(ev[5], `content@4 {"revision":2}`) || !strings.HasPrefix(ev[12], `transition@10 {"from":"check","from_sub_column":"done"`) {
+		!strings.HasPrefix(ev[5], "content@4 {\"notes\":[\"`id` is set by the harness") || !strings.HasSuffix(ev[5], `"revision":2}`) ||
+		!strings.HasPrefix(ev[12], `transition@10 {"from":"check","from_sub_column":"done"`) {
 		t.Errorf("events =\n%s", strings.Join(ev, "\n"))
 	}
 	if r := f.records(t, "workspace bound"); len(r) != 1 || r[0]["workspace"] != "ws1" || r[0]["project"] != "acme/tools" || r[0]["card"] != id {
@@ -211,8 +232,8 @@ func TestRun_AttemptsFailAndRestart(t *testing.T) {
 	must(t, f.svc.Start(ctx, id))
 
 	job := f.dispatch(t, id)
-	f.complete(t, execute.Result{RunID: job.RunID, Outcome: execute.Stuck, ExitCode: 2})
-	if c := f.position(t, id); c.Attempts != 1 || c.Failed || c.Step != 0 || *c.LastRun.ExitCode != 2 {
+	f.complete(t, execute.Result{RunID: job.RunID, Outcome: execute.Stuck, ExitCode: 2, Freshened: true})
+	if c := f.position(t, id); c.Attempts != 1 || c.Failed || c.Step != 0 || exit(c.LastRun) != 2 {
 		t.Errorf("first failure: %+v", c)
 	}
 	job = f.dispatch(t, id)
@@ -276,6 +297,139 @@ func TestRun_PublishFailureRetriesPublish(t *testing.T) {
 	}
 }
 
+func TestRun_OneAttemptBudgetPerColumn(t *testing.T) {
+	ctx := context.Background()
+	f := runFixture(t, 1)
+	id := f.at(t, "check")
+	must(t, f.svc.Start(ctx, id))
+	job := f.dispatch(t, id)
+	f.complete(t, execute.Result{RunID: job.RunID, Outcome: execute.Stuck, ExitCode: 1})
+	for range 2 {
+		job = f.dispatch(t, id)
+		f.complete(t, execute.Result{RunID: job.RunID, Outcome: execute.OK})
+	}
+	_, err := f.svc.Answer(ctx, id, AnswerRequest{Pass: true})
+	must(t, err)
+	must(t, f.svc.Finish(ctx, id))
+	if c := f.position(t, id); c.Position != (Position{"check", Done}) || c.Attempts != 1 {
+		t.Fatalf("finishing keeps the column's attempts: %+v", c)
+	}
+	job = f.dispatch(t, id)
+	f.complete(t, execute.Result{RunID: job.RunID, Outcome: execute.Stuck, ExitCode: 1})
+	if c := f.position(t, id); !c.Failed || c.Attempts != 2 {
+		t.Errorf("a failed publish spends the same budget: %+v", c)
+	}
+
+	f.exec(t, `UPDATE cards SET failed = 0, sub_column = 'published' WHERE id = ?`, id)
+	must(t, f.svc.Pull(ctx, id))
+	if c := f.position(t, id); c.Position != (Position{"keep", Ready}) || c.Attempts != 0 {
+		t.Errorf("a pull resets attempts: %+v", c)
+	}
+}
+
+func TestRun_FreshenKeptUntilAFreshenSucceeds(t *testing.T) {
+	ctx := context.Background()
+	f := runFixture(t, 1)
+	id := f.at(t, "check")
+	must(t, f.svc.Start(ctx, id))
+	job := f.dispatch(t, id)
+	f.complete(t, execute.Result{RunID: job.RunID, Outcome: execute.Stuck, ExitCode: -1, Summary: "fetch refused"})
+	if job = f.dispatch(t, id); !job.Freshen {
+		t.Error("a run whose setup failed before freshening leaves the freshen pending")
+	}
+}
+
+func TestDispatch_BindsAWorkspaceWhenNoneIsHeld(t *testing.T) {
+	ctx := context.Background()
+	f := runFixture(t, 1)
+	id, other := f.at(t, "check"), f.at(t, "check")
+	f.exec(t, `UPDATE cards SET sub_column = 'doing' WHERE id IN (?, ?)`, id, other)
+	job := f.dispatch(t, id)
+	if job.Workspace != "ws1" || job.Dir != "/ws/acme/tools/ws1" || !job.Freshen {
+		t.Errorf("job = %+v", job)
+	}
+	if r := f.records(t, "workspace bound"); len(r) != 1 || r[0]["card"] != id || r[0]["workspace"] != "ws1" {
+		t.Errorf("workspace bound = %v", r)
+	}
+	if _, err := f.svc.Dispatch(ctx, other); !errors.Is(err, ErrNoWorkspace) {
+		t.Errorf("dispatch with every workspace bound: %v", err)
+	}
+	if flow, _ := f.svc.Flow(ctx, projectID, "build"); len(flow) != 2 || flow[1].ID != other || flow[1].Bound {
+		t.Errorf("flow = %+v", flow)
+	}
+}
+
+func TestRun_WorkspacesPerProject(t *testing.T) {
+	ctx := context.Background()
+	f := runFixture(t, 1)
+	const otherID = "6e492a7c-bb12-46a1-bf88-c96427f02a34"
+	f.exec(t, `INSERT INTO projects (id, name, url, position, state, created_at)
+		VALUES (?, 'acme/other', 'https://github.com/acme/other', 1, 'serving', 't')`, otherID)
+	a, b := f.at(t, "check"), f.at(t, "check")
+	f.exec(t, `UPDATE cards SET project_id = ? WHERE id = ?`, otherID, b)
+	must(t, f.svc.Start(ctx, a))
+	must(t, f.svc.Start(ctx, b))
+	if job := f.dispatch(t, b); job.Dir != "/ws/acme/other/ws1" || job.Project != "acme/other" {
+		t.Errorf("other project's job = %+v", job)
+	}
+	if n, _ := f.svc.FreeWorkspaces(ctx, otherID); n != 0 || f.free(t) != 0 {
+		t.Errorf("free = %d and %d", f.free(t), n)
+	}
+}
+
+func TestComplete_AbandonsARunItsBoardNoLongerPlaces(t *testing.T) {
+	ctx := context.Background()
+	f := runFixture(t, 1)
+	var woken int
+	f.svc.SetNotifier(func(string) { woken++ })
+	id := f.at(t, "check")
+	must(t, f.svc.Start(ctx, id))
+	job := f.dispatch(t, id)
+	woken = 0
+	f.defs.d.Board.Errors = []string{"broken"}
+	f.complete(t, execute.Result{RunID: job.RunID, Outcome: execute.OK, ExitCode: 0, Facts: map[string]any{"x": "y"}})
+	f.defs.d.Board.Errors = nil
+
+	c := f.position(t, id)
+	if !c.Failed || c.Running != "" || c.Step != 0 || c.Facts["x"] != nil || c.LastRun.Outcome != execute.OK || woken != 1 {
+		t.Errorf("abandoned = %+v %+v woken %d", c, c.LastRun, woken)
+	}
+	if ev := f.events(t, id); !strings.HasPrefix(ev[len(ev)-2], `run@`) || !strings.HasPrefix(ev[len(ev)-1], `failed@`) {
+		t.Errorf("events = %v", ev)
+	}
+	if r := f.records(t, "card failed"); len(r) != 1 || r[0]["level"] != "WARN" || r[0]["run_id"] != job.RunID ||
+		!strings.Contains(r[0]["err"].(string), "has errors") {
+		t.Errorf("card failed = %v", r)
+	}
+	if _, err := f.svc.Restart(ctx, id); err != nil || f.free(t) != 1 {
+		t.Errorf("restart after abandon: %v, free %d", err, f.free(t))
+	}
+}
+
+func TestComplete_AbandonErrors(t *testing.T) {
+	ctx := context.Background()
+	f := runFixture(t, 1)
+	id := f.at(t, "check")
+	must(t, f.svc.Start(ctx, id))
+	job := f.dispatch(t, id)
+	f.defs.err = errors.New("gone")
+	for _, tc := range []struct {
+		name, trigger string
+		want          error
+	}{
+		{"run update", `BEFORE UPDATE ON runs BEGIN SELECT RAISE(ABORT, 'nope'); END`, nil},
+		{"raced", `BEFORE UPDATE ON cards BEGIN SELECT RAISE(IGNORE); END`, ErrWrongPosition},
+		{"card update", `BEFORE UPDATE ON cards BEGIN SELECT RAISE(ABORT, 'nope'); END`, nil},
+	} {
+		f.exec(t, `CREATE TRIGGER t `+tc.trigger)
+		err := f.svc.Complete(ctx, execute.Result{RunID: job.RunID, Outcome: execute.OK})
+		if err == nil || tc.want != nil && !errors.Is(err, tc.want) || tc.want == nil && !strings.Contains(err.Error(), "nope") {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+		f.exec(t, `DROP TRIGGER t`)
+	}
+}
+
 func TestAnswer_Fail(t *testing.T) {
 	ctx := context.Background()
 	f := runFixture(t, 1)
@@ -328,7 +482,7 @@ func TestRun_WorkspaceCap(t *testing.T) {
 	_, err := f.svc.Restart(ctx, a)
 	must(t, err)
 	must(t, f.svc.Start(ctx, b))
-	if job := f.dispatch(t, b); job.Workspace != "/ws/acme/tools/ws1" || !job.Freshen {
+	if job := f.dispatch(t, b); job.Dir != "/ws/acme/tools/ws1" || !job.Freshen {
 		t.Errorf("reused workspace = %+v", job)
 	}
 
@@ -338,35 +492,50 @@ func TestRun_WorkspaceCap(t *testing.T) {
 	}
 	human := none.submitted(t)
 	must(t, none.svc.Start(ctx, human))
-	if n, _ := none.st.DB().Query(`SELECT 1 FROM workspaces`); n.Next() {
-		t.Error("a human column bound a workspace")
+	if n := none.count(t, `SELECT COUNT(*) FROM workspaces`); n != 0 {
+		t.Errorf("a human column bound %d workspaces", n)
 	}
 }
 
 func TestRequeue(t *testing.T) {
 	ctx := context.Background()
-	f := runFixture(t, 2)
+	f := runFixture(t, 3)
 	var woken int
 	f.svc.SetNotifier(func(string) { woken++ })
-	a, idle := f.at(t, "check"), f.at(t, "check")
-	must(t, f.svc.Start(ctx, a))
-	must(t, f.svc.Start(ctx, idle))
+	a, idle, publishing := f.at(t, "check"), f.at(t, "check"), f.at(t, "check")
+	for _, id := range []string{a, idle, publishing} {
+		must(t, f.svc.Start(ctx, id))
+	}
 	job := f.dispatch(t, a)
+	f.exec(t, `UPDATE cards SET sub_column = 'done', attempts = 1 WHERE id = ?`, publishing)
+	publish := f.dispatch(t, publishing)
 	woken = 0
 
 	must(t, f.svc.Requeue(ctx))
-	c := f.position(t, a)
-	if c.Position != (Position{"check", Ready}) || c.Running != "" || c.LastRun.Outcome != Interrupted || c.LastRun.EndedAt == "" {
-		t.Errorf("requeued = %+v %+v", c.Position, c.LastRun)
+	for _, id := range []string{a, publishing} {
+		c := f.position(t, id)
+		if c.Position != (Position{"check", Ready}) || c.Running != "" || c.Attempts != 0 ||
+			c.LastRun.Outcome != Interrupted || c.LastRun.EndedAt == "" || c.LastRun.ExitCode != nil {
+			t.Errorf("requeued = %+v %+v", c.Position, c.LastRun)
+		}
+	}
+	if c := f.position(t, publishing); c.LastRun.ID != publish.RunID || c.LastRun.Kind != KindPublish {
+		t.Errorf("requeued publish = %+v", c.LastRun)
 	}
 	if c := f.position(t, idle); c.Position != (Position{"check", Doing}) {
 		t.Errorf("a card without a run is left alone: %+v", c.Position)
 	}
-	if f.free(t) != 1 || woken != 1 {
+	if f.free(t) != 2 || woken != 2 {
 		t.Errorf("free %d woken %d", f.free(t), woken)
 	}
-	if r := f.records(t, "run interrupted"); len(r) != 1 || r[0]["run_id"] != job.RunID || r[0]["level"] != "WARN" {
+	if n := f.count(t, `SELECT COUNT(*) FROM workspaces WHERE card_id IN (?, ?)`, a, publishing); n != 0 {
+		t.Errorf("%d requeued cards still hold a workspace", n)
+	}
+	if r := f.records(t, "run interrupted"); len(r) != 2 || r[0]["run_id"] != job.RunID || r[0]["level"] != "WARN" {
 		t.Errorf("run interrupted = %v", r)
+	}
+	if r := f.records(t, "workspace released"); len(r) != 2 || r[0]["card"] != a {
+		t.Errorf("workspace released = %v", r)
 	}
 	if err := f.svc.Complete(ctx, execute.Result{RunID: job.RunID, Outcome: execute.OK}); !errors.Is(err, ErrWrongPosition) {
 		t.Errorf("late result for an interrupted run: %v", err)
@@ -402,11 +571,6 @@ func TestRun_Errors(t *testing.T) {
 		t.Errorf("complete unknown run: %v", err)
 	}
 	id := f.at(t, "check")
-	f.exec(t, `UPDATE cards SET sub_column = 'doing' WHERE id = ?`, id)
-	if _, err := f.svc.Dispatch(ctx, id); !errors.Is(err, ErrNoWorkspace) {
-		t.Errorf("dispatch without a workspace: %v", err)
-	}
-	f.exec(t, `UPDATE cards SET sub_column = 'ready' WHERE id = ?`, id)
 	must(t, f.svc.Start(ctx, id))
 
 	trigger := func(name, body string) func() {
@@ -434,12 +598,11 @@ func TestRun_Errors(t *testing.T) {
 	_, err = f.svc.Dispatch(ctx, id)
 	fails("dispatch card update", err, nil)
 	drop()
-	drop = trigger("t", `BEFORE UPDATE ON workspaces `+abort)
-	_, err = f.svc.Dispatch(ctx, id)
-	fails("dispatch freshen update", err, nil)
-	drop()
 
 	job := f.dispatch(t, id)
+	drop = trigger("t", `BEFORE UPDATE ON workspaces `+abort)
+	fails("complete freshen update", f.svc.Complete(ctx, execute.Result{RunID: job.RunID, Outcome: execute.OK, Freshened: true}), nil)
+	drop()
 	drop = trigger("t", `BEFORE UPDATE ON runs `+abort)
 	fails("complete run update", f.svc.Complete(ctx, execute.Result{RunID: job.RunID, Outcome: execute.OK}), nil)
 	drop()
@@ -454,11 +617,7 @@ func TestRun_Errors(t *testing.T) {
 	drop = trigger("t", `BEFORE UPDATE ON workspaces `+abort)
 	fails("complete release", f.svc.Complete(ctx, execute.Result{RunID: job.RunID, Outcome: execute.OK}), nil)
 	drop()
-	f.defs.d.Board.Errors = []string{"broken"}
-	fails("complete on an invalid board", f.svc.Complete(ctx, execute.Result{RunID: job.RunID, Outcome: execute.OK}), ErrInvalidBoard)
-	f.defs.d.Board.Errors = nil
 
-	// Restart and keep publish.
 	f.exec(t, `UPDATE cards SET failed = 1, run_id = NULL WHERE id = ?`, id)
 	drop = trigger("t", `BEFORE UPDATE ON cards `+ignore)
 	_, err = f.svc.Restart(ctx, id)
@@ -475,7 +634,6 @@ func TestRun_Errors(t *testing.T) {
 	fails("keep publish release", f.svc.Publish(ctx, id), nil)
 	drop()
 
-	// Binding.
 	other := f.at(t, "check")
 	f.exec(t, `UPDATE workspaces SET card_id = NULL`)
 	drop = trigger("t", `BEFORE UPDATE ON workspaces `+abort)
@@ -486,11 +644,19 @@ func TestRun_Errors(t *testing.T) {
 	fails("bind new", f.svc.Start(ctx, other), nil)
 	drop()
 
-	// Requeue.
 	must(t, f.svc.Start(ctx, other))
 	job = f.dispatch(t, other)
 	drop = trigger("t", `BEFORE UPDATE ON runs `+abort)
 	fails("requeue run update", f.svc.Requeue(ctx), nil)
+	drop()
+	drop = trigger("t", `BEFORE UPDATE ON cards `+ignore)
+	fails("raced requeue", f.svc.Requeue(ctx), ErrWrongPosition)
+	drop()
+	drop = trigger("t", `BEFORE UPDATE ON cards `+abort)
+	fails("requeue card update", f.svc.Requeue(ctx), nil)
+	drop()
+	drop = trigger("t", `BEFORE UPDATE ON workspaces `+abort)
+	fails("requeue release", f.svc.Requeue(ctx), nil)
 	drop()
 	f.exec(t, `UPDATE cards SET column_id = 'draft', sub_column = NULL WHERE id = ?`, other)
 	if err := f.svc.Requeue(ctx); err == nil {
@@ -519,5 +685,32 @@ func TestRun_Errors(t *testing.T) {
 	}
 	if err := f.svc.Complete(ctx, execute.Result{RunID: job.RunID}); err == nil || errors.Is(err, ErrWrongPosition) {
 		t.Errorf("complete without the runs table: %v", err)
+	}
+}
+
+func TestComplete_CardUnreadable(t *testing.T) {
+	ctx := context.Background()
+	f := runFixture(t, 1)
+	id := f.at(t, "check")
+	must(t, f.svc.Start(ctx, id))
+	job := f.dispatch(t, id)
+	f.exec(t, `UPDATE cards SET fields = 'x' WHERE id = ?`, id)
+	if err := f.svc.Complete(ctx, execute.Result{RunID: job.RunID, Outcome: execute.OK}); err == nil || errors.Is(err, ErrWrongPosition) {
+		t.Errorf("complete for an unreadable card: %v", err)
+	}
+}
+
+func TestAnswer_InvalidBoard(t *testing.T) {
+	ctx := context.Background()
+	f := runFixture(t, 1)
+	id := f.submitted(t)
+	must(t, f.svc.Start(ctx, id))
+	f.defs.d.Board.Errors = []string{"broken"}
+	if _, err := f.svc.Answer(ctx, id, AnswerRequest{Pass: false}); !errors.Is(err, ErrInvalidBoard) {
+		t.Errorf("answer on an invalid board: %v", err)
+	}
+	f.defs.d.Board.Errors = nil
+	if c := f.position(t, id); c.Attempts != 0 || c.Failed {
+		t.Errorf("a refused answer changed the card: %+v", c)
 	}
 }

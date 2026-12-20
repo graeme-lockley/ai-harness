@@ -208,7 +208,8 @@ func (l *Loop) apply(ctx context.Context, m Move) error {
 			return err
 		}
 		l.exec.Run(ctx, job, func(res execute.Result) {
-			if err := l.cards.Complete(ctx, res); err != nil {
+			// A run that finished as the loop stopped is still recorded, so it is not run again.
+			if err := l.cards.Complete(context.WithoutCancel(ctx), res); err != nil {
 				l.log.WarnContext(ctx, "run result refused", "card", m.Card, "run_id", res.RunID, "err", err)
 			}
 		})
@@ -226,9 +227,10 @@ func (l *Loop) apply(ctx context.Context, m Move) error {
 // dispatch the command a card in doing is at, then publish a done card (keeping its output, or
 // dispatching its publish command), then pull a published card into an open next column, then
 // start a ready card — in a column that runs commands only while one of the project's free
-// workspaces is left. Failed cards and cards with a run in flight are never chosen, though
-// they count against WIP. Within each phase, cards are taken by priority (high first), then
-// further right, then nearer the top.
+// workspaces is left. A command is dispatched for a card without a workspace only while one is
+// free. Failed cards and cards with a run in flight are never chosen, though they count
+// against WIP. Within each phase, cards are taken by priority (high first), then further
+// right, then nearer the top.
 func NextMove(b board.Board, flow []cards.FlowCard, freeWorkspaces int) (Move, bool) {
 	totals := map[string]int{}
 	index := map[string]int{}
@@ -255,30 +257,31 @@ func NextMove(b board.Board, flow []cards.FlowCard, freeWorkspaces int) (Move, b
 		return a.Rank < c.Rank
 	})
 
+	canRun := func(c cards.FlowCard) bool { return c.Bound || freeWorkspaces > 0 }
 	phases := []struct {
 		sub  string
 		verb func(cards.FlowCard, board.Column) string
 	}{
 		{cards.Doing, func(c cards.FlowCard, col board.Column) string {
-			return when(col.Workable() && c.Step >= len(col.Steps()), Finish)
+			return verbIf(col.Workable() && c.Step >= len(col.Steps()), Finish)
 		}},
 		{cards.Doing, func(c cards.FlowCard, col board.Column) string {
 			steps := col.Steps()
-			return when(col.Workable() && c.Step < len(steps) && steps[c.Step].Kind == board.Command, Dispatch)
+			return verbIf(col.Workable() && c.Step < len(steps) && steps[c.Step].Kind == board.Command && canRun(c), Dispatch)
 		}},
-		{cards.Done, func(_ cards.FlowCard, col board.Column) string {
+		{cards.Done, func(c cards.FlowCard, col board.Column) string {
 			if _, command := col.PublishCommand(); command {
-				return when(col.Workable(), Dispatch)
+				return verbIf(col.Workable() && canRun(c), Dispatch)
 			}
-			return when(col.Workable(), Publish)
+			return verbIf(col.Workable(), Publish)
 		}},
 		{cards.Published, func(_ cards.FlowCard, col board.Column) string {
 			next := b.Next(col.ID)
 			target, _, ok := b.Column(next)
-			return when(next == board.Closed || ok && target.Open(totals[next]), Pull)
+			return verbIf(next == board.Closed || ok && target.Open(totals[next]), Pull)
 		}},
 		{cards.Ready, func(_ cards.FlowCard, col board.Column) string {
-			return when(col.Workable() && (!col.NeedsWorkspace() || freeWorkspaces > 0), Start)
+			return verbIf(col.Workable() && (!col.NeedsWorkspace() || freeWorkspaces > 0), Start)
 		}},
 	}
 	for _, ph := range phases {
@@ -294,8 +297,8 @@ func NextMove(b board.Board, flow []cards.FlowCard, freeWorkspaces int) (Move, b
 	return Move{}, false
 }
 
-// when is verb if ok, else "".
-func when(ok bool, verb string) string {
+// verbIf is verb if ok, else "".
+func verbIf(ok bool, verb string) string {
 	if ok {
 		return verb
 	}

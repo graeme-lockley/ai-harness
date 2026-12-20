@@ -8,7 +8,9 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -50,8 +52,8 @@ func (f *fakeGit) Freshen(_ context.Context, _, branch string) (string, error) {
 func job(t *testing.T, run string) Job {
 	root := t.TempDir()
 	return Job{
-		RunID: "r1", Card: "card-1", Step: "action", Run: run, Timeout: 5 * time.Second,
-		Workspace: filepath.Join(root, "workspaces", "acme", "tools", "ws1"), Remote: "remote",
+		RunID: "r1", Project: "acme/tools", Card: "card-1", Step: "action", Run: run, Timeout: 5 * time.Second,
+		Workspace: "ws1", Dir: filepath.Join(root, "workspaces", "acme", "tools", "ws1"), Remote: "remote",
 		Branch: "main", Content: "---\nid: card-1\n---\nbody\n", Facts: map[string]any{"a": "1"},
 		Log: filepath.Join(root, "runs", "acme", "tools", "card-1", "r1.log"),
 	}
@@ -81,7 +83,7 @@ git status --porcelain`)
 	e.Run(context.Background(), j, func(r Result) { got = r })
 	e.Wait()
 
-	if got.RunID != "r1" || got.Outcome != OK || got.ExitCode != 0 || got.Summary != "all good" {
+	if got.RunID != "r1" || got.Outcome != OK || got.ExitCode != 0 || got.Summary != "all good" || !got.Freshened {
 		t.Errorf("result = %+v", got)
 	}
 	if got.Facts["branch"] != "main" || got.Facts["n"] != float64(2) {
@@ -91,24 +93,40 @@ git status --porcelain`)
 		t.Errorf("content = %q", got.Content)
 	}
 	out := readLog(t, j)
-	real, _ := filepath.EvalSymlinks(j.Workspace)
-	if !strings.Contains(out, j.Workspace+"|/sys/home|{\"a\":\"1\"}|"+real+"\n") || !strings.Contains(out, "id: card-1") {
+	real, _ := filepath.EvalSymlinks(j.Dir)
+	if !strings.Contains(out, j.Dir+"|/sys/home|{\"a\":\"1\"}|"+real+"\n") || !strings.Contains(out, "id: card-1") {
 		t.Errorf("log =\n%s", out)
 	}
 	if strings.Contains(out, ".harness") {
 		t.Errorf(".harness is not excluded from git:\n%s", out)
 	}
-	for _, want := range []string{`"msg":"workspace created"`, `"msg":"workspace freshened"`, `"branch":"main"`} {
+	created := `"msg":"workspace created","project":"acme/tools","card":"card-1","workspace":"ws1","dir":"` + j.Dir + `"`
+	freshened := `"msg":"workspace freshened","project":"acme/tools","card":"card-1","workspace":"ws1","branch":"main"`
+	for _, want := range []string{created, freshened} {
 		if !strings.Contains(buf.String(), want) {
 			t.Errorf("server log missing %s:\n%s", want, buf.String())
 		}
 	}
 
-	// A second step in the same workspace: no clone, no freshen, and the old output is gone.
 	j.Run, j.Freshen, j.RunID = `test ! -e "$HARNESS_OUTPUT" && exit 3`, false, "r2"
 	res, ok := e.run(context.Background(), j)
-	if !ok || res.Outcome != Stuck || res.ExitCode != 3 || res.Summary != "" || res.Facts != nil {
-		t.Errorf("second run = %+v %v", res, ok)
+	if !ok || res.Outcome != Stuck || res.ExitCode != 3 || res.Summary != "" || res.Facts != nil || res.Freshened {
+		t.Errorf("a later step must not clone, freshen or see the old output: %+v %v", res, ok)
+	}
+	if b, _ := os.ReadFile(filepath.Join(j.Dir, ".git", "info", "exclude")); strings.Count(string(b), ".harness/") != 1 {
+		t.Errorf("exclude = %q", b)
+	}
+
+	if _, err := os.Stat(j.Dir + ".clone"); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the clone was not moved into place: %v", err)
+	}
+
+	testgit.Run(t, bare, "branch", "feat", "main")
+	testgit.Commit(t, bare, "feat", "feat.txt", "x")
+	testgit.Write(t, filepath.Join(j.Dir, "scratch.txt"), "left over")
+	j.Run, j.Freshen, j.Branch, j.RunID = `test "$(git rev-parse --abbrev-ref HEAD)" = feat && test -f feat.txt && test ! -e scratch.txt`, true, "feat", "r3"
+	if res, _ := e.run(context.Background(), j); res.Outcome != OK || !res.Freshened {
+		t.Errorf("freshen onto feat = %+v\n%s", res, readLog(t, j))
 	}
 }
 
@@ -131,37 +149,76 @@ func TestRun_BadOutputAndNoFacts(t *testing.T) {
 	}
 }
 
+// background starts a sleep in the background of a command, recording its pid in the
+// workspace's bg.pid.
+const background = `sleep 30 & echo $! > "$PROJECT_HOME/bg.pid"; `
+
+// waitDead fails unless the process whose pid the command recorded is gone within a few seconds.
+func waitDead(t *testing.T, j Job) {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(j.Dir, "bg.pid"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); syscall.Kill(pid, 0) == nil; {
+		if time.Now().After(deadline) {
+			syscall.Kill(pid, syscall.SIGKILL)
+			t.Fatalf("background process %d outlived its run", pid)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func TestRun_Timeout(t *testing.T) {
 	log, _ := logger()
 	e := New(&fakeGit{}, "/h", log)
-	j := job(t, `sleep 30 & sleep 30`)
-	j.Timeout = 200 * time.Millisecond
-	begin := time.Now()
+	j := job(t, background+`sleep 30`)
+	j.Timeout = 500 * time.Millisecond
 	res, ok := e.run(context.Background(), j)
-	if !ok || res.Outcome != Stuck || res.ExitCode != -1 || res.Summary != "timed out after 200ms" {
+	if !ok || res.Outcome != Stuck || res.ExitCode != -1 || res.Summary != "timed out after 500ms" {
 		t.Errorf("result = %+v", res)
 	}
-	if time.Since(begin) > 10*time.Second {
-		t.Error("timeout did not kill the process group")
-	}
-	if !strings.Contains(readLog(t, j), "harness: timed out after 200ms") {
+	waitDead(t, j)
+	if !strings.Contains(readLog(t, j), "harness: timed out after 500ms") {
 		t.Error("timeout not in log")
 	}
+}
+
+func TestRun_BackgroundOfASuccessfulCommandIsKilled(t *testing.T) {
+	log, _ := logger()
+	j := job(t, background+`exit 0`)
+	res, ok := New(&fakeGit{}, "/h", log).run(context.Background(), j)
+	if !ok || res.Outcome != OK {
+		t.Errorf("result = %+v", res)
+	}
+	waitDead(t, j)
 }
 
 func TestRun_Shutdown(t *testing.T) {
 	log, _ := logger()
 	e := New(&fakeGit{}, "/h", log)
 	ctx, cancel := context.WithCancel(context.Background())
-	j := job(t, `sleep 30`)
+	j := job(t, background+`sleep 30`)
 	called := false
 	e.Run(ctx, j, func(Result) { called = true })
-	time.Sleep(200 * time.Millisecond)
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(filepath.Join(j.Dir, "bg.pid")); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the command never started")
+		}
+	}
 	cancel()
 	e.Wait()
 	if called {
 		t.Error("a run cancelled by shutdown reported a result")
 	}
+	waitDead(t, j)
 
 	// Cancelled before setup: git fails because of the cancel, and nothing is reported.
 	g := &fakeGit{cloneErr: context.Canceled}
@@ -196,23 +253,27 @@ func TestRun_SetupFailures(t *testing.T) {
 		}
 	}
 	cases := []struct {
-		name string
-		git  *fakeGit
+		name      string
+		git       *fakeGit
+		freshened bool
 	}{
-		{"clone", &fakeGit{cloneErr: errors.New("clone refused")}},
-		{"git is a file", &fakeGit{setup: writeFile(".git")}},
-		{"exclude is a directory", &fakeGit{setup: mkdir(".git/info/exclude")}},
-		{"freshen", &fakeGit{freshErr: errors.New("fetch refused")}},
-		{"harness is a file", &fakeGit{setup: writeFile(HarnessDir)}},
-		{"output is a directory", &fakeGit{setup: writeFile(HarnessDir + "/" + OutputFile + "/x")}},
-		{"card is a directory", &fakeGit{setup: mkdir(HarnessDir + "/" + CardFile)}},
+		{"clone", &fakeGit{cloneErr: errors.New("clone refused")}, false},
+		{"workspace appears during the clone", &fakeGit{setup: func(tmp string) {
+			testgit.Write(t, filepath.Join(strings.TrimSuffix(tmp, ".clone"), "x"), "x")
+		}}, false},
+		{"git is a file", &fakeGit{setup: writeFile(".git")}, false},
+		{"exclude is a directory", &fakeGit{setup: mkdir(".git/info/exclude")}, false},
+		{"freshen", &fakeGit{freshErr: errors.New("fetch refused")}, false},
+		{"harness is a file", &fakeGit{setup: writeFile(HarnessDir)}, true},
+		{"output is a directory", &fakeGit{setup: writeFile(HarnessDir + "/" + OutputFile + "/x")}, true},
+		{"card is a directory", &fakeGit{setup: mkdir(HarnessDir + "/" + CardFile)}, true},
 	}
 	for _, tc := range cases {
 		log, _ := logger()
 		j := job(t, "true")
 		j.Freshen = true
 		res, ok := New(tc.git, "/h", log).run(context.Background(), j)
-		if !ok || res.Outcome != Stuck || res.ExitCode != -1 || res.Summary == "" {
+		if !ok || res.Outcome != Stuck || res.ExitCode != -1 || res.Summary == "" || res.Freshened != tc.freshened {
 			t.Errorf("%s: result = %+v", tc.name, res)
 			continue
 		}
@@ -229,12 +290,27 @@ func TestRun_ExcludeAppends(t *testing.T) {
 	if _, ok := New(g, "/h", log).run(context.Background(), j); !ok {
 		t.Fatal("no result")
 	}
-	b, _ := os.ReadFile(filepath.Join(j.Workspace, ".git", "info", "exclude"))
+	b, _ := os.ReadFile(filepath.Join(j.Dir, ".git", "info", "exclude"))
 	if string(b) != "*.tmp\n.harness/\n" {
 		t.Errorf("exclude = %q", b)
 	}
 	if len(g.freshens) != 0 {
 		t.Errorf("freshened without being asked: %v", g.freshens)
+	}
+}
+
+func TestRun_InterruptedCloneIsRedone(t *testing.T) {
+	log, _ := logger()
+	j := job(t, "test -f cloned")
+	testgit.Write(t, filepath.Join(j.Dir+".clone", "partial"), "x")
+	g := &fakeGit{setup: func(dir string) {
+		if _, err := os.Stat(filepath.Join(dir, "partial")); err == nil {
+			t.Error("the partial clone was not cleared")
+		}
+		testgit.Write(t, filepath.Join(dir, "cloned"), "x")
+	}}
+	if res, ok := New(g, "/h", log).run(context.Background(), j); !ok || res.Outcome != OK {
+		t.Errorf("result = %+v", res)
 	}
 }
 

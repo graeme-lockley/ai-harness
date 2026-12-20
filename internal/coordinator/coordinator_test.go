@@ -103,17 +103,21 @@ func TestNextMove_Commands(t *testing.T) {
 	b := parse(t, withCheck)
 	failed, running := fc("f", "high", "review", "doing", 0, 0), fc("r", "high", "check", "doing", 0, 0)
 	failed.Failed, running.Running = true, true
+	bound := func(c cards.FlowCard) cards.FlowCard { c.Bound = true; return c }
 	cases := []struct {
 		name string
 		flow []cards.FlowCard
 		free int
 		want Move
 	}{
-		{"dispatch a command step", []cards.FlowCard{fc("a", "normal", "check", "doing", 0, 0)}, 0, Move{Dispatch, "a"}},
-		{"a human step in a command column waits", []cards.FlowCard{fc("a", "normal", "check", "doing", 0, 1)}, 0, Move{}},
-		{"finish before dispatch", []cards.FlowCard{fc("a", "high", "check", "doing", 0, 0), fc("b", "normal", "check", "doing", 1, 2)}, 0, Move{Finish, "b"}},
-		{"dispatch before publish", []cards.FlowCard{fc("d", "high", "intake", "done", 0, 0), fc("a", "normal", "check", "doing", 0, 0)}, 0, Move{Dispatch, "a"}},
-		{"a command publish dispatches", []cards.FlowCard{fc("d", "normal", "check", "done", 0, 0)}, 0, Move{Dispatch, "d"}},
+		{"dispatch a command step", []cards.FlowCard{bound(fc("a", "normal", "check", "doing", 0, 0))}, 0, Move{Dispatch, "a"}},
+		{"an unbound card dispatches while a workspace is free", []cards.FlowCard{fc("a", "normal", "check", "doing", 0, 0)}, 1, Move{Dispatch, "a"}},
+		{"an unbound card waits for a workspace", []cards.FlowCard{fc("a", "normal", "check", "doing", 0, 0)}, 0, Move{}},
+		{"a human step in a command column waits", []cards.FlowCard{bound(fc("a", "normal", "check", "doing", 0, 1))}, 0, Move{}},
+		{"finish before dispatch", []cards.FlowCard{bound(fc("a", "high", "check", "doing", 0, 0)), fc("b", "normal", "check", "doing", 1, 2)}, 0, Move{Finish, "b"}},
+		{"dispatch before publish", []cards.FlowCard{fc("d", "high", "intake", "done", 0, 0), bound(fc("a", "normal", "check", "doing", 0, 0))}, 0, Move{Dispatch, "a"}},
+		{"a command publish dispatches", []cards.FlowCard{bound(fc("d", "normal", "check", "done", 0, 0))}, 0, Move{Dispatch, "d"}},
+		{"an unbound command publish waits for a workspace", []cards.FlowCard{fc("d", "normal", "check", "done", 0, 0)}, 0, Move{}},
 		{"start needs a free workspace", []cards.FlowCard{fc("a", "normal", "check", "ready", 0, 0)}, 0, Move{}},
 		{"start with a free workspace", []cards.FlowCard{fc("a", "normal", "check", "ready", 0, 0)}, 1, Move{Start, "a"}},
 		{"a human column needs no workspace", []cards.FlowCard{fc("a", "normal", "intake", "ready", 0, 0)}, 0, Move{Start, "a"}},
@@ -139,6 +143,8 @@ type fakeCards struct {
 	flowErr error
 	free    int
 	freeErr error
+	// completeCtx is the context the last Complete was given.
+	completeCtx context.Context
 }
 
 func (f *fakeCards) Flow(_ context.Context, projectID, _ string) ([]cards.FlowCard, error) {
@@ -173,7 +179,7 @@ func (f *fakeCards) verb(verb, id string, move func(*cards.FlowCard)) error {
 }
 
 func (f *fakeCards) Start(_ context.Context, id string) error {
-	return f.verb(Start, id, func(c *cards.FlowCard) { c.Position.SubColumn = cards.Doing; c.Step = 0 })
+	return f.verb(Start, id, func(c *cards.FlowCard) { c.Position.SubColumn, c.Step, c.Bound = cards.Doing, 0, true })
 }
 
 func (f *fakeCards) Finish(_ context.Context, id string) error {
@@ -197,7 +203,10 @@ func (f *fakeCards) Dispatch(_ context.Context, id string) (execute.Job, error) 
 }
 
 // Complete passes the step the run was for, or publishes a done card.
-func (f *fakeCards) Complete(_ context.Context, res execute.Result) error {
+func (f *fakeCards) Complete(ctx context.Context, res execute.Result) error {
+	f.mu.Lock()
+	f.completeCtx = ctx
+	f.mu.Unlock()
 	return f.verb("complete", strings.TrimPrefix(res.RunID, "run-"), func(c *cards.FlowCard) {
 		c.Running = false
 		if c.Position.SubColumn == cards.Done {
@@ -366,6 +375,19 @@ func TestPass_CommandColumn(t *testing.T) {
 	}
 }
 
+func TestPass_ResultRecordedAfterStop(t *testing.T) {
+	f := boardFixture(t, withCheck, "p1")
+	ctx, cancel := context.WithCancel(context.Background())
+	f.cards.flow["p1"] = []cards.FlowCard{fc("a", "normal", "check", "doing", 0, 0)}
+	f.cards.free = 1
+	f.loop.pass(ctx)
+	cancel()
+	f.exec.finish(execute.OK)
+	if f.cards.completeCtx == nil || f.cards.completeCtx.Err() != nil || f.cards.flow["p1"][0].Step != 1 {
+		t.Errorf("a run that finished as the loop stopped was not recorded: %+v", f.cards.flow["p1"])
+	}
+}
+
 func TestPass_BackoffAndWake(t *testing.T) {
 	f := newFixture(t, "p1", "p2")
 	ctx := context.Background()
@@ -425,6 +447,7 @@ func TestPass_Errors(t *testing.T) {
 
 	f = boardFixture(t, withCheck, "p1")
 	f.cards.flow["p1"] = []cards.FlowCard{fc("a", "normal", "check", "doing", 0, 0)}
+	f.cards.free = 1
 	f.cards.fail[Dispatch] = errors.New("disk full")
 	f.loop.pass(ctx)
 	if recs := f.records(t, "coordinator pass failed"); len(recs) != 1 || len(f.exec.jobs) != 0 {

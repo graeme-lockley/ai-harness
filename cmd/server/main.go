@@ -139,7 +139,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 		registrar = reg
 		boards = reg
 		svc := cards.New(st, reg, log)
-		svc.SetWorkspaces(cards.Workspaces{Agents: *agents, Dir: layout.WorkspacesDir(), Runs: layout.RunsDir()})
+		svc.SetWorkspaces(cards.Workspaces{Agents: *agents, Dir: layout.WorkspacesDir(), RunLogs: layout.RunsDir()})
 		if err := svc.Requeue(ctx); err != nil {
 			log.ErrorContext(ctx, "requeue failed", "err", err)
 			return 1
