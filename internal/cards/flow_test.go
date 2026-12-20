@@ -1,0 +1,366 @@
+package cards
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/graeme-lockley/ai-harness/internal/board"
+	"github.com/graeme-lockley/ai-harness/internal/project"
+)
+
+// flowBoard has a human column with a human gate, then a column with no steps.
+const flowBoard = `id: build
+version: 1
+entry: intake
+columns:
+  - id: intake
+    wip: 2
+    action: { type: human }
+    gates:
+      - { id: review, type: human }
+  - id: check
+    wip: 1
+`
+
+// useBoard serves yaml as the fixture's build board.
+func (f *fixture) useBoard(t *testing.T, yaml string) {
+	t.Helper()
+	b, errs := board.ParseBoard("build", []byte(yaml))
+	if len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	f.defs.d.Board.Board = b
+}
+
+// submitted creates a card at the entry column's ready.
+func (f *fixture) submitted(t *testing.T) string {
+	t.Helper()
+	c, err := f.svc.New(context.Background(), NewRequest{Board: "build", Template: "story", Submit: true})
+	if err != nil || c.Position.Column == Draft {
+		t.Fatalf("submit: %+v %v", c.Position, err)
+	}
+	return c.ID
+}
+
+func (f *fixture) position(t *testing.T, id string) Card {
+	t.Helper()
+	c, err := f.svc.Get(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func (f *fixture) exec(t *testing.T, sql string, args ...any) {
+	t.Helper()
+	if _, err := f.st.DB().Exec(sql, args...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFlow_HumanColumnsToClosed(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.useBoard(t, flowBoard)
+	var woken []string
+	f.svc.SetNotifier(func(p string) { woken = append(woken, p) })
+
+	id := f.submitted(t)
+	must(t, f.svc.Start(ctx, id))
+	if c := f.position(t, id); c.Position != (Position{"intake", Doing}) || c.Awaiting != board.ActionStep {
+		t.Fatalf("after start = %+v awaiting %q", c.Position, c.Awaiting)
+	}
+	if err := f.svc.Finish(ctx, id); !errors.Is(err, ErrWrongPosition) || !strings.Contains(err.Error(), "awaits action") {
+		t.Errorf("finish before answers: %v", err)
+	}
+	c, err := f.svc.Answer(ctx, id[:8], AnswerRequest{Pass: true, Note: "looks specific", Facts: map[string]string{"pr": "42"}})
+	if err != nil || c.Awaiting != "review" || c.Facts["pr"] != "42" || c.Step != 1 {
+		t.Fatalf("first answer: %+v %v", c, err)
+	}
+	if c, err = f.svc.Answer(ctx, id, AnswerRequest{Pass: true, Note: "reviewed", Facts: map[string]string{"pr": "43"}}); err != nil || c.Awaiting != "" || c.Facts["pr"] != "43" {
+		t.Fatalf("second answer: %+v %v", c, err)
+	}
+	if _, err := f.svc.Answer(ctx, id, AnswerRequest{Pass: true}); !errors.Is(err, ErrNotAwaitingAnswer) {
+		t.Errorf("third answer: %v", err)
+	}
+	must(t, f.svc.Finish(ctx, id))
+	must(t, f.svc.Publish(ctx, id))
+	must(t, f.svc.Pull(ctx, id))
+	if c := f.position(t, id); c.Position != (Position{"check", Ready}) || c.Step != 0 {
+		t.Fatalf("after pull = %+v step %d", c.Position, c.Step)
+	}
+	must(t, f.svc.Start(ctx, id))
+	if c := f.position(t, id); c.Awaiting != "" {
+		t.Errorf("a column without steps awaits nothing: %q", c.Awaiting)
+	}
+	must(t, f.svc.Finish(ctx, id))
+	must(t, f.svc.Publish(ctx, id))
+	must(t, f.svc.Pull(ctx, id))
+	if c := f.position(t, id); c.Position != (Position{Column: Closed}) || c.Awaiting != "" {
+		t.Fatalf("after last pull = %+v", c.Position)
+	}
+
+	ev := f.events(t, id)
+	if len(ev) != 12 || !strings.HasPrefix(ev[3], `answer@3 {"column":"intake","facts":{"pr":"42"},"note":"looks specific","outcome":"pass","step":"action"}`) ||
+		!strings.HasPrefix(ev[11], `transition@11 {"from":"check","from_sub_column":"published","sub_column":null,"to":"closed"}`) {
+		t.Errorf("events = %v", ev)
+	}
+	moved := f.records(t, "card moved")
+	if len(moved) != 8 || moved[0]["from"] != "intake/ready" || moved[0]["to"] != "intake/doing" || moved[7]["to"] != "closed" || moved[0]["level"] != "INFO" {
+		t.Errorf("card moved = %v", moved)
+	}
+	answered := f.records(t, "card answered")
+	if len(answered) != 2 || answered[1]["step"] != "review" || answered[1]["column"] != "intake" || answered[1]["card"] != id {
+		t.Errorf("card answered = %v", answered)
+	}
+	if strings.Contains(f.logs.String(), "reviewed") {
+		t.Error("answer notes must not be logged")
+	}
+	if !reflect.DeepEqual(woken, []string{projectID, projectID, projectID}) {
+		t.Errorf("notified = %v (submit and two answers)", woken)
+	}
+}
+
+func TestFlow_WIP(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.useBoard(t, flowBoard)
+	a, b := f.submitted(t), f.submitted(t)
+
+	c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Submit: true})
+	if err != nil || c.Position != (Position{Column: Draft}) || len(c.Notes) != 1 || !strings.HasPrefix(c.Notes[0], "column_full:") {
+		t.Fatalf("new into a full entry = %+v %v", c, err)
+	}
+	if ev := f.events(t, c.ID); len(ev) != 1 {
+		t.Errorf("a card left in draft records no transition: %v", ev)
+	}
+	if _, err := f.svc.Submit(ctx, c.ID); !errors.Is(err, ErrColumnFull) {
+		t.Errorf("submit into a full entry: %v", err)
+	}
+
+	for _, id := range []string{a, b} {
+		f.exec(t, `UPDATE cards SET sub_column = 'published' WHERE id = ?`, id)
+	}
+	must(t, f.svc.Pull(ctx, a))
+	if err := f.svc.Pull(ctx, b); !errors.Is(err, ErrColumnFull) {
+		t.Errorf("pull into a full column: %v", err)
+	}
+	if _, err := f.svc.Submit(ctx, c.ID); err != nil {
+		t.Errorf("entry has room after the pull: %v", err)
+	}
+}
+
+func TestFlow_WrongPositions(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.useBoard(t, flowBoard+"  - id: implement\n    wip: 1\n    action: { type: agent }\n  - id: last\n    next:\n      - { column: intake, when: facts.rework }\n")
+
+	if err := f.svc.Start(ctx, "abc"); !errors.Is(err, ErrCardNotFound) {
+		t.Errorf("unknown card: %v", err)
+	}
+	draft, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+	must(t, err)
+	if err := f.svc.Start(ctx, draft.ID); !errors.Is(err, ErrWrongPosition) {
+		t.Errorf("draft is not a column: %v", err)
+	}
+	id := f.submitted(t)
+	if err := f.svc.Publish(ctx, id); !errors.Is(err, ErrWrongPosition) || !strings.Contains(err.Error(), "not done") {
+		t.Errorf("publish from ready: %v", err)
+	}
+
+	f.exec(t, `UPDATE cards SET column_id = 'implement' WHERE id = ?`, id)
+	if err := f.svc.Start(ctx, id); !errors.Is(err, ErrWrongPosition) || !strings.Contains(err.Error(), "cannot be run") {
+		t.Errorf("start in an agent column: %v", err)
+	}
+	f.exec(t, `UPDATE cards SET sub_column = 'done' WHERE id = ?`, id)
+	if err := f.svc.Publish(ctx, id); !errors.Is(err, ErrWrongPosition) || !strings.Contains(err.Error(), "cannot publish") {
+		t.Errorf("publish in an agent column: %v", err)
+	}
+	f.exec(t, `UPDATE cards SET column_id = 'last', sub_column = 'published' WHERE id = ?`, id)
+	if err := f.svc.Pull(ctx, id); !errors.Is(err, ErrWrongPosition) || !strings.Contains(err.Error(), "no selected next") {
+		t.Errorf("pull without a selected next: %v", err)
+	}
+	f.exec(t, `UPDATE cards SET sub_column = 'doing' WHERE id = ?`, id)
+	if c := f.position(t, id); c.Awaiting != "" {
+		t.Errorf("a column with no human steps awaits nothing: %q", c.Awaiting)
+	}
+	f.exec(t, `UPDATE cards SET column_id = 'gone' WHERE id = ?`, id)
+	if c := f.position(t, id); c.Awaiting != "" {
+		t.Errorf("an unknown column awaits nothing: %q", c.Awaiting)
+	}
+
+	f.defs.d.Board.Errors = []string{"broken"}
+	if err := f.svc.Start(ctx, id); !errors.Is(err, ErrInvalidBoard) {
+		t.Errorf("invalid board: %v", err)
+	}
+	f.defs.err = errors.New("gone")
+	if err := f.svc.Start(ctx, id); !errors.Is(err, project.ErrUnknownBoard) {
+		t.Errorf("board no longer served: %v", err)
+	}
+}
+
+func TestFlow_WriteFailures(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.useBoard(t, flowBoard)
+	id := f.submitted(t)
+
+	f.exec(t, `CREATE TRIGGER race BEFORE UPDATE ON cards BEGIN SELECT RAISE(IGNORE); END`)
+	if err := f.svc.Start(ctx, id); !errors.Is(err, ErrWrongPosition) || !strings.Contains(err.Error(), "moved") {
+		t.Errorf("raced start: %v", err)
+	}
+	f.exec(t, `DROP TRIGGER race; CREATE TRIGGER no_update BEFORE UPDATE ON cards BEGIN SELECT RAISE(ABORT, 'nope'); END`)
+	if err := f.svc.Start(ctx, id); err == nil || !strings.Contains(err.Error(), "nope") {
+		t.Errorf("update failure: %v", err)
+	}
+	f.exec(t, `DROP TRIGGER no_update`)
+
+	failCount := func(context.Context, *sql.Tx, string, string, string) (int, error) {
+		return 0, errors.New("count failed")
+	}
+	old := countColumn
+	countColumn = failCount
+	t.Cleanup(func() { countColumn = old })
+	f.exec(t, `UPDATE cards SET sub_column = 'published' WHERE id = ?`, id)
+	if err := f.svc.Pull(ctx, id); err == nil || !strings.Contains(err.Error(), "count failed") {
+		t.Errorf("pull count failure: %v", err)
+	}
+	if _, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Submit: true}); err == nil || !strings.Contains(err.Error(), "count failed") {
+		t.Errorf("new count failure: %v", err)
+	}
+	draft, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+	must(t, err)
+	if _, err := f.svc.Submit(ctx, draft.ID); err == nil || !strings.Contains(err.Error(), "count failed") {
+		t.Errorf("submit count failure: %v", err)
+	}
+}
+
+func TestAnswer_Errors(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.useBoard(t, flowBoard)
+	if _, err := f.svc.Answer(ctx, "abc", AnswerRequest{Pass: false}); !errors.Is(err, ErrUnsupportedOutcome) {
+		t.Errorf("fail: %v", err)
+	}
+	if _, err := f.svc.Answer(ctx, "abc", AnswerRequest{Pass: true}); !errors.Is(err, ErrCardNotFound) {
+		t.Errorf("unknown card: %v", err)
+	}
+	id := f.submitted(t)
+	if _, err := f.svc.Answer(ctx, id, AnswerRequest{Pass: true}); !errors.Is(err, ErrNotAwaitingAnswer) || !strings.Contains(err.Error(), "intake/ready") {
+		t.Errorf("ready card: %v", err)
+	}
+	must(t, f.svc.Start(ctx, id))
+
+	f.exec(t, `CREATE TRIGGER race BEFORE UPDATE ON cards BEGIN SELECT RAISE(IGNORE); END`)
+	if _, err := f.svc.Answer(ctx, id, AnswerRequest{Pass: true}); !errors.Is(err, ErrNotAwaitingAnswer) {
+		t.Errorf("raced answer: %v", err)
+	}
+	f.exec(t, `DROP TRIGGER race; CREATE TRIGGER no_update BEFORE UPDATE ON cards BEGIN SELECT RAISE(ABORT, 'nope'); END`)
+	if _, err := f.svc.Answer(ctx, id, AnswerRequest{Pass: true}); err == nil || !strings.Contains(err.Error(), "nope") {
+		t.Errorf("update failure: %v", err)
+	}
+}
+
+func TestReorder(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	var woken int
+	f.svc.SetNotifier(func(string) { woken++ })
+	var ids []string
+	for range 3 {
+		c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+		must(t, err)
+		ids = append(ids, c.ID)
+	}
+	order := func() []string {
+		pos, err := f.svc.Positions(ctx, projectID, "build")
+		must(t, err)
+		return pos[Position{Column: Draft}]
+	}
+	steps := []struct {
+		id, dir string
+		want    []string
+		note    string
+	}{
+		{ids[2], Top, []string{ids[2], ids[0], ids[1]}, ""},
+		{ids[2], Up, []string{ids[2], ids[0], ids[1]}, "already at the top of draft"},
+		{ids[2], Top, []string{ids[2], ids[0], ids[1]}, "already at the top of draft"},
+		{ids[0], Down, []string{ids[2], ids[1], ids[0]}, ""},
+		{ids[0], Down, []string{ids[2], ids[1], ids[0]}, "already at the bottom of draft"},
+		{ids[1], Up, []string{ids[1], ids[2], ids[0]}, ""},
+	}
+	for i, s := range steps {
+		c, err := f.svc.Reorder(ctx, s.id, s.dir)
+		if err != nil {
+			t.Fatalf("step %d: %v", i, err)
+		}
+		if got := order(); !reflect.DeepEqual(got, s.want) {
+			t.Errorf("step %d (%s): order = %v, want %v", i, s.dir, got, s.want)
+		}
+		if note := strings.Join(c.Notes, ""); note != s.note {
+			t.Errorf("step %d: note = %q, want %q", i, note, s.note)
+		}
+	}
+	if woken != 3 || len(f.records(t, "card reordered")) != 3 || len(f.events(t, ids[2])) != 2 {
+		t.Errorf("woken %d, records %v", woken, f.records(t, "card reordered"))
+	}
+}
+
+func TestReorder_Errors(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	if _, err := f.svc.Reorder(ctx, "abc", "sideways"); err == nil || !strings.Contains(err.Error(), "unknown direction") {
+		t.Errorf("direction: %v", err)
+	}
+	if _, err := f.svc.Reorder(ctx, "abc", Up); !errors.Is(err, ErrCardNotFound) {
+		t.Errorf("unknown card: %v", err)
+	}
+	a, _ := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+	b, _ := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+
+	f.exec(t, `CREATE TRIGGER no_update BEFORE UPDATE ON cards BEGIN SELECT RAISE(ABORT, 'nope'); END`)
+	for _, tc := range []struct{ id, dir string }{{a.ID, Down}, {b.ID, Top}} {
+		if _, err := f.svc.Reorder(ctx, tc.id, tc.dir); err == nil || !strings.Contains(err.Error(), "nope") {
+			t.Errorf("%s update failure: %v", tc.dir, err)
+		}
+	}
+	f.exec(t, `DROP TRIGGER no_update`)
+
+	f.exec(t, `UPDATE cards SET rank = 'x' WHERE id = ?`, b.ID)
+	if _, err := f.svc.Reorder(ctx, a.ID, Down); err == nil {
+		t.Error("a corrupt neighbour rank must fail")
+	}
+}
+
+func TestFlowList(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.useBoard(t, flowBoard)
+	id := f.submitted(t)
+	if _, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.svc.Flow(ctx, projectID, "build")
+	if err != nil || !reflect.DeepEqual(got, []FlowCard{{ID: id, Priority: "normal", Position: Position{"intake", Ready}}}) {
+		t.Fatalf("flow = %+v %v", got, err)
+	}
+	f.exec(t, `UPDATE cards SET step = 'x' WHERE id = ?`, id)
+	if _, err := f.svc.Flow(ctx, projectID, "build"); err == nil {
+		t.Error("a corrupt row must fail")
+	}
+	f.st.Close()
+	if _, err := f.svc.Flow(ctx, projectID, "build"); err == nil {
+		t.Error("a closed store must fail")
+	}
+}

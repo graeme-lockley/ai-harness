@@ -225,18 +225,10 @@ func TestRun_ReposRegisteredAndServed(t *testing.T) {
 	if cresp.StatusCode != http.StatusOK {
 		t.Fatalf("GET /cards/{prefix} = %d", cresp.StatusCode)
 	}
-	bresp, err = http.Get("http://" + r.addr + "/boards")
-	if err != nil {
-		t.Fatal(err)
-	}
-	snap = api.BoardsSnapshot{}
-	if err := json.NewDecoder(bresp.Body).Decode(&snap); err != nil {
-		t.Fatal(err)
-	}
-	bresp.Body.Close()
-	if ready := snap.Projects[1].Boards[0].Columns[0].Ready; len(ready) != 1 || ready[0].Id != created.Id {
-		t.Fatalf("intake ready = %+v", ready)
-	}
+	waitBoards(t, r.addr, func(s api.BoardsSnapshot) bool {
+		doing := s.Projects[1].Boards[0].Columns[0].Doing
+		return len(doing) == 1 && doing[0].Id == created.Id
+	})
 	r.stop(t)
 
 	first := r.stderr.String()
@@ -245,7 +237,7 @@ func TestRun_ReposRegisteredAndServed(t *testing.T) {
 		clones[0]["dir"] != filepath.Join(home, "repos", "other", "tools") || clones[0]["level"] != "INFO" {
 		t.Errorf("clone records = %v", clones)
 	}
-	if s := byMsg(recs, "store opened"); len(s) != 1 || s[0]["from_version"] != float64(0) || s[0]["to_version"] != float64(2) {
+	if s := byMsg(recs, "store opened"); len(s) != 1 || s[0]["from_version"] != float64(0) || s[0]["to_version"] != float64(3) {
 		t.Errorf("store opened = %v", s)
 	}
 	if p := byMsg(recs, "pi probed"); len(p) != 1 || p[0]["found"] != true || p[0]["path"] != "/bin/pi" {
@@ -260,6 +252,13 @@ func TestRun_ReposRegisteredAndServed(t *testing.T) {
 	}
 	if len(byMsg(recs, "server stopping")) != 1 || len(byMsg(recs, "server stopped")) != 1 {
 		t.Errorf("missing stop records:\n%s", first)
+	}
+	if len(byMsg(recs, "coordinator started")) != 1 || len(byMsg(recs, "coordinator stopped")) != 1 ||
+		strings.Index(first, `"coordinator stopped"`) > strings.Index(first, `"server stopped"`) {
+		t.Errorf("the coordinator must stop before the server reports it has:\n%s", first)
+	}
+	if moved := byMsg(recs, "card moved"); len(moved) != 1 || moved[0]["to"] != "intake/doing" {
+		t.Errorf("card moved = %v", moved)
 	}
 	file, err := os.ReadFile(serverLog)
 	if err != nil {
@@ -293,13 +292,126 @@ func TestRun_ReposRegisteredAndServed(t *testing.T) {
 	if len(byMsg(recs2, "git")) != 0 {
 		t.Error("info level must not log git command lines")
 	}
-	if s := byMsg(recs2, "store opened"); len(s) != 1 || s[0]["from_version"] != float64(2) || s[0]["to_version"] != float64(2) {
+	if s := byMsg(recs2, "store opened"); len(s) != 1 || s[0]["from_version"] != float64(3) || s[0]["to_version"] != float64(3) {
 		t.Errorf("store opened on restart = %v", s)
 	}
 	file, _ = os.ReadFile(serverLog)
 	if string(file) != first+r2.stderr.String() {
 		t.Error("server.log should append across restarts")
 	}
+}
+
+// waitBoards polls GET /boards until ok accepts the snapshot.
+func waitBoards(t *testing.T, addr string, ok func(api.BoardsSnapshot) bool) api.BoardsSnapshot {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		resp, err := http.Get("http://" + addr + "/boards")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var snap api.BoardsSnapshot
+		err = json.NewDecoder(resp.Body).Decode(&snap)
+		resp.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok(snap) {
+			return snap
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("boards never matched: %+v", snap)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// postCard sends body to path and decodes the card it returns, failing unless status matches.
+func postCard(t *testing.T, addr, path, body string, status int) api.Card {
+	t.Helper()
+	resp, err := http.Post("http://"+addr+path, "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var c api.Card
+	_ = json.NewDecoder(resp.Body).Decode(&c)
+	if resp.StatusCode != status {
+		t.Fatalf("POST %s = %d, want %d", path, resp.StatusCode, status)
+	}
+	return c
+}
+
+func TestRun_HumanColumnsAnsweredToClosed(t *testing.T) {
+	files := map[string]string{}
+	for k, v := range testgit.HarnessFiles {
+		files[k] = v
+	}
+	files[".ai-harness/boards/build.board.yaml"] = `id: build
+version: 1
+entry: intake
+columns:
+  - id: intake
+    wip: unlimited
+    action: { type: human }
+    gates:
+      - { id: review, type: human }
+  - id: approve
+    wip: 1
+    action: { type: human }
+`
+	d, addrs := testDeps(map[string]string{"acme/tools": testgit.Bare(t, "main", files)})
+	r := start(t, []string{"-home", t.TempDir(), "-log-format", "json", "-repos", "https://github.com/acme/tools"}, d, addrs)
+	defer r.stop(t)
+
+	newCard := `{"board":"build","template":"story","submit":true}`
+	a := postCard(t, r.addr, "/cards", newCard, http.StatusCreated).Id
+	b := postCard(t, r.addr, "/cards", newCard, http.StatusCreated).Id
+	answer := func(id string) api.Card {
+		return postCard(t, r.addr, "/cards/"+id+"/answer", `{"outcome":"pass","note":"fine"}`, http.StatusOK)
+	}
+	inSub := func(id, column, sub string) func(api.BoardsSnapshot) bool {
+		return func(s api.BoardsSnapshot) bool {
+			b := s.Projects[0].Boards[0]
+			if column == "closed" {
+				return containsCard(b.Closed, id)
+			}
+			for _, c := range b.Columns {
+				if c.Id == column {
+					return containsCard(map[string][]api.CardRef{"ready": c.Ready, "doing": c.Doing, "done": c.Done, "published": c.Published}[sub], id)
+				}
+			}
+			return false
+		}
+	}
+
+	waitBoards(t, r.addr, inSub(b, "intake", "doing"))
+	postCard(t, r.addr, "/cards/"+a+"/answer", `{"outcome":"fail","note":"no"}`, http.StatusUnprocessableEntity)
+	if c := answer(a); c.Awaiting != "review" {
+		t.Fatalf("after the action answer, awaiting = %q", c.Awaiting)
+	}
+	answer(a)
+	waitBoards(t, r.addr, inSub(a, "approve", "doing"))
+
+	answer(b)
+	answer(b)
+	waitBoards(t, r.addr, inSub(b, "intake", "published"))
+
+	answer(a)
+	waitBoards(t, r.addr, inSub(a, "closed", ""))
+	waitBoards(t, r.addr, inSub(b, "approve", "doing"))
+	answer(b)
+	waitBoards(t, r.addr, inSub(b, "closed", ""))
+	postCard(t, r.addr, "/cards/"+b+"/answer", `{"outcome":"pass","note":"again"}`, http.StatusConflict)
+}
+
+func containsCard(refs []api.CardRef, id string) bool {
+	for _, r := range refs {
+		if r.Id == id {
+			return true
+		}
+	}
+	return false
 }
 
 func TestRun_PullFailureWarnsAndKeepsServing(t *testing.T) {

@@ -101,10 +101,15 @@ func TestRegister_NewThenReuse(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
 	f.remote(t, "acme/tools")
+	var woken []string
+	f.reg.SetNotifier(func(id string) { woken = append(woken, id) })
 
 	p, created, err := f.reg.Register(ctx, "https://github.com/acme/tools")
 	if err != nil || !created {
 		t.Fatalf("created=%v err=%v", created, err)
+	}
+	if !reflect.DeepEqual(woken, []string{p.ID}) {
+		t.Errorf("notified = %v", woken)
 	}
 	if p.Name != "acme/tools" || p.URL != "https://github.com/acme/tools" || p.ID == "" || p.State != StateServing {
 		t.Fatalf("project = %+v", p)

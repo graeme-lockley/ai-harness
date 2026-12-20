@@ -328,6 +328,16 @@ func (s *stubCards) Submit(_ context.Context, ref string) (cards.Card, error) {
 	return s.card, s.err
 }
 
+func (s *stubCards) Answer(_ context.Context, ref string, req cards.AnswerRequest) (cards.Card, error) {
+	s.got = append(s.got, fmt.Sprintf("answer %s %v %s %v", ref, req.Pass, req.Note, req.Facts))
+	return s.card, s.err
+}
+
+func (s *stubCards) Reorder(_ context.Context, ref, dir string) (cards.Card, error) {
+	s.got = append(s.got, "reorder "+ref+" "+dir)
+	return s.card, s.err
+}
+
 func (s *stubCards) Positions(_ context.Context, _, boardID string) (cards.Positions, error) {
 	return s.positions[boardID], s.err
 }
@@ -394,6 +404,9 @@ func TestCardRoutes(t *testing.T) {
 		{"GET", "/cards/74b3", ""},
 		{"PUT", "/cards/74b3/content", `{"content":"new"}`},
 		{"POST", "/cards/74b3/submit", ""},
+		{"POST", "/cards/74b3/answer", `{"outcome":"pass","note":"ok","facts":{"pr":"42"}}`},
+		{"POST", "/cards/74b3/answer", `{"outcome":"fail","note":"no"}`},
+		{"POST", "/cards/74b3/reorder", `{"to":"top"}`},
 	} {
 		rec := do(t, srv, tc.method, tc.path, tc.body)
 		if rec.Code != http.StatusOK {
@@ -405,11 +418,36 @@ func TestCardRoutes(t *testing.T) {
 			}
 		}
 	}
-	if want := []string{"get 74b3", "edit 74b3 new", "submit 74b3"}; strings.Join(cs.got, "|") != strings.Join(want, "|") {
+	want := []string{"get 74b3", "edit 74b3 new", "submit 74b3", "answer 74b3 true ok map[pr:42]", "answer 74b3 false no map[]", "reorder 74b3 top"}
+	if strings.Join(cs.got, "|") != strings.Join(want, "|") {
 		t.Errorf("calls = %q", cs.got)
 	}
-	if rec := do(t, srv, "PUT", "/cards/74b3/content", "nope"); rec.Code != http.StatusBadRequest {
-		t.Errorf("bad edit body: %d", rec.Code)
+	for _, tc := range []struct{ method, path, body string }{
+		{"PUT", "/cards/74b3/content", "nope"},
+		{"POST", "/cards/74b3/answer", "nope"},
+		{"POST", "/cards/74b3/answer", `{"outcome":"maybe","note":"x"}`},
+		{"POST", "/cards/74b3/answer", `{"outcome":"pass","note":"  "}`},
+		{"POST", "/cards/74b3/reorder", "nope"},
+		{"POST", "/cards/74b3/reorder", `{"to":"sideways"}`},
+	} {
+		if rec := do(t, srv, tc.method, tc.path, tc.body); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_request") {
+			t.Errorf("%s %s %s: %d", tc.method, tc.path, tc.body, rec.Code)
+		}
+	}
+	for _, dir := range []string{"up", "down"} {
+		if rec := do(t, srv, "POST", "/cards/74b3/reorder", `{"to":"`+dir+`"}`); rec.Code != http.StatusOK {
+			t.Errorf("reorder %s: %d", dir, rec.Code)
+		}
+	}
+}
+
+func TestCardAwaiting(t *testing.T) {
+	doing := sampleCard
+	doing.Position, doing.Awaiting = cards.Position{Column: "intake", SubColumn: "doing"}, "review"
+	rec := do(t, cardServer(&stubCards{card: doing}), "GET", "/cards/74b3", "")
+	var c api.Card
+	if err := json.Unmarshal(rec.Body.Bytes(), &c); err != nil || c.Awaiting != "review" {
+		t.Errorf("awaiting = %q %v", c.Awaiting, err)
 	}
 }
 
@@ -417,6 +455,7 @@ func TestCardRoutes_StoreUnavailable(t *testing.T) {
 	srv := cardServer(nil)
 	for _, tc := range []struct{ method, path string }{
 		{"POST", "/cards"}, {"GET", "/cards/a"}, {"PUT", "/cards/a/content"}, {"POST", "/cards/a/submit"},
+		{"POST", "/cards/a/answer"}, {"POST", "/cards/a/reorder"},
 	} {
 		if rec := do(t, srv, tc.method, tc.path, "{}"); rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "store_unavailable") {
 			t.Errorf("%s %s: %d %s", tc.method, tc.path, rec.Code, rec.Body.String())
@@ -439,6 +478,9 @@ func TestCardErrors(t *testing.T) {
 		{cards.ErrCardExists, http.StatusConflict, "card_exists"},
 		{cards.ErrNotDraft, http.StatusConflict, "not_draft"},
 		{cards.ErrInvalidBoard, http.StatusConflict, "invalid_board"},
+		{cards.ErrColumnFull, http.StatusConflict, "column_full"},
+		{cards.ErrNotAwaitingAnswer, http.StatusConflict, "not_awaiting_answer"},
+		{cards.ErrUnsupportedOutcome, http.StatusUnprocessableEntity, "unsupported_outcome"},
 		{errors.New("disk full"), http.StatusInternalServerError, "internal"},
 	}
 	for _, tc := range cases {

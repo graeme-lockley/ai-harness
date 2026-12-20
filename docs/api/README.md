@@ -62,6 +62,9 @@ priority order, with columns, WIP limits, sub-columns and the card ids in each, 
 `draft`, `closed` and `stranded` holding columns; invalid boards carry their errors),
 **`POST /cards`** (create a draft card, or submit it straight away), **`GET /cards/{ref}`**
 (a card by id or unique prefix, with its rendered file and position),
-**`PUT /cards/{ref}/content`** (replace a draft's content) and
-**`POST /cards/{ref}/submit`** (move a draft to the bottom of its entry column's `ready`).
+**`PUT /cards/{ref}/content`** (replace a draft's content),
+**`POST /cards/{ref}/submit`** (move a draft to the bottom of its entry column's `ready`;
+`column_full` when that column is at its WIP limit), **`POST /cards/{ref}/answer`** (pass
+the human step a card waits on, with a note and optional facts; `fail` is refused for now)
+and **`POST /cards/{ref}/reorder`** (top, up or down within its sub-column).
 No AsyncAPI channels yet — add them with vertical slices.

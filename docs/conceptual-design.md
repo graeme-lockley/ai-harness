@@ -941,7 +941,7 @@ All four count toward `wip`. Six transitions:
 |---|---|
 | new card → this `ready` | Intake, or a publish action emitting. WIP applies at the target. |
 | `published(here) → ready(selected next)` | The first matching `next` must be open (`closed` always is). The pull. No agent. |
-| `ready → doing` | A free agent. Allocation is fused with this move. |
+| `ready → doing` | A free agent when the column runs one; allocation is fused with this move. A column made only of human steps starts the card at once, and `doing` then means waiting for `harness answer`: its human action first, then each human gate in order. |
 | `doing → done` | Every gate passes. Content has been harvested at the end of the action and again at the end of the gates. |
 | `done → published` | The publish action succeeds. Free when `publish` is `keep` (typical after a `main` push). `land` integrates onto `main` in the card workspace on a `branch` project, then the coordinator pulls `repos/<project>/`; the card is `published` in the store. An emit moves the parent to `closed` and writes its children into the target's `ready`, in one store write, once every target has room. |
 
@@ -970,7 +970,9 @@ to look at a full board or a starved one.
 or by a publish action emitting into a target's `ready`. `harness card new` creates a card in
 `draft`, outside the flow; `card new --submit` does both in one write. Each is a coordinator
 write to the store: content and state entry together. Nothing in the project tree creates a
-card.
+card. WIP applies at the entry column too: submitting into a full entry column is refused with
+`column_full` and the card stays in `draft` until there is room (`card new --submit` still
+creates the card, in `draft`, and says so).
 
 ## Selection
 
@@ -1038,6 +1040,12 @@ while running:
 The loop **delegates** and returns. It never waits for Pi, a command, a gate, or a land merge to
 finish. Cards wait on those completions; the coordinator does not. `observe()` is what turns a
 finished run into the next transition on a later pass.
+
+**Pacing.** The loop runs slowly and is woken by change. A project whose pass moved nothing is
+visited less and less often, backing off to a ceiling; any move, or a known change to the
+project — a submit, an answer, a reorder, a registration or pull — wakes it for an immediate
+pass. Every state change goes through the card resource, which applies them one at a time, so
+a pass deciding on a stale read is refused there and simply tries again next time.
 
 `verify()` and `publish()` come first because they free capacity using agents the board already
 holds. `pull()` moves work into each card's selected `next` before `start()` reaches for

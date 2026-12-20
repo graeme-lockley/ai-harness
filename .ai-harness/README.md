@@ -31,8 +31,8 @@ point at it. After that, the store holds the order and this list is retired.
 | 3 | [Server logging standard](cards/d1578a7c-5d66-4db2-93d1-725d4c14e5eb-server-logging.md) | done |
 | 4 | [Board snapshot and harness status](cards/dc30c7a4-e33d-47ee-9786-c10c7b34f991-board-snapshot.md) | done |
 | 5 | [Card new and show](cards/74b3edb2-0c70-4ef6-9dfa-c14573065038-card-new-and-show.md) | done |
-| 6 | [Coordinator loop with human columns](cards/a873af34-d7fb-44d1-9196-dc6ab1683824-coordinator-human-columns.md) | next |
-| 7 | [Workspaces and command actions](cards/b8336668-a00a-4455-95d6-96c7155dc3f2-workspaces-and-commands.md) | |
+| 6 | [Coordinator loop with human columns](cards/a873af34-d7fb-44d1-9196-dc6ab1683824-coordinator-human-columns.md) | done |
+| 7 | [Workspaces and command actions](cards/b8336668-a00a-4455-95d6-96c7155dc3f2-workspaces-and-commands.md) | next |
 | 8 | [Card requirements gate](cards/e6a4f031-9909-4619-aebd-69d45fdda1b5-card-requirements-gate.md) | |
 | 9 | [Board stream over WebSocket](cards/5a3cab41-09c1-40b1-a3d7-ccb1d16990cb-board-stream.md) | |
 | 10 | [Pi runner and agent actions](cards/ed103471-ba55-4f78-afd0-b685d4a7076f-pi-runner.md) | |

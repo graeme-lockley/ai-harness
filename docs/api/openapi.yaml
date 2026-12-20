@@ -152,6 +152,8 @@ paths:
         missing section or an unknown template is stored as written. The fixed header keys and
         `facts` keep the harness's values; discarded changes are listed in `notes`. An `id` in
         the content's frontmatter is used if no card has it.
+        When `submit` is set and the entry column is full, the card is still created, stays in
+        `draft`, and a `column_full` note says so.
       requestBody:
         required: true
         content:
@@ -323,7 +325,124 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "409":
-          description: "`ambiguous_card`, `not_draft` or `invalid_board`"
+          description: "`ambiguous_card`, `not_draft`, `invalid_board` or `column_full` (the entry column is at its WIP limit; the card stays in draft)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "`store_unavailable`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /cards/{ref}/answer:
+    parameters:
+      - $ref: "#/components/parameters/CardRefParam"
+    post:
+      tags: [cards]
+      operationId: answerCard
+      summary: Answer the human step a card waits on
+      description: |
+        Resolves the step named by the card's `awaiting`: its column's human action, then each
+        human gate in order. Facts are recorded on the card (last write wins). Only `pass` is
+        applied today; `fail` is refused with `unsupported_outcome` until failed and restart
+        exist. Once every step is answered the coordinator moves the card on.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CardAnswerRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Card"
+        "400":
+          description: "`invalid_request` (malformed body, unknown outcome, or no note)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "`card_not_found`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "`ambiguous_card` or `not_awaiting_answer` — the card is not waiting on a human step"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: "`unsupported_outcome` — `fail` is not applied yet"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "`store_unavailable`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /cards/{ref}/reorder:
+    parameters:
+      - $ref: "#/components/parameters/CardRefParam"
+    post:
+      tags: [cards]
+      operationId: reorderCard
+      summary: Move a card within its sub-column
+      description: |
+        Moves the card to the top of its position, or one place up or down. A card already at
+        that edge stays put and a note says so. Moving across sub-columns or columns is a
+        transition, which only the coordinator makes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CardReorderRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Card"
+        "400":
+          description: "`invalid_request` (malformed body or unknown direction)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "`card_not_found`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "`ambiguous_card`"
           content:
             application/json:
               schema:
@@ -496,9 +615,33 @@ components:
           type: string
           description: The card file (frontmatter and body)
 
+    CardAnswerRequest:
+      type: object
+      required: [outcome, note]
+      properties:
+        outcome:
+          type: string
+          enum: [pass, fail]
+        note:
+          type: string
+          description: Why; recorded in the card's history, never logged
+        facts:
+          type: object
+          additionalProperties:
+            type: string
+          description: Facts to record on the card
+
+    CardReorderRequest:
+      type: object
+      required: [to]
+      properties:
+        to:
+          type: string
+          enum: [top, up, down]
+
     Card:
       type: object
-      required: [id, project, board, template, title, priority, created_by, created_at, fields, facts, body, file, position, revision, notes]
+      required: [id, project, board, template, title, priority, created_by, created_at, fields, facts, body, file, position, awaiting, revision, notes]
       properties:
         id:
           type: string
@@ -533,6 +676,9 @@ components:
           description: The rendered card file
         position:
           $ref: "#/components/schemas/CardPosition"
+        awaiting:
+          type: string
+          description: "The human step the card waits on in `doing`: `action` or a gate id; empty otherwise"
         revision:
           type: integer
           description: Content revision; 1 at creation

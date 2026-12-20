@@ -16,6 +16,7 @@ import (
 
 	"github.com/graeme-lockley/ai-harness/api"
 	"github.com/graeme-lockley/ai-harness/internal/cards"
+	"github.com/graeme-lockley/ai-harness/internal/coordinator"
 	"github.com/graeme-lockley/ai-harness/internal/gitclient"
 	"github.com/graeme-lockley/ai-harness/internal/githubrepo"
 	"github.com/graeme-lockley/ai-harness/internal/httpserver"
@@ -111,6 +112,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 	var registrar httpserver.ProjectRegistrar
 	var boards httpserver.BoardLister
 	var cardSvc httpserver.CardService
+	stopLoop := func() {}
 	st, err := d.openStore(ctx, layout.StoreDB())
 	if err != nil {
 		log.ErrorContext(ctx, "store will not open", "path", layout.StoreDB(), "err", err)
@@ -127,7 +129,22 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 		snap.SetStore(layout.StoreDB(), nil, reg)
 		registrar = reg
 		boards = reg
-		cardSvc = cards.New(st, reg, log)
+		svc := cards.New(st, reg, log)
+		cardSvc = svc
+		loop := coordinator.New(svc, reg, log)
+		svc.SetNotifier(loop.Wake)
+		reg.SetNotifier(loop.Wake)
+		loopCtx, cancelLoop := context.WithCancel(ctx)
+		loopDone := make(chan struct{})
+		go func() {
+			loop.Run(loopCtx)
+			close(loopDone)
+		}()
+		stopLoop = func() {
+			cancelLoop()
+			<-loopDone
+		}
+		defer stopLoop()
 	}
 
 	ln, err := d.listen("tcp", *listenAddr)
@@ -155,6 +172,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 		if err := d.shutdown(hs, shutdownCtx); err != nil {
 			log.Warn("shutdown failed", "err", err)
 		}
+		stopLoop()
 		log.Info("server stopped")
 		return 0
 	}

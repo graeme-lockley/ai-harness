@@ -67,6 +67,7 @@ type Registry struct {
 	boards    map[string][]board.Loaded
 	templates map[string]map[string]template.Loaded
 	log       *slog.Logger
+	notify    func(projectID string)
 }
 
 // Definitions is what a card on one board needs from its project's definitions.
@@ -99,6 +100,7 @@ func New(st *store.Store, git gitclient.Git, reposDir string, remoteFor func(git
 		boards:    map[string][]board.Loaded{},
 		templates: map[string]map[string]template.Loaded{},
 		log:       log,
+		notify:    func(string) {},
 	}
 }
 
@@ -114,9 +116,15 @@ func (r *Registry) Register(ctx context.Context, rawURL string) (p Project, crea
 	p, created, err = r.register(ctx, repo)
 	if err != nil {
 		r.log.WarnContext(ctx, "registration refused", "project", repo.Name(), "url", repo.URL(), "err", err)
+		return p, created, err
 	}
-	return p, created, err
+	r.notify(p.ID)
+	return p, created, nil
 }
+
+// SetNotifier registers fn to be told which project was registered or refreshed through
+// Register, so its boards are worked at once.
+func (r *Registry) SetNotifier(fn func(projectID string)) { r.notify = fn }
 
 // Start registers urls in order, serves them first in that order, and refreshes every other
 // registered project. Refresh failures are recorded per project, not returned.

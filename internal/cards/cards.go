@@ -11,10 +11,12 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/graeme-lockley/ai-harness/internal/board"
 	"github.com/graeme-lockley/ai-harness/internal/cardfile"
 	"github.com/graeme-lockley/ai-harness/internal/project"
 	"github.com/graeme-lockley/ai-harness/internal/store"
@@ -31,6 +33,14 @@ var (
 	ErrNotDraft = errors.New("not a draft")
 	// ErrInvalidBoard: the board is invalid, so it cannot take cards into its flow.
 	ErrInvalidBoard = errors.New("invalid board")
+	// ErrColumnFull: the target column is at its WIP limit.
+	ErrColumnFull = errors.New("column full")
+	// ErrNotAwaitingAnswer: the card is not waiting on a human step.
+	ErrNotAwaitingAnswer = errors.New("not awaiting an answer")
+	// ErrUnsupportedOutcome: the answer's outcome cannot be applied yet.
+	ErrUnsupportedOutcome = errors.New("unsupported outcome")
+	// ErrWrongPosition: the card is not where a coordinator transition expects it.
+	ErrWrongPosition = errors.New("wrong position")
 )
 
 // Holding columns.
@@ -67,8 +77,14 @@ type Card struct {
 	Revision    int
 	// File is the rendered card file.
 	File string
+	// Awaiting is the human step the card waits on in doing: board.ActionStep or a gate id.
+	Awaiting string
 	// Notes are protected changes that were discarded on this write.
 	Notes []string
+	// Step counts the steps answered in the current column; Rank orders the card in its
+	// position, lowest first.
+	Step int
+	Rank int
 }
 
 // Positions lists card ids by position, each list in rank order.
@@ -85,18 +101,25 @@ type NewRequest struct {
 }
 
 // Service is the card resource.
+// State changes run one at a time under mu; reads do not take it.
 type Service struct {
-	store *store.Store
-	defs  Definitions
-	log   *slog.Logger
-	newID func() string
-	now   func() time.Time
+	mu     sync.Mutex
+	notify func(projectID string)
+	store  *store.Store
+	defs   Definitions
+	log    *slog.Logger
+	newID  func() string
+	now    func() time.Time
 }
 
 // New builds the card resource.
 func New(st *store.Store, defs Definitions, log *slog.Logger) *Service {
-	return &Service{store: st, defs: defs, log: log, newID: uuid.NewString, now: time.Now}
+	return &Service{store: st, defs: defs, log: log, newID: uuid.NewString, now: time.Now, notify: func(string) {}}
 }
+
+// SetNotifier registers fn to be told, after commit, which project a client change touched:
+// a submit, an answer or a reorder.
+func (s *Service) SetNotifier(fn func(projectID string)) { s.notify = fn }
 
 // New creates a card in draft, or at the entry column's ready when Submit is set.
 func (s *Service) New(ctx context.Context, req NewRequest) (Card, error) {
@@ -135,11 +158,23 @@ func (s *Service) New(ctx context.Context, req NewRequest) (Card, error) {
 		ProjectID: d.Project.ID, ProjectName: d.Project.Name, Position: pos, Revision: 1, Notes: notes,
 	}
 
-	events := []event{{"created", map[string]any{"column": Draft}}}
-	if req.Submit {
-		events = append(events, event{"transition", map[string]any{"from": Draft, "to": pos.Column, "sub_column": Ready}})
-	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if _, err := s.store.Mutate(ctx, func(tx *sql.Tx, seq int64) error {
+		events := []event{{"created", map[string]any{"column": Draft}}}
+		if req.Submit {
+			open, err := entryOpen(ctx, tx, c.ProjectID, d.Board.Board)
+			if err != nil {
+				return err
+			}
+			if open {
+				events = append(events, event{"transition", map[string]any{"from": Draft, "to": pos.Column, "sub_column": Ready}})
+			} else {
+				c.Notes = append(c.Notes, fmt.Sprintf("column_full: entry column %q is full; the card stays in draft", pos.Column))
+				pos = Position{Column: Draft}
+				c.Position = pos
+			}
+		}
 		err := tx.QueryRowContext(ctx,
 			`INSERT INTO cards (id, project_id, board, template, title, priority, created_by, created_at,
 			                    fields, facts, body, column_id, sub_column, rank, revision)
@@ -160,15 +195,36 @@ func (s *Service) New(ctx context.Context, req NewRequest) (Card, error) {
 	}
 	s.log.InfoContext(ctx, "card created", "project", c.ProjectName, "board", h.Board, "card", h.ID,
 		"template", h.Template, "column", Draft)
-	if req.Submit {
+	if pos.Column != Draft {
 		s.log.InfoContext(ctx, "card submitted", "card", h.ID, "column", pos.Column)
+		s.notify(c.ProjectID)
 	}
-	c.File = s.render(ctx, c)
+	s.decorate(ctx, &c)
 	return c, nil
+}
+
+// entryOpen reports whether b's entry column can take one more card.
+func entryOpen(ctx context.Context, tx *sql.Tx, projectID string, b board.Board) (bool, error) {
+	col, _, _ := b.Column(b.Entry)
+	total, err := countColumn(ctx, tx, projectID, b.ID, col.ID)
+	return col.Open(total), err
+}
+
+// countColumn is columnTotal; tests replace it to fail.
+var countColumn = columnTotal
+
+// columnTotal counts the cards in every sub-column of a column.
+func columnTotal(ctx context.Context, tx *sql.Tx, projectID, boardID, column string) (int, error) {
+	var n int
+	err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM cards WHERE project_id = ? AND board = ? AND column_id = ?`,
+		projectID, boardID, column).Scan(&n)
+	return n, err
 }
 
 // Submit moves a draft to the bottom of its board's entry column's ready.
 func (s *Service) Submit(ctx context.Context, ref string) (Card, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	c, err := s.draft(ctx, ref)
 	if err != nil {
 		return Card{}, err
@@ -183,10 +239,17 @@ func (s *Service) Submit(ctx context.Context, ref string) (Card, error) {
 	pos := Position{Column: d.Board.Board.Entry, SubColumn: Ready}
 	at := s.now().UTC().Format(time.RFC3339)
 	if _, err := s.store.Mutate(ctx, func(tx *sql.Tx, seq int64) error {
-		err := tx.QueryRowContext(ctx,
-			`UPDATE cards SET column_id = ?, sub_column = ?, rank = `+nextRank+`
-			 WHERE id = ? AND column_id = 'draft' RETURNING id`,
-			pos.Column, pos.SubColumn, c.ProjectID, c.Board, pos.Column, pos.SubColumn, c.ID).Scan(new(string))
+		open, err := entryOpen(ctx, tx, c.ProjectID, d.Board.Board)
+		if err != nil {
+			return err
+		}
+		if !open {
+			return fmt.Errorf("%w: entry column %q is full; the card stays in draft", ErrColumnFull, pos.Column)
+		}
+		err = tx.QueryRowContext(ctx,
+			`UPDATE cards SET column_id = ?, sub_column = ?, rank = `+nextRank+`, step = 0
+			 WHERE id = ? AND column_id = 'draft' RETURNING rank`,
+			pos.Column, pos.SubColumn, c.ProjectID, c.Board, pos.Column, pos.SubColumn, c.ID).Scan(&c.Rank)
 		if err != nil {
 			return notDraft(err, c.ID)
 		}
@@ -195,6 +258,7 @@ func (s *Service) Submit(ctx context.Context, ref string) (Card, error) {
 		return Card{}, err
 	}
 	s.log.InfoContext(ctx, "card submitted", "card", c.ID, "column", pos.Column)
+	s.notify(c.ProjectID)
 	c.Position = pos
 	return c, nil
 }
@@ -206,6 +270,8 @@ func (s *Service) Edit(ctx context.Context, ref, content string) (Card, error) {
 	if err != nil {
 		return Card{}, err
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	c, err := s.draft(ctx, ref)
 	if err != nil {
 		return Card{}, err
@@ -226,7 +292,7 @@ func (s *Service) Edit(ctx context.Context, ref, content string) (Card, error) {
 	}
 	s.log.InfoContext(ctx, "card edited", "card", c.ID, "revision", c.Revision)
 	c.Header, c.Fields, c.Body, c.Notes = h, fields, body, notes
-	c.File = s.render(ctx, c)
+	s.decorate(ctx, &c)
 	return c, nil
 }
 
@@ -238,7 +304,8 @@ func (s *Service) Get(ctx context.Context, ref string) (Card, error) {
 	}
 	rows, err := s.store.DB().QueryContext(ctx,
 		`SELECT c.id, c.project_id, p.name, c.board, c.template, c.title, c.priority, c.created_by,
-		        c.created_at, c.fields, c.facts, c.body, c.column_id, COALESCE(c.sub_column, ''), c.revision
+		        c.created_at, c.fields, c.facts, c.body, c.column_id, COALESCE(c.sub_column, ''), c.revision,
+		        c.step, c.rank
 		 FROM cards c JOIN projects p ON p.id = c.project_id
 		 WHERE c.id LIKE ? ORDER BY c.id LIMIT 2`, ref+"%")
 	if err != nil {
@@ -251,7 +318,7 @@ func (s *Service) Get(ctx context.Context, ref string) (Card, error) {
 		var fields, facts string
 		if err := rows.Scan(&c.ID, &c.ProjectID, &c.ProjectName, &c.Board, &c.Template, &c.Title,
 			&c.Priority, &c.CreatedBy, &c.CreatedAt, &fields, &facts, &c.Body,
-			&c.Position.Column, &c.Position.SubColumn, &c.Revision); err != nil {
+			&c.Position.Column, &c.Position.SubColumn, &c.Revision, &c.Step, &c.Rank); err != nil {
 			return Card{}, err
 		}
 		if err := json.Unmarshal([]byte(fields), &c.Fields); err != nil {
@@ -269,7 +336,7 @@ func (s *Service) Get(ctx context.Context, ref string) (Card, error) {
 		return Card{}, fmt.Errorf("%w: %q matches more than one card", ErrAmbiguousCard, ref)
 	}
 	c := found[0]
-	c.File = s.render(ctx, c)
+	s.decorate(ctx, &c)
 	return c, nil
 }
 
@@ -305,14 +372,27 @@ func (s *Service) draft(ctx context.Context, ref string) (Card, error) {
 	return c, nil
 }
 
-// render writes the card file, listing the template's fields first when the board is still
-// served.
-func (s *Service) render(ctx context.Context, c Card) string {
+// decorate fills what is derived from the board: the rendered file, listing the template's
+// fields first, and the step a card in doing waits on. Neither is known once the board is no
+// longer served, so the file then lists fields alphabetically.
+func (s *Service) decorate(ctx context.Context, c *Card) {
 	var order []string
 	if d, err := s.defs.Lookup(ctx, c.ProjectID, c.Board); err == nil {
 		order = d.Templates[c.Template].Template.FieldOrder()
+		c.Awaiting = awaiting(d.Board.Board, *c)
 	}
-	return string(cardfile.Render(c.Card, order))
+	c.File = string(cardfile.Render(c.Card, order))
+}
+
+// awaiting is the human step c waits on, or "" when it is not in doing of a runnable column
+// with a step left.
+func awaiting(b board.Board, c Card) string {
+	col, _, ok := b.Column(c.Position.Column)
+	steps := col.Steps()
+	if !ok || c.Position.SubColumn != "doing" || !col.Runnable() || c.Step >= len(steps) {
+		return ""
+	}
+	return steps[c.Step]
 }
 
 // nextRank is the bottom of a position: its placeholders are project, board, column and

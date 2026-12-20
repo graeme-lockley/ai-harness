@@ -1,0 +1,362 @@
+package coordinator
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/graeme-lockley/ai-harness/internal/board"
+	"github.com/graeme-lockley/ai-harness/internal/cards"
+	"github.com/graeme-lockley/ai-harness/internal/project"
+)
+
+func parse(t *testing.T, yaml string) board.Board {
+	t.Helper()
+	b, errs := board.ParseBoard("build", []byte(yaml))
+	if len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	return b
+}
+
+// twoHuman is intake (human action and gate) then review (human action, wip 1), then closed.
+const twoHuman = `id: build
+version: 1
+entry: intake
+columns:
+  - id: intake
+    wip: unlimited
+    action: { type: human }
+    gates:
+      - { id: sign, type: human }
+  - id: review
+    wip: 1
+    action: { type: human }
+`
+
+func fc(id, priority, column, sub string, rank, step int) cards.FlowCard {
+	return cards.FlowCard{ID: id, Priority: priority, Position: cards.Position{Column: column, SubColumn: sub}, Rank: rank, Step: step}
+}
+
+func TestNextMove(t *testing.T) {
+	b := parse(t, twoHuman)
+	agent := parse(t, twoHuman+"  - id: build\n    wip: 1\n    action: { type: agent }\n")
+	cases := []struct {
+		name  string
+		b     board.Board
+		flow  []cards.FlowCard
+		want  Move
+		found bool
+	}{
+		{"empty", b, nil, Move{}, false},
+		{"start a ready card", b, []cards.FlowCard{fc("a", "normal", "intake", "ready", 0, 0)}, Move{Start, "a"}, true},
+		{"doing with steps left waits", b, []cards.FlowCard{fc("a", "normal", "intake", "doing", 0, 1)}, Move{}, false},
+		{"finish before anything else", b, []cards.FlowCard{
+			fc("r", "high", "intake", "ready", 0, 0), fc("p", "high", "intake", "published", 0, 0),
+			fc("d", "normal", "intake", "done", 0, 0), fc("a", "normal", "intake", "doing", 0, 2),
+		}, Move{Finish, "a"}, true},
+		{"publish before pull", b, []cards.FlowCard{fc("p", "high", "intake", "published", 0, 0), fc("d", "normal", "intake", "done", 0, 0)}, Move{Publish, "d"}, true},
+		{"pull before start", b, []cards.FlowCard{fc("r", "high", "intake", "ready", 0, 0), fc("p", "normal", "intake", "published", 0, 0)}, Move{Pull, "p"}, true},
+		{"last column pulls into closed", b, []cards.FlowCard{fc("p", "normal", "review", "published", 0, 0)}, Move{Pull, "p"}, true},
+		{"a full next column holds published work", b, []cards.FlowCard{
+			fc("p", "high", "intake", "published", 0, 0), fc("x", "normal", "review", "doing", 0, 0),
+		}, Move{}, false},
+		{"high priority first", b, []cards.FlowCard{fc("n", "normal", "intake", "ready", 0, 0), fc("h", "high", "intake", "ready", 5, 0)}, Move{Start, "h"}, true},
+		{"high priority never bypasses WIP", b, []cards.FlowCard{
+			fc("h", "high", "intake", "published", 0, 0), fc("n", "normal", "review", "published", 0, 0), fc("x", "normal", "review", "doing", 1, 0),
+		}, Move{Pull, "n"}, true},
+		{"further right first", b, []cards.FlowCard{fc("l", "normal", "intake", "ready", 0, 0), fc("r", "normal", "review", "ready", 0, 0)}, Move{Start, "r"}, true},
+		{"nearer the top first", b, []cards.FlowCard{fc("b", "normal", "intake", "ready", 1, 0), fc("t", "normal", "intake", "ready", 0, 0)}, Move{Start, "t"}, true},
+		{"pull into a column that cannot run yet", agent, []cards.FlowCard{fc("p", "normal", "review", "published", 0, 0)}, Move{Pull, "p"}, true},
+		{"never start or finish where it cannot run", agent, []cards.FlowCard{
+			fc("r", "normal", "build", "ready", 0, 0), fc("d", "normal", "build", "doing", 0, 0), fc("e", "normal", "build", "done", 1, 0),
+		}, Move{}, false},
+		{"cards in unknown columns are ignored", b, []cards.FlowCard{fc("s", "normal", "gone", "ready", 0, 0)}, Move{}, false},
+	}
+	for _, tc := range cases {
+		got, found := NextMove(tc.b, tc.flow)
+		if got != tc.want || found != tc.found {
+			t.Errorf("%s: got %+v %v, want %+v %v", tc.name, got, found, tc.want, tc.found)
+		}
+	}
+}
+
+// fakeCards keeps cards in memory and applies verbs without checking rules; fail makes a verb
+// return an error once.
+type fakeCards struct {
+	mu      sync.Mutex
+	b       board.Board
+	flow    map[string][]cards.FlowCard
+	calls   []string
+	fail    map[string]error
+	flowErr error
+}
+
+func (f *fakeCards) Flow(_ context.Context, projectID, _ string) ([]cards.FlowCard, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.flowErr != nil {
+		return nil, f.flowErr
+	}
+	return append([]cards.FlowCard(nil), f.flow[projectID]...), nil
+}
+
+func (f *fakeCards) verb(verb, id string, move func(*cards.FlowCard)) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, verb+" "+id)
+	if err := f.fail[verb]; err != nil {
+		delete(f.fail, verb)
+		return err
+	}
+	for p, list := range f.flow {
+		for i := range list {
+			if list[i].ID == id {
+				move(&list[i])
+				if list[i].Position.Column == cards.Closed {
+					f.flow[p] = append(list[:i], list[i+1:]...)
+				}
+				return nil
+			}
+		}
+	}
+	return fmt.Errorf("no card %s", id)
+}
+
+func (f *fakeCards) Start(_ context.Context, id string) error {
+	return f.verb(Start, id, func(c *cards.FlowCard) { c.Position.SubColumn = cards.Doing; c.Step = 0 })
+}
+
+func (f *fakeCards) Finish(_ context.Context, id string) error {
+	return f.verb(Finish, id, func(c *cards.FlowCard) { c.Position.SubColumn = cards.Done })
+}
+
+func (f *fakeCards) Publish(_ context.Context, id string) error {
+	return f.verb(Publish, id, func(c *cards.FlowCard) { c.Position.SubColumn = cards.Published })
+}
+
+func (f *fakeCards) Pull(_ context.Context, id string) error {
+	return f.verb(Pull, id, func(c *cards.FlowCard) {
+		c.Position = cards.Position{Column: f.b.Next(c.Position.Column), SubColumn: cards.Ready}
+		c.Step = 0
+	})
+}
+
+// answer stands in for harness answer: it advances the card's step.
+func (f *fakeCards) answer(id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, list := range f.flow {
+		for i := range list {
+			if list[i].ID == id {
+				list[i].Step++
+			}
+		}
+	}
+}
+
+type stubBoards struct {
+	pbs []project.ProjectBoards
+	err error
+}
+
+func (s stubBoards) Boards(context.Context) ([]project.ProjectBoards, error) { return s.pbs, s.err }
+
+type fixture struct {
+	loop  *Loop
+	cards *fakeCards
+	logs  *bytes.Buffer
+	now   time.Time
+}
+
+func newFixture(t *testing.T, projects ...string) *fixture {
+	t.Helper()
+	b := parse(t, twoHuman)
+	fake := &fakeCards{b: b, flow: map[string][]cards.FlowCard{}, fail: map[string]error{}}
+	var pbs []project.ProjectBoards
+	for _, p := range projects {
+		pbs = append(pbs, project.ProjectBoards{
+			Project: project.Project{ID: p, Name: "acme/" + p},
+			Boards: []board.Loaded{
+				{Ref: board.BoardRef{ID: "broken"}, Errors: []string{"bad"}},
+				{Ref: board.BoardRef{ID: "build"}, Board: b},
+			},
+		})
+	}
+	f := &fixture{cards: fake, logs: &bytes.Buffer{}, now: time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)}
+	f.loop = New(fake, stubBoards{pbs: pbs}, slog.New(slog.NewJSONHandler(f.logs, nil)))
+	f.loop.now = func() time.Time { return f.now }
+	return f
+}
+
+func (f *fixture) records(t *testing.T, msg string) []map[string]any {
+	t.Helper()
+	var out []map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(f.logs.String()), "\n") {
+		if line == "" {
+			continue
+		}
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("bad record %q: %v", line, err)
+		}
+		if rec["msg"] == msg {
+			out = append(out, rec)
+		}
+	}
+	return out
+}
+
+func TestPass_AnswersThroughToClosed(t *testing.T) {
+	f := newFixture(t, "p1")
+	ctx := context.Background()
+	f.cards.flow["p1"] = []cards.FlowCard{fc("a", "normal", "intake", "ready", 0, 0)}
+
+	if wait := f.loop.pass(ctx); wait != Base {
+		t.Errorf("wait after a move = %v", wait)
+	}
+	if !reflect.DeepEqual(f.cards.calls, []string{"start a"}) {
+		t.Fatalf("calls = %v", f.cards.calls)
+	}
+	for range 2 {
+		f.cards.answer("a")
+	}
+	f.loop.Wake("p1")
+	f.loop.pass(ctx)
+	f.cards.answer("a")
+	f.loop.Wake("p1")
+	f.loop.pass(ctx)
+	want := []string{"start a", "finish a", "publish a", "pull a", "start a", "finish a", "publish a", "pull a"}
+	if !reflect.DeepEqual(f.cards.calls, want) || len(f.cards.flow["p1"]) != 0 {
+		t.Errorf("calls = %v, flow = %v", f.cards.calls, f.cards.flow["p1"])
+	}
+}
+
+func TestPass_BackoffAndWake(t *testing.T) {
+	f := newFixture(t, "p1", "p2")
+	ctx := context.Background()
+	f.cards.flow["p2"] = []cards.FlowCard{fc("a", "normal", "intake", "ready", 0, 0)}
+
+	if wait := f.loop.pass(ctx); wait != Base {
+		t.Fatalf("first pass wait = %v", wait)
+	}
+	var waits []time.Duration
+	for range 7 {
+		f.now = f.now.Add(time.Hour)
+		waits = append(waits, f.loop.pass(ctx))
+	}
+	want := []time.Duration{4 * time.Second, 8 * time.Second, 16 * time.Second, 32 * time.Second, Max, Max, Max}
+	if !reflect.DeepEqual(waits, want) {
+		t.Errorf("idle waits = %v, want %v", waits, want)
+	}
+
+	f.now = f.now.Add(time.Second)
+	calls := len(f.cards.calls)
+	f.cards.answer("a")
+	f.cards.answer("a")
+	if wait := f.loop.pass(ctx); wait != Max-time.Second || len(f.cards.calls) != calls {
+		t.Errorf("a project that is not due is skipped: wait %v, calls %v", wait, f.cards.calls[calls:])
+	}
+	f.loop.Wake("p2")
+	if wait := f.loop.pass(ctx); wait != Base || len(f.cards.calls) == calls {
+		t.Errorf("a woken project is visited at once: wait %v", wait)
+	}
+}
+
+func TestPass_Errors(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, "p1")
+	f.loop.boards = stubBoards{err: errors.New("store closed")}
+	if wait := f.loop.pass(ctx); wait != Max {
+		t.Errorf("wait = %v", wait)
+	}
+	if recs := f.records(t, "coordinator pass failed"); len(recs) != 1 || recs[0]["err"] != "store closed" || recs[0]["level"] != "WARN" {
+		t.Errorf("records = %v", recs)
+	}
+
+	f = newFixture(t, "p1")
+	f.cards.flowErr = errors.New("locked")
+	f.loop.pass(ctx)
+	if recs := f.records(t, "coordinator pass failed"); len(recs) != 1 || recs[0]["project"] != "acme/p1" || recs[0]["err"] != "locked" {
+		t.Errorf("flow failure records = %v", recs)
+	}
+
+	f = newFixture(t, "p1")
+	f.cards.flow["p1"] = []cards.FlowCard{fc("a", "normal", "intake", "ready", 0, 0)}
+	f.cards.fail[Start] = errors.New("disk full")
+	f.loop.pass(ctx)
+	if recs := f.records(t, "coordinator pass failed"); len(recs) != 1 || recs[0]["err"] != "disk full" {
+		t.Errorf("verb failure records = %v", recs)
+	}
+
+	for _, err := range []error{cards.ErrColumnFull, cards.ErrWrongPosition} {
+		f = newFixture(t, "p1")
+		f.cards.flow["p1"] = []cards.FlowCard{fc("a", "normal", "intake", "ready", 0, 0)}
+		f.cards.fail[Start] = fmt.Errorf("%w: raced", err)
+		f.loop.pass(ctx)
+		if len(f.records(t, "coordinator pass failed")) != 0 || len(f.cards.calls) != 1 {
+			t.Errorf("%v ends the board's turn quietly: %v", err, f.cards.calls)
+		}
+		f.loop.Wake("p1")
+		f.loop.pass(ctx)
+		if f.cards.flow["p1"][0].Position.SubColumn != cards.Doing {
+			t.Errorf("%v: the next pass retries", err)
+		}
+	}
+}
+
+func TestRun_WakesAndStops(t *testing.T) {
+	f := newFixture(t, "p1")
+	f.cards.flow["p1"] = []cards.FlowCard{fc("a", "normal", "intake", "ready", 0, 0)}
+	timer := make(chan time.Time)
+	var waits []time.Duration
+	var mu sync.Mutex
+	f.loop.after = func(d time.Duration) <-chan time.Time {
+		mu.Lock()
+		waits = append(waits, d)
+		mu.Unlock()
+		return timer
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		f.loop.Run(ctx)
+		close(done)
+	}()
+
+	waitFor(t, func() bool { f.cards.mu.Lock(); defer f.cards.mu.Unlock(); return len(f.cards.calls) == 1 })
+	f.cards.answer("a")
+	f.cards.answer("a")
+	f.loop.Wake("p1")
+	waitFor(t, func() bool { f.cards.mu.Lock(); defer f.cards.mu.Unlock(); return len(f.cards.calls) >= 5 })
+	f.now = f.now.Add(time.Hour)
+	timer <- f.now
+	waitFor(t, func() bool { mu.Lock(); defer mu.Unlock(); return len(waits) >= 3 })
+	cancel()
+	<-done
+
+	if len(f.records(t, "coordinator started")) != 1 || len(f.records(t, "coordinator stopped")) != 1 {
+		t.Errorf("logs = %s", f.logs.String())
+	}
+	f.loop.Wake("p1")
+	f.loop.Wake("p1")
+}
+
+func waitFor(t *testing.T, ok func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !ok() {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}

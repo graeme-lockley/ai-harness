@@ -20,6 +20,8 @@ import (
 var osExit = os.Exit
 
 var commandUsage = map[string]string{
+	"answer":  "Usage: harness answer <card> --pass|--fail --note <text> [--fact k=v]... [--addr host:port]",
+	"reorder": "Usage: harness reorder <card> --top|--up|--down [--addr host:port]",
 	"card": `Usage: harness card new --board <id> --template <id> [--project owner/repo] [--from <file|->] [--submit]
        harness card submit <card>
        harness card edit <card> [--from <file|->]
@@ -37,6 +39,8 @@ var commandFlags = map[string]map[string]bool{
 	"card new":  {"--board": true, "--template": true, "--project": true, "--from": true, "--submit": false},
 	"card edit": {"--from": true},
 	"card show": {"--json": false},
+	"answer":    {"--pass": false, "--fail": false, "--note": true, "--fact": true},
+	"reorder":   {"--top": false, "--up": false, "--down": false},
 }
 
 func main() {
@@ -75,7 +79,7 @@ func run(
 	if cmd == "card" && len(rest) > 0 {
 		key = cmd + " " + rest[0]
 	}
-	var pos []string
+	var pos, facts []string
 	flags := map[string]string{}
 	for i := 0; i < len(rest); i++ {
 		a := rest[i]
@@ -97,6 +101,9 @@ func run(
 		case i+1 >= len(rest):
 			fmt.Fprintf(stderr, "%s requires a value\n", a)
 			return 2
+		case a == "--fact":
+			facts = append(facts, rest[i+1])
+			i++
 		default:
 			flags[a] = rest[i+1]
 			i++
@@ -142,6 +149,25 @@ func run(
 			fmt.Fprintln(stderr, commandUsage[cmd])
 			return 2
 		}
+	case "answer":
+		req, ok := answerRequest(flags, facts)
+		if len(pos) != 1 || !ok {
+			fmt.Fprintln(stderr, commandUsage[cmd])
+			return 2
+		}
+		err = cmdAnswer(stdout, newClient(client, addr), pos[0], req)
+	case "reorder":
+		var dirs []string
+		for _, d := range []string{"top", "up", "down"} {
+			if flags["--"+d] != "" {
+				dirs = append(dirs, d)
+			}
+		}
+		if len(pos) != 1 || len(dirs) != 1 {
+			fmt.Fprintln(stderr, commandUsage[cmd])
+			return 2
+		}
+		err = cmdReorder(stdout, newClient(client, addr), pos[0], dirs[0])
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, err)
@@ -161,6 +187,8 @@ Commands:
   card submit <card>                           move a draft to its board's entry column
   card edit <card> [--from <file|->]           replace a draft's content (default stdin)
   card show <card> [--json]                    print a card file and its position
+  answer <card> --pass|--fail --note <text>    answer the human step a card waits on ([--fact k=v]...)
+  reorder <card> --top|--up|--down             move a card within its sub-column
 
 Environment:
   HARNESS_ADDR   default server address (default %s)
@@ -333,8 +361,56 @@ func cmdCardShow(stdout io.Writer, c *api.ClientWithResponses, ref string, jsonO
 	if jsonOut {
 		return printJSON(stdout, card)
 	}
-	_, err = fmt.Fprintf(stdout, "%sposition: %s\n", card.File, position(card.Position))
+	_, err = fmt.Fprintf(stdout, "%sposition: %s\n", card.File, position(*card))
 	return err
+}
+
+// answerRequest builds the answer from its flags: exactly one of --pass and --fail, a note, and
+// facts written k=v with a non-empty key.
+func answerRequest(flags map[string]string, facts []string) (api.CardAnswerRequest, bool) {
+	pass, fail := flags["--pass"] != "", flags["--fail"] != ""
+	req := api.CardAnswerRequest{Outcome: api.CardAnswerRequestOutcomePass, Note: flags["--note"]}
+	if fail {
+		req.Outcome = api.CardAnswerRequestOutcomeFail
+	}
+	if pass == fail || strings.TrimSpace(req.Note) == "" {
+		return req, false
+	}
+	for _, f := range facts {
+		k, v, ok := strings.Cut(f, "=")
+		if !ok || k == "" {
+			return req, false
+		}
+		if req.Facts == nil {
+			req.Facts = map[string]string{}
+		}
+		req.Facts[k] = v
+	}
+	return req, true
+}
+
+func cmdAnswer(stdout io.Writer, c *api.ClientWithResponses, ref string, req api.CardAnswerRequest) error {
+	resp, err := c.AnswerCardWithResponse(context.Background(), ref, req)
+	if err != nil {
+		return fmt.Errorf("POST /cards/%s/answer: %w", ref, err)
+	}
+	card, err := cardResult("POST /cards/"+ref+"/answer", resp.StatusCode(), http.StatusOK, resp.Body, resp.JSON200)
+	if err != nil {
+		return err
+	}
+	return printCardSummary(stdout, card)
+}
+
+func cmdReorder(stdout io.Writer, c *api.ClientWithResponses, ref, dir string) error {
+	resp, err := c.ReorderCardWithResponse(context.Background(), ref, api.CardReorderRequest{To: api.CardReorderRequestTo(dir)})
+	if err != nil {
+		return fmt.Errorf("POST /cards/%s/reorder: %w", ref, err)
+	}
+	card, err := cardResult("POST /cards/"+ref+"/reorder", resp.StatusCode(), http.StatusOK, resp.Body, resp.JSON200)
+	if err != nil {
+		return err
+	}
+	return printCardSummary(stdout, card)
 }
 
 // readContent reads card content from stdin when from is "-", otherwise from the named file.
@@ -364,7 +440,7 @@ func cardResult(op string, status, want int, body []byte, card *api.Card) (*api.
 
 func printCardSummary(w io.Writer, card *api.Card) error {
 	var buf strings.Builder
-	fmt.Fprintf(&buf, "%s\nposition: %s\n", card.Id, position(card.Position))
+	fmt.Fprintf(&buf, "%s\nposition: %s\n", card.Id, position(*card))
 	for _, n := range card.Notes {
 		fmt.Fprintf(&buf, "note: %s\n", n)
 	}
@@ -372,11 +448,16 @@ func printCardSummary(w io.Writer, card *api.Card) error {
 	return err
 }
 
-func position(p api.CardPosition) string {
-	if p.SubColumn == nil {
-		return p.Column
+// position writes where a card is, and the human step it waits on.
+func position(c api.Card) string {
+	p := c.Position.Column
+	if c.Position.SubColumn != nil {
+		p += "/" + string(*c.Position.SubColumn)
 	}
-	return p.Column + "/" + string(*p.SubColumn)
+	if c.Awaiting != "" {
+		p += " (awaiting " + c.Awaiting + ")"
+	}
+	return p
 }
 
 // apiError reports an error response, using its code and message when it is an api.Error.

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/graeme-lockley/ai-harness/api"
@@ -34,6 +35,8 @@ type CardService interface {
 	Get(ctx context.Context, ref string) (cards.Card, error)
 	Edit(ctx context.Context, ref, content string) (cards.Card, error)
 	Submit(ctx context.Context, ref string) (cards.Card, error)
+	Answer(ctx context.Context, ref string, req cards.AnswerRequest) (cards.Card, error)
+	Reorder(ctx context.Context, ref, dir string) (cards.Card, error)
 	Positions(ctx context.Context, projectID, boardID string) (cards.Positions, error)
 }
 
@@ -57,6 +60,8 @@ func New(snap *runtime.Snapshot, projects ProjectRegistrar, boards BoardLister, 
 	s.mux.HandleFunc("GET /cards/{ref}", s.handleGetCard)
 	s.mux.HandleFunc("PUT /cards/{ref}/content", s.handleEditCard)
 	s.mux.HandleFunc("POST /cards/{ref}/submit", s.handleSubmitCard)
+	s.mux.HandleFunc("POST /cards/{ref}/answer", s.handleAnswerCard)
+	s.mux.HandleFunc("POST /cards/{ref}/reorder", s.handleReorderCard)
 	return s
 }
 
@@ -254,6 +259,39 @@ func (s *Server) handleSubmitCard(w http.ResponseWriter, r *http.Request) {
 	writeCard(w, http.StatusOK, c, err)
 }
 
+func (s *Server) handleAnswerCard(w http.ResponseWriter, r *http.Request) {
+	if s.cards == nil {
+		writeError(w, http.StatusServiceUnavailable, "store_unavailable", "the store is not open")
+		return
+	}
+	var req api.CardAnswerRequest
+	err := json.NewDecoder(r.Body).Decode(&req)
+	valid := req.Outcome == api.CardAnswerRequestOutcomePass || req.Outcome == api.CardAnswerRequestOutcomeFail
+	if err != nil || !valid || strings.TrimSpace(req.Note) == "" {
+		writeError(w, http.StatusBadRequest, "invalid_request", "body must be JSON with outcome pass or fail and a note")
+		return
+	}
+	c, err := s.cards.Answer(r.Context(), r.PathValue("ref"), cards.AnswerRequest{
+		Pass: req.Outcome == api.CardAnswerRequestOutcomePass, Note: req.Note, Facts: req.Facts,
+	})
+	writeCard(w, http.StatusOK, c, err)
+}
+
+func (s *Server) handleReorderCard(w http.ResponseWriter, r *http.Request) {
+	if s.cards == nil {
+		writeError(w, http.StatusServiceUnavailable, "store_unavailable", "the store is not open")
+		return
+	}
+	var req api.CardReorderRequest
+	err := json.NewDecoder(r.Body).Decode(&req)
+	if err != nil || req.To != api.CardReorderRequestToTop && req.To != api.CardReorderRequestToUp && req.To != api.CardReorderRequestToDown {
+		writeError(w, http.StatusBadRequest, "invalid_request", "body must be JSON with to: top, up or down")
+		return
+	}
+	c, err := s.cards.Reorder(r.Context(), r.PathValue("ref"), string(req.To))
+	writeCard(w, http.StatusOK, c, err)
+}
+
 // writeCard writes c with status, or maps err to its error response.
 func writeCard(w http.ResponseWriter, status int, c cards.Card, err error) {
 	var syntax *cardfile.SyntaxError
@@ -276,6 +314,12 @@ func writeCard(w http.ResponseWriter, status int, c cards.Card, err error) {
 		writeError(w, http.StatusConflict, "not_draft", err.Error())
 	case errors.Is(err, cards.ErrInvalidBoard):
 		writeError(w, http.StatusConflict, "invalid_board", err.Error())
+	case errors.Is(err, cards.ErrColumnFull):
+		writeError(w, http.StatusConflict, "column_full", err.Error())
+	case errors.Is(err, cards.ErrNotAwaitingAnswer):
+		writeError(w, http.StatusConflict, "not_awaiting_answer", err.Error())
+	case errors.Is(err, cards.ErrUnsupportedOutcome):
+		writeError(w, http.StatusUnprocessableEntity, "unsupported_outcome", err.Error())
 	case err != nil:
 		writeError(w, http.StatusInternalServerError, "internal", err.Error())
 	default:
@@ -289,7 +333,7 @@ func toCard(c cards.Card) api.Card {
 		Board: c.Board, Template: c.Template, Title: c.Title, Priority: api.CardPriority(c.Priority),
 		CreatedBy: c.CreatedBy, CreatedAt: c.CreatedAt,
 		Fields: map[string]any{}, Facts: map[string]any{}, Body: c.Body, File: c.File,
-		Position: api.CardPosition{Column: c.Position.Column}, Revision: c.Revision, Notes: []string{},
+		Position: api.CardPosition{Column: c.Position.Column}, Awaiting: c.Awaiting, Revision: c.Revision, Notes: []string{},
 	}
 	for k, v := range c.Fields {
 		out.Fields[k] = v

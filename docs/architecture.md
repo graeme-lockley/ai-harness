@@ -135,7 +135,8 @@ Inside the server process (logical; not a process-model choice):
 
 - **Control plane** — coordinator loop: observe completions, verify/publish/pull/start/reap,
   apply store transitions, evaluate `next`, lifecycle (`pause` / `stop` / `terminate`). Never
-  blocks on Pi (Conceptual invariant 12).
+  blocks on Pi (Conceptual invariant 12). Paced per project: a slow pass with backoff while
+  idle, and an immediate pass when the API reports a change to that project.
 - **Data / execution plane** — delegated work: Pi via the runner wrapper, command actions/gates,
   `land` git work **in the card workspace**, workspace housekeeping, pull of `repos/<project>/`.
   Completions are observed on a later loop pass.
@@ -157,7 +158,9 @@ Property Architecture requires:
 - A client never observes board state that could only arise from racing the API against the
   coordinator as unstructured peers.
 - Resources may be invoked concurrently from the API and the loop; how each resource and the DB
-  handle that concurrency is **Technical design**.
+  handle that concurrency is **Technical design**. The card resource exposes verbs (submit,
+  start, answer, pull, reorder, …), not generic updates, and serialises them, so the loop and
+  the API cannot interleave two changes to the board clock.
 
 Architecture does not require a single-threaded process or a single DB connection. It requires
 the authority boundary above. Engine choice (SQLite, migrations, pooling) is Technical design.
