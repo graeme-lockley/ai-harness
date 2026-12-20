@@ -20,17 +20,32 @@ import (
 var osExit = os.Exit
 
 var commandUsage = map[string]string{
+	"card": `Usage: harness card new --board <id> --template <id> [--project owner/repo] [--from <file|->] [--submit]
+       harness card submit <card>
+       harness card edit <card> [--from <file|->]
+       harness card show <card> [--json]
+(every form accepts --addr host:port; <card> is an id or unique prefix)`,
 	"health":  "Usage: harness health [--addr host:port]",
 	"project": "Usage: harness project add <github-url> [--addr host:port]",
 	"status":  "Usage: harness status [--json] [--addr host:port]",
 }
 
+// commandFlags lists the flags each command or card subcommand accepts besides --addr, marking
+// those that take a value.
+var commandFlags = map[string]map[string]bool{
+	"status":    {"--json": false},
+	"card new":  {"--board": true, "--template": true, "--project": true, "--from": true, "--submit": false},
+	"card edit": {"--from": true},
+	"card show": {"--json": false},
+}
+
 func main() {
-	osExit(run(os.Args[1:], os.Stdout, os.Stderr, os.Getenv, http.DefaultClient))
+	osExit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr, os.Getenv, http.DefaultClient))
 }
 
 func run(
 	args []string,
+	stdin io.Reader,
 	stdout, stderr io.Writer,
 	getenv func(string) string,
 	client *http.Client,
@@ -55,30 +70,42 @@ func run(
 	if v := getenv("HARNESS_ADDR"); v != "" {
 		addr = v
 	}
-	var pos []string
-	jsonOut := false
 	rest := args[1:]
+	key := cmd
+	if cmd == "card" && len(rest) > 0 {
+		key = cmd + " " + rest[0]
+	}
+	var pos []string
+	flags := map[string]string{}
 	for i := 0; i < len(rest); i++ {
+		a := rest[i]
+		takesValue, ok := commandFlags[key][a]
+		if a == "--addr" {
+			takesValue, ok = true, true
+		}
 		switch {
-		case rest[i] == "--json" && cmd == "status":
-			jsonOut = true
-		case rest[i] == "--addr":
-			if i+1 >= len(rest) {
-				fmt.Fprintln(stderr, "--addr requires a value")
-				return 2
-			}
-			addr = rest[i+1]
-			i++
-		case rest[i] == "-h" || rest[i] == "--help":
+		case a == "-h" || a == "--help":
 			fmt.Fprintln(stdout, commandUsage[cmd])
 			return 0
-		case strings.HasPrefix(rest[i], "-"):
-			fmt.Fprintf(stderr, "unknown argument: %s\n", rest[i])
+		case !strings.HasPrefix(a, "-"):
+			pos = append(pos, a)
+		case !ok:
+			fmt.Fprintf(stderr, "unknown argument: %s\n", a)
+			return 2
+		case !takesValue:
+			flags[a] = "true"
+		case i+1 >= len(rest):
+			fmt.Fprintf(stderr, "%s requires a value\n", a)
 			return 2
 		default:
-			pos = append(pos, rest[i])
+			flags[a] = rest[i+1]
+			i++
 		}
 	}
+	if v, ok := flags["--addr"]; ok {
+		addr = v
+	}
+	jsonOut := flags["--json"] != ""
 
 	var err error
 	switch cmd {
@@ -100,6 +127,21 @@ func run(
 			return 2
 		}
 		err = cmdStatus(stdout, client, addr, jsonOut)
+	case "card":
+		c := newClient(client, addr)
+		switch {
+		case key == "card new" && len(pos) == 1 && flags["--board"] != "" && flags["--template"] != "":
+			err = cmdCardNew(stdout, stdin, c, flags)
+		case key == "card submit" && len(pos) == 2:
+			err = cmdCardSubmit(stdout, c, pos[1])
+		case key == "card edit" && len(pos) == 2:
+			err = cmdCardEdit(stdout, stdin, c, pos[1], flags["--from"])
+		case key == "card show" && len(pos) == 2:
+			err = cmdCardShow(stdout, c, pos[1], jsonOut)
+		default:
+			fmt.Fprintln(stderr, commandUsage[cmd])
+			return 2
+		}
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, err)
@@ -115,6 +157,10 @@ Commands:
   health [--addr host:port]                    GET /health and print JSON
   project add <github-url> [--addr host:port]  register a project
   status [--json] [--addr host:port]           boards and columns of every project
+  card new --board <id> --template <id>        create a draft card (--submit to send it to ready)
+  card submit <card>                           move a draft to its board's entry column
+  card edit <card> [--from <file|->]           replace a draft's content (default stdin)
+  card show <card> [--json]                    print a card file and its position
 
 Environment:
   HARNESS_ADDR   default server address (default %s)
@@ -215,11 +261,122 @@ func renderStatus(snap api.BoardsSnapshot) string {
 				fmt.Fprintf(tw, "    %s\twip %s\tready %d\tdoing %d\tdone %d\tpublished %d\n",
 					c.Id, wip, len(c.Ready), len(c.Doing), len(c.Done), len(c.Published))
 			}
-			fmt.Fprintf(tw, "    closed %d\tstranded %d\n", len(b.Closed), len(b.Stranded))
+			fmt.Fprintf(tw, "    draft %d\tclosed %d\tstranded %d\n", len(b.Draft), len(b.Closed), len(b.Stranded))
 		}
 	}
 	tw.Flush()
 	return buf.String()
+}
+
+func cmdCardNew(stdout io.Writer, stdin io.Reader, c *api.ClientWithResponses, flags map[string]string) error {
+	var content string
+	if from := flags["--from"]; from != "" {
+		var err error
+		if content, err = readContent(stdin, from); err != nil {
+			return err
+		}
+	}
+	resp, err := c.NewCardWithResponse(context.Background(), api.CardNewRequest{
+		Project: flags["--project"], Board: flags["--board"], Template: flags["--template"],
+		Content: content, Submit: flags["--submit"] != "",
+	})
+	if err != nil {
+		return fmt.Errorf("POST /cards: %w", err)
+	}
+	card, err := cardResult("POST /cards", resp.StatusCode(), http.StatusCreated, resp.Body, resp.JSON201)
+	if err != nil {
+		return err
+	}
+	return printCardSummary(stdout, card)
+}
+
+func cmdCardSubmit(stdout io.Writer, c *api.ClientWithResponses, ref string) error {
+	resp, err := c.SubmitCardWithResponse(context.Background(), ref)
+	if err != nil {
+		return fmt.Errorf("POST /cards/%s/submit: %w", ref, err)
+	}
+	card, err := cardResult("POST /cards/"+ref+"/submit", resp.StatusCode(), http.StatusOK, resp.Body, resp.JSON200)
+	if err != nil {
+		return err
+	}
+	return printCardSummary(stdout, card)
+}
+
+func cmdCardEdit(stdout io.Writer, stdin io.Reader, c *api.ClientWithResponses, ref, from string) error {
+	if from == "" {
+		from = "-"
+	}
+	content, err := readContent(stdin, from)
+	if err != nil {
+		return err
+	}
+	resp, err := c.EditCardWithResponse(context.Background(), ref, api.CardContentRequest{Content: content})
+	if err != nil {
+		return fmt.Errorf("PUT /cards/%s/content: %w", ref, err)
+	}
+	card, err := cardResult("PUT /cards/"+ref+"/content", resp.StatusCode(), http.StatusOK, resp.Body, resp.JSON200)
+	if err != nil {
+		return err
+	}
+	return printCardSummary(stdout, card)
+}
+
+func cmdCardShow(stdout io.Writer, c *api.ClientWithResponses, ref string, jsonOut bool) error {
+	resp, err := c.GetCardWithResponse(context.Background(), ref)
+	if err != nil {
+		return fmt.Errorf("GET /cards/%s: %w", ref, err)
+	}
+	card, err := cardResult("GET /cards/"+ref, resp.StatusCode(), http.StatusOK, resp.Body, resp.JSON200)
+	if err != nil {
+		return err
+	}
+	if jsonOut {
+		return printJSON(stdout, card)
+	}
+	_, err = fmt.Fprintf(stdout, "%sposition: %s\n", card.File, position(card.Position))
+	return err
+}
+
+// readContent reads card content from stdin when from is "-", otherwise from the named file.
+func readContent(stdin io.Reader, from string) (string, error) {
+	var data []byte
+	var err error
+	if from == "-" {
+		data, err = io.ReadAll(stdin)
+	} else {
+		data, err = os.ReadFile(from)
+	}
+	if err != nil {
+		return "", fmt.Errorf("read card content: %w", err)
+	}
+	return string(data), nil
+}
+
+func cardResult(op string, status, want int, body []byte, card *api.Card) (*api.Card, error) {
+	if status != want {
+		return nil, apiError(op, status, body)
+	}
+	if card == nil {
+		return nil, fmt.Errorf("decode card: not JSON\n%s", body)
+	}
+	return card, nil
+}
+
+func printCardSummary(w io.Writer, card *api.Card) error {
+	var buf strings.Builder
+	fmt.Fprintf(&buf, "%s\nposition: %s\n", card.Id, position(card.Position))
+	for _, n := range card.Notes {
+		fmt.Fprintf(&buf, "note: %s\n", n)
+	}
+	_, err := io.WriteString(w, buf.String())
+	return err
+}
+
+func position(p api.CardPosition) string {
+	if p.SubColumn == nil {
+		return p.Column
+	}
+	return p.Column + "/" + string(*p.SubColumn)
 }
 
 // apiError reports an error response, using its code and message when it is an api.Error.

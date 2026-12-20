@@ -14,6 +14,8 @@ import (
 
 	"github.com/graeme-lockley/ai-harness/api"
 	"github.com/graeme-lockley/ai-harness/internal/board"
+	"github.com/graeme-lockley/ai-harness/internal/cardfile"
+	"github.com/graeme-lockley/ai-harness/internal/cards"
 	"github.com/graeme-lockley/ai-harness/internal/githubrepo"
 	"github.com/graeme-lockley/ai-harness/internal/httpserver"
 	"github.com/graeme-lockley/ai-harness/internal/logging"
@@ -41,9 +43,9 @@ func (s *stubRegistrar) Register(_ context.Context, url string) (project.Project
 // newServer builds a server logging to logs, or discarding records when logs is nil.
 func newServer(snap *runtime.Snapshot, reg httpserver.ProjectRegistrar, logs *bytes.Buffer) *httpserver.Server {
 	if logs == nil {
-		return httpserver.New(snap, reg, nil, logging.Discard())
+		return httpserver.New(snap, reg, nil, nil, logging.Discard())
 	}
-	return httpserver.New(snap, reg, nil, slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	return httpserver.New(snap, reg, nil, nil, slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 }
 
 func lastRecord(t *testing.T, logs *bytes.Buffer) map[string]any {
@@ -197,9 +199,9 @@ type stubBoards struct {
 
 func (s stubBoards) Boards(context.Context) ([]project.ProjectBoards, error) { return s.pbs, s.err }
 
-func getBoards(t *testing.T, boards httpserver.BoardLister) *httptest.ResponseRecorder {
+func getBoards(t *testing.T, boards httpserver.BoardLister, cs httpserver.CardService) *httptest.ResponseRecorder {
 	t.Helper()
-	srv := httpserver.New(runtime.New("", 1, "", ""), nil, boards, logging.Discard())
+	srv := httpserver.New(runtime.New("", 1, "", ""), nil, boards, cs, logging.Discard())
 	return get(t, srv, "/boards")
 }
 
@@ -212,13 +214,22 @@ func TestGetBoards(t *testing.T) {
 		t.Fatal(errs)
 	}
 	const id = "6e492a7c-bb12-46a1-bf88-c96427f02a33"
+	cs := &stubCards{positions: map[string]cards.Positions{
+		"build": {
+			{Column: "intake", SubColumn: "ready"}:    {"c1", "c2"},
+			{Column: "implement", SubColumn: "doing"}: {"c3"},
+			{Column: cards.Draft}:                     {"d1"},
+			{Column: cards.Closed}:                    {"x1"},
+		},
+		"ideas": {{Column: cards.Draft}: {"d2"}},
+	}}
 	rec := getBoards(t, stubBoards{pbs: []project.ProjectBoards{{
 		Project: project.Project{ID: id, Name: "acme/tools"},
 		Boards: []board.Loaded{
 			{Ref: board.BoardRef{ID: "build", Priority: 2}, Board: valid},
 			{Ref: board.BoardRef{ID: "ideas", Priority: 1}, Errors: []string{`entry "x" is not a column of this board`}},
 		},
-	}}})
+	}}}, cs)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
 	}
@@ -234,8 +245,17 @@ func TestGetBoards(t *testing.T) {
 		t.Fatalf("boards = %+v", b)
 	}
 	intake, impl, archive := b[0].Columns[0], b[0].Columns[1], b[0].Columns[2]
-	if intake.Wip != nil || intake.Action != api.ColumnActionHuman || len(intake.Ready) != 0 {
+	if intake.Wip != nil || intake.Action != api.ColumnActionHuman || len(intake.Ready) != 2 || intake.Ready[1].Id != "c2" {
 		t.Errorf("intake = %+v", intake)
+	}
+	if len(impl.Doing) != 1 || impl.Doing[0].Id != "c3" || len(impl.Ready) != 0 {
+		t.Errorf("implement cards = %+v", impl)
+	}
+	if len(b[0].Draft) != 1 || b[0].Draft[0].Id != "d1" || len(b[0].Closed) != 1 || len(b[0].Stranded) != 0 {
+		t.Errorf("holding columns = %+v %+v %+v", b[0].Draft, b[0].Closed, b[0].Stranded)
+	}
+	if len(b[1].Draft) != 1 || b[1].Draft[0].Id != "d2" {
+		t.Errorf("invalid board keeps its drafts visible: %+v", b[1].Draft)
 	}
 	if impl.Wip == nil || *impl.Wip != 2 || impl.Action != api.ColumnActionAgent || impl.Publish != api.ColumnPublishLand ||
 		len(impl.Gates) != 1 || impl.Gates[0] != "unit" {
@@ -247,7 +267,7 @@ func TestGetBoards(t *testing.T) {
 	if b[1].State != api.BoardStateInvalid || len(b[1].Errors) != 1 || len(b[1].Columns) != 0 || b[1].Entry != "" {
 		t.Errorf("invalid board = %+v", b[1])
 	}
-	for _, want := range []string{`"closed": []`, `"stranded": []`, `"wip": null`, `"ready": []`} {
+	for _, want := range []string{`"stranded": []`, `"wip": null`, `"ready": []`} {
 		if !strings.Contains(rec.Body.String(), want) {
 			t.Errorf("body missing %s", want)
 		}
@@ -259,16 +279,179 @@ func TestGetBoards_StoreUnavailable(t *testing.T) {
 		"not open":    nil,
 		"read failed": stubBoards{err: errors.New("database is locked")},
 	} {
-		rec := getBoards(t, boards)
+		rec := getBoards(t, boards, &stubCards{})
 		var e api.Error
 		if rec.Code != http.StatusServiceUnavailable || json.Unmarshal(rec.Body.Bytes(), &e) != nil || e.Error.Code != "store_unavailable" {
 			t.Errorf("%s: %d %s", name, rec.Code, rec.Body.String())
 		}
 	}
+	one := stubBoards{pbs: []project.ProjectBoards{{
+		Project: project.Project{ID: "p1", Name: "acme/tools"},
+		Boards:  []board.Loaded{{Ref: board.BoardRef{ID: "build"}}},
+	}}}
+	for name, cs := range map[string]httpserver.CardService{
+		"no card service":  nil,
+		"positions failed": &stubCards{err: errors.New("database is locked")},
+	} {
+		if rec := getBoards(t, one, cs); rec.Code != http.StatusServiceUnavailable {
+			t.Errorf("%s: %d %s", name, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+// stubCards records the request it was given and returns card or err.
+type stubCards struct {
+	card      cards.Card
+	err       error
+	positions map[string]cards.Positions
+	got       []string
+	req       cards.NewRequest
+}
+
+func (s *stubCards) New(_ context.Context, req cards.NewRequest) (cards.Card, error) {
+	s.req = req
+	return s.card, s.err
+}
+
+func (s *stubCards) Get(_ context.Context, ref string) (cards.Card, error) {
+	s.got = append(s.got, "get "+ref)
+	return s.card, s.err
+}
+
+func (s *stubCards) Edit(_ context.Context, ref, content string) (cards.Card, error) {
+	s.got = append(s.got, "edit "+ref+" "+content)
+	return s.card, s.err
+}
+
+func (s *stubCards) Submit(_ context.Context, ref string) (cards.Card, error) {
+	s.got = append(s.got, "submit "+ref)
+	return s.card, s.err
+}
+
+func (s *stubCards) Positions(_ context.Context, _, boardID string) (cards.Positions, error) {
+	return s.positions[boardID], s.err
+}
+
+func cardServer(cs httpserver.CardService) *httpserver.Server {
+	return httpserver.New(runtime.New("", 1, "", ""), nil, nil, cs, logging.Discard())
+}
+
+func do(t *testing.T, srv *httpserver.Server, method, path, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, httptest.NewRequest(method, path, strings.NewReader(body)))
+	return rec
+}
+
+var sampleCard = cards.Card{
+	Card: cardfile.Card{
+		Header: cardfile.Header{ID: "74b3edb2-0c70-4ef6-9dfa-c14573065038", Title: "Card new", Board: "build", Template: "story",
+			Priority: "normal", CreatedBy: "human", CreatedAt: "2026-12-20T09:00:00Z"},
+		Fields: map[string]any{"estimate": "m"},
+		Facts:  map[string]any{"branch": "card-74b3"},
+		Body:   "## Scope\n",
+	},
+	ProjectID: "6e492a7c-bb12-46a1-bf88-c96427f02a33", ProjectName: "acme/tools",
+	Position: cards.Position{Column: "intake", SubColumn: "ready"}, Revision: 1, File: "---\n...", Notes: []string{"kept"},
+}
+
+func TestNewCard(t *testing.T) {
+	cs := &stubCards{card: sampleCard}
+	rec := do(t, cardServer(cs), "POST", "/cards", `{"project":"acme/tools","board":"build","template":"story","content":"x","submit":true}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+	}
+	if cs.req != (cards.NewRequest{Project: "acme/tools", Board: "build", Template: "story", Content: "x", Submit: true}) {
+		t.Errorf("request = %+v", cs.req)
+	}
+	var c api.Card
+	if err := json.Unmarshal(rec.Body.Bytes(), &c); err != nil {
+		t.Fatal(err)
+	}
+	if c.Id != sampleCard.ID || c.Project.Name != "acme/tools" || c.Project.Id.String() != sampleCard.ProjectID ||
+		c.Priority != api.CardPriorityNormal || c.Fields["estimate"] != "m" || c.Facts["branch"] != "card-74b3" ||
+		c.Position.Column != "intake" || c.Position.SubColumn == nil || *c.Position.SubColumn != api.CardPositionSubColumnReady ||
+		c.Revision != 1 || len(c.Notes) != 1 || c.File != "---\n..." || c.Body != "## Scope\n" || c.Title != "Card new" {
+		t.Errorf("card = %+v", c)
+	}
+}
+
+func TestNewCard_BadRequest(t *testing.T) {
+	for _, body := range []string{`nope`, `{"board":"build"}`, `{"template":"story"}`} {
+		if rec := do(t, cardServer(&stubCards{}), "POST", "/cards", body); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_request") {
+			t.Errorf("%s: %d %s", body, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+func TestCardRoutes(t *testing.T) {
+	draft := sampleCard
+	draft.Position = cards.Position{Column: cards.Draft}
+	draft.Fields, draft.Facts, draft.Notes = nil, nil, nil
+	cs := &stubCards{card: draft}
+	srv := cardServer(cs)
+	for _, tc := range []struct{ method, path, body string }{
+		{"GET", "/cards/74b3", ""},
+		{"PUT", "/cards/74b3/content", `{"content":"new"}`},
+		{"POST", "/cards/74b3/submit", ""},
+	} {
+		rec := do(t, srv, tc.method, tc.path, tc.body)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s %s = %d: %s", tc.method, tc.path, rec.Code, rec.Body.String())
+		}
+		for _, want := range []string{`"sub_column": null`, `"fields": {}`, `"facts": {}`, `"notes": []`} {
+			if !strings.Contains(rec.Body.String(), want) {
+				t.Errorf("%s %s: body missing %s", tc.method, tc.path, want)
+			}
+		}
+	}
+	if want := []string{"get 74b3", "edit 74b3 new", "submit 74b3"}; strings.Join(cs.got, "|") != strings.Join(want, "|") {
+		t.Errorf("calls = %q", cs.got)
+	}
+	if rec := do(t, srv, "PUT", "/cards/74b3/content", "nope"); rec.Code != http.StatusBadRequest {
+		t.Errorf("bad edit body: %d", rec.Code)
+	}
+}
+
+func TestCardRoutes_StoreUnavailable(t *testing.T) {
+	srv := cardServer(nil)
+	for _, tc := range []struct{ method, path string }{
+		{"POST", "/cards"}, {"GET", "/cards/a"}, {"PUT", "/cards/a/content"}, {"POST", "/cards/a/submit"},
+	} {
+		if rec := do(t, srv, tc.method, tc.path, "{}"); rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "store_unavailable") {
+			t.Errorf("%s %s: %d %s", tc.method, tc.path, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+func TestCardErrors(t *testing.T) {
+	cases := []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{&cardfile.SyntaxError{Msg: "bad"}, http.StatusUnprocessableEntity, "invalid_frontmatter"},
+		{project.ErrUnknownProject, http.StatusNotFound, "unknown_project"},
+		{project.ErrUnknownBoard, http.StatusNotFound, "unknown_board"},
+		{cards.ErrCardNotFound, http.StatusNotFound, "card_not_found"},
+		{project.ErrAmbiguousBoard, http.StatusConflict, "ambiguous_board"},
+		{cards.ErrAmbiguousCard, http.StatusConflict, "ambiguous_card"},
+		{cards.ErrCardExists, http.StatusConflict, "card_exists"},
+		{cards.ErrNotDraft, http.StatusConflict, "not_draft"},
+		{cards.ErrInvalidBoard, http.StatusConflict, "invalid_board"},
+		{errors.New("disk full"), http.StatusInternalServerError, "internal"},
+	}
+	for _, tc := range cases {
+		rec := do(t, cardServer(&stubCards{err: fmt.Errorf("wrapped: %w", tc.err)}), "GET", "/cards/a", "")
+		var e api.Error
+		if rec.Code != tc.status || json.Unmarshal(rec.Body.Bytes(), &e) != nil || e.Error.Code != tc.code {
+			t.Errorf("%v: %d %s", tc.err, rec.Code, rec.Body.String())
+		}
+	}
 }
 
 func TestGetBoards_NoProjects(t *testing.T) {
-	rec := getBoards(t, stubBoards{})
+	rec := getBoards(t, stubBoards{}, &stubCards{})
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"projects": []`) {
 		t.Errorf("%d %s", rec.Code, rec.Body.String())
 	}

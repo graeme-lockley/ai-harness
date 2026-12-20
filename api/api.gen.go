@@ -33,6 +33,48 @@ func (e BoardState) Valid() bool {
 	}
 }
 
+// Defines values for CardPriority.
+const (
+	CardPriorityHigh   CardPriority = "high"
+	CardPriorityNormal CardPriority = "normal"
+)
+
+// Valid indicates whether the value is a known member of the CardPriority enum.
+func (e CardPriority) Valid() bool {
+	switch e {
+	case CardPriorityHigh:
+		return true
+	case CardPriorityNormal:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CardPositionSubColumn.
+const (
+	CardPositionSubColumnDoing     CardPositionSubColumn = "doing"
+	CardPositionSubColumnDone      CardPositionSubColumn = "done"
+	CardPositionSubColumnPublished CardPositionSubColumn = "published"
+	CardPositionSubColumnReady     CardPositionSubColumn = "ready"
+)
+
+// Valid indicates whether the value is a known member of the CardPositionSubColumn enum.
+func (e CardPositionSubColumn) Valid() bool {
+	switch e {
+	case CardPositionSubColumnDoing:
+		return true
+	case CardPositionSubColumnDone:
+		return true
+	case CardPositionSubColumnPublished:
+		return true
+	case CardPositionSubColumnReady:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ColumnAction.
 const (
 	ColumnActionAgent   ColumnAction = "agent"
@@ -161,6 +203,9 @@ type Board struct {
 	// Columns Declared columns in board order (also rank order, left to right); empty when the board is invalid
 	Columns []Column `json:"columns"`
 
+	// Draft Cards their author has not submitted yet
+	Draft []CardRef `json:"draft"`
+
 	// Entry Column new cards enter; empty when the board is invalid
 	Entry string `json:"entry"`
 
@@ -183,6 +228,79 @@ type BoardState string
 type BoardsSnapshot struct {
 	// Projects Registered projects in serving order
 	Projects []ProjectBoards `json:"projects"`
+}
+
+// Card defines model for Card.
+type Card struct {
+	Board string `json:"board"`
+	Body  string `json:"body"`
+
+	// CreatedAt RFC 3339
+	CreatedAt string `json:"created_at"`
+	CreatedBy string `json:"created_by"`
+
+	// Facts Evidence recorded by the coordinator
+	Facts map[string]any `json:"facts"`
+
+	// Fields Authored frontmatter keys other than the header, as written
+	Fields map[string]any `json:"fields"`
+
+	// File The rendered card file
+	File string `json:"file"`
+	Id   string `json:"id"`
+
+	// Notes Protected changes discarded by this write; empty on reads
+	Notes    []string     `json:"notes"`
+	Position CardPosition `json:"position"`
+	Priority CardPriority `json:"priority"`
+	Project  CardProject  `json:"project"`
+
+	// Revision Content revision; 1 at creation
+	Revision int    `json:"revision"`
+	Template string `json:"template"`
+	Title    string `json:"title"`
+}
+
+// CardPriority defines model for Card.Priority.
+type CardPriority string
+
+// CardContentRequest defines model for CardContentRequest.
+type CardContentRequest struct {
+	// Content The card file (frontmatter and body)
+	Content string `json:"content"`
+}
+
+// CardNewRequest defines model for CardNewRequest.
+type CardNewRequest struct {
+	Board string `json:"board"`
+
+	// Content The card file (frontmatter and body); omitted or empty starts from the template's body
+	Content string `json:"content,omitempty"`
+
+	// Project `owner/repo`; may be omitted when only one served project has the board
+	Project string `json:"project,omitempty"`
+
+	// Submit Create and submit in one write
+	Submit   bool   `json:"submit,omitempty"`
+	Template string `json:"template"`
+}
+
+// CardPosition defines model for CardPosition.
+type CardPosition struct {
+	// Column A column id, or the holding column `draft`, `closed` or `stranded`
+	Column string `json:"column"`
+
+	// SubColumn Null in a holding column
+	SubColumn *CardPositionSubColumn `json:"sub_column"`
+}
+
+// CardPositionSubColumn Null in a holding column
+type CardPositionSubColumn string
+
+// CardProject defines model for CardProject.
+type CardProject struct {
+	Id   openapi_types.UUID `json:"id"`
+	Name string             `json:"name"`
 }
 
 // CardRef defines model for CardRef.
@@ -381,6 +499,15 @@ type ProjectBoards struct {
 	Name string `json:"name"`
 }
 
+// CardRefParam defines model for CardRefParam.
+type CardRefParam = string
+
+// NewCardJSONRequestBody defines body for NewCard for application/json ContentType.
+type NewCardJSONRequestBody = CardNewRequest
+
+// EditCardJSONRequestBody defines body for EditCard for application/json ContentType.
+type EditCardJSONRequestBody = CardContentRequest
+
 // AddProjectJSONRequestBody defines body for AddProject for application/json ContentType.
 type AddProjectJSONRequestBody = ProjectAddRequest
 
@@ -468,6 +595,64 @@ type ClientInterface interface {
 	// Corresponds with GET /boards (the `GetBoards` operationId).
 	GetBoards(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// NewCardWithBody Create a card
+	//
+	// Creates a card in the board's `draft` holding column, or at the bottom of the entry
+	// column's `ready` when `submit` is true. Content is never judged: an undeclared field, a
+	// missing section or an unknown template is stored as written. The fixed header keys and
+	// `facts` keep the harness's values; discarded changes are listed in `notes`. An `id` in
+	// the content's frontmatter is used if no card has it.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /cards (the `NewCard` operationId).
+	NewCardWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// NewCard Create a card
+	//
+	// Creates a card in the board's `draft` holding column, or at the bottom of the entry
+	// column's `ready` when `submit` is true. Content is never judged: an undeclared field, a
+	// missing section or an unknown template is stored as written. The fixed header keys and
+	// `facts` keep the harness's values; discarded changes are listed in `notes`. An `id` in
+	// the content's frontmatter is used if no card has it.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /cards (the `NewCard` operationId).
+	NewCard(ctx context.Context, body NewCardJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetCard Read one card
+	//
+	// Corresponds with GET /cards/{ref} (the `GetCard` operationId).
+	GetCard(ctx context.Context, ref CardRefParam, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// EditCardWithBody Replace a draft's content
+	//
+	// Replaces the fields and body of a card in `draft`. `title` and `priority` are taken
+	// from the content when present; the fixed header and `facts` are kept.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /cards/{ref}/content (the `EditCard` operationId).
+	EditCardWithBody(ctx context.Context, ref CardRefParam, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// EditCard Replace a draft's content
+	//
+	// Replaces the fields and body of a card in `draft`. `title` and `priority` are taken
+	// from the content when present; the fixed header and `facts` are kept.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /cards/{ref}/content (the `EditCard` operationId).
+	EditCard(ctx context.Context, ref CardRefParam, body EditCardJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SubmitCard Move a draft into the flow
+	//
+	// The author's "this card is finished" — `draft` to the bottom of the entry column's `ready`.
+	//
+	// Corresponds with POST /cards/{ref}/submit (the `SubmitCard` operationId).
+	SubmitCard(ctx context.Context, ref CardRefParam, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetHealth Liveness and light runtime snapshot
 	//
 	// Process is up and accepting HTTP. Returns idle-friendly detail about the
@@ -511,6 +696,124 @@ type ClientInterface interface {
 // Corresponds with GET /boards (the `GetBoards` operationId).
 func (c *Client) GetBoards(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetBoardsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// NewCardWithBody Create a card
+//
+// Creates a card in the board's `draft` holding column, or at the bottom of the entry
+// column's `ready` when `submit` is true. Content is never judged: an undeclared field, a
+// missing section or an unknown template is stored as written. The fixed header keys and
+// `facts` keep the harness's values; discarded changes are listed in `notes`. An `id` in
+// the content's frontmatter is used if no card has it.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /cards (the `NewCard` operationId).
+func (c *Client) NewCardWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewNewCardRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// NewCard Create a card
+//
+// Creates a card in the board's `draft` holding column, or at the bottom of the entry
+// column's `ready` when `submit` is true. Content is never judged: an undeclared field, a
+// missing section or an unknown template is stored as written. The fixed header keys and
+// `facts` keep the harness's values; discarded changes are listed in `notes`. An `id` in
+// the content's frontmatter is used if no card has it.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /cards (the `NewCard` operationId).
+func (c *Client) NewCard(ctx context.Context, body NewCardJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewNewCardRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetCard Read one card
+//
+// Corresponds with GET /cards/{ref} (the `GetCard` operationId).
+func (c *Client) GetCard(ctx context.Context, ref CardRefParam, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetCardRequest(c.Server, ref)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// EditCardWithBody Replace a draft's content
+//
+// Replaces the fields and body of a card in `draft`. `title` and `priority` are taken
+// from the content when present; the fixed header and `facts` are kept.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /cards/{ref}/content (the `EditCard` operationId).
+func (c *Client) EditCardWithBody(ctx context.Context, ref CardRefParam, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewEditCardRequestWithBody(c.Server, ref, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// EditCard Replace a draft's content
+//
+// Replaces the fields and body of a card in `draft`. `title` and `priority` are taken
+// from the content when present; the fixed header and `facts` are kept.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /cards/{ref}/content (the `EditCard` operationId).
+func (c *Client) EditCard(ctx context.Context, ref CardRefParam, body EditCardJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewEditCardRequest(c.Server, ref, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SubmitCard Move a draft into the flow
+//
+// The author's "this card is finished" — `draft` to the bottom of the entry column's `ready`.
+//
+// Corresponds with POST /cards/{ref}/submit (the `SubmitCard` operationId).
+func (c *Client) SubmitCard(ctx context.Context, ref CardRefParam, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSubmitCardRequest(c.Server, ref)
 	if err != nil {
 		return nil, err
 	}
@@ -603,6 +906,161 @@ func NewGetBoardsRequest(server string) (*http.Request, error) {
 	}
 
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewNewCardRequest calls the generic NewCard builder with application/json body
+func NewNewCardRequest(server string, body NewCardJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewNewCardRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewNewCardRequestWithBody constructs an http.Request for the NewCard method, with any body, and a specified content type
+func NewNewCardRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/cards"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewGetCardRequest constructs an http.Request for the GetCard method
+func NewGetCardRequest(server string, ref CardRefParam) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "ref", ref, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/cards/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewEditCardRequest calls the generic EditCard builder with application/json body
+func NewEditCardRequest(server string, ref CardRefParam, body EditCardJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewEditCardRequestWithBody(server, ref, "application/json", bodyReader)
+}
+
+// NewEditCardRequestWithBody constructs an http.Request for the EditCard method, with any body, and a specified content type
+func NewEditCardRequestWithBody(server string, ref CardRefParam, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "ref", ref, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/cards/" + pathParam0 + "/content"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewSubmitCardRequest constructs an http.Request for the SubmitCard method
+func NewSubmitCardRequest(server string, ref CardRefParam) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "ref", ref, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/cards/" + pathParam0 + "/submit"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -733,6 +1191,68 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /boards (the `GetBoards` operationId).
 	GetBoardsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetBoardsResponse, error)
 
+	// NewCardWithBodyWithResponse Create a card
+	//
+	// Creates a card in the board's `draft` holding column, or at the bottom of the entry
+	// column's `ready` when `submit` is true. Content is never judged: an undeclared field, a
+	// missing section or an unknown template is stored as written. The fixed header keys and
+	// `facts` keep the harness's values; discarded changes are listed in `notes`. An `id` in
+	// the content's frontmatter is used if no card has it.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /cards (the `NewCard` operationId).
+	NewCardWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*NewCardResponse, error)
+
+	// NewCardWithResponse Create a card
+	//
+	// Creates a card in the board's `draft` holding column, or at the bottom of the entry
+	// column's `ready` when `submit` is true. Content is never judged: an undeclared field, a
+	// missing section or an unknown template is stored as written. The fixed header keys and
+	// `facts` keep the harness's values; discarded changes are listed in `notes`. An `id` in
+	// the content's frontmatter is used if no card has it.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /cards (the `NewCard` operationId).
+	NewCardWithResponse(ctx context.Context, body NewCardJSONRequestBody, reqEditors ...RequestEditorFn) (*NewCardResponse, error)
+
+	// GetCardWithResponse Read one card
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /cards/{ref} (the `GetCard` operationId).
+	GetCardWithResponse(ctx context.Context, ref CardRefParam, reqEditors ...RequestEditorFn) (*GetCardResponse, error)
+
+	// EditCardWithBodyWithResponse Replace a draft's content
+	//
+	// Replaces the fields and body of a card in `draft`. `title` and `priority` are taken
+	// from the content when present; the fixed header and `facts` are kept.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /cards/{ref}/content (the `EditCard` operationId).
+	EditCardWithBodyWithResponse(ctx context.Context, ref CardRefParam, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*EditCardResponse, error)
+
+	// EditCardWithResponse Replace a draft's content
+	//
+	// Replaces the fields and body of a card in `draft`. `title` and `priority` are taken
+	// from the content when present; the fixed header and `facts` are kept.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /cards/{ref}/content (the `EditCard` operationId).
+	EditCardWithResponse(ctx context.Context, ref CardRefParam, body EditCardJSONRequestBody, reqEditors ...RequestEditorFn) (*EditCardResponse, error)
+
+	// SubmitCardWithResponse Move a draft into the flow
+	//
+	// The author's "this card is finished" — `draft` to the bottom of the entry column's `ready`.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /cards/{ref}/submit (the `SubmitCard` operationId).
+	SubmitCardWithResponse(ctx context.Context, ref CardRefParam, reqEditors ...RequestEditorFn) (*SubmitCardResponse, error)
+
 	// GetHealthWithResponse Liveness and light runtime snapshot
 	//
 	// Process is up and accepting HTTP. Returns idle-friendly detail about the
@@ -817,6 +1337,310 @@ func (r GetBoardsResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetBoardsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type NewCardResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *Card
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r NewCardResponse) GetJSON201() *Card {
+	return r.JSON201
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r NewCardResponse) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r NewCardResponse) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r NewCardResponse) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r NewCardResponse) GetJSON422() *Error {
+	return r.JSON422
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r NewCardResponse) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r NewCardResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r NewCardResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r NewCardResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r NewCardResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r NewCardResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetCardResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Card
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetCardResponse) GetJSON200() *Card {
+	return r.JSON200
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetCardResponse) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r GetCardResponse) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r GetCardResponse) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r GetCardResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetCardResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetCardResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetCardResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetCardResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type EditCardResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Card
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r EditCardResponse) GetJSON200() *Card {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r EditCardResponse) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r EditCardResponse) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r EditCardResponse) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r EditCardResponse) GetJSON422() *Error {
+	return r.JSON422
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r EditCardResponse) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r EditCardResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r EditCardResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r EditCardResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r EditCardResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r EditCardResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SubmitCardResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Card
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SubmitCardResponse) GetJSON200() *Card {
+	return r.JSON200
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r SubmitCardResponse) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r SubmitCardResponse) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r SubmitCardResponse) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r SubmitCardResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r SubmitCardResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SubmitCardResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SubmitCardResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SubmitCardResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -979,6 +1803,104 @@ func (c *ClientWithResponses) GetBoardsWithResponse(ctx context.Context, reqEdit
 	return ParseGetBoardsResponse(rsp)
 }
 
+// NewCardWithBodyWithResponse Create a card
+//
+// Creates a card in the board's `draft` holding column, or at the bottom of the entry
+// column's `ready` when `submit` is true. Content is never judged: an undeclared field, a
+// missing section or an unknown template is stored as written. The fixed header keys and
+// `facts` keep the harness's values; discarded changes are listed in `notes`. An `id` in
+// the content's frontmatter is used if no card has it.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /cards (the `NewCard` operationId).
+func (c *ClientWithResponses) NewCardWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*NewCardResponse, error) {
+	rsp, err := c.NewCardWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseNewCardResponse(rsp)
+}
+
+// NewCardWithResponse Create a card
+//
+// Creates a card in the board's `draft` holding column, or at the bottom of the entry
+// column's `ready` when `submit` is true. Content is never judged: an undeclared field, a
+// missing section or an unknown template is stored as written. The fixed header keys and
+// `facts` keep the harness's values; discarded changes are listed in `notes`. An `id` in
+// the content's frontmatter is used if no card has it.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /cards (the `NewCard` operationId).
+func (c *ClientWithResponses) NewCardWithResponse(ctx context.Context, body NewCardJSONRequestBody, reqEditors ...RequestEditorFn) (*NewCardResponse, error) {
+	rsp, err := c.NewCard(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseNewCardResponse(rsp)
+}
+
+// GetCardWithResponse Read one card
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /cards/{ref} (the `GetCard` operationId).
+func (c *ClientWithResponses) GetCardWithResponse(ctx context.Context, ref CardRefParam, reqEditors ...RequestEditorFn) (*GetCardResponse, error) {
+	rsp, err := c.GetCard(ctx, ref, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetCardResponse(rsp)
+}
+
+// EditCardWithBodyWithResponse Replace a draft's content
+//
+// Replaces the fields and body of a card in `draft`. `title` and `priority` are taken
+// from the content when present; the fixed header and `facts` are kept.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /cards/{ref}/content (the `EditCard` operationId).
+func (c *ClientWithResponses) EditCardWithBodyWithResponse(ctx context.Context, ref CardRefParam, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*EditCardResponse, error) {
+	rsp, err := c.EditCardWithBody(ctx, ref, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseEditCardResponse(rsp)
+}
+
+// EditCardWithResponse Replace a draft's content
+//
+// Replaces the fields and body of a card in `draft`. `title` and `priority` are taken
+// from the content when present; the fixed header and `facts` are kept.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /cards/{ref}/content (the `EditCard` operationId).
+func (c *ClientWithResponses) EditCardWithResponse(ctx context.Context, ref CardRefParam, body EditCardJSONRequestBody, reqEditors ...RequestEditorFn) (*EditCardResponse, error) {
+	rsp, err := c.EditCard(ctx, ref, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseEditCardResponse(rsp)
+}
+
+// SubmitCardWithResponse Move a draft into the flow
+//
+// The author's "this card is finished" — `draft` to the bottom of the entry column's `ready`.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /cards/{ref}/submit (the `SubmitCard` operationId).
+func (c *ClientWithResponses) SubmitCardWithResponse(ctx context.Context, ref CardRefParam, reqEditors ...RequestEditorFn) (*SubmitCardResponse, error) {
+	rsp, err := c.SubmitCard(ctx, ref, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSubmitCardResponse(rsp)
+}
+
 // GetHealthWithResponse Liveness and light runtime snapshot
 //
 // Process is up and accepting HTTP. Returns idle-friendly detail about the
@@ -1051,6 +1973,250 @@ func ParseGetBoardsResponse(rsp *http.Response) (*GetBoardsResponse, error) {
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseNewCardResponse parses an HTTP response from a NewCardWithResponse call
+func ParseNewCardResponse(rsp *http.Response) (*NewCardResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &NewCardResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest Card
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetCardResponse parses an HTTP response from a GetCardWithResponse call
+func ParseGetCardResponse(rsp *http.Response) (*GetCardResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetCardResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Card
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseEditCardResponse parses an HTTP response from a EditCardWithResponse call
+func ParseEditCardResponse(rsp *http.Response) (*EditCardResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &EditCardResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Card
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSubmitCardResponse parses an HTTP response from a SubmitCardWithResponse call
+func ParseSubmitCardResponse(rsp *http.Response) (*SubmitCardResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SubmitCardResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Card
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
 		var dest Error

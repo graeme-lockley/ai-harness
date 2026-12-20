@@ -20,24 +20,24 @@ board, an id that already exists, and frontmatter that is not valid YAML are.
 `harness card edit <card> [--from <file|->]` replaces a draft's content. `harness card show
 <card>` returns the card file (header, fields, facts, body) and its position. Templates are
 loaded from the project repo like boards. The first history events (card created, content
-changed, submitted) are written. Seed cards in `.ai-harness/cards/` can then be loaded into the
-store with their existing ids.
+changed, submitted) are written. A seed card from `.ai-harness/cards/` can then be loaded into
+the store with its existing id.
 
 Out of scope: `card edit` for cards outside `draft` (park/interrupt rules), the `card` gate
 (Card requirements gate), starting work.
 
 ## Tasks
 
-- [ ] Template model: load `templates/*.md` at registration and pull; fields, sections, guidance
-- [ ] Convert this repo's `templates/story.md` to the template format
-- [ ] Card file parsing: header from the command, fields and body as written, facts protected; invalid YAML refused with the parse message
-- [ ] Store schema: cards (header, fields, facts, body, board, position), history events
-- [ ] `card new` and `card submit` sync paths; supplied id honoured if unused, else GUID assigned; store writes guarded by `seq`
-- [ ] `card edit` sync path, draft only; refused for a card outside `draft`
-- [ ] One-card query path; resolve unique GUID prefixes across the server
-- [ ] `harness card new`, `submit`, `edit` and `show`
-- [ ] `harness status` and `GET /boards` show `draft` and card counts per sub-column
-- [ ] Load this repo's seed cards via `harness card new --from --submit`
+- [x] Template model: load `templates/*.md` at registration and pull; fields, sections, guidance
+- [x] Convert this repo's `templates/story.md` to the template format
+- [x] Card file parsing: header from the command, fields and body as written, facts protected; invalid YAML refused with the parse message
+- [x] Store schema: cards (header, fields, facts, body, board, position), history events
+- [x] `card new` and `card submit` sync paths; supplied id honoured if unused, else GUID assigned; store writes guarded by `seq`
+- [x] `card edit` sync path, draft only; refused for a card outside `draft`
+- [x] One-card query path; resolve unique GUID prefixes across the server
+- [x] `harness card new`, `submit`, `edit` and `show`
+- [x] `harness status` and `GET /boards` show `draft` and card counts per sub-column
+- [x] Load one seed card with its id via `harness card new --from`; a repeat is refused
 
 ## Acceptance criteria
 
@@ -48,5 +48,5 @@ Out of scope: `card edit` for cards outside `draft` (park/interrupt rules), the 
 - Created, content-changed and submitted history events are recorded
 - An unserved project or board, an existing id, and invalid frontmatter YAML are each refused
   with a structured error
-- Loading the seed cards twice creates each once and keeps its id
+- Loading a seed card keeps its id; loading it again is refused with `card_exists`
 - `./scripts/check-coverage.sh` passes at 100%

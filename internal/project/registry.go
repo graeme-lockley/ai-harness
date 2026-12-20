@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/graeme-lockley/ai-harness/internal/gitclient"
 	"github.com/graeme-lockley/ai-harness/internal/githubrepo"
 	"github.com/graeme-lockley/ai-harness/internal/store"
+	"github.com/graeme-lockley/ai-harness/internal/template"
 )
 
 var (
@@ -28,6 +30,12 @@ var (
 	ErrGit = errors.New("git failed")
 	// ErrInvalidConfig: .ai-harness/harness.yaml is present but invalid.
 	ErrInvalidConfig = errors.New("invalid harness.yaml")
+	// ErrUnknownProject: no registered project has that name.
+	ErrUnknownProject = errors.New("unknown project")
+	// ErrUnknownBoard: no served project serves that board.
+	ErrUnknownBoard = errors.New("unknown board")
+	// ErrAmbiguousBoard: more than one served project has a board with that id.
+	ErrAmbiguousBoard = errors.New("ambiguous board")
 )
 
 const (
@@ -57,7 +65,15 @@ type Registry struct {
 	now       func() time.Time
 	errs      map[string]string
 	boards    map[string][]board.Loaded
+	templates map[string]map[string]template.Loaded
 	log       *slog.Logger
+}
+
+// Definitions is what a card on one board needs from its project's definitions.
+type Definitions struct {
+	Project   Project
+	Board     board.Loaded
+	Templates map[string]template.Loaded
 }
 
 // ProjectBoards is a project and the boards it serves, in priority order.
@@ -81,6 +97,7 @@ func New(st *store.Store, git gitclient.Git, reposDir string, remoteFor func(git
 		now:       time.Now,
 		errs:      map[string]string{},
 		boards:    map[string][]board.Loaded{},
+		templates: map[string]map[string]template.Loaded{},
 		log:       log,
 	}
 }
@@ -148,6 +165,7 @@ func (r *Registry) Start(ctx context.Context, urls []string) error {
 			r.log.WarnContext(ctx, "project config invalid", "project", p.Name, "project_id", p.ID, "err", cfgErr)
 		}
 		r.cacheBoards(ctx, p, loaded)
+		r.cacheTemplates(ctx, p, template.LoadDir(r.dir(repo)))
 		switch {
 		case pullErr != nil:
 			r.errs[p.ID] = pullErr.Error()
@@ -198,6 +216,73 @@ func (r *Registry) cacheBoards(ctx context.Context, p Project, loaded []board.Lo
 	}
 }
 
+func (r *Registry) cacheTemplates(ctx context.Context, p Project, loaded map[string]template.Loaded) {
+	r.templates[p.ID] = loaded
+	for id, l := range loaded {
+		if l.Valid() {
+			r.log.InfoContext(ctx, "template loaded", "project", p.Name, "template", id)
+		} else {
+			r.log.WarnContext(ctx, "template invalid", "project", p.Name, "template", id, "errors", l.Errors)
+		}
+	}
+}
+
+// Definitions finds the board a new card is for. projectName may be empty, in which case the
+// board id must be served by exactly one project.
+func (r *Registry) Definitions(ctx context.Context, projectName, boardID string) (Definitions, error) {
+	ps, err := r.List(ctx)
+	if err != nil {
+		return Definitions{}, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	known := projectName == ""
+	var found []Definitions
+	var names []string
+	for _, p := range ps {
+		if projectName != "" && p.Name != projectName {
+			continue
+		}
+		known = true
+		for _, l := range r.boards[p.ID] {
+			if l.Ref.ID == boardID {
+				found = append(found, Definitions{Project: p, Board: l, Templates: r.templates[p.ID]})
+				names = append(names, p.Name)
+			}
+		}
+	}
+	switch {
+	case !known:
+		return Definitions{}, fmt.Errorf("%w: %s is not registered", ErrUnknownProject, projectName)
+	case len(found) == 0:
+		return Definitions{}, fmt.Errorf("%w: no served project has board %q", ErrUnknownBoard, boardID)
+	case len(found) > 1:
+		return Definitions{}, fmt.Errorf("%w: board %q is served by %s; name the project", ErrAmbiguousBoard, boardID, strings.Join(names, ", "))
+	}
+	return found[0], nil
+}
+
+// Lookup finds a board of a registered project by the project's id.
+func (r *Registry) Lookup(ctx context.Context, projectID, boardID string) (Definitions, error) {
+	ps, err := r.List(ctx)
+	if err != nil {
+		return Definitions{}, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, p := range ps {
+		if p.ID != projectID {
+			continue
+		}
+		for _, l := range r.boards[p.ID] {
+			if l.Ref.ID == boardID {
+				return Definitions{Project: p, Board: l, Templates: r.templates[p.ID]}, nil
+			}
+		}
+	}
+	return Definitions{}, fmt.Errorf("%w: board %q is no longer served", ErrUnknownBoard, boardID)
+}
+
 func (r *Registry) boardIDs(id string) []string {
 	ids := []string{}
 	for _, l := range r.boards[id] {
@@ -244,7 +329,7 @@ func (r *Registry) register(ctx context.Context, repo githubrepo.Repo) (Project,
 	created := !found
 	if created {
 		p = Project{ID: r.newID(), Name: repo.Name(), URL: repo.URL(), State: StateServing}
-		if _, err := r.store.Mutate(ctx, func(tx *sql.Tx) error {
+		if _, err := r.store.Mutate(ctx, func(tx *sql.Tx, _ int64) error {
 			return tx.QueryRowContext(ctx,
 				`INSERT INTO projects (id, name, url, position, state, created_at)
 				 VALUES (?, ?, ?, (SELECT COALESCE(MAX(position) + 1, 0) FROM projects), ?, ?)
@@ -256,6 +341,7 @@ func (r *Registry) register(ctx context.Context, repo githubrepo.Repo) (Project,
 	}
 	delete(r.errs, p.ID)
 	r.cacheBoards(ctx, p, loaded)
+	r.cacheTemplates(ctx, p, template.LoadDir(dir))
 	p.Boards = r.boardIDs(p.ID)
 	r.log.InfoContext(ctx, "project registered", "project", p.Name, "project_id", p.ID, "created", created)
 	return p, created, nil
@@ -319,7 +405,7 @@ func (r *Registry) rows(ctx context.Context) ([]Project, error) {
 }
 
 func (r *Registry) setOrder(ctx context.Context, ids []string) error {
-	_, err := r.store.Mutate(ctx, func(tx *sql.Tx) error {
+	_, err := r.store.Mutate(ctx, func(tx *sql.Tx, _ int64) error {
 		for i, id := range ids {
 			if _, err := tx.ExecContext(ctx, `UPDATE projects SET position = ? WHERE id = ?`, i, id); err != nil {
 				return err

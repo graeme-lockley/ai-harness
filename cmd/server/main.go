@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/graeme-lockley/ai-harness/api"
+	"github.com/graeme-lockley/ai-harness/internal/cards"
 	"github.com/graeme-lockley/ai-harness/internal/gitclient"
 	"github.com/graeme-lockley/ai-harness/internal/githubrepo"
 	"github.com/graeme-lockley/ai-harness/internal/httpserver"
@@ -109,6 +110,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 
 	var registrar httpserver.ProjectRegistrar
 	var boards httpserver.BoardLister
+	var cardSvc httpserver.CardService
 	st, err := d.openStore(ctx, layout.StoreDB())
 	if err != nil {
 		log.ErrorContext(ctx, "store will not open", "path", layout.StoreDB(), "err", err)
@@ -125,6 +127,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 		snap.SetStore(layout.StoreDB(), nil, reg)
 		registrar = reg
 		boards = reg
+		cardSvc = cards.New(st, reg, log)
 	}
 
 	ln, err := d.listen("tcp", *listenAddr)
@@ -134,7 +137,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 	}
 	snap.SetListen(ln.Addr().String())
 
-	hs := &http.Server{Handler: httpserver.New(snap, registrar, boards, log).Handler()}
+	hs := &http.Server{Handler: httpserver.New(snap, registrar, boards, cardSvc, log).Handler()}
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- hs.Serve(ln) }()
 

@@ -203,6 +203,40 @@ func TestRun_ReposRegisteredAndServed(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("POST /projects existing = %d", resp.StatusCode)
 	}
+
+	resp, err = http.Post("http://"+r.addr+"/cards", "application/json",
+		strings.NewReader(`{"project":"acme/tools","board":"build","template":"story","submit":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var created api.Card
+	if err := json.NewDecoder(resp.Body).Decode(&created); err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated || created.Position.Column != "intake" || created.Body != "## Scope\n\n" {
+		t.Fatalf("POST /cards = %d %+v", resp.StatusCode, created)
+	}
+	cresp, err := http.Get("http://" + r.addr + "/cards/" + created.Id[:8])
+	if err != nil {
+		t.Fatal(err)
+	}
+	cresp.Body.Close()
+	if cresp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /cards/{prefix} = %d", cresp.StatusCode)
+	}
+	bresp, err = http.Get("http://" + r.addr + "/boards")
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap = api.BoardsSnapshot{}
+	if err := json.NewDecoder(bresp.Body).Decode(&snap); err != nil {
+		t.Fatal(err)
+	}
+	bresp.Body.Close()
+	if ready := snap.Projects[1].Boards[0].Columns[0].Ready; len(ready) != 1 || ready[0].Id != created.Id {
+		t.Fatalf("intake ready = %+v", ready)
+	}
 	r.stop(t)
 
 	first := r.stderr.String()
@@ -211,7 +245,7 @@ func TestRun_ReposRegisteredAndServed(t *testing.T) {
 		clones[0]["dir"] != filepath.Join(home, "repos", "other", "tools") || clones[0]["level"] != "INFO" {
 		t.Errorf("clone records = %v", clones)
 	}
-	if s := byMsg(recs, "store opened"); len(s) != 1 || s[0]["from_version"] != float64(0) || s[0]["to_version"] != float64(1) {
+	if s := byMsg(recs, "store opened"); len(s) != 1 || s[0]["from_version"] != float64(0) || s[0]["to_version"] != float64(2) {
 		t.Errorf("store opened = %v", s)
 	}
 	if p := byMsg(recs, "pi probed"); len(p) != 1 || p[0]["found"] != true || p[0]["path"] != "/bin/pi" {
@@ -259,7 +293,7 @@ func TestRun_ReposRegisteredAndServed(t *testing.T) {
 	if len(byMsg(recs2, "git")) != 0 {
 		t.Error("info level must not log git command lines")
 	}
-	if s := byMsg(recs2, "store opened"); len(s) != 1 || s[0]["from_version"] != float64(1) || s[0]["to_version"] != float64(1) {
+	if s := byMsg(recs2, "store opened"); len(s) != 1 || s[0]["from_version"] != float64(2) || s[0]["to_version"] != float64(2) {
 		t.Errorf("store opened on restart = %v", s)
 	}
 	file, _ = os.ReadFile(serverLog)

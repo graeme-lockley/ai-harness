@@ -1,19 +1,19 @@
-# Story
-
-Frontmatter (required on every card):
-
-```yaml
-id: <guid>
-title: <short title>
-board: build
-priority: normal   # high | normal
-template: story
-created_at: <RFC3339>
-```
+---
+id: story
+version: 1
+sections:
+  - heading: Scope
+    guidance: "What changes and what stays out of scope. Start with `Builds on:` naming the card this one follows."
+  - heading: Tasks
+    kind: checklist
+    guidance: "Small, checkable steps; tick each as it lands."
+  - heading: Acceptance criteria
+    guidance: "Observable outcomes a reviewer can check, including the coverage gate."
+---
 
 ## Scope
 
-What changes, and what stays out of scope.
+Builds on: …
 
 ## Tasks
 
@@ -22,3 +22,4 @@ What changes, and what stays out of scope.
 ## Acceptance criteria
 
 - …
+- `./scripts/check-coverage.sh` passes at 100%

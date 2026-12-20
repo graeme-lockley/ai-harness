@@ -92,21 +92,21 @@ func (s *Store) DB() *sql.DB { return s.db }
 // Close closes the database.
 func (s *Store) Close() error { return s.db.Close() }
 
-// Mutate runs fn in a transaction and advances the global seq in the same transaction.
-// It returns the new seq.
-func (s *Store) Mutate(ctx context.Context, fn func(*sql.Tx) error) (int64, error) {
+// Mutate advances the global seq and runs fn in the same transaction, passing it the new seq so
+// history events can record it. It returns the new seq.
+func (s *Store) Mutate(ctx context.Context, fn func(tx *sql.Tx, seq int64) error) (int64, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
 	defer tx.Rollback()
-	if err := fn(tx); err != nil {
-		return 0, err
-	}
 	var seq int64
 	if err := tx.QueryRowContext(ctx,
 		`UPDATE store_meta SET seq = seq + 1 WHERE id = 1 RETURNING seq`).Scan(&seq); err != nil {
 		return 0, fmt.Errorf("advance seq: %w", err)
+	}
+	if err := fn(tx, seq); err != nil {
+		return 0, err
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, err

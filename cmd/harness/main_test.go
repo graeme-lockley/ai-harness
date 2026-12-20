@@ -32,14 +32,14 @@ func TestBaseURL(t *testing.T) {
 
 func TestRun_NoArgs(t *testing.T) {
 	var stderr bytes.Buffer
-	if code := run(nil, io.Discard, &stderr, getenvEmpty, http.DefaultClient); code != 2 || !strings.Contains(stderr.String(), "Usage:") {
+	if code := run(nil, nil, io.Discard, &stderr, getenvEmpty, http.DefaultClient); code != 2 || !strings.Contains(stderr.String(), "Usage:") {
 		t.Fatalf("code=%d stderr=%q", code, stderr.String())
 	}
 }
 
 func TestRun_HelpVariants(t *testing.T) {
 	for _, cmd := range []string{"help", "-h", "--help"} {
-		if code := run([]string{cmd}, io.Discard, io.Discard, getenvEmpty, http.DefaultClient); code != 0 {
+		if code := run([]string{cmd}, nil, io.Discard, io.Discard, getenvEmpty, http.DefaultClient); code != 0 {
 			t.Fatalf("%s: code = %d", cmd, code)
 		}
 	}
@@ -47,7 +47,7 @@ func TestRun_HelpVariants(t *testing.T) {
 
 func TestRun_UnknownCommand(t *testing.T) {
 	var stderr bytes.Buffer
-	if code := run([]string{"nope"}, io.Discard, &stderr, getenvEmpty, http.DefaultClient); code != 2 || !strings.Contains(stderr.String(), "unknown command") {
+	if code := run([]string{"nope"}, nil, io.Discard, &stderr, getenvEmpty, http.DefaultClient); code != 2 || !strings.Contains(stderr.String(), "unknown command") {
 		t.Fatalf("code=%d stderr=%q", code, stderr.String())
 	}
 }
@@ -55,7 +55,7 @@ func TestRun_UnknownCommand(t *testing.T) {
 func TestRun_CommandHelp(t *testing.T) {
 	for _, args := range [][]string{{"health", "-h"}, {"project", "--help"}} {
 		var stdout bytes.Buffer
-		if code := run(args, &stdout, io.Discard, getenvEmpty, http.DefaultClient); code != 0 || !strings.Contains(stdout.String(), "Usage: harness "+args[0]) {
+		if code := run(args, nil, &stdout, io.Discard, getenvEmpty, http.DefaultClient); code != 0 || !strings.Contains(stdout.String(), "Usage: harness "+args[0]) {
 			t.Fatalf("%v: code=%d stdout=%q", args, code, stdout.String())
 		}
 	}
@@ -74,7 +74,7 @@ func TestRun_ArgumentErrors(t *testing.T) {
 	}
 	for _, tc := range cases {
 		var stderr bytes.Buffer
-		if code := run(tc.args, io.Discard, &stderr, getenvEmpty, http.DefaultClient); code != 2 || !strings.Contains(stderr.String(), tc.msg) {
+		if code := run(tc.args, nil, io.Discard, &stderr, getenvEmpty, http.DefaultClient); code != 2 || !strings.Contains(stderr.String(), tc.msg) {
 			t.Errorf("%v: code=%d stderr=%q", tc.args, code, stderr.String())
 		}
 	}
@@ -96,7 +96,7 @@ func healthServer(t *testing.T, status int) *httptest.Server {
 func TestRun_HealthSuccess(t *testing.T) {
 	ts := healthServer(t, http.StatusOK)
 	var stdout bytes.Buffer
-	if code := run([]string{"health", "--addr", ts.URL}, &stdout, io.Discard, getenvEmpty, ts.Client()); code != 0 {
+	if code := run([]string{"health", "--addr", ts.URL}, nil, &stdout, io.Discard, getenvEmpty, ts.Client()); code != 0 {
 		t.Fatalf("code = %d", code)
 	}
 	var h api.Health
@@ -113,7 +113,7 @@ func TestRun_HealthFromEnv(t *testing.T) {
 		}
 		return ""
 	}
-	if code := run([]string{"health"}, io.Discard, io.Discard, getenv, ts.Client()); code != 0 {
+	if code := run([]string{"health"}, nil, io.Discard, io.Discard, getenv, ts.Client()); code != 0 {
 		t.Fatalf("code = %d", code)
 	}
 }
@@ -121,14 +121,14 @@ func TestRun_HealthFromEnv(t *testing.T) {
 func TestRun_HealthUnavailablePrintsBodyAndExits1(t *testing.T) {
 	ts := healthServer(t, http.StatusServiceUnavailable)
 	var stdout, stderr bytes.Buffer
-	code := run([]string{"health", "--addr", ts.URL}, &stdout, &stderr, getenvEmpty, ts.Client())
+	code := run([]string{"health", "--addr", ts.URL}, nil, &stdout, &stderr, getenvEmpty, ts.Client())
 	if code != 1 || !strings.Contains(stdout.String(), `"listen"`) || !strings.Contains(stderr.String(), "unavailable") {
 		t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 	}
 }
 
 func TestRun_HealthRequestError(t *testing.T) {
-	code := run([]string{"health", "--addr", "127.0.0.1:1"}, io.Discard, io.Discard, getenvEmpty, &http.Client{Timeout: 50 * time.Millisecond})
+	code := run([]string{"health", "--addr", "127.0.0.1:1"}, nil, io.Discard, io.Discard, getenvEmpty, &http.Client{Timeout: 50 * time.Millisecond})
 	if code != 1 {
 		t.Fatalf("code = %d", code)
 	}
@@ -215,7 +215,7 @@ func TestRun_ProjectAdd(t *testing.T) {
 	for _, status := range []int{http.StatusCreated, http.StatusOK} {
 		ts := projectServer(t, status, body)
 		var stdout bytes.Buffer
-		code := run([]string{"project", "add", "https://github.com/acme/tools", "--addr", ts.URL}, &stdout, io.Discard, getenvEmpty, ts.Client())
+		code := run([]string{"project", "add", "https://github.com/acme/tools", "--addr", ts.URL}, nil, &stdout, io.Discard, getenvEmpty, ts.Client())
 		if code != 0 || !strings.Contains(stdout.String(), `"acme/tools"`) {
 			t.Fatalf("%d: code=%d stdout=%q", status, code, stdout.String())
 		}
@@ -237,13 +237,13 @@ func TestRun_ProjectAddErrors(t *testing.T) {
 	for _, tc := range cases {
 		ts := projectServer(t, tc.status, tc.body)
 		var stderr bytes.Buffer
-		code := run([]string{"project", "add", "https://github.com/acme/tools", "--addr", ts.URL}, io.Discard, &stderr, getenvEmpty, ts.Client())
+		code := run([]string{"project", "add", "https://github.com/acme/tools", "--addr", ts.URL}, nil, io.Discard, &stderr, getenvEmpty, ts.Client())
 		if code != 1 || !strings.Contains(stderr.String(), tc.msg) {
 			t.Errorf("%s: code=%d stderr=%q", tc.name, code, stderr.String())
 		}
 	}
 
-	code := run([]string{"project", "add", "https://github.com/acme/tools", "--addr", "127.0.0.1:1"}, io.Discard, io.Discard, getenvEmpty, &http.Client{Timeout: 50 * time.Millisecond})
+	code := run([]string{"project", "add", "https://github.com/acme/tools", "--addr", "127.0.0.1:1"}, nil, io.Discard, io.Discard, getenvEmpty, &http.Client{Timeout: 50 * time.Millisecond})
 	if code != 1 {
 		t.Errorf("unreachable: code = %d", code)
 	}
@@ -296,7 +296,7 @@ func boardsServer(t *testing.T, status int, body string) *httptest.Server {
 
 const boardsBody = `{"projects":[
  {"id":"6e492a7c-bb12-46a1-bf88-c96427f02a33","name":"acme/tools","boards":[
-  {"id":"build","priority":2,"state":"valid","errors":[],"entry":"intake","closed":[],"stranded":[{"id":"c9"}],"columns":[
+  {"id":"build","priority":2,"state":"valid","errors":[],"entry":"intake","draft":[{"id":"d1"},{"id":"d2"}],"closed":[],"stranded":[{"id":"c9"}],"columns":[
    {"id":"intake","wip":null,"action":"human","gates":[],"ready":[{"id":"c1"}],"doing":[],"done":[],"published":[]},
    {"id":"implement","wip":2,"action":"agent","gates":["unit"],"ready":[],"doing":[],"done":[],"published":[]}]},
   {"id":"ideas","priority":1,"state":"invalid","errors":["entry \"x\" is not a column of this board"],"entry":"","closed":[],"stranded":[],"columns":[]}]},
@@ -305,14 +305,14 @@ const boardsBody = `{"projects":[
 func TestRun_Status(t *testing.T) {
 	ts := boardsServer(t, http.StatusOK, boardsBody)
 	var stdout bytes.Buffer
-	if code := run([]string{"status", "--addr", ts.URL}, &stdout, io.Discard, getenvEmpty, ts.Client()); code != 0 {
+	if code := run([]string{"status", "--addr", ts.URL}, nil, &stdout, io.Discard, getenvEmpty, ts.Client()); code != 0 {
 		t.Fatalf("code = %d", code)
 	}
 	want := `acme/tools
   build (priority 2)
     intake     wip unlimited  ready 1  doing 0  done 0  published 0
     implement  wip 2          ready 0  doing 0  done 0  published 0
-    closed 0   stranded 1
+    draft 2    closed 0       stranded 1
   ideas (priority 1) invalid:
     - entry "x" is not a column of this board
 other/empty
@@ -326,7 +326,7 @@ other/empty
 func TestRun_StatusJSON(t *testing.T) {
 	ts := boardsServer(t, http.StatusOK, boardsBody)
 	var stdout bytes.Buffer
-	if code := run([]string{"status", "--json", "--addr", ts.URL}, &stdout, io.Discard, getenvEmpty, ts.Client()); code != 0 {
+	if code := run([]string{"status", "--json", "--addr", ts.URL}, nil, &stdout, io.Discard, getenvEmpty, ts.Client()); code != 0 {
 		t.Fatalf("code = %d", code)
 	}
 	var snap api.BoardsSnapshot
@@ -338,7 +338,7 @@ func TestRun_StatusJSON(t *testing.T) {
 func TestRun_StatusNoProjects(t *testing.T) {
 	ts := boardsServer(t, http.StatusOK, `{"projects":[]}`)
 	var stdout bytes.Buffer
-	if code := run([]string{"status", "--addr", ts.URL}, &stdout, io.Discard, getenvEmpty, ts.Client()); code != 0 || stdout.String() != "no projects registered\n" {
+	if code := run([]string{"status", "--addr", ts.URL}, nil, &stdout, io.Discard, getenvEmpty, ts.Client()); code != 0 || stdout.String() != "no projects registered\n" {
 		t.Fatalf("code=%d stdout=%q", code, stdout.String())
 	}
 }
@@ -356,7 +356,7 @@ func TestRun_StatusErrors(t *testing.T) {
 	for _, tc := range cases {
 		ts := boardsServer(t, tc.status, tc.body)
 		var stderr bytes.Buffer
-		if code := run([]string{"status", "--addr", ts.URL}, io.Discard, &stderr, getenvEmpty, ts.Client()); code != 1 || !strings.Contains(stderr.String(), tc.msg) {
+		if code := run([]string{"status", "--addr", ts.URL}, nil, io.Discard, &stderr, getenvEmpty, ts.Client()); code != 1 || !strings.Contains(stderr.String(), tc.msg) {
 			t.Errorf("%s: code=%d stderr=%q", tc.name, code, stderr.String())
 		}
 	}
@@ -366,10 +366,10 @@ func TestRun_StatusErrors(t *testing.T) {
 		t.Error("expected write error")
 	}
 	var stderr bytes.Buffer
-	if code := run([]string{"status", "extra"}, io.Discard, &stderr, getenvEmpty, nil); code != 2 || !strings.Contains(stderr.String(), "Usage: harness status") {
+	if code := run([]string{"status", "extra"}, nil, io.Discard, &stderr, getenvEmpty, nil); code != 2 || !strings.Contains(stderr.String(), "Usage: harness status") {
 		t.Errorf("extra arg: code=%d stderr=%q", code, stderr.String())
 	}
-	if code := run([]string{"health", "--json"}, io.Discard, io.Discard, getenvEmpty, nil); code != 2 {
+	if code := run([]string{"health", "--json"}, nil, io.Discard, io.Discard, getenvEmpty, nil); code != 2 {
 		t.Errorf("--json on health: code=%d", code)
 	}
 }

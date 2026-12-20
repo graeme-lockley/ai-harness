@@ -33,8 +33,8 @@ func TestOpen_MigratesAndIsIdempotent(t *testing.T) {
 	if s.Path() != path {
 		t.Errorf("Path = %q", s.Path())
 	}
-	if from, to := s.Migrated(); from != 0 || to != 1 {
-		t.Errorf("first open Migrated = %d, %d; want 0, 1", from, to)
+	if from, to := s.Migrated(); from != 0 || to != 2 {
+		t.Errorf("first open Migrated = %d, %d; want 0, 2", from, to)
 	}
 	if _, err := s.DB().ExecContext(ctx,
 		`INSERT INTO projects (id, name, url, position, state, created_at) VALUES ('u1','a/b','https://github.com/a/b',0,'serving','t')`); err != nil {
@@ -47,8 +47,8 @@ func TestOpen_MigratesAndIsIdempotent(t *testing.T) {
 		t.Fatalf("reopen: %v", err)
 	}
 	defer s2.Close()
-	if from, to := s2.Migrated(); from != 1 || to != 1 {
-		t.Errorf("reopen Migrated = %d, %d; want 1, 1", from, to)
+	if from, to := s2.Migrated(); from != 2 || to != 2 {
+		t.Errorf("reopen Migrated = %d, %d; want 2, 2", from, to)
 	}
 	var n int
 	if err := s2.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM projects`).Scan(&n); err != nil || n != 1 {
@@ -67,11 +67,12 @@ func TestMutate_AdvancesSeq(t *testing.T) {
 	if seq, err := s.Seq(ctx); err != nil || seq != 0 {
 		t.Fatalf("initial seq = %d, %v", seq, err)
 	}
-	seq, err := s.Mutate(ctx, func(tx *sql.Tx) error { return nil })
-	if err != nil || seq != 1 {
-		t.Fatalf("Mutate seq = %d, %v", seq, err)
+	var seen int64
+	seq, err := s.Mutate(ctx, func(_ *sql.Tx, seq int64) error { seen = seq; return nil })
+	if err != nil || seq != 1 || seen != 1 {
+		t.Fatalf("Mutate seq = %d (fn saw %d), %v", seq, seen, err)
 	}
-	seq, _ = s.Mutate(ctx, func(tx *sql.Tx) error { return nil })
+	seq, _ = s.Mutate(ctx, func(tx *sql.Tx, _ int64) error { return nil })
 	if seq != 2 {
 		t.Fatalf("second Mutate seq = %d", seq)
 	}
@@ -81,7 +82,7 @@ func TestMutate_FnErrorRollsBack(t *testing.T) {
 	ctx := context.Background()
 	s := openTemp(t)
 	boom := errors.New("boom")
-	_, err := s.Mutate(ctx, func(tx *sql.Tx) error {
+	_, err := s.Mutate(ctx, func(tx *sql.Tx, _ int64) error {
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO projects (id, name, url, position, state, created_at) VALUES ('u1','a/b','u',0,'serving','t')`); err != nil {
 			return err
@@ -104,12 +105,13 @@ func TestMutate_FnErrorRollsBack(t *testing.T) {
 func TestMutate_AdvanceSeqError(t *testing.T) {
 	ctx := context.Background()
 	s := openTemp(t)
-	_, err := s.Mutate(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `DROP TABLE store_meta`)
-		return err
-	})
-	if err == nil {
-		t.Fatal("expected advance seq error")
+	if _, err := s.DB().ExecContext(ctx, `DROP TABLE store_meta`); err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	_, err := s.Mutate(ctx, func(*sql.Tx, int64) error { called = true; return nil })
+	if err == nil || called {
+		t.Fatalf("expected advance seq error before fn; err=%v called=%v", err, called)
 	}
 }
 
@@ -123,7 +125,7 @@ func TestMutate_CommitError(t *testing.T) {
 		`CREATE TABLE child (pid INTEGER REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED)`); err != nil {
 		t.Fatal(err)
 	}
-	_, err := s.Mutate(ctx, func(tx *sql.Tx) error {
+	_, err := s.Mutate(ctx, func(tx *sql.Tx, _ int64) error {
 		_, err := tx.ExecContext(ctx, `INSERT INTO child (pid) VALUES (42)`)
 		return err
 	})
@@ -136,7 +138,7 @@ func TestClosedStoreErrors(t *testing.T) {
 	ctx := context.Background()
 	s := openTemp(t)
 	s.Close()
-	if _, err := s.Mutate(ctx, func(*sql.Tx) error { return nil }); err == nil {
+	if _, err := s.Mutate(ctx, func(*sql.Tx, int64) error { return nil }); err == nil {
 		t.Error("Mutate on closed store should fail")
 	}
 	if _, err := s.Seq(ctx); err == nil {

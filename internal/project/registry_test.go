@@ -278,6 +278,97 @@ func TestBoards_StoreError(t *testing.T) {
 	}
 }
 
+func TestRegister_LoadsTemplates(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	files := map[string]string{".ai-harness/templates/epic.md": "---\nid: epic\nversion: 3\n---\n"}
+	for k, v := range testgit.HarnessFiles {
+		files[k] = v
+	}
+	f.remotes["acme/tools"] = testgit.Bare(t, "main", files)
+	if _, _, err := f.reg.Register(ctx, "https://github.com/acme/tools"); err != nil {
+		t.Fatal(err)
+	}
+	d, err := f.reg.Definitions(ctx, "", "build")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !d.Templates["story"].Valid() || d.Templates["epic"].Valid() {
+		t.Errorf("templates = %+v", d.Templates)
+	}
+	if rec := f.only(t, "template loaded"); rec["project"] != "acme/tools" || rec["template"] != "story" {
+		t.Errorf("template loaded = %v", rec)
+	}
+	if rec := f.only(t, "template invalid"); rec["template"] != "epic" || rec["level"] != "WARN" || rec["errors"] == nil {
+		t.Errorf("template invalid = %v", rec)
+	}
+}
+
+func TestStart_RefreshLoadsTemplates(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.remote(t, "acme/a")
+	if _, _, err := f.reg.Register(ctx, "https://github.com/acme/a"); err != nil {
+		t.Fatal(err)
+	}
+	testgit.Commit(t, f.remotes["acme/a"], "main", ".ai-harness/templates/bug.md", "---\nid: bug\nversion: 1\n---\n")
+	if err := f.reg.Start(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	d, _ := f.reg.Definitions(ctx, "acme/a", "build")
+	if !d.Templates["bug"].Valid() {
+		t.Errorf("templates after refresh = %+v", d.Templates)
+	}
+}
+
+func TestDefinitions(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.remote(t, "acme/a")
+	f.remote(t, "acme/b")
+	a, _, err := f.reg.Register(ctx, "https://github.com/acme/a")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	d, err := f.reg.Definitions(ctx, "", "build")
+	if err != nil || d.Project.Name != "acme/a" || d.Board.Ref.ID != "build" {
+		t.Fatalf("unique board: %+v %v", d, err)
+	}
+	if _, err := f.reg.Definitions(ctx, "", "ideas"); !errors.Is(err, ErrUnknownBoard) {
+		t.Errorf("unknown board: %v", err)
+	}
+	if _, err := f.reg.Definitions(ctx, "acme/zzz", "build"); !errors.Is(err, ErrUnknownProject) || !strings.Contains(err.Error(), "acme/zzz is not registered") {
+		t.Errorf("unknown project: %v", err)
+	}
+
+	if _, _, err := f.reg.Register(ctx, "https://github.com/acme/b"); err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.reg.Definitions(ctx, "", "build")
+	if !errors.Is(err, ErrAmbiguousBoard) || !strings.Contains(err.Error(), "acme/a, acme/b") {
+		t.Errorf("ambiguous: %v", err)
+	}
+	if d, err := f.reg.Definitions(ctx, "acme/b", "build"); err != nil || d.Project.Name != "acme/b" {
+		t.Errorf("qualified: %+v %v", d, err)
+	}
+
+	if d, err := f.reg.Lookup(ctx, a.ID, "build"); err != nil || d.Project.ID != a.ID || d.Templates["story"].Template.ID != "story" {
+		t.Errorf("lookup: %+v %v", d, err)
+	}
+	if _, err := f.reg.Lookup(ctx, a.ID, "ideas"); !errors.Is(err, ErrUnknownBoard) {
+		t.Errorf("lookup unknown board: %v", err)
+	}
+
+	f.st.Close()
+	if _, err := f.reg.Definitions(ctx, "", "build"); err == nil {
+		t.Error("Definitions: expected store error")
+	}
+	if _, err := f.reg.Lookup(ctx, a.ID, "build"); err == nil {
+		t.Error("Lookup: expected store error")
+	}
+}
+
 func TestRegister_InsertFails(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)

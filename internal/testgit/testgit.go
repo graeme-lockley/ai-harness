@@ -12,6 +12,7 @@ import (
 var HarnessFiles = map[string]string{
 	".ai-harness/harness.yaml":            "integration: branch\nboards:\n  - { id: build, priority: 1 }\n",
 	".ai-harness/boards/build.board.yaml": "id: build\nversion: 1\nentry: intake\ncolumns:\n  - id: intake\n    wip: unlimited\n    action: { type: human }\n",
+	".ai-harness/templates/story.md":      "---\nid: story\nversion: 1\nfields:\n  - { name: estimate, type: enum, values: [s, m, l] }\nsections:\n  - { heading: Scope }\n---\n## Scope\n\n",
 }
 
 // Bare creates a bare repository whose branch holds files, and returns its path.

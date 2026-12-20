@@ -18,6 +18,8 @@ tags:
     description: Project registration
   - name: boards
     description: Board snapshots
+  - name: cards
+    description: Creating, reading and submitting cards
 
 paths:
   /health:
@@ -139,7 +141,217 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /cards:
+    post:
+      tags: [cards]
+      operationId: newCard
+      summary: Create a card
+      description: |
+        Creates a card in the board's `draft` holding column, or at the bottom of the entry
+        column's `ready` when `submit` is true. Content is never judged: an undeclared field, a
+        missing section or an unknown template is stored as written. The fixed header keys and
+        `facts` keep the harness's values; discarded changes are listed in `notes`. An `id` in
+        the content's frontmatter is used if no card has it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CardNewRequest"
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Card"
+        "400":
+          description: "`invalid_request` (malformed body, or no board or template)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "`unknown_project` or `unknown_board` — not served"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "`ambiguous_board` (name the project), `card_exists` (the supplied id is taken) or `invalid_board` (submit to a board with errors)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: "`invalid_frontmatter` — the frontmatter is not valid YAML"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "`store_unavailable`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /cards/{ref}:
+    parameters:
+      - $ref: "#/components/parameters/CardRefParam"
+    get:
+      tags: [cards]
+      operationId: getCard
+      summary: Read one card
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Card"
+        "404":
+          description: "`card_not_found`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "`ambiguous_card` — the prefix matches more than one card"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "`store_unavailable`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /cards/{ref}/content:
+    parameters:
+      - $ref: "#/components/parameters/CardRefParam"
+    put:
+      tags: [cards]
+      operationId: editCard
+      summary: Replace a draft's content
+      description: |
+        Replaces the fields and body of a card in `draft`. `title` and `priority` are taken
+        from the content when present; the fixed header and `facts` are kept.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CardContentRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Card"
+        "400":
+          description: "`invalid_request` (malformed body)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "`card_not_found`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "`ambiguous_card` or `not_draft` — the card has been submitted"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: "`invalid_frontmatter`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "`store_unavailable`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /cards/{ref}/submit:
+    parameters:
+      - $ref: "#/components/parameters/CardRefParam"
+    post:
+      tags: [cards]
+      operationId: submitCard
+      summary: Move a draft into the flow
+      description: The author's "this card is finished" — `draft` to the bottom of the entry column's `ready`.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Card"
+        "404":
+          description: "`card_not_found` or `unknown_board` (the board is no longer served)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "`ambiguous_card`, `not_draft` or `invalid_board`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "`store_unavailable`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
 components:
+  parameters:
+    CardRefParam:
+      name: ref
+      in: path
+      required: true
+      description: A card GUID or any unique prefix of one
+      schema:
+        type: string
+
+
   schemas:
     BoardsSnapshot:
       type: object
@@ -169,7 +381,7 @@ components:
 
     Board:
       type: object
-      required: [id, priority, state, errors, entry, columns, closed, stranded]
+      required: [id, priority, state, errors, entry, columns, draft, closed, stranded]
       properties:
         id:
           type: string
@@ -192,6 +404,11 @@ components:
           items:
             $ref: "#/components/schemas/Column"
           description: Declared columns in board order (also rank order, left to right); empty when the board is invalid
+        draft:
+          type: array
+          items:
+            $ref: "#/components/schemas/CardRef"
+          description: Cards their author has not submitted yet
         closed:
           type: array
           items:
@@ -252,6 +469,102 @@ components:
         id:
           type: string
           description: Card GUID
+
+    CardNewRequest:
+      type: object
+      required: [board, template]
+      properties:
+        project:
+          type: string
+          description: "`owner/repo`; may be omitted when only one served project has the board"
+        board:
+          type: string
+        template:
+          type: string
+        content:
+          type: string
+          description: The card file (frontmatter and body); omitted or empty starts from the template's body
+        submit:
+          type: boolean
+          description: Create and submit in one write
+
+    CardContentRequest:
+      type: object
+      required: [content]
+      properties:
+        content:
+          type: string
+          description: The card file (frontmatter and body)
+
+    Card:
+      type: object
+      required: [id, project, board, template, title, priority, created_by, created_at, fields, facts, body, file, position, revision, notes]
+      properties:
+        id:
+          type: string
+        project:
+          $ref: "#/components/schemas/CardProject"
+        board:
+          type: string
+        template:
+          type: string
+        title:
+          type: string
+        priority:
+          type: string
+          enum: [high, normal]
+        created_by:
+          type: string
+        created_at:
+          type: string
+          description: RFC 3339
+        fields:
+          type: object
+          additionalProperties: true
+          description: Authored frontmatter keys other than the header, as written
+        facts:
+          type: object
+          additionalProperties: true
+          description: Evidence recorded by the coordinator
+        body:
+          type: string
+        file:
+          type: string
+          description: The rendered card file
+        position:
+          $ref: "#/components/schemas/CardPosition"
+        revision:
+          type: integer
+          description: Content revision; 1 at creation
+        notes:
+          type: array
+          items:
+            type: string
+          description: Protected changes discarded by this write; empty on reads
+
+    CardProject:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+
+    CardPosition:
+      type: object
+      required: [column, sub_column]
+      properties:
+        column:
+          type: string
+          description: A column id, or the holding column `draft`, `closed` or `stranded`
+        sub_column:
+          type: string
+          enum: [ready, doing, done, published]
+          nullable: true
+          x-go-type-skip-optional-pointer: false
+          description: Null in a holding column
 
     ProjectAddRequest:
       type: object

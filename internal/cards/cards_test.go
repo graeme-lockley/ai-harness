@@ -1,0 +1,468 @@
+package cards
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/graeme-lockley/ai-harness/internal/board"
+	"github.com/graeme-lockley/ai-harness/internal/cardfile"
+	"github.com/graeme-lockley/ai-harness/internal/project"
+	"github.com/graeme-lockley/ai-harness/internal/store"
+	"github.com/graeme-lockley/ai-harness/internal/template"
+)
+
+const (
+	projectID = "6e492a7c-bb12-46a1-bf88-c96427f02a33"
+	seedID    = "74b3edb2-0c70-4ef6-9dfa-c14573065038"
+)
+
+const buildBoard = "id: build\nversion: 1\nentry: intake\ncolumns:\n  - id: intake\n    wip: unlimited\n    action: { type: human }\n"
+
+const storyTemplate = "---\nid: story\nversion: 1\nfields:\n  - { name: estimate, type: enum, values: [s, m, l] }\nsections:\n  - { heading: Scope }\n---\n## Scope\n\n"
+
+// stubDefs serves one project with the build board, or returns err.
+type stubDefs struct {
+	d   project.Definitions
+	err error
+}
+
+func (s *stubDefs) Definitions(_ context.Context, projectName, boardID string) (project.Definitions, error) {
+	if s.err != nil {
+		return project.Definitions{}, s.err
+	}
+	if boardID != s.d.Board.Ref.ID {
+		return project.Definitions{}, fmt.Errorf("%w: %s", project.ErrUnknownBoard, boardID)
+	}
+	return s.d, nil
+}
+
+func (s *stubDefs) Lookup(_ context.Context, projectID, boardID string) (project.Definitions, error) {
+	if s.err != nil || boardID != s.d.Board.Ref.ID {
+		return project.Definitions{}, fmt.Errorf("%w: %s", project.ErrUnknownBoard, boardID)
+	}
+	return s.d, nil
+}
+
+type fixture struct {
+	svc  *Service
+	st   *store.Store
+	defs *stubDefs
+	logs *bytes.Buffer
+	ids  []string
+}
+
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "harness.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	if _, err := st.DB().Exec(`INSERT INTO projects (id, name, url, position, state, created_at)
+		VALUES (?, 'acme/tools', 'https://github.com/acme/tools', 0, 'serving', 't')`, projectID); err != nil {
+		t.Fatal(err)
+	}
+	b, errs := board.ParseBoard("build", []byte(buildBoard))
+	if len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	tp, terrs := template.Parse("story", []byte(storyTemplate))
+	if len(terrs) != 0 {
+		t.Fatal(terrs)
+	}
+	defs := &stubDefs{d: project.Definitions{
+		Project:   project.Project{ID: projectID, Name: "acme/tools"},
+		Board:     board.Loaded{Ref: board.BoardRef{ID: "build", Priority: 1}, Board: b},
+		Templates: map[string]template.Loaded{"story": {Template: tp}},
+	}}
+	f := &fixture{st: st, defs: defs, logs: &bytes.Buffer{}}
+	f.svc = New(st, defs, slog.New(slog.NewJSONHandler(f.logs, nil)))
+	n := 0
+	f.svc.newID = func() string {
+		n++
+		id := fmt.Sprintf("0000000%d-0000-4000-8000-000000000000", n)
+		f.ids = append(f.ids, id)
+		return id
+	}
+	f.svc.now = func() time.Time { return time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC) }
+	return f
+}
+
+func (f *fixture) records(t *testing.T, msg string) []map[string]any {
+	t.Helper()
+	var out []map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(f.logs.String()), "\n") {
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("bad record %q: %v", line, err)
+		}
+		if rec["msg"] == msg {
+			out = append(out, rec)
+		}
+	}
+	return out
+}
+
+func (f *fixture) events(t *testing.T, id string) []string {
+	t.Helper()
+	rows, err := f.st.DB().Query(`SELECT kind, seq, detail FROM card_events WHERE card_id = ? ORDER BY id`, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var kind, detail string
+		var seq int64
+		if err := rows.Scan(&kind, &seq, &detail); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, fmt.Sprintf("%s@%d %s", kind, seq, detail))
+	}
+	return out
+}
+
+func TestNew_DraftFromTemplate(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := cardfile.Header{ID: f.ids[0], Board: "build", Template: "story", Priority: "normal", CreatedBy: "human", CreatedAt: "2026-12-20T09:00:00Z"}
+	if c.Header != want || c.Body != "## Scope\n\n" || c.Position != (Position{Column: Draft}) || c.Revision != 1 || c.ProjectName != "acme/tools" {
+		t.Errorf("card = %+v", c)
+	}
+	if !strings.Contains(c.File, "id: "+f.ids[0]) || !strings.HasSuffix(c.File, "---\n## Scope\n\n") {
+		t.Errorf("file = %q", c.File)
+	}
+	if got := f.events(t, c.ID); !reflect.DeepEqual(got, []string{`created@1 {"column":"draft"}`}) {
+		t.Errorf("events = %v", got)
+	}
+	recs := f.records(t, "card created")
+	if len(recs) != 1 || recs[0]["project"] != "acme/tools" || recs[0]["board"] != "build" || recs[0]["card"] != c.ID ||
+		recs[0]["template"] != "story" || recs[0]["column"] != "draft" || recs[0]["level"] != "INFO" {
+		t.Errorf("card created = %v", recs)
+	}
+	if strings.Contains(f.logs.String(), "Scope") {
+		t.Error("card content must not be logged")
+	}
+}
+
+func TestNew_ContentKeptAsWritten(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	content := "---\nid: " + strings.ToUpper(seedID) + "\ntitle: Secret plan\nboard: other\npriority: high\nestimate: xl\nundeclared: [1, 2]\nfacts: { sha: abc }\n---\n\nNo sections at all.\n"
+	c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "nosuch", Content: content})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.ID != seedID || c.Title != "Secret plan" || c.Priority != "high" || c.Board != "build" || c.Template != "nosuch" {
+		t.Errorf("header = %+v", c.Header)
+	}
+	if !reflect.DeepEqual(c.Fields, map[string]any{"estimate": "xl", "undeclared": []any{1, 2}}) {
+		t.Errorf("fields = %#v", c.Fields)
+	}
+	if len(c.Facts) != 0 || c.Body != "\nNo sections at all.\n" {
+		t.Errorf("facts %v body %q", c.Facts, c.Body)
+	}
+	if len(c.Notes) != 2 || !strings.Contains(c.Notes[0], "`board`") || !strings.Contains(c.Notes[1], "`facts`") {
+		t.Errorf("notes = %q", c.Notes)
+	}
+	if strings.Contains(f.logs.String(), "Secret plan") {
+		t.Error("title must not be logged")
+	}
+
+	got, err := f.svc.Get(ctx, seedID[:8])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Fields["undeclared"] == nil || got.Title != "Secret plan" || got.File == "" {
+		t.Errorf("Get = %+v", got)
+	}
+}
+
+func TestNew_IDs(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	content := "---\nid: " + seedID + "\n---\nbody\n"
+	if _, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: content}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: content}); !errors.Is(err, ErrCardExists) {
+		t.Fatalf("repeat = %v, want ErrCardExists", err)
+	}
+	if got := f.events(t, seedID); len(got) != 1 {
+		t.Errorf("events after refused repeat = %v", got)
+	}
+
+	c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: "---\nid: card-7\n---\nbody\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.ID != f.ids[len(f.ids)-1] || len(c.Notes) != 1 || !strings.Contains(c.Notes[0], "`id` is set by the harness") {
+		t.Errorf("non-GUID id: %s %q", c.ID, c.Notes)
+	}
+}
+
+func TestNew_Submit(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	a, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Submit: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Submit: true})
+	if a.Position != (Position{Column: "intake", SubColumn: Ready}) {
+		t.Errorf("position = %+v", a.Position)
+	}
+	if got := f.events(t, a.ID); len(got) != 2 || got[1] != `transition@1 {"from":"draft","sub_column":"ready","to":"intake"}` {
+		t.Errorf("events = %v", got)
+	}
+	pos, err := f.svc.Positions(ctx, projectID, "build")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(pos[Position{"intake", Ready}], []string{a.ID, b.ID}) {
+		t.Errorf("positions = %v", pos)
+	}
+	if recs := f.records(t, "card submitted"); len(recs) != 2 || recs[0]["column"] != "intake" {
+		t.Errorf("card submitted = %v", recs)
+	}
+}
+
+func TestNew_Errors(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	if _, err := f.svc.New(ctx, NewRequest{Board: "ideas", Template: "story"}); !errors.Is(err, project.ErrUnknownBoard) {
+		t.Errorf("unknown board: %v", err)
+	}
+	var se *cardfile.SyntaxError
+	if _, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: "---\na: [\n---\n"}); !errors.As(err, &se) {
+		t.Errorf("bad yaml: %v", err)
+	}
+
+	f.defs.d.Board.Errors = []string{"broken"}
+	if _, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Submit: true}); !errors.Is(err, ErrInvalidBoard) {
+		t.Errorf("invalid board submit: %v", err)
+	}
+	if _, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"}); err != nil {
+		t.Errorf("a draft on an invalid board is still created: %v", err)
+	}
+	f.defs.d.Board.Errors = nil
+
+	if _, err := f.st.DB().Exec(`CREATE TRIGGER no_events BEFORE INSERT ON card_events BEGIN SELECT RAISE(ABORT, 'nope'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"}); err == nil || !strings.Contains(err.Error(), "nope") {
+		t.Errorf("event insert failure: %v", err)
+	}
+	if _, err := f.st.DB().Exec(`DROP TRIGGER no_events; CREATE TRIGGER no_cards BEFORE INSERT ON cards BEGIN SELECT RAISE(ABORT, 'nope'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"}); err == nil || !strings.Contains(err.Error(), "nope") {
+		t.Errorf("card insert failure: %v", err)
+	}
+}
+
+func TestSubmit(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	c, _ := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+	got, err := f.svc.Submit(ctx, c.ID[:8])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Position != (Position{"intake", Ready}) {
+		t.Errorf("position = %+v", got.Position)
+	}
+	if ev := f.events(t, c.ID); len(ev) != 2 || !strings.HasPrefix(ev[1], "transition@2 ") {
+		t.Errorf("events = %v", ev)
+	}
+	if recs := f.records(t, "card submitted"); len(recs) != 1 || recs[0]["card"] != c.ID {
+		t.Errorf("card submitted = %v", recs)
+	}
+	if _, err := f.svc.Submit(ctx, c.ID); !errors.Is(err, ErrNotDraft) {
+		t.Errorf("second submit: %v", err)
+	}
+}
+
+func TestSubmit_Errors(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	if _, err := f.svc.Submit(ctx, "abc"); !errors.Is(err, ErrCardNotFound) {
+		t.Errorf("not found: %v", err)
+	}
+	c, _ := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+
+	f.defs.d.Board.Errors = []string{"broken"}
+	if _, err := f.svc.Submit(ctx, c.ID); !errors.Is(err, ErrInvalidBoard) {
+		t.Errorf("invalid board: %v", err)
+	}
+	f.defs.d.Board.Errors = nil
+
+	f.defs.err = errors.New("gone")
+	if _, err := f.svc.Submit(ctx, c.ID); !errors.Is(err, project.ErrUnknownBoard) {
+		t.Errorf("board no longer served: %v", err)
+	}
+	f.defs.err = nil
+
+	if _, err := f.st.DB().Exec(`CREATE TRIGGER no_events BEFORE INSERT ON card_events BEGIN SELECT RAISE(ABORT, 'nope'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.Submit(ctx, c.ID); err == nil || !strings.Contains(err.Error(), "nope") {
+		t.Errorf("event failure: %v", err)
+	}
+	if _, err := f.st.DB().Exec(`DROP TRIGGER no_events; CREATE TRIGGER no_update BEFORE UPDATE ON cards BEGIN SELECT RAISE(ABORT, 'nope'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.Submit(ctx, c.ID); err == nil || !strings.Contains(err.Error(), "nope") {
+		t.Errorf("update failure: %v", err)
+	}
+	if _, err := f.st.DB().Exec(`DROP TRIGGER no_update`); err != nil {
+		t.Fatal(err)
+	}
+
+	// The card leaves draft between the read and the write.
+	if _, err := f.st.DB().Exec(`CREATE TRIGGER race BEFORE UPDATE ON cards BEGIN SELECT RAISE(IGNORE); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.Submit(ctx, c.ID); !errors.Is(err, ErrNotDraft) {
+		t.Errorf("raced submit: %v", err)
+	}
+}
+
+func TestEdit(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	c, _ := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: "---\ntitle: First\npriority: high\nzeta: 1\n---\nold\n"})
+	got, err := f.svc.Edit(ctx, c.ID, "---\nestimate: s\nboard: other\n---\nnew body\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Title != "First" || got.Priority != "high" || got.Body != "new body\n" || got.Revision != 2 {
+		t.Errorf("edited = %+v", got)
+	}
+	if !reflect.DeepEqual(got.Fields, map[string]any{"estimate": "s"}) || len(got.Notes) != 1 {
+		t.Errorf("fields %v notes %q", got.Fields, got.Notes)
+	}
+	if ev := f.events(t, c.ID); len(ev) != 2 || ev[1] != `content@2 {"revision":2}` {
+		t.Errorf("events = %v", ev)
+	}
+	if recs := f.records(t, "card edited"); len(recs) != 1 || recs[0]["revision"] != float64(2) {
+		t.Errorf("card edited = %v", recs)
+	}
+	stored, _ := f.svc.Get(ctx, c.ID)
+	if stored.Body != "new body\n" || stored.Revision != 2 || stored.Fields["estimate"] != "s" {
+		t.Errorf("stored = %+v", stored)
+	}
+
+	if _, err := f.svc.Submit(ctx, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.Edit(ctx, c.ID, "x"); !errors.Is(err, ErrNotDraft) {
+		t.Errorf("edit after submit: %v", err)
+	}
+}
+
+func TestEdit_Errors(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	var se *cardfile.SyntaxError
+	if _, err := f.svc.Edit(ctx, "abc", "---\na: [\n---\n"); !errors.As(err, &se) {
+		t.Errorf("bad yaml: %v", err)
+	}
+	if _, err := f.svc.Edit(ctx, "abc", "x"); !errors.Is(err, ErrCardNotFound) {
+		t.Errorf("not found: %v", err)
+	}
+	c, _ := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+	if _, err := f.st.DB().Exec(`CREATE TRIGGER no_events BEFORE INSERT ON card_events BEGIN SELECT RAISE(ABORT, 'nope'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.Edit(ctx, c.ID, "x"); err == nil || !strings.Contains(err.Error(), "nope") {
+		t.Errorf("event failure: %v", err)
+	}
+	if _, err := f.st.DB().Exec(`DROP TRIGGER no_events; CREATE TRIGGER race BEFORE UPDATE ON cards BEGIN SELECT RAISE(IGNORE); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.Edit(ctx, c.ID, "x"); !errors.Is(err, ErrNotDraft) {
+		t.Errorf("raced edit: %v", err)
+	}
+}
+
+func TestGet(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	a, _ := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+	f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+
+	if c, err := f.svc.Get(ctx, " "+strings.ToUpper(a.ID[:9])+" "); err != nil || c.ID != a.ID {
+		t.Errorf("prefix: %v %v", c.ID, err)
+	}
+	if _, err := f.svc.Get(ctx, "0000000"); !errors.Is(err, ErrAmbiguousCard) {
+		t.Errorf("ambiguous: %v", err)
+	}
+	for _, ref := range []string{"", "ffff", "00%", "zz"} {
+		if _, err := f.svc.Get(ctx, ref); !errors.Is(err, ErrCardNotFound) {
+			t.Errorf("%q: %v", ref, err)
+		}
+	}
+
+	f.defs.err = errors.New("gone")
+	if c, err := f.svc.Get(ctx, a.ID); err != nil || !strings.Contains(c.File, "id: "+a.ID) {
+		t.Errorf("Get with board no longer served: %v", err)
+	}
+}
+
+func TestGet_CorruptRows(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	c, _ := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+	for _, tc := range []struct{ name, set, want string }{
+		{"revision", `revision = 'x'`, "Scan"},
+		{"fields", `fields = 'nope'`, "fields"},
+		{"facts", `facts = 'nope'`, "facts"},
+	} {
+		if _, err := f.st.DB().Exec(`UPDATE cards SET revision = 1, fields = '{}', facts = '{}'`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.st.DB().Exec(`UPDATE cards SET ` + tc.set); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.svc.Get(ctx, c.ID); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+	}
+}
+
+func TestPositions_Errors(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	if _, err := f.st.DB().Exec(`PRAGMA ignore_check_constraints = ON`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.st.DB().Exec(`INSERT INTO cards (id, project_id, board, template, title, priority, created_by, created_at, fields, body, column_id, rank, revision)
+		VALUES (NULL, ?, 'build', 'story', '', 'normal', 'human', 't', '{}', '', 'draft', 0, 1)`, projectID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.Positions(ctx, projectID, "build"); err == nil {
+		t.Error("expected scan error for a NULL id")
+	}
+	f.st.Close()
+	if _, err := f.svc.Positions(ctx, projectID, "build"); err == nil {
+		t.Error("expected error on closed store")
+	}
+	if _, err := f.svc.Get(ctx, "abc"); err == nil {
+		t.Error("expected error on closed store")
+	}
+}

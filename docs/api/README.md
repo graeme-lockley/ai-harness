@@ -57,7 +57,11 @@ Same-host only (Architecture). No cluster auth in this package.
 
 Shipped paths: **`GET /health`** (liveness and runtime detail — agent slots, Pi, logs,
 store, registered projects; 503 when the store is unavailable), **`POST /projects`**
-(register a project from its GitHub URL) and **`GET /boards`** (every project's boards in
-priority order, with columns, WIP limits and sub-columns; invalid boards carry their errors).
-Card lists are empty until cards exist. No card paths or AsyncAPI channels yet — add them with
-vertical slices.
+(register a project from its GitHub URL), **`GET /boards`** (every project's boards in
+priority order, with columns, WIP limits, sub-columns and the card ids in each, plus the
+`draft`, `closed` and `stranded` holding columns; invalid boards carry their errors),
+**`POST /cards`** (create a draft card, or submit it straight away), **`GET /cards/{ref}`**
+(a card by id or unique prefix, with its rendered file and position),
+**`PUT /cards/{ref}/content`** (replace a draft's content) and
+**`POST /cards/{ref}/submit`** (move a draft to the bottom of its entry column's `ready`).
+No AsyncAPI channels yet — add them with vertical slices.
