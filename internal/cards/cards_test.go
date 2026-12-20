@@ -233,7 +233,7 @@ func TestNew_Submit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(pos[Position{"intake", Ready}], []string{a.ID, b.ID}) {
+	if !reflect.DeepEqual(pos[Position{"intake", Ready}], []Ref{{ID: a.ID}, {ID: b.ID}}) {
 		t.Errorf("positions = %v", pos)
 	}
 	if recs := f.records(t, "card submitted"); len(recs) != 2 || recs[0]["column"] != "intake" {

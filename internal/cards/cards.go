@@ -37,10 +37,12 @@ var (
 	ErrColumnFull = errors.New("column full")
 	// ErrNotAwaitingAnswer: the card is not waiting on a human step.
 	ErrNotAwaitingAnswer = errors.New("not awaiting an answer")
-	// ErrUnsupportedOutcome: the answer's outcome cannot be applied yet.
-	ErrUnsupportedOutcome = errors.New("unsupported outcome")
 	// ErrWrongPosition: the card is not where a coordinator transition expects it.
 	ErrWrongPosition = errors.New("wrong position")
+	// ErrNoWorkspace: the project has no workspace free for the card.
+	ErrNoWorkspace = errors.New("no workspace")
+	// ErrNotFailed: restart is only for failed cards.
+	ErrNotFailed = errors.New("not failed")
 )
 
 // Holding columns.
@@ -85,10 +87,41 @@ type Card struct {
 	// position, lowest first.
 	Step int
 	Rank int
+	// Failed is set when the column's attempts ran out; Attempts counts the failed tries in the
+	// current column.
+	Failed   bool
+	Attempts int
+	// Running is the step of the run in flight, if any; LastRun is the card's latest run.
+	Running string
+	LastRun *Run
 }
 
-// Positions lists card ids by position, each list in rank order.
-type Positions map[Position][]string
+// Run is a record of one command step run for a card.
+type Run struct {
+	ID        string
+	Column    string
+	Step      string
+	Kind      string
+	Attempt   int
+	StartedAt string
+	EndedAt   string
+	// Outcome is ok, stuck or interrupted, or empty while the run is in flight; ExitCode is nil
+	// until the command exits.
+	Outcome  string
+	ExitCode *int
+	Summary  string
+	// Log is the path of the run's log file.
+	Log string
+}
+
+// Ref is a card as a board lists it.
+type Ref struct {
+	ID     string
+	Failed bool
+}
+
+// Positions lists cards by position, each list in rank order.
+type Positions map[Position][]Ref
 
 // NewRequest creates a card. Project may be empty when the board id is unique. Empty Content
 // starts the body from the template.
@@ -110,6 +143,7 @@ type Service struct {
 	log    *slog.Logger
 	newID  func() string
 	now    func() time.Time
+	ws     Workspaces
 }
 
 // New builds the card resource.
@@ -305,7 +339,8 @@ func (s *Service) Get(ctx context.Context, ref string) (Card, error) {
 	rows, err := s.store.DB().QueryContext(ctx,
 		`SELECT c.id, c.project_id, p.name, c.board, c.template, c.title, c.priority, c.created_by,
 		        c.created_at, c.fields, c.facts, c.body, c.column_id, COALESCE(c.sub_column, ''), c.revision,
-		        c.step, c.rank
+		        c.step, c.rank, c.failed, c.attempts,
+		        COALESCE((SELECT r.step FROM runs r WHERE r.id = c.run_id), '')
 		 FROM cards c JOIN projects p ON p.id = c.project_id
 		 WHERE c.id LIKE ? ORDER BY c.id LIMIT 2`, ref+"%")
 	if err != nil {
@@ -318,7 +353,8 @@ func (s *Service) Get(ctx context.Context, ref string) (Card, error) {
 		var fields, facts string
 		if err := rows.Scan(&c.ID, &c.ProjectID, &c.ProjectName, &c.Board, &c.Template, &c.Title,
 			&c.Priority, &c.CreatedBy, &c.CreatedAt, &fields, &facts, &c.Body,
-			&c.Position.Column, &c.Position.SubColumn, &c.Revision, &c.Step, &c.Rank); err != nil {
+			&c.Position.Column, &c.Position.SubColumn, &c.Revision, &c.Step, &c.Rank,
+			&c.Failed, &c.Attempts, &c.Running); err != nil {
 			return Card{}, err
 		}
 		if err := json.Unmarshal([]byte(fields), &c.Fields); err != nil {
@@ -336,14 +372,39 @@ func (s *Service) Get(ctx context.Context, ref string) (Card, error) {
 		return Card{}, fmt.Errorf("%w: %q matches more than one card", ErrAmbiguousCard, ref)
 	}
 	c := found[0]
+	if c.LastRun, err = s.lastRun(ctx, c.ID); err != nil {
+		return Card{}, err
+	}
 	s.decorate(ctx, &c)
 	return c, nil
+}
+
+// lastRun reads a card's latest run, or nil when it has none.
+func (s *Service) lastRun(ctx context.Context, cardID string) (*Run, error) {
+	var r Run
+	var exit sql.NullInt64
+	err := s.store.DB().QueryRowContext(ctx,
+		`SELECT id, column_id, step, kind, attempt, started_at, COALESCE(ended_at, ''), COALESCE(outcome, ''),
+		        exit_code, summary, log
+		 FROM runs WHERE card_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1`, cardID).
+		Scan(&r.ID, &r.Column, &r.Step, &r.Kind, &r.Attempt, &r.StartedAt, &r.EndedAt, &r.Outcome, &exit, &r.Summary, &r.Log)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil, nil
+	case err != nil:
+		return nil, err
+	}
+	if exit.Valid {
+		code := int(exit.Int64)
+		r.ExitCode = &code
+	}
+	return &r, nil
 }
 
 // Positions lists a board's cards by position.
 func (s *Service) Positions(ctx context.Context, projectID, boardID string) (Positions, error) {
 	rows, err := s.store.DB().QueryContext(ctx,
-		`SELECT id, column_id, COALESCE(sub_column, '') FROM cards
+		`SELECT id, column_id, COALESCE(sub_column, ''), failed FROM cards
 		 WHERE project_id = ? AND board = ? ORDER BY rank, id`, projectID, boardID)
 	if err != nil {
 		return nil, err
@@ -351,12 +412,12 @@ func (s *Service) Positions(ctx context.Context, projectID, boardID string) (Pos
 	defer rows.Close()
 	out := Positions{}
 	for rows.Next() {
-		var id string
+		var r Ref
 		var p Position
-		if err := rows.Scan(&id, &p.Column, &p.SubColumn); err != nil {
+		if err := rows.Scan(&r.ID, &p.Column, &p.SubColumn, &r.Failed); err != nil {
 			return nil, err
 		}
-		out[p] = append(out[p], id)
+		out[p] = append(out[p], r)
 	}
 	return out, rows.Err()
 }
@@ -384,15 +445,25 @@ func (s *Service) decorate(ctx context.Context, c *Card) {
 	c.File = string(cardfile.Render(c.Card, order))
 }
 
-// awaiting is the human step c waits on, or "" when it is not in doing of a runnable column
-// with a step left.
+// awaiting is the human step c waits on, or "" when it is not in doing of a workable column
+// at a human step, or has failed.
 func awaiting(b board.Board, c Card) string {
-	col, _, ok := b.Column(c.Position.Column)
-	steps := col.Steps()
-	if !ok || c.Position.SubColumn != "doing" || !col.Runnable() || c.Step >= len(steps) {
+	s, ok := current(b, c)
+	if !ok || s.Kind != board.Human {
 		return ""
 	}
-	return steps[c.Step]
+	return s.Name
+}
+
+// current is the step c is at in doing of a workable column, if it has one left and has not
+// failed.
+func current(b board.Board, c Card) (board.Step, bool) {
+	col, _, ok := b.Column(c.Position.Column)
+	steps := col.Steps()
+	if !ok || c.Position.SubColumn != Doing || c.Failed || !col.Workable() || c.Step >= len(steps) {
+		return board.Step{}, false
+	}
+	return steps[c.Step], true
 }
 
 // nextRank is the bottom of a position: its placeholders are project, board, column and

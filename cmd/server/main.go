@@ -17,6 +17,7 @@ import (
 	"github.com/graeme-lockley/ai-harness/api"
 	"github.com/graeme-lockley/ai-harness/internal/cards"
 	"github.com/graeme-lockley/ai-harness/internal/coordinator"
+	"github.com/graeme-lockley/ai-harness/internal/execute"
 	"github.com/graeme-lockley/ai-harness/internal/gitclient"
 	"github.com/graeme-lockley/ai-harness/internal/githubrepo"
 	"github.com/graeme-lockley/ai-harness/internal/httpserver"
@@ -29,6 +30,13 @@ import (
 
 var osExit = os.Exit
 
+// git is what the server needs from git: definition clones for the registry and workspaces
+// for the executor.
+type git interface {
+	gitclient.Git
+	execute.Git
+}
+
 // deps are the host seams run needs; tests replace them.
 type deps struct {
 	listen      func(network, address string) (net.Listener, error)
@@ -36,7 +44,7 @@ type deps struct {
 	resolveHome func(flag string, getenv func(string) string) (string, error)
 	openStore   func(ctx context.Context, path string) (*store.Store, error)
 	openLog     func(path string) (*os.File, error)
-	newGit      func(log *slog.Logger) gitclient.Git
+	newGit      func(log *slog.Logger) git
 	remoteFor   func(githubrepo.Repo) string
 	probePi     func() api.HealthPi
 	shutdown    func(hs *http.Server, ctx context.Context) error
@@ -49,7 +57,7 @@ func defaultDeps() deps {
 		resolveHome: syshome.Resolve,
 		openStore:   store.Open,
 		openLog:     logging.OpenFile,
-		newGit:      func(log *slog.Logger) gitclient.Git { return gitclient.Exec{Log: log} },
+		newGit:      func(log *slog.Logger) git { return gitclient.Exec{Log: log} },
 		probePi:     runtime.ProbePi,
 		shutdown:    (*http.Server).Shutdown,
 	}
@@ -121,7 +129,8 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 		defer st.Close()
 		from, to := st.Migrated()
 		log.InfoContext(ctx, "store opened", "path", st.Path(), "from_version", from, "to_version", to)
-		reg := project.New(st, d.newGit(log), layout.ReposDir(), d.remoteFor, log)
+		g := d.newGit(log)
+		reg := project.New(st, g, layout.ReposDir(), d.remoteFor, log)
 		if err := reg.Start(ctx, splitRepos(*repos)); err != nil {
 			log.ErrorContext(ctx, "repos failed", "err", err)
 			return 1
@@ -130,8 +139,14 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 		registrar = reg
 		boards = reg
 		svc := cards.New(st, reg, log)
+		svc.SetWorkspaces(cards.Workspaces{Agents: *agents, Dir: layout.WorkspacesDir(), Runs: layout.RunsDir()})
+		if err := svc.Requeue(ctx); err != nil {
+			log.ErrorContext(ctx, "requeue failed", "err", err)
+			return 1
+		}
 		cardSvc = svc
-		loop := coordinator.New(svc, reg, log)
+		runner := execute.New(g, layout.Root, log)
+		loop := coordinator.New(svc, reg, runner, log)
 		svc.SetNotifier(loop.Wake)
 		reg.SetNotifier(loop.Wake)
 		loopCtx, cancelLoop := context.WithCancel(ctx)
@@ -143,6 +158,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 		stopLoop = func() {
 			cancelLoop()
 			<-loopDone
+			runner.Wait()
 		}
 		defer stopLoop()
 	}

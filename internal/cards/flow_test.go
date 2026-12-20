@@ -180,11 +180,11 @@ func TestFlow_WrongPositions(t *testing.T) {
 	}
 
 	f.exec(t, `UPDATE cards SET column_id = 'implement' WHERE id = ?`, id)
-	if err := f.svc.Start(ctx, id); !errors.Is(err, ErrWrongPosition) || !strings.Contains(err.Error(), "cannot be run") {
+	if err := f.svc.Start(ctx, id); !errors.Is(err, ErrWrongPosition) || !strings.Contains(err.Error(), "cannot be worked") {
 		t.Errorf("start in an agent column: %v", err)
 	}
 	f.exec(t, `UPDATE cards SET sub_column = 'done' WHERE id = ?`, id)
-	if err := f.svc.Publish(ctx, id); !errors.Is(err, ErrWrongPosition) || !strings.Contains(err.Error(), "cannot publish") {
+	if err := f.svc.Publish(ctx, id); !errors.Is(err, ErrWrongPosition) || !strings.Contains(err.Error(), "cannot publish by keeping") {
 		t.Errorf("publish in an agent column: %v", err)
 	}
 	f.exec(t, `UPDATE cards SET column_id = 'last', sub_column = 'published' WHERE id = ?`, id)
@@ -250,9 +250,6 @@ func TestAnswer_Errors(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
 	f.useBoard(t, flowBoard)
-	if _, err := f.svc.Answer(ctx, "abc", AnswerRequest{Pass: false}); !errors.Is(err, ErrUnsupportedOutcome) {
-		t.Errorf("fail: %v", err)
-	}
 	if _, err := f.svc.Answer(ctx, "abc", AnswerRequest{Pass: true}); !errors.Is(err, ErrCardNotFound) {
 		t.Errorf("unknown card: %v", err)
 	}
@@ -286,7 +283,11 @@ func TestReorder(t *testing.T) {
 	order := func() []string {
 		pos, err := f.svc.Positions(ctx, projectID, "build")
 		must(t, err)
-		return pos[Position{Column: Draft}]
+		var ids []string
+		for _, r := range pos[Position{Column: Draft}] {
+			ids = append(ids, r.ID)
+		}
+		return ids
 	}
 	steps := []struct {
 		id, dir string

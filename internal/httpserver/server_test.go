@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -208,7 +209,7 @@ func getBoards(t *testing.T, boards httpserver.BoardLister, cs httpserver.CardSe
 func TestGetBoards(t *testing.T) {
 	data := testgit.HarnessFiles[".ai-harness/boards/build.board.yaml"] +
 		"  - id: implement\n    wip: 2\n    action: { type: agent }\n" +
-		"    gates:\n      - { id: unit, type: command }\n    publish: { type: land }\n  - id: archive\n"
+		"    gates:\n      - { id: unit, type: command, run: go test }\n    publish: { type: land }\n  - id: archive\n"
 	valid, errs := board.ParseBoard("build", []byte(data))
 	if len(errs) != 0 {
 		t.Fatal(errs)
@@ -216,12 +217,12 @@ func TestGetBoards(t *testing.T) {
 	const id = "6e492a7c-bb12-46a1-bf88-c96427f02a33"
 	cs := &stubCards{positions: map[string]cards.Positions{
 		"build": {
-			{Column: "intake", SubColumn: "ready"}:    {"c1", "c2"},
-			{Column: "implement", SubColumn: "doing"}: {"c3"},
-			{Column: cards.Draft}:                     {"d1"},
-			{Column: cards.Closed}:                    {"x1"},
+			{Column: "intake", SubColumn: "ready"}:    {{ID: "c1"}, {ID: "c2"}},
+			{Column: "implement", SubColumn: "doing"}: {{ID: "c3", Failed: true}},
+			{Column: cards.Draft}:                     {{ID: "d1"}},
+			{Column: cards.Closed}:                    {{ID: "x1"}},
 		},
-		"ideas": {{Column: cards.Draft}: {"d2"}},
+		"ideas": {{Column: cards.Draft}: {{ID: "d2"}}},
 	}}
 	rec := getBoards(t, stubBoards{pbs: []project.ProjectBoards{{
 		Project: project.Project{ID: id, Name: "acme/tools"},
@@ -248,7 +249,7 @@ func TestGetBoards(t *testing.T) {
 	if intake.Wip != nil || intake.Action != api.ColumnActionHuman || len(intake.Ready) != 2 || intake.Ready[1].Id != "c2" {
 		t.Errorf("intake = %+v", intake)
 	}
-	if len(impl.Doing) != 1 || impl.Doing[0].Id != "c3" || len(impl.Ready) != 0 {
+	if len(impl.Doing) != 1 || impl.Doing[0].Id != "c3" || !impl.Doing[0].Failed || intake.Ready[0].Failed || len(impl.Ready) != 0 {
 		t.Errorf("implement cards = %+v", impl)
 	}
 	if len(b[0].Draft) != 1 || b[0].Draft[0].Id != "d1" || len(b[0].Closed) != 1 || len(b[0].Stranded) != 0 {
@@ -338,6 +339,11 @@ func (s *stubCards) Reorder(_ context.Context, ref, dir string) (cards.Card, err
 	return s.card, s.err
 }
 
+func (s *stubCards) Restart(_ context.Context, ref string) (cards.Card, error) {
+	s.got = append(s.got, "restart "+ref)
+	return s.card, s.err
+}
+
 func (s *stubCards) Positions(_ context.Context, _, boardID string) (cards.Positions, error) {
 	return s.positions[boardID], s.err
 }
@@ -407,6 +413,7 @@ func TestCardRoutes(t *testing.T) {
 		{"POST", "/cards/74b3/answer", `{"outcome":"pass","note":"ok","facts":{"pr":"42"}}`},
 		{"POST", "/cards/74b3/answer", `{"outcome":"fail","note":"no"}`},
 		{"POST", "/cards/74b3/reorder", `{"to":"top"}`},
+		{"POST", "/cards/74b3/restart", ""},
 	} {
 		rec := do(t, srv, tc.method, tc.path, tc.body)
 		if rec.Code != http.StatusOK {
@@ -418,7 +425,7 @@ func TestCardRoutes(t *testing.T) {
 			}
 		}
 	}
-	want := []string{"get 74b3", "edit 74b3 new", "submit 74b3", "answer 74b3 true ok map[pr:42]", "answer 74b3 false no map[]", "reorder 74b3 top"}
+	want := []string{"get 74b3", "edit 74b3 new", "submit 74b3", "answer 74b3 true ok map[pr:42]", "answer 74b3 false no map[]", "reorder 74b3 top", "restart 74b3"}
 	if strings.Join(cs.got, "|") != strings.Join(want, "|") {
 		t.Errorf("calls = %q", cs.got)
 	}
@@ -451,11 +458,33 @@ func TestCardAwaiting(t *testing.T) {
 	}
 }
 
+func TestCardRuns(t *testing.T) {
+	failed := sampleCard
+	failed.Position, failed.Failed, failed.Attempts, failed.Running = cards.Position{Column: "check", SubColumn: "doing"}, true, 2, ""
+	code := 1
+	failed.LastRun = &cards.Run{ID: "r1", Column: "check", Step: "unit", Kind: "gate", Attempt: 2, StartedAt: "s", EndedAt: "e",
+		Outcome: "stuck", ExitCode: &code, Summary: "3 tests failed", Log: "/runs/r1.log"}
+	rec := do(t, cardServer(&stubCards{card: failed}), "GET", "/cards/74b3", "")
+	var c api.Card
+	if err := json.Unmarshal(rec.Body.Bytes(), &c); err != nil || !c.Failed || c.Attempts != 2 || c.LastRun == nil {
+		t.Fatalf("card = %+v %v", c, err)
+	}
+	want := api.CardRun{Id: "r1", Column: "check", Step: "unit", Kind: api.CardRunKindGate, Attempt: 2, StartedAt: "s", EndedAt: "e",
+		Outcome: "stuck", ExitCode: &code, Summary: "3 tests failed", Log: "/runs/r1.log"}
+	if !reflect.DeepEqual(*c.LastRun, want) {
+		t.Errorf("last run = %+v", *c.LastRun)
+	}
+	rec = do(t, cardServer(&stubCards{card: sampleCard}), "GET", "/cards/74b3", "")
+	if strings.Contains(rec.Body.String(), "last_run") || !strings.Contains(rec.Body.String(), `"running": ""`) {
+		t.Errorf("a card without runs: %s", rec.Body.String())
+	}
+}
+
 func TestCardRoutes_StoreUnavailable(t *testing.T) {
 	srv := cardServer(nil)
 	for _, tc := range []struct{ method, path string }{
 		{"POST", "/cards"}, {"GET", "/cards/a"}, {"PUT", "/cards/a/content"}, {"POST", "/cards/a/submit"},
-		{"POST", "/cards/a/answer"}, {"POST", "/cards/a/reorder"},
+		{"POST", "/cards/a/answer"}, {"POST", "/cards/a/reorder"}, {"POST", "/cards/a/restart"},
 	} {
 		if rec := do(t, srv, tc.method, tc.path, "{}"); rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "store_unavailable") {
 			t.Errorf("%s %s: %d %s", tc.method, tc.path, rec.Code, rec.Body.String())
@@ -480,7 +509,7 @@ func TestCardErrors(t *testing.T) {
 		{cards.ErrInvalidBoard, http.StatusConflict, "invalid_board"},
 		{cards.ErrColumnFull, http.StatusConflict, "column_full"},
 		{cards.ErrNotAwaitingAnswer, http.StatusConflict, "not_awaiting_answer"},
-		{cards.ErrUnsupportedOutcome, http.StatusUnprocessableEntity, "unsupported_outcome"},
+		{cards.ErrNotFailed, http.StatusConflict, "not_failed"},
 		{errors.New("disk full"), http.StatusInternalServerError, "internal"},
 	}
 	for _, tc := range cases {

@@ -114,6 +114,27 @@ func (e CardReorderRequestTo) Valid() bool {
 	}
 }
 
+// Defines values for CardRunKind.
+const (
+	CardRunKindAction  CardRunKind = "action"
+	CardRunKindGate    CardRunKind = "gate"
+	CardRunKindPublish CardRunKind = "publish"
+)
+
+// Valid indicates whether the value is a known member of the CardRunKind enum.
+func (e CardRunKind) Valid() bool {
+	switch e {
+	case CardRunKindAction:
+		return true
+	case CardRunKindGate:
+		return true
+	case CardRunKindPublish:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ColumnAction.
 const (
 	ColumnActionAgent   ColumnAction = "agent"
@@ -271,6 +292,9 @@ type BoardsSnapshot struct {
 
 // Card defines model for Card.
 type Card struct {
+	// Attempts Failed tries in the current column
+	Attempts int `json:"attempts"`
+
 	// Awaiting The human step the card waits on in `doing`: `action` or a gate id; empty otherwise
 	Awaiting string `json:"awaiting"`
 	Board    string `json:"board"`
@@ -283,12 +307,18 @@ type Card struct {
 	// Facts Evidence recorded by the coordinator
 	Facts map[string]any `json:"facts"`
 
+	// Failed The column's attempts are used up; the card keeps its place until restarted
+	Failed bool `json:"failed"`
+
 	// Fields Authored frontmatter keys other than the header, as written
 	Fields map[string]any `json:"fields"`
 
 	// File The rendered card file
 	File string `json:"file"`
 	Id   string `json:"id"`
+
+	// LastRun The card's latest command run; absent when it has none
+	LastRun *CardRun `json:"last_run,omitempty"`
 
 	// Notes Protected changes discarded by this write; empty on reads
 	Notes    []string     `json:"notes"`
@@ -297,7 +327,10 @@ type Card struct {
 	Project  CardProject  `json:"project"`
 
 	// Revision Content revision; 1 at creation
-	Revision int    `json:"revision"`
+	Revision int `json:"revision"`
+
+	// Running The step of the command run in flight: `action`, a gate id or `publish`; empty otherwise
+	Running  string `json:"running"`
 	Template string `json:"template"`
 	Title    string `json:"title"`
 }
@@ -359,6 +392,9 @@ type CardProject struct {
 
 // CardRef defines model for CardRef.
 type CardRef struct {
+	// Failed The card's attempts in its column are used up; it waits for a restart
+	Failed bool `json:"failed"`
+
 	// Id Card GUID
 	Id string `json:"id"`
 }
@@ -370,6 +406,36 @@ type CardReorderRequest struct {
 
 // CardReorderRequestTo defines model for CardReorderRequest.To.
 type CardReorderRequestTo string
+
+// CardRun The card's latest command run; absent when it has none
+type CardRun struct {
+	Attempt int    `json:"attempt"`
+	Column  string `json:"column"`
+
+	// EndedAt RFC 3339; empty while the run is in flight
+	EndedAt string `json:"ended_at"`
+
+	// ExitCode Null until the command exits, and when it timed out or could not start
+	ExitCode *int        `json:"exit_code"`
+	Id       string      `json:"id"`
+	Kind     CardRunKind `json:"kind"`
+
+	// Log Path of the run's log file on the server host
+	Log string `json:"log"`
+
+	// Outcome `ok`, `stuck` or `interrupted`; empty while the run is in flight
+	Outcome string `json:"outcome"`
+
+	// StartedAt RFC 3339
+	StartedAt string `json:"started_at"`
+
+	// Step `action`, a gate id or `publish`
+	Step    string `json:"step"`
+	Summary string `json:"summary"`
+}
+
+// CardRunKind defines model for CardRun.Kind.
+type CardRunKind string
 
 // Column defines model for Column.
 type Column struct {
@@ -701,9 +767,10 @@ type ClientInterface interface {
 	// AnswerCardWithBody Answer the human step a card waits on
 	//
 	// Resolves the step named by the card's `awaiting`: its column's human action, then each
-	// human gate in order. Facts are recorded on the card (last write wins). Only `pass` is
-	// applied today; `fail` is refused with `unsupported_outcome` until failed and restart
-	// exist. Once every step is answered the coordinator moves the card on.
+	// human gate in order. Facts are recorded on the card (last write wins). `pass` moves the
+	// card to its next step; once every step has passed the coordinator moves it on. `fail`
+	// counts an attempt and sends the card back to the column's action, or marks it `failed`
+	// when the column's attempts are used up.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -713,9 +780,10 @@ type ClientInterface interface {
 	// AnswerCard Answer the human step a card waits on
 	//
 	// Resolves the step named by the card's `awaiting`: its column's human action, then each
-	// human gate in order. Facts are recorded on the card (last write wins). Only `pass` is
-	// applied today; `fail` is refused with `unsupported_outcome` until failed and restart
-	// exist. Once every step is answered the coordinator moves the card on.
+	// human gate in order. Facts are recorded on the card (last write wins). `pass` moves the
+	// card to its next step; once every step has passed the coordinator moves it on. `fail`
+	// counts an attempt and sends the card back to the column's action, or marks it `failed`
+	// when the column's attempts are used up.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -763,6 +831,14 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /cards/{ref}/reorder (the `ReorderCard` operationId).
 	ReorderCard(ctx context.Context, ref CardRefParam, body ReorderCardJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RestartCard Restart a failed card
+	//
+	// Sends a failed card to the bottom of its column's `ready` with its attempts cleared and
+	// its workspace released; the coordinator starts it again from the column's action.
+	//
+	// Corresponds with POST /cards/{ref}/restart (the `RestartCard` operationId).
+	RestartCard(ctx context.Context, ref CardRefParam, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// SubmitCard Move a draft into the flow
 	//
@@ -892,9 +968,10 @@ func (c *Client) GetCard(ctx context.Context, ref CardRefParam, reqEditors ...Re
 // AnswerCardWithBody Answer the human step a card waits on
 //
 // Resolves the step named by the card's `awaiting`: its column's human action, then each
-// human gate in order. Facts are recorded on the card (last write wins). Only `pass` is
-// applied today; `fail` is refused with `unsupported_outcome` until failed and restart
-// exist. Once every step is answered the coordinator moves the card on.
+// human gate in order. Facts are recorded on the card (last write wins). `pass` moves the
+// card to its next step; once every step has passed the coordinator moves it on. `fail`
+// counts an attempt and sends the card back to the column's action, or marks it `failed`
+// when the column's attempts are used up.
 //
 // Takes any type of body and a specified content type.
 //
@@ -914,9 +991,10 @@ func (c *Client) AnswerCardWithBody(ctx context.Context, ref CardRefParam, conte
 // AnswerCard Answer the human step a card waits on
 //
 // Resolves the step named by the card's `awaiting`: its column's human action, then each
-// human gate in order. Facts are recorded on the card (last write wins). Only `pass` is
-// applied today; `fail` is refused with `unsupported_outcome` until failed and restart
-// exist. Once every step is answered the coordinator moves the card on.
+// human gate in order. Facts are recorded on the card (last write wins). `pass` moves the
+// card to its next step; once every step has passed the coordinator moves it on. `fail`
+// counts an attempt and sends the card back to the column's action, or marks it `failed`
+// when the column's attempts are used up.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -1005,6 +1083,24 @@ func (c *Client) ReorderCardWithBody(ctx context.Context, ref CardRefParam, cont
 // Corresponds with POST /cards/{ref}/reorder (the `ReorderCard` operationId).
 func (c *Client) ReorderCard(ctx context.Context, ref CardRefParam, body ReorderCardJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewReorderCardRequest(c.Server, ref, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RestartCard Restart a failed card
+//
+// Sends a failed card to the bottom of its column's `ready` with its attempts cleared and
+// its workspace released; the coordinator starts it again from the column's action.
+//
+// Corresponds with POST /cards/{ref}/restart (the `RestartCard` operationId).
+func (c *Client) RestartCard(ctx context.Context, ref CardRefParam, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRestartCardRequest(c.Server, ref)
 	if err != nil {
 		return nil, err
 	}
@@ -1336,6 +1432,40 @@ func NewReorderCardRequestWithBody(server string, ref CardRefParam, contentType 
 	return req, nil
 }
 
+// NewRestartCardRequest constructs an http.Request for the RestartCard method
+func NewRestartCardRequest(server string, ref CardRefParam) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "ref", ref, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/cards/" + pathParam0 + "/restart"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewSubmitCardRequest constructs an http.Request for the SubmitCard method
 func NewSubmitCardRequest(server string, ref CardRefParam) (*http.Request, error) {
 	var err error
@@ -1533,9 +1663,10 @@ type ClientWithResponsesInterface interface {
 	// AnswerCardWithBodyWithResponse Answer the human step a card waits on
 	//
 	// Resolves the step named by the card's `awaiting`: its column's human action, then each
-	// human gate in order. Facts are recorded on the card (last write wins). Only `pass` is
-	// applied today; `fail` is refused with `unsupported_outcome` until failed and restart
-	// exist. Once every step is answered the coordinator moves the card on.
+	// human gate in order. Facts are recorded on the card (last write wins). `pass` moves the
+	// card to its next step; once every step has passed the coordinator moves it on. `fail`
+	// counts an attempt and sends the card back to the column's action, or marks it `failed`
+	// when the column's attempts are used up.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -1545,9 +1676,10 @@ type ClientWithResponsesInterface interface {
 	// AnswerCardWithResponse Answer the human step a card waits on
 	//
 	// Resolves the step named by the card's `awaiting`: its column's human action, then each
-	// human gate in order. Facts are recorded on the card (last write wins). Only `pass` is
-	// applied today; `fail` is refused with `unsupported_outcome` until failed and restart
-	// exist. Once every step is answered the coordinator moves the card on.
+	// human gate in order. Facts are recorded on the card (last write wins). `pass` moves the
+	// card to its next step; once every step has passed the coordinator moves it on. `fail`
+	// counts an attempt and sends the card back to the column's action, or marks it `failed`
+	// when the column's attempts are used up.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -1595,6 +1727,16 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /cards/{ref}/reorder (the `ReorderCard` operationId).
 	ReorderCardWithResponse(ctx context.Context, ref CardRefParam, body ReorderCardJSONRequestBody, reqEditors ...RequestEditorFn) (*ReorderCardResponse, error)
+
+	// RestartCardWithResponse Restart a failed card
+	//
+	// Sends a failed card to the bottom of its column's `ready` with its attempts cleared and
+	// its workspace released; the coordinator starts it again from the column's action.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /cards/{ref}/restart (the `RestartCard` operationId).
+	RestartCardWithResponse(ctx context.Context, ref CardRefParam, reqEditors ...RequestEditorFn) (*RestartCardResponse, error)
 
 	// SubmitCardWithResponse Move a draft into the flow
 	//
@@ -1858,8 +2000,6 @@ type AnswerCardResponse struct {
 	JSON404 *Error
 	// JSON409 the response for an HTTP 409 `application/json` response
 	JSON409 *Error
-	// JSON422 the response for an HTTP 422 `application/json` response
-	JSON422 *Error
 	// JSON503 the response for an HTTP 503 `application/json` response
 	JSON503 *Error
 	// JSONDefault the response for an HTTP default `application/json` response
@@ -1884,11 +2024,6 @@ func (r AnswerCardResponse) GetJSON404() *Error {
 // GetJSON409 returns the response for an HTTP 409 `application/json` response
 func (r AnswerCardResponse) GetJSON409() *Error {
 	return r.JSON409
-}
-
-// GetJSON422 returns the response for an HTTP 422 `application/json` response
-func (r AnswerCardResponse) GetJSON422() *Error {
-	return r.JSON422
 }
 
 // GetJSON503 returns the response for an HTTP 503 `application/json` response
@@ -2083,6 +2218,75 @@ func (r ReorderCardResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r ReorderCardResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RestartCardResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Card
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r RestartCardResponse) GetJSON200() *Card {
+	return r.JSON200
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r RestartCardResponse) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r RestartCardResponse) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r RestartCardResponse) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r RestartCardResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RestartCardResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RestartCardResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RestartCardResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RestartCardResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -2372,9 +2576,10 @@ func (c *ClientWithResponses) GetCardWithResponse(ctx context.Context, ref CardR
 // AnswerCardWithBodyWithResponse Answer the human step a card waits on
 //
 // Resolves the step named by the card's `awaiting`: its column's human action, then each
-// human gate in order. Facts are recorded on the card (last write wins). Only `pass` is
-// applied today; `fail` is refused with `unsupported_outcome` until failed and restart
-// exist. Once every step is answered the coordinator moves the card on.
+// human gate in order. Facts are recorded on the card (last write wins). `pass` moves the
+// card to its next step; once every step has passed the coordinator moves it on. `fail`
+// counts an attempt and sends the card back to the column's action, or marks it `failed`
+// when the column's attempts are used up.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -2390,9 +2595,10 @@ func (c *ClientWithResponses) AnswerCardWithBodyWithResponse(ctx context.Context
 // AnswerCardWithResponse Answer the human step a card waits on
 //
 // Resolves the step named by the card's `awaiting`: its column's human action, then each
-// human gate in order. Facts are recorded on the card (last write wins). Only `pass` is
-// applied today; `fail` is refused with `unsupported_outcome` until failed and restart
-// exist. Once every step is answered the coordinator moves the card on.
+// human gate in order. Facts are recorded on the card (last write wins). `pass` moves the
+// card to its next step; once every step has passed the coordinator moves it on. `fail`
+// counts an attempt and sends the card back to the column's action, or marks it `failed`
+// when the column's attempts are used up.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -2469,6 +2675,22 @@ func (c *ClientWithResponses) ReorderCardWithResponse(ctx context.Context, ref C
 		return nil, err
 	}
 	return ParseReorderCardResponse(rsp)
+}
+
+// RestartCardWithResponse Restart a failed card
+//
+// Sends a failed card to the bottom of its column's `ready` with its attempts cleared and
+// its workspace released; the coordinator starts it again from the column's action.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /cards/{ref}/restart (the `RestartCard` operationId).
+func (c *ClientWithResponses) RestartCardWithResponse(ctx context.Context, ref CardRefParam, reqEditors ...RequestEditorFn) (*RestartCardResponse, error) {
+	rsp, err := c.RestartCard(ctx, ref, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRestartCardResponse(rsp)
 }
 
 // SubmitCardWithResponse Move a draft into the flow
@@ -2742,13 +2964,6 @@ func ParseAnswerCardResponse(rsp *http.Response) (*AnswerCardResponse, error) {
 		}
 		response.JSON409 = &dest
 
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
-		var dest Error
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON422 = &dest
-
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
 		var dest Error
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
@@ -2863,6 +3078,60 @@ func ParseReorderCardResponse(rsp *http.Response) (*ReorderCardResponse, error) 
 			return nil, err
 		}
 		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRestartCardResponse parses an HTTP response from a RestartCardWithResponse call
+func ParseRestartCardResponse(rsp *http.Response) (*RestartCardResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RestartCardResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Card
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
 		var dest Error

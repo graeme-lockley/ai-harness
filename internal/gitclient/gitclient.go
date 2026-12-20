@@ -48,6 +48,22 @@ func (e Exec) Pull(ctx context.Context, dir string) (string, string, error) {
 	return from, to, nil
 }
 
+// Freshen discards everything local in the clone at dir — changes, untracked and ignored
+// files — and checks out origin's branch as it is now, returning the commit.
+func (e Exec) Freshen(ctx context.Context, dir, branch string) (string, error) {
+	for _, args := range [][]string{
+		{"fetch", "--prune", "origin"},
+		{"reset", "--hard"},
+		{"clean", "-fdx"},
+		{"checkout", "-B", branch, "origin/" + branch},
+	} {
+		if _, err := runGit(ctx, e.Log, dir, args...); err != nil {
+			return "", err
+		}
+	}
+	return runGit(ctx, e.Log, dir, "rev-parse", "HEAD")
+}
+
 func run(ctx context.Context, log *slog.Logger, dir string, args ...string) (string, error) {
 	if log != nil {
 		log.DebugContext(ctx, "git", "dir", dir, "args", strings.Join(args, " "))

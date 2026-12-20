@@ -31,6 +31,10 @@ type FlowCard struct {
 	Position Position
 	Rank     int
 	Step     int
+	Attempts int
+	// Failed cards wait for a restart; Running cards wait for their run to complete.
+	Failed  bool
+	Running bool
 }
 
 // AnswerRequest resolves the human step a card waits on. Facts are recorded on the card, last
@@ -44,7 +48,7 @@ type AnswerRequest struct {
 // Flow lists a board's cards in its columns, leaving out draft, closed and stranded.
 func (s *Service) Flow(ctx context.Context, projectID, boardID string) ([]FlowCard, error) {
 	rows, err := s.store.DB().QueryContext(ctx,
-		`SELECT id, priority, column_id, sub_column, rank, step FROM cards
+		`SELECT id, priority, column_id, sub_column, rank, step, attempts, failed, run_id IS NOT NULL FROM cards
 		 WHERE project_id = ? AND board = ? AND sub_column IS NOT NULL ORDER BY rank, id`, projectID, boardID)
 	if err != nil {
 		return nil, err
@@ -53,7 +57,8 @@ func (s *Service) Flow(ctx context.Context, projectID, boardID string) ([]FlowCa
 	var out []FlowCard
 	for rows.Next() {
 		var c FlowCard
-		if err := rows.Scan(&c.ID, &c.Priority, &c.Position.Column, &c.Position.SubColumn, &c.Rank, &c.Step); err != nil {
+		if err := rows.Scan(&c.ID, &c.Priority, &c.Position.Column, &c.Position.SubColumn, &c.Rank, &c.Step,
+			&c.Attempts, &c.Failed, &c.Running); err != nil {
 			return nil, err
 		}
 		out = append(out, c)
@@ -61,34 +66,57 @@ func (s *Service) Flow(ctx context.Context, projectID, boardID string) ([]FlowCa
 	return out, rows.Err()
 }
 
-// Start moves a card from ready to doing in a column the coordinator can run.
+// Start moves a card from ready to doing in a column the coordinator can work. A column with
+// command steps binds the card to a workspace of its project, refusing with ErrNoWorkspace
+// when the project already has every agent's worth bound.
 func (s *Service) Start(ctx context.Context, id string) error {
-	return s.advance(ctx, id, Ready, func(c Card, col board.Column, _ board.Board) (Position, error) {
-		if !col.Runnable() {
-			return Position{}, fmt.Errorf("%w: column %q cannot be run yet", ErrWrongPosition, col.ID)
+	var ws, proj string
+	err := s.advance(ctx, id, Ready, func(c Card, col board.Column, _ board.Board) (Position, error) {
+		if !col.Workable() {
+			return Position{}, fmt.Errorf("%w: column %q cannot be worked yet", ErrWrongPosition, col.ID)
 		}
 		return Position{Column: col.ID, SubColumn: Doing}, nil
-	}, nil)
+	}, func(ctx context.Context, tx *sql.Tx, c Card, b board.Board, _ Position) (err error) {
+		proj = c.ProjectName
+		if col, _, _ := b.Column(c.Position.Column); col.NeedsWorkspace() {
+			ws, err = s.bind(ctx, tx, c)
+		}
+		return err
+	})
+	if err == nil && ws != "" {
+		s.log.InfoContext(ctx, "workspace bound", "project", proj, "card", id, "workspace", ws)
+	}
+	return err
 }
 
-// Finish moves a card from doing to done once every human step is answered.
+// Finish moves a card from doing to done once every step has passed.
 func (s *Service) Finish(ctx context.Context, id string) error {
 	return s.advance(ctx, id, Doing, func(c Card, col board.Column, _ board.Board) (Position, error) {
 		if c.Step < len(col.Steps()) {
-			return Position{}, fmt.Errorf("%w: card %s still awaits %s", ErrWrongPosition, c.ID, col.Steps()[c.Step])
+			return Position{}, fmt.Errorf("%w: card %s still awaits %s", ErrWrongPosition, c.ID, col.Steps()[c.Step].Name)
 		}
 		return Position{Column: col.ID, SubColumn: Done}, nil
 	}, nil)
 }
 
-// Publish moves a card from done to published when the column keeps its output.
+// Publish moves a card from done to published when the column keeps its output, releasing
+// its workspace. A command publish goes through Dispatch and Complete instead.
 func (s *Service) Publish(ctx context.Context, id string) error {
-	return s.advance(ctx, id, Done, func(c Card, col board.Column, _ board.Board) (Position, error) {
-		if !col.Runnable() {
-			return Position{}, fmt.Errorf("%w: column %q cannot publish yet", ErrWrongPosition, col.ID)
+	var ws, proj string
+	err := s.advance(ctx, id, Done, func(c Card, col board.Column, _ board.Board) (Position, error) {
+		if _, command := col.PublishCommand(); command || !col.Workable() {
+			return Position{}, fmt.Errorf("%w: column %q cannot publish by keeping", ErrWrongPosition, col.ID)
 		}
 		return Position{Column: col.ID, SubColumn: Published}, nil
-	}, nil)
+	}, func(ctx context.Context, tx *sql.Tx, c Card, _ board.Board, _ Position) (err error) {
+		proj = c.ProjectName
+		ws, err = release(ctx, tx, c.ID)
+		return err
+	})
+	if err == nil && ws != "" {
+		s.log.InfoContext(ctx, "workspace released", "project", proj, "card", id, "workspace", ws)
+	}
+	return err
 }
 
 // Pull moves a published card to the bottom of its selected next column's ready, or to closed
@@ -133,8 +161,13 @@ func (s *Service) advance(
 	if err != nil {
 		return err
 	}
-	if c.Position.SubColumn != from {
+	switch {
+	case c.Position.SubColumn != from:
 		return fmt.Errorf("%w: card %s is in %s, not %s", ErrWrongPosition, c.ID, c.Position.SubColumn, from)
+	case c.Failed:
+		return fmt.Errorf("%w: card %s has failed", ErrWrongPosition, c.ID)
+	case c.Running != "":
+		return fmt.Errorf("%w: card %s is running %s", ErrWrongPosition, c.ID, c.Running)
 	}
 	to, err := target(c, col, b)
 	if err != nil {
@@ -148,8 +181,8 @@ func (s *Service) advance(
 			}
 		}
 		err := tx.QueryRowContext(ctx,
-			`UPDATE cards SET column_id = ?, sub_column = ?, rank = `+nextRank+`, step = 0
-			 WHERE id = ? AND column_id = ? AND sub_column = ? RETURNING id`,
+			`UPDATE cards SET column_id = ?, sub_column = ?, rank = `+nextRank+`, step = 0, attempts = 0
+			 WHERE id = ? AND column_id = ? AND sub_column = ? AND failed = 0 AND run_id IS NULL RETURNING id`,
 			to.Column, nullable(to.SubColumn), c.ProjectID, c.Board, to.Column, to.SubColumn,
 			c.ID, c.Position.Column, c.Position.SubColumn).Scan(new(string))
 		if errors.Is(err, sql.ErrNoRows) {
@@ -189,12 +222,10 @@ func (s *Service) inColumn(ctx context.Context, ref string) (Card, board.Column,
 	return c, col, d.Board.Board, nil
 }
 
-// Answer resolves the human step a card waits on in doing. Only a pass is applied; failing a
-// step needs failed and restart, which are not built yet.
+// Answer resolves the human step a card waits on in doing. A pass moves it to its next step;
+// a fail counts an attempt and sends it back to the column's action, or fails it when the
+// column's attempts are used up.
 func (s *Service) Answer(ctx context.Context, ref string, req AnswerRequest) (Card, error) {
-	if !req.Pass {
-		return Card{}, fmt.Errorf("%w: --fail is not supported yet", ErrUnsupportedOutcome)
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c, err := s.Get(ctx, ref)
@@ -208,27 +239,60 @@ func (s *Service) Answer(ctx context.Context, ref string, req AnswerRequest) (Ca
 	for k, v := range req.Facts {
 		c.Facts[k] = v
 	}
+	d, _ := s.defs.Lookup(ctx, c.ProjectID, c.Board)
+	col, _, _ := d.Board.Board.Column(c.Position.Column)
+	from, outcome := c.Step, "pass"
+	if req.Pass {
+		c.Step++
+	} else {
+		outcome = "fail"
+		c.Step, c.Attempts, c.Failed = miss(c, col)
+	}
 	at := s.now().UTC().Format(time.RFC3339)
 	if _, err := s.store.Mutate(ctx, func(tx *sql.Tx, seq int64) error {
 		err := tx.QueryRowContext(ctx,
-			`UPDATE cards SET facts = ?, step = step + 1 WHERE id = ? AND sub_column = 'doing' AND step = ? RETURNING step`,
-			toJSON(c.Facts), c.ID, c.Step).Scan(&c.Step)
+			`UPDATE cards SET facts = ?, step = ?, attempts = ?, failed = ?
+			 WHERE id = ? AND sub_column = 'doing' AND step = ? AND failed = 0 RETURNING id`,
+			toJSON(c.Facts), c.Step, c.Attempts, c.Failed, c.ID, from).Scan(new(string))
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("%w: card %s moved", ErrNotAwaitingAnswer, c.ID)
 		}
 		if err != nil {
 			return err
 		}
-		return addEvents(ctx, tx, c.ID, seq, at, []event{{"answer", map[string]any{
-			"column": c.Position.Column, "step": step, "outcome": "pass", "note": req.Note, "facts": req.Facts,
-		}}})
+		events := []event{{"answer", map[string]any{
+			"column": c.Position.Column, "step": step, "outcome": outcome, "note": req.Note, "facts": req.Facts,
+		}}}
+		return addEvents(ctx, tx, c.ID, seq, at, append(events, failure(c)...))
 	}); err != nil {
 		return Card{}, err
 	}
-	s.log.InfoContext(ctx, "card answered", "card", c.ID, "column", c.Position.Column, "step", step)
+	s.log.InfoContext(ctx, "card answered", "card", c.ID, "column", c.Position.Column, "step", step, "outcome", outcome)
+	s.logFailure(ctx, c)
 	s.notify(c.ProjectID)
 	s.decorate(ctx, &c)
 	return c, nil
+}
+
+// miss counts a failed try at c's column: the card goes back to its first step, and fails
+// when the column's attempts are used up.
+func miss(c Card, col board.Column) (step, attempts int, failed bool) {
+	attempts = c.Attempts + 1
+	return 0, attempts, attempts >= col.Attempts()
+}
+
+// failure is the event recording that c has failed, if it has.
+func failure(c Card) []event {
+	if !c.Failed {
+		return nil
+	}
+	return []event{{"failed", map[string]any{"column": c.Position.Column, "attempts": c.Attempts}}}
+}
+
+func (s *Service) logFailure(ctx context.Context, c Card) {
+	if c.Failed {
+		s.log.WarnContext(ctx, "card failed", "card", c.ID, "column", c.Position.Column, "attempts", c.Attempts)
+	}
 }
 
 // Reorder moves a card to the top of its position, or one place up or down. A card already at

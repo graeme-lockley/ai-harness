@@ -3,8 +3,11 @@
 // resource to make it; the resource re-checks every rule under its lock, so a decision made
 // on a stale read is refused there rather than applied.
 //
-// Only columns made of human steps are worked so far: a card is started, waits in doing for
-// each answer, then is finished, published and pulled into its selected next column.
+// Columns made of human and command steps are worked: a card is started (bound to a workspace
+// when the column runs commands), waits in doing for each answer or dispatched command, then
+// is finished, published and pulled into its selected next column. Commands run on the
+// executor, off the loop; their results come back through the card resource, which wakes the
+// loop.
 package coordinator
 
 import (
@@ -18,6 +21,7 @@ import (
 	"github.com/graeme-lockley/ai-harness/internal/board"
 	"github.com/graeme-lockley/ai-harness/internal/cardfile"
 	"github.com/graeme-lockley/ai-harness/internal/cards"
+	"github.com/graeme-lockley/ai-harness/internal/execute"
 	"github.com/graeme-lockley/ai-harness/internal/project"
 )
 
@@ -28,6 +32,14 @@ type Cards interface {
 	Finish(ctx context.Context, id string) error
 	Publish(ctx context.Context, id string) error
 	Pull(ctx context.Context, id string) error
+	Dispatch(ctx context.Context, id string) (execute.Job, error)
+	Complete(ctx context.Context, res execute.Result) error
+	FreeWorkspaces(ctx context.Context, projectID string) (int, error)
+}
+
+// Executor runs a dispatched job in the background and reports its result through done.
+type Executor interface {
+	Run(ctx context.Context, job execute.Job, done func(execute.Result))
 }
 
 // Boards lists the served projects in serving order, each with its boards by priority.
@@ -37,10 +49,11 @@ type Boards interface {
 
 // Verbs a move can make.
 const (
-	Finish  = "finish"
-	Publish = "publish"
-	Pull    = "pull"
-	Start   = "start"
+	Finish   = "finish"
+	Dispatch = "dispatch"
+	Publish  = "publish"
+	Pull     = "pull"
+	Start    = "start"
 )
 
 // Move is one transition chosen for a card.
@@ -59,6 +72,7 @@ const (
 type Loop struct {
 	cards  Cards
 	boards Boards
+	exec   Executor
 	log    *slog.Logger
 	now    func() time.Time
 	after  func(time.Duration) <-chan time.Time
@@ -76,9 +90,9 @@ type pace struct {
 }
 
 // New builds the loop.
-func New(c Cards, b Boards, log *slog.Logger) *Loop {
+func New(c Cards, b Boards, x Executor, log *slog.Logger) *Loop {
 	return &Loop{
-		cards: c, boards: b, log: log, now: time.Now, after: time.After,
+		cards: c, boards: b, exec: x, log: log, now: time.Now, after: time.After,
 		wake: make(chan struct{}, 1), woken: map[string]bool{}, pace: map[string]*pace{},
 	}
 }
@@ -151,7 +165,8 @@ func (l *Loop) pass(ctx context.Context) time.Duration {
 }
 
 // project makes every move its valid boards allow and returns how many it made. A move the
-// card resource refuses because the board changed under it ends that board's turn.
+// card resource refuses because the board changed under it, or because no workspace is free,
+// ends that board's turn.
 func (l *Loop) project(ctx context.Context, pb project.ProjectBoards) (int, error) {
 	moved := 0
 	for _, b := range pb.Boards {
@@ -163,12 +178,16 @@ func (l *Loop) project(ctx context.Context, pb project.ProjectBoards) (int, erro
 			if err != nil {
 				return moved, err
 			}
-			m, ok := NextMove(b.Board, flow)
+			free, err := l.cards.FreeWorkspaces(ctx, pb.Project.ID)
+			if err != nil {
+				return moved, err
+			}
+			m, ok := NextMove(b.Board, flow, free)
 			if !ok {
 				break
 			}
 			if err := l.apply(ctx, m); err != nil {
-				if errors.Is(err, cards.ErrColumnFull) || errors.Is(err, cards.ErrWrongPosition) {
+				if errors.Is(err, cards.ErrColumnFull) || errors.Is(err, cards.ErrWrongPosition) || errors.Is(err, cards.ErrNoWorkspace) {
 					break
 				}
 				return moved, err
@@ -183,6 +202,17 @@ func (l *Loop) apply(ctx context.Context, m Move) error {
 	switch m.Verb {
 	case Finish:
 		return l.cards.Finish(ctx, m.Card)
+	case Dispatch:
+		job, err := l.cards.Dispatch(ctx, m.Card)
+		if err != nil {
+			return err
+		}
+		l.exec.Run(ctx, job, func(res execute.Result) {
+			if err := l.cards.Complete(ctx, res); err != nil {
+				l.log.WarnContext(ctx, "run result refused", "card", m.Card, "run_id", res.RunID, "err", err)
+			}
+		})
+		return nil
 	case Publish:
 		return l.cards.Publish(ctx, m.Card)
 	case Pull:
@@ -192,11 +222,14 @@ func (l *Loop) apply(ctx context.Context, m Move) error {
 	}
 }
 
-// NextMove picks the board's next transition: finish a card whose steps are all answered,
-// then publish a done card, then pull a published card into an open next column, then start a
-// ready card — the loop's verify, publish, pull and start, in that order. Within each, cards
-// are taken by priority (high first), then further right, then nearer the top.
-func NextMove(b board.Board, flow []cards.FlowCard) (Move, bool) {
+// NextMove picks the board's next transition: finish a card whose steps have all passed, then
+// dispatch the command a card in doing is at, then publish a done card (keeping its output, or
+// dispatching its publish command), then pull a published card into an open next column, then
+// start a ready card — in a column that runs commands only while one of the project's free
+// workspaces is left. Failed cards and cards with a run in flight are never chosen, though
+// they count against WIP. Within each phase, cards are taken by priority (high first), then
+// further right, then nearer the top.
+func NextMove(b board.Board, flow []cards.FlowCard, freeWorkspaces int) (Move, bool) {
 	totals := map[string]int{}
 	index := map[string]int{}
 	for i, c := range b.Columns {
@@ -206,7 +239,9 @@ func NextMove(b board.Board, flow []cards.FlowCard) (Move, bool) {
 	for _, c := range flow {
 		if _, ok := index[c.Position.Column]; ok {
 			totals[c.Position.Column]++
-			inBoard = append(inBoard, c)
+			if !c.Failed && !c.Running {
+				inBoard = append(inBoard, c)
+			}
 		}
 	}
 	sort.SliceStable(inBoard, func(i, j int) bool {
@@ -221,28 +256,48 @@ func NextMove(b board.Board, flow []cards.FlowCard) (Move, bool) {
 	})
 
 	phases := []struct {
-		verb     string
-		sub      string
-		eligible func(cards.FlowCard, board.Column) bool
+		sub  string
+		verb func(cards.FlowCard, board.Column) string
 	}{
-		{Finish, cards.Doing, func(c cards.FlowCard, col board.Column) bool {
-			return col.Runnable() && c.Step >= len(col.Steps())
+		{cards.Doing, func(c cards.FlowCard, col board.Column) string {
+			return when(col.Workable() && c.Step >= len(col.Steps()), Finish)
 		}},
-		{Publish, cards.Done, func(_ cards.FlowCard, col board.Column) bool { return col.Runnable() }},
-		{Pull, cards.Published, func(_ cards.FlowCard, col board.Column) bool {
+		{cards.Doing, func(c cards.FlowCard, col board.Column) string {
+			steps := col.Steps()
+			return when(col.Workable() && c.Step < len(steps) && steps[c.Step].Kind == board.Command, Dispatch)
+		}},
+		{cards.Done, func(_ cards.FlowCard, col board.Column) string {
+			if _, command := col.PublishCommand(); command {
+				return when(col.Workable(), Dispatch)
+			}
+			return when(col.Workable(), Publish)
+		}},
+		{cards.Published, func(_ cards.FlowCard, col board.Column) string {
 			next := b.Next(col.ID)
 			target, _, ok := b.Column(next)
-			return next == board.Closed || ok && target.Open(totals[next])
+			return when(next == board.Closed || ok && target.Open(totals[next]), Pull)
 		}},
-		{Start, cards.Ready, func(_ cards.FlowCard, col board.Column) bool { return col.Runnable() }},
+		{cards.Ready, func(_ cards.FlowCard, col board.Column) string {
+			return when(col.Workable() && (!col.NeedsWorkspace() || freeWorkspaces > 0), Start)
+		}},
 	}
 	for _, ph := range phases {
 		for _, c := range inBoard {
-			col := b.Columns[index[c.Position.Column]]
-			if c.Position.SubColumn == ph.sub && ph.eligible(c, col) {
-				return Move{Verb: ph.verb, Card: c.ID}, true
+			if c.Position.SubColumn != ph.sub {
+				continue
+			}
+			if verb := ph.verb(c, b.Columns[index[c.Position.Column]]); verb != "" {
+				return Move{Verb: verb, Card: c.ID}, true
 			}
 		}
 	}
 	return Move{}, false
+}
+
+// when is verb if ok, else "".
+func when(ok bool, verb string) string {
+	if ok {
+		return verb
+	}
+	return ""
 }

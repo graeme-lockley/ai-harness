@@ -75,6 +75,8 @@ type Definitions struct {
 	Project   Project
 	Board     board.Loaded
 	Templates map[string]template.Loaded
+	// Remote is the git remote a workspace of the project clones.
+	Remote string
 }
 
 // ProjectBoards is a project and the boards it serves, in priority order.
@@ -254,7 +256,7 @@ func (r *Registry) Definitions(ctx context.Context, projectName, boardID string)
 		known = true
 		for _, l := range r.boards[p.ID] {
 			if l.Ref.ID == boardID {
-				found = append(found, Definitions{Project: p, Board: l, Templates: r.templates[p.ID]})
+				found = append(found, Definitions{Project: p, Board: l, Templates: r.templates[p.ID], Remote: r.remote(p)})
 				names = append(names, p.Name)
 			}
 		}
@@ -284,7 +286,7 @@ func (r *Registry) Lookup(ctx context.Context, projectID, boardID string) (Defin
 		}
 		for _, l := range r.boards[p.ID] {
 			if l.Ref.ID == boardID {
-				return Definitions{Project: p, Board: l, Templates: r.templates[p.ID]}, nil
+				return Definitions{Project: p, Board: l, Templates: r.templates[p.ID], Remote: r.remote(p)}, nil
 			}
 		}
 	}
@@ -374,6 +376,12 @@ func (r *Registry) ensureClone(ctx context.Context, repo githubrepo.Repo) error 
 	r.log.InfoContext(ctx, "clone", "project", repo.Name(), "url", repo.URL(), "dir", dir, "commit", commit,
 		"duration_ms", r.now().Sub(start).Milliseconds())
 	return nil
+}
+
+// remote is where a project is cloned from; its stored URL is always a parsable GitHub URL.
+func (r *Registry) remote(p Project) string {
+	repo, _ := githubrepo.Parse(p.URL)
+	return r.remoteFor(repo)
 }
 
 func (r *Registry) dir(repo githubrepo.Repo) string {

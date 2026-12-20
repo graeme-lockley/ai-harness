@@ -22,6 +22,7 @@ var osExit = os.Exit
 var commandUsage = map[string]string{
 	"answer":  "Usage: harness answer <card> --pass|--fail --note <text> [--fact k=v]... [--addr host:port]",
 	"reorder": "Usage: harness reorder <card> --top|--up|--down [--addr host:port]",
+	"restart": "Usage: harness restart <card> [--addr host:port]",
 	"card": `Usage: harness card new --board <id> --template <id> [--project owner/repo] [--from <file|->] [--submit]
        harness card submit <card>
        harness card edit <card> [--from <file|->]
@@ -168,6 +169,12 @@ func run(
 			return 2
 		}
 		err = cmdReorder(stdout, newClient(client, addr), pos[0], dirs[0])
+	case "restart":
+		if len(pos) != 1 {
+			fmt.Fprintln(stderr, commandUsage[cmd])
+			return 2
+		}
+		err = cmdRestart(stdout, newClient(client, addr), pos[0])
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, err)
@@ -189,6 +196,7 @@ Commands:
   card show <card> [--json]                    print a card file and its position
   answer <card> --pass|--fail --note <text>    answer the human step a card waits on ([--fact k=v]...)
   reorder <card> --top|--up|--down             move a card within its sub-column
+  restart <card>                               send a failed card back to its column's ready
 
 Environment:
   HARNESS_ADDR   default server address (default %s)
@@ -286,14 +294,31 @@ func renderStatus(snap api.BoardsSnapshot) string {
 				if c.Wip != nil {
 					wip = fmt.Sprint(*c.Wip)
 				}
-				fmt.Fprintf(tw, "    %s\twip %s\tready %d\tdoing %d\tdone %d\tpublished %d\n",
+				fmt.Fprintf(tw, "    %s\twip %s\tready %d\tdoing %d\tdone %d\tpublished %d",
 					c.Id, wip, len(c.Ready), len(c.Doing), len(c.Done), len(c.Published))
+				if n := failed(c); n > 0 {
+					fmt.Fprintf(tw, "\tfailed %d", n)
+				}
+				fmt.Fprintln(tw)
 			}
 			fmt.Fprintf(tw, "    draft %d\tclosed %d\tstranded %d\n", len(b.Draft), len(b.Closed), len(b.Stranded))
 		}
 	}
 	tw.Flush()
 	return buf.String()
+}
+
+// failed counts a column's failed cards.
+func failed(c api.Column) int {
+	n := 0
+	for _, refs := range [][]api.CardRef{c.Ready, c.Doing, c.Done, c.Published} {
+		for _, r := range refs {
+			if r.Failed {
+				n++
+			}
+		}
+	}
+	return n
 }
 
 func cmdCardNew(stdout io.Writer, stdin io.Reader, c *api.ClientWithResponses, flags map[string]string) error {
@@ -361,8 +386,28 @@ func cmdCardShow(stdout io.Writer, c *api.ClientWithResponses, ref string, jsonO
 	if jsonOut {
 		return printJSON(stdout, card)
 	}
-	_, err = fmt.Fprintf(stdout, "%sposition: %s\n", card.File, position(*card))
+	_, err = fmt.Fprintf(stdout, "%sposition: %s\n%s", card.File, position(*card), lastRun(card.LastRun))
 	return err
+}
+
+// lastRun describes a card's latest command run, or nothing when it has none.
+func lastRun(r *api.CardRun) string {
+	if r == nil {
+		return ""
+	}
+	outcome := r.Outcome
+	if outcome == "" {
+		outcome = "running"
+	}
+	s := fmt.Sprintf("last run: %s %s", r.Step, outcome)
+	if r.ExitCode != nil {
+		s += fmt.Sprintf(" (exit %d)", *r.ExitCode)
+	}
+	s += "\nrun log: " + r.Log + "\n"
+	if r.Summary != "" {
+		s += "run summary: " + r.Summary + "\n"
+	}
+	return s
 }
 
 // answerRequest builds the answer from its flags: exactly one of --pass and --fail, a note, and
@@ -413,6 +458,18 @@ func cmdReorder(stdout io.Writer, c *api.ClientWithResponses, ref, dir string) e
 	return printCardSummary(stdout, card)
 }
 
+func cmdRestart(stdout io.Writer, c *api.ClientWithResponses, ref string) error {
+	resp, err := c.RestartCardWithResponse(context.Background(), ref)
+	if err != nil {
+		return fmt.Errorf("POST /cards/%s/restart: %w", ref, err)
+	}
+	card, err := cardResult("POST /cards/"+ref+"/restart", resp.StatusCode(), http.StatusOK, resp.Body, resp.JSON200)
+	if err != nil {
+		return err
+	}
+	return printCardSummary(stdout, card)
+}
+
 // readContent reads card content from stdin when from is "-", otherwise from the named file.
 func readContent(stdin io.Reader, from string) (string, error) {
 	var data []byte
@@ -448,13 +505,18 @@ func printCardSummary(w io.Writer, card *api.Card) error {
 	return err
 }
 
-// position writes where a card is, and the human step it waits on.
+// position writes where a card is, and what it waits on: a restart, its run or an answer.
 func position(c api.Card) string {
 	p := c.Position.Column
 	if c.Position.SubColumn != nil {
 		p += "/" + string(*c.Position.SubColumn)
 	}
-	if c.Awaiting != "" {
+	switch {
+	case c.Failed:
+		p += fmt.Sprintf(" (failed, attempt %d)", c.Attempts)
+	case c.Running != "":
+		p += " (running " + c.Running + ")"
+	case c.Awaiting != "":
 		p += " (awaiting " + c.Awaiting + ")"
 	}
 	return p

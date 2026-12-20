@@ -15,6 +15,7 @@ import (
 
 	"github.com/graeme-lockley/ai-harness/internal/board"
 	"github.com/graeme-lockley/ai-harness/internal/cards"
+	"github.com/graeme-lockley/ai-harness/internal/execute"
 	"github.com/graeme-lockley/ai-harness/internal/project"
 )
 
@@ -40,6 +41,15 @@ columns:
   - id: review
     wip: 1
     action: { type: human }
+`
+
+// withCheck adds a command column with a human gate and a command publish after review.
+const withCheck = twoHuman + `  - id: check
+    wip: unlimited
+    action: { type: command, run: make }
+    gates:
+      - { id: sign, type: human }
+    publish: { type: command, run: ship }
 `
 
 func fc(id, priority, column, sub string, rank, step int) cards.FlowCard {
@@ -82,9 +92,38 @@ func TestNextMove(t *testing.T) {
 		{"cards in unknown columns are ignored", b, []cards.FlowCard{fc("s", "normal", "gone", "ready", 0, 0)}, Move{}, false},
 	}
 	for _, tc := range cases {
-		got, found := NextMove(tc.b, tc.flow)
+		got, found := NextMove(tc.b, tc.flow, 1)
 		if got != tc.want || found != tc.found {
 			t.Errorf("%s: got %+v %v, want %+v %v", tc.name, got, found, tc.want, tc.found)
+		}
+	}
+}
+
+func TestNextMove_Commands(t *testing.T) {
+	b := parse(t, withCheck)
+	failed, running := fc("f", "high", "review", "doing", 0, 0), fc("r", "high", "check", "doing", 0, 0)
+	failed.Failed, running.Running = true, true
+	cases := []struct {
+		name string
+		flow []cards.FlowCard
+		free int
+		want Move
+	}{
+		{"dispatch a command step", []cards.FlowCard{fc("a", "normal", "check", "doing", 0, 0)}, 0, Move{Dispatch, "a"}},
+		{"a human step in a command column waits", []cards.FlowCard{fc("a", "normal", "check", "doing", 0, 1)}, 0, Move{}},
+		{"finish before dispatch", []cards.FlowCard{fc("a", "high", "check", "doing", 0, 0), fc("b", "normal", "check", "doing", 1, 2)}, 0, Move{Finish, "b"}},
+		{"dispatch before publish", []cards.FlowCard{fc("d", "high", "intake", "done", 0, 0), fc("a", "normal", "check", "doing", 0, 0)}, 0, Move{Dispatch, "a"}},
+		{"a command publish dispatches", []cards.FlowCard{fc("d", "normal", "check", "done", 0, 0)}, 0, Move{Dispatch, "d"}},
+		{"start needs a free workspace", []cards.FlowCard{fc("a", "normal", "check", "ready", 0, 0)}, 0, Move{}},
+		{"start with a free workspace", []cards.FlowCard{fc("a", "normal", "check", "ready", 0, 0)}, 1, Move{Start, "a"}},
+		{"a human column needs no workspace", []cards.FlowCard{fc("a", "normal", "intake", "ready", 0, 0)}, 0, Move{Start, "a"}},
+		{"failed and running cards are skipped", []cards.FlowCard{running, failed}, 1, Move{}},
+		{"a failed card still holds WIP", []cards.FlowCard{failed, fc("p", "normal", "intake", "published", 0, 0)}, 1, Move{}},
+	}
+	for _, tc := range cases {
+		got, found := NextMove(b, tc.flow, tc.free)
+		if got != tc.want || found != (tc.want != Move{}) {
+			t.Errorf("%s: got %+v %v, want %+v", tc.name, got, found, tc.want)
 		}
 	}
 }
@@ -98,6 +137,8 @@ type fakeCards struct {
 	calls   []string
 	fail    map[string]error
 	flowErr error
+	free    int
+	freeErr error
 }
 
 func (f *fakeCards) Flow(_ context.Context, projectID, _ string) ([]cards.FlowCard, error) {
@@ -150,6 +191,48 @@ func (f *fakeCards) Pull(_ context.Context, id string) error {
 	})
 }
 
+func (f *fakeCards) Dispatch(_ context.Context, id string) (execute.Job, error) {
+	err := f.verb(Dispatch, id, func(c *cards.FlowCard) { c.Running = true })
+	return execute.Job{RunID: "run-" + id, Card: id}, err
+}
+
+// Complete passes the step the run was for, or publishes a done card.
+func (f *fakeCards) Complete(_ context.Context, res execute.Result) error {
+	return f.verb("complete", strings.TrimPrefix(res.RunID, "run-"), func(c *cards.FlowCard) {
+		c.Running = false
+		if c.Position.SubColumn == cards.Done {
+			c.Position.SubColumn = cards.Published
+		} else {
+			c.Step++
+		}
+	})
+}
+
+func (f *fakeCards) FreeWorkspaces(context.Context, string) (int, error) { return f.free, f.freeErr }
+
+// fakeExec holds each run until the test reports it.
+type fakeExec struct {
+	mu   sync.Mutex
+	runs []func(execute.Result)
+	jobs []execute.Job
+}
+
+func (x *fakeExec) Run(_ context.Context, job execute.Job, done func(execute.Result)) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	x.jobs = append(x.jobs, job)
+	x.runs = append(x.runs, done)
+}
+
+// finish reports the oldest run still held.
+func (x *fakeExec) finish(outcome string) {
+	x.mu.Lock()
+	done, job := x.runs[0], x.jobs[0]
+	x.runs, x.jobs = x.runs[1:], x.jobs[1:]
+	x.mu.Unlock()
+	done(execute.Result{RunID: job.RunID, Outcome: outcome})
+}
+
 // answer stands in for harness answer: it advances the card's step.
 func (f *fakeCards) answer(id string) {
 	f.mu.Lock()
@@ -172,6 +255,7 @@ func (s stubBoards) Boards(context.Context) ([]project.ProjectBoards, error) { r
 
 type fixture struct {
 	loop  *Loop
+	exec  *fakeExec
 	cards *fakeCards
 	logs  *bytes.Buffer
 	now   time.Time
@@ -179,7 +263,12 @@ type fixture struct {
 
 func newFixture(t *testing.T, projects ...string) *fixture {
 	t.Helper()
-	b := parse(t, twoHuman)
+	return boardFixture(t, twoHuman, projects...)
+}
+
+func boardFixture(t *testing.T, yaml string, projects ...string) *fixture {
+	t.Helper()
+	b := parse(t, yaml)
 	fake := &fakeCards{b: b, flow: map[string][]cards.FlowCard{}, fail: map[string]error{}}
 	var pbs []project.ProjectBoards
 	for _, p := range projects {
@@ -191,8 +280,8 @@ func newFixture(t *testing.T, projects ...string) *fixture {
 			},
 		})
 	}
-	f := &fixture{cards: fake, logs: &bytes.Buffer{}, now: time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)}
-	f.loop = New(fake, stubBoards{pbs: pbs}, slog.New(slog.NewJSONHandler(f.logs, nil)))
+	f := &fixture{cards: fake, exec: &fakeExec{}, logs: &bytes.Buffer{}, now: time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)}
+	f.loop = New(fake, stubBoards{pbs: pbs}, f.exec, slog.New(slog.NewJSONHandler(f.logs, nil)))
 	f.loop.now = func() time.Time { return f.now }
 	return f
 }
@@ -237,6 +326,43 @@ func TestPass_AnswersThroughToClosed(t *testing.T) {
 	want := []string{"start a", "finish a", "publish a", "pull a", "start a", "finish a", "publish a", "pull a"}
 	if !reflect.DeepEqual(f.cards.calls, want) || len(f.cards.flow["p1"]) != 0 {
 		t.Errorf("calls = %v, flow = %v", f.cards.calls, f.cards.flow["p1"])
+	}
+}
+
+func TestPass_CommandColumn(t *testing.T) {
+	f := boardFixture(t, withCheck, "p1")
+	ctx := context.Background()
+	f.cards.free = 1
+	f.cards.flow["p1"] = []cards.FlowCard{fc("a", "normal", "check", "ready", 0, 0)}
+
+	f.loop.pass(ctx)
+	if !reflect.DeepEqual(f.cards.calls, []string{"start a", "dispatch a"}) || len(f.exec.jobs) != 1 || f.exec.jobs[0].RunID != "run-a" {
+		t.Fatalf("calls = %v, jobs = %v", f.cards.calls, f.exec.jobs)
+	}
+	f.loop.Wake("p1")
+	f.loop.pass(ctx)
+	if len(f.cards.calls) != 2 {
+		t.Errorf("a running card is left alone: %v", f.cards.calls)
+	}
+	f.exec.finish(execute.OK)
+	f.cards.answer("a")
+	f.loop.Wake("p1")
+	f.loop.pass(ctx)
+	f.exec.finish(execute.OK)
+	f.loop.Wake("p1")
+	f.loop.pass(ctx)
+	want := []string{"start a", "dispatch a", "complete a", "finish a", "dispatch a", "complete a", "pull a"}
+	if !reflect.DeepEqual(f.cards.calls, want) || len(f.cards.flow["p1"]) != 0 {
+		t.Errorf("calls = %v, flow = %v", f.cards.calls, f.cards.flow["p1"])
+	}
+
+	f.cards.flow["p1"] = []cards.FlowCard{fc("b", "normal", "check", "doing", 0, 0)}
+	f.loop.Wake("p1")
+	f.loop.pass(ctx)
+	f.cards.fail["complete"] = errors.New("store closed")
+	f.exec.finish(execute.Stuck)
+	if r := f.records(t, "run result refused"); len(r) != 1 || r[0]["run_id"] != "run-b" || r[0]["card"] != "b" || r[0]["level"] != "WARN" {
+		t.Errorf("run result refused = %v", r)
 	}
 }
 
@@ -297,7 +423,22 @@ func TestPass_Errors(t *testing.T) {
 		t.Errorf("verb failure records = %v", recs)
 	}
 
-	for _, err := range []error{cards.ErrColumnFull, cards.ErrWrongPosition} {
+	f = boardFixture(t, withCheck, "p1")
+	f.cards.flow["p1"] = []cards.FlowCard{fc("a", "normal", "check", "doing", 0, 0)}
+	f.cards.fail[Dispatch] = errors.New("disk full")
+	f.loop.pass(ctx)
+	if recs := f.records(t, "coordinator pass failed"); len(recs) != 1 || len(f.exec.jobs) != 0 {
+		t.Errorf("dispatch failure records = %v", recs)
+	}
+
+	f = newFixture(t, "p1")
+	f.cards.freeErr = errors.New("locked")
+	f.loop.pass(ctx)
+	if recs := f.records(t, "coordinator pass failed"); len(recs) != 1 || recs[0]["err"] != "locked" {
+		t.Errorf("free workspaces failure records = %v", recs)
+	}
+
+	for _, err := range []error{cards.ErrColumnFull, cards.ErrWrongPosition, cards.ErrNoWorkspace} {
 		f = newFixture(t, "p1")
 		f.cards.flow["p1"] = []cards.FlowCard{fc("a", "normal", "intake", "ready", 0, 0)}
 		f.cards.fail[Start] = fmt.Errorf("%w: raced", err)

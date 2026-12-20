@@ -28,9 +28,9 @@ func TestAnswer(t *testing.T) {
 		t.Errorf("request = %q", s.got)
 	}
 
-	s = newCardServer(t, http.StatusUnprocessableEntity, `{"error":{"code":"unsupported_outcome","message":"--fail is not supported yet"}}`)
-	if code, _, errOut := runCard(s, nil, "answer", "74b3", "--fail", "--note", "no"); code != 1 || !strings.Contains(errOut, "unsupported_outcome") {
-		t.Errorf("fail: %d %q", code, errOut)
+	s = newCardServer(t, http.StatusOK, failedCard)
+	if code, out, errOut := runCard(s, nil, "answer", "74b3", "--fail", "--note", "no"); code != 0 || !strings.Contains(out, "position: check/doing (failed, attempt 2)\n") {
+		t.Errorf("fail: %d %q %q", code, out, errOut)
 	}
 	if !strings.Contains(s.got[0], `"outcome":"fail"`) || strings.Contains(s.got[0], "facts") {
 		t.Errorf("fail request = %q", s.got)
@@ -39,6 +39,44 @@ func TestAnswer(t *testing.T) {
 	s = newCardServer(t, http.StatusOK, "plain")
 	if code, _, errOut := runCard(s, nil, "answer", "74b3", "--pass", "--note", "x"); code != 1 || !strings.Contains(errOut, "decode card") {
 		t.Errorf("not JSON: %d %q", code, errOut)
+	}
+}
+
+const failedCard = `{"id":"74b3edb2-0c70-4ef6-9dfa-c14573065038","title":"Card new","board":"build","template":"story",
+ "priority":"normal","created_by":"human","created_at":"2026-12-20T09:00:00Z","fields":{},"facts":{},"body":"",
+ "file":"---\nid: 74b3edb2\n---\n","project":{"id":"6e492a7c-bb12-46a1-bf88-c96427f02a33","name":"acme/tools"},
+ "position":{"column":"check","sub_column":"doing"},"awaiting":"","failed":true,"attempts":2,"running":"","revision":1,"notes":[],
+ "last_run":{"id":"r1","column":"check","step":"unit","kind":"gate","attempt":2,"started_at":"s","ended_at":"e",
+  "outcome":"stuck","exit_code":1,"summary":"3 tests failed","log":"/runs/r1.log"}}`
+
+func TestCardShow_Runs(t *testing.T) {
+	s := newCardServer(t, http.StatusOK, failedCard)
+	code, out, _ := runCard(s, nil, "card", "show", "74b3")
+	want := "---\nid: 74b3edb2\n---\nposition: check/doing (failed, attempt 2)\nlast run: unit stuck (exit 1)\nrun log: /runs/r1.log\nrun summary: 3 tests failed\n"
+	if code != 0 || out != want {
+		t.Errorf("show = %d %q", code, out)
+	}
+	running := strings.NewReplacer(`"failed":true`, `"failed":false`, `"running":""`, `"running":"unit"`,
+		`"ended_at":"e"`, `"ended_at":""`, `"outcome":"stuck"`, `"outcome":""`, `"exit_code":1`, `"exit_code":null`,
+		`"summary":"3 tests failed"`, `"summary":""`).Replace(failedCard)
+	s = newCardServer(t, http.StatusOK, running)
+	code, out, _ = runCard(s, nil, "card", "show", "74b3")
+	if want := "position: check/doing (running unit)\nlast run: unit running\nrun log: /runs/r1.log\n"; code != 0 || !strings.HasSuffix(out, want) {
+		t.Errorf("running show = %d %q", code, out)
+	}
+}
+
+func TestRestartCommand(t *testing.T) {
+	s := newCardServer(t, http.StatusOK, draftCard)
+	if code, out, errOut := runCard(s, nil, "restart", "74b3"); code != 0 || !strings.Contains(out, "position: draft\n") {
+		t.Fatalf("restart: %d %q %q", code, out, errOut)
+	}
+	if len(s.got) != 1 || !strings.HasPrefix(s.got[0], "POST /cards/74b3/restart") {
+		t.Errorf("request = %q", s.got)
+	}
+	s = newCardServer(t, http.StatusConflict, `{"error":{"code":"not_failed","message":"card has not failed"}}`)
+	if code, _, errOut := runCard(s, nil, "restart", "74b3"); code != 1 || !strings.Contains(errOut, "not_failed") {
+		t.Errorf("not failed: %d %q", code, errOut)
 	}
 }
 
@@ -60,7 +98,7 @@ func TestReorderCommand(t *testing.T) {
 
 func TestAnswerReorder_Unreachable(t *testing.T) {
 	down := &http.Client{Timeout: 50 * time.Millisecond}
-	for _, args := range [][]string{{"answer", "a", "--pass", "--note", "x"}, {"reorder", "a", "--top"}} {
+	for _, args := range [][]string{{"answer", "a", "--pass", "--note", "x"}, {"reorder", "a", "--top"}, {"restart", "a"}} {
 		var stderr bytes.Buffer
 		if code := run(append(args, "--addr", "127.0.0.1:1"), nil, io.Discard, &stderr, getenvEmpty, down); code != 1 || !strings.Contains(stderr.String(), "/cards/a/") {
 			t.Errorf("%v: %d %q", args, code, stderr.String())
@@ -80,6 +118,8 @@ func TestAnswerReorder_Usage(t *testing.T) {
 		{"reorder", "a"},
 		{"reorder", "a", "--top", "--down"},
 		{"reorder", "--up"},
+		{"restart"},
+		{"restart", "a", "b"},
 	}
 	for _, args := range cases {
 		var stderr bytes.Buffer

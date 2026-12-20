@@ -352,9 +352,10 @@ paths:
       summary: Answer the human step a card waits on
       description: |
         Resolves the step named by the card's `awaiting`: its column's human action, then each
-        human gate in order. Facts are recorded on the card (last write wins). Only `pass` is
-        applied today; `fail` is refused with `unsupported_outcome` until failed and restart
-        exist. Once every step is answered the coordinator moves the card on.
+        human gate in order. Facts are recorded on the card (last write wins). `pass` moves the
+        card to its next step; once every step has passed the coordinator moves it on. `fail`
+        counts an attempt and sends the card back to the column's action, or marks it `failed`
+        when the column's attempts are used up.
       requestBody:
         required: true
         content:
@@ -382,12 +383,6 @@ paths:
                 $ref: "#/components/schemas/Error"
         "409":
           description: "`ambiguous_card` or `not_awaiting_answer` — the card is not waiting on a human step"
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Error"
-        "422":
-          description: "`unsupported_outcome` — `fail` is not applied yet"
           content:
             application/json:
               schema:
@@ -443,6 +438,48 @@ paths:
                 $ref: "#/components/schemas/Error"
         "409":
           description: "`ambiguous_card`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "`store_unavailable`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /cards/{ref}/restart:
+    parameters:
+      - $ref: "#/components/parameters/CardRefParam"
+    post:
+      tags: [cards]
+      operationId: restartCard
+      summary: Restart a failed card
+      description: |
+        Sends a failed card to the bottom of its column's `ready` with its attempts cleared and
+        its workspace released; the coordinator starts it again from the column's action.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Card"
+        "404":
+          description: "`card_not_found`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "`ambiguous_card` or `not_failed` — only a failed card can be restarted"
           content:
             application/json:
               schema:
@@ -583,11 +620,14 @@ components:
 
     CardRef:
       type: object
-      required: [id]
+      required: [id, failed]
       properties:
         id:
           type: string
           description: Card GUID
+        failed:
+          type: boolean
+          description: The card's attempts in its column are used up; it waits for a restart
 
     CardNewRequest:
       type: object
@@ -641,7 +681,7 @@ components:
 
     Card:
       type: object
-      required: [id, project, board, template, title, priority, created_by, created_at, fields, facts, body, file, position, awaiting, revision, notes]
+      required: [id, project, board, template, title, priority, created_by, created_at, fields, facts, body, file, position, awaiting, failed, attempts, running, revision, notes]
       properties:
         id:
           type: string
@@ -679,6 +719,18 @@ components:
         awaiting:
           type: string
           description: "The human step the card waits on in `doing`: `action` or a gate id; empty otherwise"
+        failed:
+          type: boolean
+          description: The column's attempts are used up; the card keeps its place until restarted
+        attempts:
+          type: integer
+          description: Failed tries in the current column
+        running:
+          type: string
+          description: "The step of the command run in flight: `action`, a gate id or `publish`; empty otherwise"
+        last_run:
+          $ref: "#/components/schemas/CardRun"
+          x-go-type-skip-optional-pointer: false
         revision:
           type: integer
           description: Content revision; 1 at creation
@@ -687,6 +739,43 @@ components:
           items:
             type: string
           description: Protected changes discarded by this write; empty on reads
+
+    CardRun:
+      type: object
+      description: The card's latest command run; absent when it has none
+      required: [id, column, step, kind, attempt, started_at, ended_at, outcome, exit_code, summary, log]
+      properties:
+        id:
+          type: string
+        column:
+          type: string
+        step:
+          type: string
+          description: "`action`, a gate id or `publish`"
+        kind:
+          type: string
+          enum: [action, gate, publish]
+        attempt:
+          type: integer
+        started_at:
+          type: string
+          description: RFC 3339
+        ended_at:
+          type: string
+          description: RFC 3339; empty while the run is in flight
+        outcome:
+          type: string
+          description: "`ok`, `stuck` or `interrupted`; empty while the run is in flight"
+        exit_code:
+          type: integer
+          nullable: true
+          x-go-type-skip-optional-pointer: false
+          description: Null until the command exits, and when it timed out or could not start
+        summary:
+          type: string
+        log:
+          type: string
+          description: Path of the run's log file on the server host
 
     CardProject:
       type: object

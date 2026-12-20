@@ -37,6 +37,7 @@ type CardService interface {
 	Submit(ctx context.Context, ref string) (cards.Card, error)
 	Answer(ctx context.Context, ref string, req cards.AnswerRequest) (cards.Card, error)
 	Reorder(ctx context.Context, ref, dir string) (cards.Card, error)
+	Restart(ctx context.Context, ref string) (cards.Card, error)
 	Positions(ctx context.Context, projectID, boardID string) (cards.Positions, error)
 }
 
@@ -62,6 +63,7 @@ func New(snap *runtime.Snapshot, projects ProjectRegistrar, boards BoardLister, 
 	s.mux.HandleFunc("POST /cards/{ref}/submit", s.handleSubmitCard)
 	s.mux.HandleFunc("POST /cards/{ref}/answer", s.handleAnswerCard)
 	s.mux.HandleFunc("POST /cards/{ref}/reorder", s.handleReorderCard)
+	s.mux.HandleFunc("POST /cards/{ref}/restart", s.handleRestartCard)
 	return s
 }
 
@@ -159,10 +161,10 @@ func (s *Server) handleBoards(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-func refs(ids []string) []api.CardRef {
+func refs(in []cards.Ref) []api.CardRef {
 	out := []api.CardRef{}
-	for _, id := range ids {
-		out = append(out, api.CardRef{Id: id})
+	for _, r := range in {
+		out = append(out, api.CardRef{Id: r.ID, Failed: r.Failed})
 	}
 	return out
 }
@@ -292,6 +294,15 @@ func (s *Server) handleReorderCard(w http.ResponseWriter, r *http.Request) {
 	writeCard(w, http.StatusOK, c, err)
 }
 
+func (s *Server) handleRestartCard(w http.ResponseWriter, r *http.Request) {
+	if s.cards == nil {
+		writeError(w, http.StatusServiceUnavailable, "store_unavailable", "the store is not open")
+		return
+	}
+	c, err := s.cards.Restart(r.Context(), r.PathValue("ref"))
+	writeCard(w, http.StatusOK, c, err)
+}
+
 // writeCard writes c with status, or maps err to its error response.
 func writeCard(w http.ResponseWriter, status int, c cards.Card, err error) {
 	var syntax *cardfile.SyntaxError
@@ -318,8 +329,8 @@ func writeCard(w http.ResponseWriter, status int, c cards.Card, err error) {
 		writeError(w, http.StatusConflict, "column_full", err.Error())
 	case errors.Is(err, cards.ErrNotAwaitingAnswer):
 		writeError(w, http.StatusConflict, "not_awaiting_answer", err.Error())
-	case errors.Is(err, cards.ErrUnsupportedOutcome):
-		writeError(w, http.StatusUnprocessableEntity, "unsupported_outcome", err.Error())
+	case errors.Is(err, cards.ErrNotFailed):
+		writeError(w, http.StatusConflict, "not_failed", err.Error())
 	case err != nil:
 		writeError(w, http.StatusInternalServerError, "internal", err.Error())
 	default:
@@ -334,6 +345,13 @@ func toCard(c cards.Card) api.Card {
 		CreatedBy: c.CreatedBy, CreatedAt: c.CreatedAt,
 		Fields: map[string]any{}, Facts: map[string]any{}, Body: c.Body, File: c.File,
 		Position: api.CardPosition{Column: c.Position.Column}, Awaiting: c.Awaiting, Revision: c.Revision, Notes: []string{},
+		Failed: c.Failed, Attempts: c.Attempts, Running: c.Running,
+	}
+	if r := c.LastRun; r != nil {
+		out.LastRun = &api.CardRun{
+			Id: r.ID, Column: r.Column, Step: r.Step, Kind: api.CardRunKind(r.Kind), Attempt: r.Attempt,
+			StartedAt: r.StartedAt, EndedAt: r.EndedAt, Outcome: r.Outcome, ExitCode: r.ExitCode, Summary: r.Summary, Log: r.Log,
+		}
 	}
 	for k, v := range c.Fields {
 		out.Fields[k] = v

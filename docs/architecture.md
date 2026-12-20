@@ -84,7 +84,7 @@ publish phase on that workspace, not a parallel git job beside an agent run.
 |---|---|---|---|
 | Board definitions, templates, `harness.yaml` | Project git | Remote + server `repos/<project>/` on `main` | Humans (git); server **pull/read only** on this clone |
 | Projects, card content, positions, facts, flags, allocations, intents, held emit, `seq` | Server | `store/harness.db` (one per server; rows keyed by project UUID) | Coordinator only |
-| Card workspace (product clone + gitignored `.harness/card.md`) | Server | `workspaces/<project>/<card>/` | Coordinator (materialize, **`land`**); agent/commands (product + card file); coordinator (harvest) |
+| Card workspace (product clone + gitignored `.harness/card.md`) | Server | `workspaces/<project>/<ws>/`, bound to one card at a time | Coordinator (materialize, **`land`**); agent/commands (product + card file); coordinator (harvest) |
 | Run records, run logs, gate evidence | Server | `runs/<project>/<card>/` | Server / runner wrapper |
 | Runtime config, model names | Server | `$SYSTEM_HOME/server.yaml` | Operator via CLI → API |
 | Server operational log | Server | stderr and `$SYSTEM_HOME/logs/server.log` | Server |
@@ -139,7 +139,9 @@ Inside the server process (logical; not a process-model choice):
   idle, and an immediate pass when the API reports a change to that project.
 - **Data / execution plane** — delegated work: Pi via the runner wrapper, command actions/gates,
   `land` git work **in the card workspace**, workspace housekeeping, pull of `repos/<project>/`.
-  Completions are observed on a later loop pass.
+  The executor runs each delegated step off the loop and reports its result through a card
+  verb (`complete`), which takes the card lock only for that write and wakes the loop. The loop
+  never waits on a run, and the card lock is never held while one runs.
 - **API plane** — accepts sync commands/queries and async subscriptions; presents the same
   coordinator authority to clients; reads store and run logs for queries and streams.
 
@@ -227,7 +229,7 @@ Technical design. Binding: [ADR-0002](adr/0002-land-in-workspace-repos-pull-only
 | Clone | Role |
 |---|---|
 | `repos/<project>/` | Always on `main`. **Pull/read only.** Board definitions and on-`main` evidence. The harness never merges, commits, pushes, or checks out another branch here. |
-| `workspaces/<project>/<card>/` | Full clone for that card. Agent product work, push/PR prep, and coordinator **`land`** all run here. |
+| `workspaces/<project>/<ws>/` | Pooled full clone, bound to one card while allocated. Agent product work, commands, push/PR prep, and coordinator **`land`** all run here. |
 
 Card content is not part of the product path: it is harvested into the store; the workspace card
 file is gitignored. `land` merges **product** code only.

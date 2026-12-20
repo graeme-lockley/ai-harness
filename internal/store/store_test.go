@@ -33,8 +33,8 @@ func TestOpen_MigratesAndIsIdempotent(t *testing.T) {
 	if s.Path() != path {
 		t.Errorf("Path = %q", s.Path())
 	}
-	if from, to := s.Migrated(); from != 0 || to != 3 {
-		t.Errorf("first open Migrated = %d, %d; want 0, 3", from, to)
+	if from, to := s.Migrated(); from != 0 || to != 4 {
+		t.Errorf("first open Migrated = %d, %d; want 0, 4", from, to)
 	}
 	if _, err := s.DB().ExecContext(ctx,
 		`INSERT INTO projects (id, name, url, position, state, created_at) VALUES ('u1','a/b','https://github.com/a/b',0,'serving','t')`); err != nil {
@@ -47,8 +47,8 @@ func TestOpen_MigratesAndIsIdempotent(t *testing.T) {
 		t.Fatalf("reopen: %v", err)
 	}
 	defer s2.Close()
-	if from, to := s2.Migrated(); from != 3 || to != 3 {
-		t.Errorf("reopen Migrated = %d, %d; want 3, 3", from, to)
+	if from, to := s2.Migrated(); from != 4 || to != 4 {
+		t.Errorf("reopen Migrated = %d, %d; want 4, 4", from, to)
 	}
 	var n int
 	if err := s2.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM projects`).Scan(&n); err != nil || n != 1 {

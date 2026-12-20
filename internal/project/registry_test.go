@@ -358,7 +358,7 @@ func TestDefinitions(t *testing.T) {
 		t.Errorf("qualified: %+v %v", d, err)
 	}
 
-	if d, err := f.reg.Lookup(ctx, a.ID, "build"); err != nil || d.Project.ID != a.ID || d.Templates["story"].Template.ID != "story" {
+	if d, err := f.reg.Lookup(ctx, a.ID, "build"); err != nil || d.Project.ID != a.ID || d.Templates["story"].Template.ID != "story" || d.Remote == "" {
 		t.Errorf("lookup: %+v %v", d, err)
 	}
 	if _, err := f.reg.Lookup(ctx, a.ID, "ideas"); !errors.Is(err, ErrUnknownBoard) {

@@ -103,6 +103,62 @@ func failRevParse(t *testing.T, n int) {
 	}
 }
 
+func TestFreshen(t *testing.T) {
+	ctx := context.Background()
+	bare := testgit.Bare(t, "main", testgit.HarnessFiles)
+	dir := filepath.Join(t.TempDir(), "ws1")
+	g := Exec{}
+	if _, err := g.Clone(ctx, bare, dir); err != nil {
+		t.Fatal(err)
+	}
+	testgit.Write(t, filepath.Join(dir, ".ai-harness", "harness.yaml"), "dirty")
+	testgit.Write(t, filepath.Join(dir, "scratch.txt"), "untracked")
+	testgit.Commit(t, bare, "main", "NEW.md", "new")
+	testgit.Run(t, bare, "branch", "feature", "main")
+	testgit.Commit(t, bare, "feature", "FEATURE.md", "feature")
+
+	commit, err := g.Freshen(ctx, dir, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := strings.TrimSpace(testgit.Run(t, bare, "rev-parse", "main")); commit != want {
+		t.Errorf("freshen main = %q, want %q", commit, want)
+	}
+	if body, _ := os.ReadFile(filepath.Join(dir, ".ai-harness", "harness.yaml")); string(body) == "dirty" {
+		t.Error("local change survived freshen")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "scratch.txt")); !os.IsNotExist(err) {
+		t.Errorf("untracked file survived freshen: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "NEW.md")); err != nil {
+		t.Errorf("freshen did not take origin's main: %v", err)
+	}
+
+	commit, err = g.Freshen(ctx, dir, "feature")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := strings.TrimSpace(testgit.Run(t, bare, "rev-parse", "feature")); commit != want {
+		t.Errorf("freshen feature = %q, want %q", commit, want)
+	}
+	if _, err := g.Freshen(ctx, dir, "missing"); err == nil {
+		t.Error("expected freshen of a missing branch to fail")
+	}
+}
+
+func TestFreshen_RevParseError(t *testing.T) {
+	ctx := context.Background()
+	bare := testgit.Bare(t, "main", testgit.HarnessFiles)
+	dir := filepath.Join(t.TempDir(), "x")
+	if _, err := (Exec{}).Clone(ctx, bare, dir); err != nil {
+		t.Fatal(err)
+	}
+	failRevParse(t, 1)
+	if _, err := (Exec{}).Freshen(ctx, dir, "main"); err == nil {
+		t.Fatal("expected error")
+	}
+}
+
 func TestClone_RevParseError(t *testing.T) {
 	bare := testgit.Bare(t, "main", testgit.HarnessFiles)
 	failRevParse(t, 1)

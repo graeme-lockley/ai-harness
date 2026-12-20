@@ -3,32 +3,75 @@ package board
 import (
 	"reflect"
 	"testing"
+	"time"
 )
 
-func TestColumnStepsAndRunnable(t *testing.T) {
-	human, agent := &Action{Type: "human"}, &Action{Type: "agent"}
+func TestColumnSteps(t *testing.T) {
+	human := &Action{Type: "human"}
 	cases := []struct {
-		name     string
-		col      Column
-		steps    []string
-		runnable bool
+		name  string
+		col   Column
+		steps []Step
 	}{
-		{"empty", Column{}, nil, true},
-		{"human action", Column{Action: human}, []string{ActionStep}, true},
-		{"human action and gates", Column{Action: human, Gates: []Gate{{ID: "review", Type: "human"}, {ID: "sign", Type: "human"}}},
-			[]string{ActionStep, "review", "sign"}, true},
-		{"keep publish", Column{Action: human, Publish: &Publish{Type: "keep"}}, []string{ActionStep}, true},
-		{"agent action", Column{Action: agent}, nil, false},
-		{"command gate", Column{Action: human, Gates: []Gate{{ID: "unit", Type: "command"}}}, []string{ActionStep}, false},
-		{"land publish", Column{Publish: &Publish{Type: "land"}}, nil, false},
+		{"empty", Column{}, nil},
+		{"human action", Column{Action: human}, []Step{{Name: ActionStep, Kind: Human, Timeout: DefaultTimeout}}},
+		{"command action with timeout and gates", Column{
+			Action: &Action{Type: "command", Run: "make", Timeout: "90s"},
+			Gates:  []Gate{{ID: "unit", Type: "command", Run: "go test"}, {ID: "judge", Type: "llm"}, {ID: "sign", Type: "human"}},
+		}, []Step{
+			{Name: ActionStep, Kind: Command, Run: "make", Timeout: 90 * time.Second},
+			{Name: "unit", Kind: Command, Run: "go test", Timeout: DefaultTimeout},
+			{Name: "sign", Kind: Human, Timeout: DefaultTimeout},
+		}},
+		{"agent action is not a step", Column{Action: &Action{Type: "agent"}}, nil},
 	}
 	for _, tc := range cases {
 		if got := tc.col.Steps(); !reflect.DeepEqual(got, tc.steps) {
-			t.Errorf("%s: steps = %v, want %v", tc.name, got, tc.steps)
+			t.Errorf("%s: steps = %+v, want %+v", tc.name, got, tc.steps)
 		}
-		if got := tc.col.Runnable(); got != tc.runnable {
-			t.Errorf("%s: runnable = %v", tc.name, got)
+	}
+}
+
+func TestColumnKinds(t *testing.T) {
+	human, command, agent := &Action{Type: "human"}, &Action{Type: "command", Run: "x"}, &Action{Type: "agent"}
+	cases := []struct {
+		name                         string
+		col                          Column
+		workable, workspace, needsAI bool
+	}{
+		{"empty", Column{}, true, false, false},
+		{"human", Column{Action: human, Publish: &Publish{Type: "keep"}}, true, false, false},
+		{"command action", Column{Action: command}, true, true, false},
+		{"human with command gate", Column{Action: human, Gates: []Gate{{ID: "g", Type: "command"}}}, true, true, false},
+		{"command publish", Column{Action: human, Publish: &Publish{Type: "command", Run: "x"}}, true, true, false},
+		{"agent action", Column{Action: agent}, false, false, true},
+		{"llm gate", Column{Action: human, Gates: []Gate{{ID: "g", Type: "llm"}}}, false, false, true},
+		{"agent publish", Column{Publish: &Publish{Type: "agent"}}, false, false, true},
+		{"land publish", Column{Publish: &Publish{Type: "land"}}, false, false, false},
+	}
+	for _, tc := range cases {
+		if got := tc.col.Workable(); got != tc.workable {
+			t.Errorf("%s: workable = %v", tc.name, got)
 		}
+		if got := tc.col.NeedsWorkspace(); got != tc.workspace {
+			t.Errorf("%s: needs workspace = %v", tc.name, got)
+		}
+		if got := tc.col.NeedsAgent(); got != tc.needsAI {
+			t.Errorf("%s: needs agent = %v", tc.name, got)
+		}
+	}
+}
+
+func TestColumnPublishAndAttempts(t *testing.T) {
+	c := Column{Action: &Action{Type: "command", Attempts: 3}, Publish: &Publish{Type: "command", Run: "ship", Timeout: "1m"}}
+	if s, ok := c.PublishCommand(); !ok || s != (Step{Name: "publish", Kind: Command, Run: "ship", Timeout: time.Minute}) {
+		t.Errorf("publish = %+v %v", s, ok)
+	}
+	if _, ok := (Column{Publish: &Publish{Type: "keep"}}).PublishCommand(); ok {
+		t.Error("keep is not a command publish")
+	}
+	if c.Attempts() != 3 || (Column{}).Attempts() != 1 || (Column{Action: &Action{Type: "human"}}).Attempts() != 1 {
+		t.Error("attempts default to 1 and come from the action")
 	}
 }
 
@@ -64,5 +107,33 @@ func TestBoardNext(t *testing.T) {
 	}
 	if _, i, ok := b.Column("c"); !ok || i != 2 {
 		t.Errorf("Column(c) = %d %v", i, ok)
+	}
+}
+
+func TestValidate_Steps(t *testing.T) {
+	data := `id: build
+version: 1
+entry: a
+columns:
+  - id: a
+    wip: 1
+    action: { type: command, timeout: soon, attempts: -1 }
+    gates:
+      - { id: action, type: human }
+      - { id: unit, type: command, run: "  ", timeout: 0s }
+    publish: { type: command, timeout: 5m }
+`
+	_, errs := ParseBoard("build", []byte(data))
+	want := []string{
+		`column "a": action attempts must not be negative`,
+		`column "a": action: a command needs run`,
+		`column "a": action: timeout must be a positive duration such as 10m, not "soon"`,
+		`column "a": gate id "action" is reserved for the column's action`,
+		`column "a": gate "unit": a command needs run`,
+		`column "a": gate "unit": timeout must be a positive duration such as 10m, not "0s"`,
+		`column "a": publish: a command needs run`,
+	}
+	if !reflect.DeepEqual(errs, want) {
+		t.Errorf("errors =\n%v\nwant\n%v", errs, want)
 	}
 }

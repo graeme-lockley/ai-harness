@@ -58,7 +58,7 @@ func testDeps(remotes map[string]string) (deps, chan string) {
 		resolveHome: syshome.Resolve,
 		openStore:   store.Open,
 		openLog:     logging.OpenFile,
-		newGit:      func(log *slog.Logger) gitclient.Git { return gitclient.Exec{Log: log} },
+		newGit:      func(log *slog.Logger) git { return gitclient.Exec{Log: log} },
 		remoteFor: func(r githubrepo.Repo) string {
 			if p, ok := remotes[r.Name()]; ok {
 				return p
@@ -237,7 +237,7 @@ func TestRun_ReposRegisteredAndServed(t *testing.T) {
 		clones[0]["dir"] != filepath.Join(home, "repos", "other", "tools") || clones[0]["level"] != "INFO" {
 		t.Errorf("clone records = %v", clones)
 	}
-	if s := byMsg(recs, "store opened"); len(s) != 1 || s[0]["from_version"] != float64(0) || s[0]["to_version"] != float64(3) {
+	if s := byMsg(recs, "store opened"); len(s) != 1 || s[0]["from_version"] != float64(0) || s[0]["to_version"] != float64(4) {
 		t.Errorf("store opened = %v", s)
 	}
 	if p := byMsg(recs, "pi probed"); len(p) != 1 || p[0]["found"] != true || p[0]["path"] != "/bin/pi" {
@@ -292,7 +292,7 @@ func TestRun_ReposRegisteredAndServed(t *testing.T) {
 	if len(byMsg(recs2, "git")) != 0 {
 		t.Error("info level must not log git command lines")
 	}
-	if s := byMsg(recs2, "store opened"); len(s) != 1 || s[0]["from_version"] != float64(3) || s[0]["to_version"] != float64(3) {
+	if s := byMsg(recs2, "store opened"); len(s) != 1 || s[0]["from_version"] != float64(4) || s[0]["to_version"] != float64(4) {
 		t.Errorf("store opened on restart = %v", s)
 	}
 	file, _ = os.ReadFile(serverLog)
@@ -386,7 +386,6 @@ columns:
 	}
 
 	waitBoards(t, r.addr, inSub(b, "intake", "doing"))
-	postCard(t, r.addr, "/cards/"+a+"/answer", `{"outcome":"fail","note":"no"}`, http.StatusUnprocessableEntity)
 	if c := answer(a); c.Awaiting != "review" {
 		t.Fatalf("after the action answer, awaiting = %q", c.Awaiting)
 	}
@@ -403,6 +402,161 @@ columns:
 	answer(b)
 	waitBoards(t, r.addr, inSub(b, "closed", ""))
 	postCard(t, r.addr, "/cards/"+b+"/answer", `{"outcome":"pass","note":"again"}`, http.StatusConflict)
+}
+
+// commandBoard is intake (human) then check: a command action that records a fact and a command
+// gate that fails any card whose file says fail-me, with two attempts.
+const commandBoard = `id: build
+version: 1
+entry: intake
+columns:
+  - id: intake
+    wip: unlimited
+    action: { type: human }
+  - id: check
+    wip: unlimited
+    action:
+      type: command
+      attempts: 2
+      run: |
+        echo '{"summary":"checked","facts":{"checked":"yes"}}' > "$HARNESS_OUTPUT"
+    gates:
+      - id: verify
+        type: command
+        run: |
+          if grep -q fail-me "$HARNESS_CARD"; then echo failing; exit 1; fi
+`
+
+func commandRepo(t *testing.T, boardYAML string) map[string]string {
+	files := map[string]string{}
+	for k, v := range testgit.HarnessFiles {
+		files[k] = v
+	}
+	files[".ai-harness/boards/build.board.yaml"] = boardYAML
+	return map[string]string{"acme/tools": testgit.Bare(t, "main", files)}
+}
+
+func getCard(t *testing.T, addr, id string) api.Card {
+	t.Helper()
+	resp, err := http.Get("http://" + addr + "/cards/" + id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var c api.Card
+	if err := json.NewDecoder(resp.Body).Decode(&c); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// waitCard polls GET /cards/{id} until ok accepts the card.
+func waitCard(t *testing.T, addr, id string, ok func(api.Card) bool) api.Card {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		c := getCard(t, addr, id)
+		if ok(c) {
+			return c
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("card never matched: %+v", c)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func closed(c api.Card) bool { return c.Position.Column == "closed" }
+
+func TestRun_CommandColumn(t *testing.T) {
+	home := t.TempDir()
+	d, addrs := testDeps(commandRepo(t, commandBoard))
+	r := start(t, []string{"-home", home, "-agents", "1", "-log-format", "json", "-repos", "https://github.com/acme/tools"}, d, addrs)
+	defer r.stop(t)
+
+	submit := func(body string) string {
+		content, _ := json.Marshal("---\ntitle: t\n---\n" + body + "\n")
+		id := postCard(t, r.addr, "/cards", `{"board":"build","template":"story","submit":true,"content":`+string(content)+`}`, http.StatusCreated).Id
+		waitCard(t, r.addr, id, func(c api.Card) bool { return c.Awaiting == "action" })
+		postCard(t, r.addr, "/cards/"+id+"/answer", `{"outcome":"pass","note":"go"}`, http.StatusOK)
+		return id
+	}
+
+	a := submit("fine")
+	c := waitCard(t, r.addr, a, closed)
+	if c.Facts["checked"] != "yes" || c.LastRun == nil || c.LastRun.Step != "verify" || c.LastRun.Outcome != "ok" {
+		t.Fatalf("passing card = %+v %+v", c.Facts, c.LastRun)
+	}
+	if _, err := os.Stat(c.LastRun.Log); err != nil {
+		t.Errorf("run log: %v", err)
+	}
+
+	b := submit("fail-me")
+	c = waitCard(t, r.addr, b, func(c api.Card) bool { return c.Failed })
+	if c.Attempts != 2 || c.Position.Column != "check" || c.LastRun.Outcome != "stuck" || *c.LastRun.ExitCode != 1 {
+		t.Fatalf("failing card = %+v %+v", c, c.LastRun)
+	}
+	if log, _ := os.ReadFile(c.LastRun.Log); string(log) != "failing\n" {
+		t.Errorf("failing log = %q", log)
+	}
+
+	// The failed card holds the only workspace, so the next card waits in ready.
+	next := submit("fine")
+	waitBoards(t, r.addr, func(s api.BoardsSnapshot) bool {
+		return containsCard(s.Projects[0].Boards[0].Columns[1].Ready, next)
+	})
+	time.Sleep(200 * time.Millisecond)
+	if c := getCard(t, r.addr, next); *c.Position.SubColumn != "ready" {
+		t.Fatalf("a card started past the workspace cap: %+v", c.Position)
+	}
+
+	postCard(t, r.addr, "/cards/"+next+"/restart", "", http.StatusConflict)
+	if c := postCard(t, r.addr, "/cards/"+b[:8]+"/restart", "", http.StatusOK); c.Failed || c.Attempts != 0 {
+		t.Errorf("restarted = %+v", c)
+	}
+	waitCard(t, r.addr, next, closed)
+	waitCard(t, r.addr, b, func(c api.Card) bool { return c.Failed })
+
+	entries, err := os.ReadDir(filepath.Join(home, "workspaces", "acme", "tools"))
+	if err != nil || len(entries) != 1 || entries[0].Name() != "ws1" {
+		t.Errorf("workspaces = %v %v", entries, err)
+	}
+	recs := jsonRecords(t, r.stderr.String())
+	if f := byMsg(recs, "card failed"); len(f) != 2 || f[0]["card"] != b {
+		t.Errorf("card failed = %v", f)
+	}
+	if len(byMsg(recs, "workspace created")) != 1 || len(byMsg(recs, "card restarted")) != 1 {
+		t.Errorf("workspace and restart records missing")
+	}
+}
+
+func TestRun_RestartRequeuesInterruptedRun(t *testing.T) {
+	home := t.TempDir()
+	slow := strings.Replace(commandBoard, `echo '{"summary":"checked","facts":{"checked":"yes"}}' > "$HARNESS_OUTPUT"`, "sleep 30", 1)
+	remotes := commandRepo(t, slow)
+	args := []string{"-home", home, "-log-format", "json", "-repos", "https://github.com/acme/tools"}
+	d, addrs := testDeps(remotes)
+	r := start(t, args, d, addrs)
+	id := postCard(t, r.addr, "/cards", `{"board":"build","template":"story","submit":true}`, http.StatusCreated).Id
+	waitCard(t, r.addr, id, func(c api.Card) bool { return c.Awaiting == "action" })
+	postCard(t, r.addr, "/cards/"+id+"/answer", `{"outcome":"pass","note":"go"}`, http.StatusOK)
+	run := waitCard(t, r.addr, id, func(c api.Card) bool { return c.Running == "action" }).LastRun.Id
+	began := time.Now()
+	r.stop(t)
+	if time.Since(began) > 10*time.Second {
+		t.Error("stopping did not kill the run")
+	}
+
+	d2, addrs2 := testDeps(remotes)
+	r2 := start(t, args, d2, addrs2)
+	defer r2.stop(t)
+	c := waitCard(t, r2.addr, id, func(c api.Card) bool { return c.Running == "action" && c.LastRun.Id != run })
+	if c.Position.Column != "check" {
+		t.Errorf("requeued card = %+v", c.Position)
+	}
+	if i := byMsg(jsonRecords(t, r2.stderr.String()), "run interrupted"); len(i) != 1 || i[0]["run_id"] != run {
+		t.Errorf("run interrupted = %v", i)
+	}
 }
 
 func containsCard(refs []api.CardRef, id string) bool {
@@ -509,6 +663,17 @@ func TestRun_Errors(t *testing.T) {
 		}, 1, "no home"},
 		{"layout fails", []string{"-home", filepath.Join(fileIn(t), "sub")}, nil, 1, "create"},
 		{"bad repos", []string{"-home", t.TempDir(), "-repos", "git@github.com:acme/tools.git"}, nil, 1, `level=ERROR msg="repos failed"`},
+		{"requeue fails", []string{"-home", t.TempDir()}, func() deps {
+			dd := d
+			dd.openStore = func(ctx context.Context, path string) (*store.Store, error) {
+				st, err := store.Open(ctx, path)
+				if err == nil {
+					_, err = st.DB().Exec(`DROP TABLE runs`)
+				}
+				return st, err
+			}
+			return dd
+		}, 1, `level=ERROR msg="requeue failed"`},
 		{"listen fails", []string{"-home", t.TempDir()}, func() deps {
 			dd := d
 			dd.listen = func(string, string) (net.Listener, error) { return nil, errors.New("bind failed") }

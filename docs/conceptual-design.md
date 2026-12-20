@@ -342,6 +342,7 @@ What each window resolves to:
 | After a product push or land, before the store write | Remote `main` has the work; after pull, `repos/<project>/` shows it — complete the transition in the store. |
 | After a store write that did not finish | Re-read `seq` and replay; refuse if `seq` moved elsewhere. |
 | After the store write, before the git effect | The intent is open; re-run the effect. |
+| While a command or agent run was in flight | The run is marked `interrupted`; the card goes back to the bottom of its column's `ready` with its attempts cleared, and its workspace returns to the pool. The step runs again from the column's action on the next start. |
 
 None of this is correct unless every effect is idempotent. That is the property to enforce in
 code, and it is worth more than any amount of store-file structure.
@@ -819,7 +820,7 @@ hold), the workspace returns to the pool for another card. Binding: [ADR-0003](a
 
 1. Discard all uncommitted changes in the clone.
 2. Remove the previous materialized card file and that workspace’s run logs from the prior binding.
-3. Check out the branch the card needs and pull.
+3. Check out the card's `facts.branch` as origin has it, or `main` when the card has none.
 4. Materialize the current card from the store.
 
 Uncommitted local work from a previous binding does not survive freshen; pushed remote commits do.
@@ -900,8 +901,9 @@ within that sub-column afterwards.
   **the agent is still held**.
 - `published` means the publish action succeeded and the card is waiting for its selected `next`
   to take it. No agent.
-- Facts are a flat key/value map on the card's state entry. The coordinator records `branch` when
-  it creates the workspace; actions add and overwrite keys as they go. Last write wins. Facts
+- Facts are a flat key/value map on the card's state entry. The coordinator never invents a
+  branch: an action that works on one records it as `facts.branch`, and freshen checks that
+  branch out (`main` when the card has none). Actions add and overwrite keys as they go. Last write wins. Facts
   travel with the card across every transition, including into `closed`. A publish that emits
   records the child ids as `facts.emitted`.
 - A held emit is stored on the card's state entry: the validated children, already named, waiting
@@ -941,7 +943,7 @@ All four count toward `wip`. Six transitions:
 |---|---|
 | new card → this `ready` | Intake, or a publish action emitting. WIP applies at the target. |
 | `published(here) → ready(selected next)` | The first matching `next` must be open (`closed` always is). The pull. No agent. |
-| `ready → doing` | A free agent when the column runs one; allocation is fused with this move. A column made only of human steps starts the card at once, and `doing` then means waiting for `harness answer`: its human action first, then each human gate in order. |
+| `ready → doing` | A free agent when the column runs one; allocation is fused with this move. A column made of human and command steps needs no agent: it starts the card at once, binding a free workspace of the project when it runs a command. `doing` then works through the steps in order — the action, then each gate — running each command and waiting on `harness answer` for each human step. A failed step (`--fail`, or a command that exits non-zero) counts an attempt and goes back to the action. |
 | `doing → done` | Every gate passes. Content has been harvested at the end of the action and again at the end of the gates. |
 | `done → published` | The publish action succeeds. Free when `publish` is `keep` (typical after a `main` push). `land` integrates onto `main` in the card workspace on a `branch` project, then the coordinator pulls `repos/<project>/`; the card is `published` in the store. An emit moves the parent to `closed` and writes its children into the target's `ready`, in one store write, once every target has room. |
 
@@ -1120,8 +1122,10 @@ An action's `facts` are recorded on the card as-is, so the block above becomes `
 later column finds the branch or the PR without being told out of band. Last write wins: a later
 column that writes the same key replaces it.
 
-The harness never renames anything. It records `facts.branch` when it creates the workspace, and
-if an action wants a different branch name it renames the branch itself and records the new fact.
+The harness never creates or renames a branch. An action that works on one records it as
+`facts.branch`; freshen checks that branch out as origin has it, and a card without
+`facts.branch` works on `main`. An action that wants a different branch name renames the branch
+itself and records the new fact.
 
 Because emitted cards are created in the target column's `ready` in the store, the next start
 moves one into `doing`. They are not pulled from a `published` sub-column. If the target's free

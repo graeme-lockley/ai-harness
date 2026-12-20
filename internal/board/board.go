@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -260,14 +261,22 @@ func validate(b Board, wantID string) []string {
 		case c.WIP != nil && c.WIP.invalid != "":
 			add("%s: wip must be a positive integer or unlimited, not %q", label, c.WIP.invalid)
 		}
-		if c.Action != nil && !actionTypes[c.Action.Type] {
-			add("%s: action type must be human, agent or command, not %q", label, c.Action.Type)
+		if c.Action != nil {
+			if !actionTypes[c.Action.Type] {
+				add("%s: action type must be human, agent or command, not %q", label, c.Action.Type)
+			}
+			if c.Action.Attempts < 0 {
+				add("%s: action attempts must not be negative", label)
+			}
+			step(add, label+": action", c.Action.Type, c.Action.Run, c.Action.Timeout)
 		}
 		gates := map[string]bool{}
 		for j, g := range c.Gates {
 			switch {
 			case g.ID == "":
 				add("%s: gates[%d]: id is required", label, j)
+			case g.ID == ActionStep:
+				add("%s: gate id %q is reserved for the column's action", label, g.ID)
 			case gates[g.ID]:
 				add("%s: duplicate gate id %q", label, g.ID)
 			}
@@ -275,9 +284,13 @@ func validate(b Board, wantID string) []string {
 			if !gateTypes[g.Type] {
 				add("%s: gate %q type must be command, human or llm, not %q", label, g.ID, g.Type)
 			}
+			step(add, fmt.Sprintf("%s: gate %q", label, g.ID), g.Type, g.Run, g.Timeout)
 		}
-		if c.Publish != nil && !publishTypes[c.Publish.Type] {
-			add("%s: publish type must be keep, land, command, agent or human, not %q", label, c.Publish.Type)
+		if c.Publish != nil {
+			if !publishTypes[c.Publish.Type] {
+				add("%s: publish type must be keep, land, command, agent or human, not %q", label, c.Publish.Type)
+			}
+			step(add, label+": publish", c.Publish.Type, c.Publish.Run, c.Publish.Timeout)
 		}
 	}
 
@@ -292,4 +305,17 @@ func validate(b Board, wantID string) []string {
 		}
 	}
 	return errs
+}
+
+// step checks what a command step needs: a command to run and, when given, a timeout that is
+// a positive Go duration such as `90s` or `10m`.
+func step(add func(string, ...any), label, typ, run, timeout string) {
+	if typ == "command" && strings.TrimSpace(run) == "" {
+		add("%s: a command needs run", label)
+	}
+	if timeout != "" {
+		if d, err := time.ParseDuration(timeout); err != nil || d <= 0 {
+			add("%s: timeout must be a positive duration such as 10m, not %q", label, timeout)
+		}
+	}
 }

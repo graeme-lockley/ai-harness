@@ -22,13 +22,13 @@ Out of scope: agents/Pi, land, crash recovery.
 
 ## Tasks
 
-- [ ] Workspace pool: create, bind, release; pool sizing (Technical open topic)
-- [ ] Freshen git commands (Technical open topic)
-- [ ] Materialize and harvest the card file
-- [ ] Command action and command gate execution with timeouts; `$HARNESS_OUTPUT` summary and facts
-- [ ] Attempts and the `failed` flag when attempts are exhausted
-- [ ] Run records and log files; `/health` log links populated
-- [ ] Tests use local bare repos and trivial shell commands
+- [x] Workspace pool: create, bind, release; pool sizing (Technical open topic)
+- [x] Freshen git commands (Technical open topic)
+- [x] Materialize and harvest the card file
+- [x] Command action and command gate execution with timeouts; `$HARNESS_OUTPUT` summary and facts
+- [x] Attempts and the `failed` flag when attempts are exhausted
+- [x] Run records and log files; run logs reached from the card (`last_run.log`); `/health` per-slot links stay empty because command runs hold no agent slot
+- [x] Tests use local bare repos and trivial shell commands
 
 ## Acceptance criteria
 

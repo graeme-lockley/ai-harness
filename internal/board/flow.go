@@ -1,35 +1,108 @@
 package board
 
-// ActionStep names a column's human action among its steps; gates are named by their ids.
+import "time"
+
+// ActionStep names a column's action among its steps; gates are named by their ids.
 const ActionStep = "action"
 
-// Steps lists the human steps a card answers in this column, in order: the action when it is
-// `human`, then every `human` gate.
-func (c Column) Steps() []string {
-	var steps []string
-	if c.Action != nil && c.Action.Type == "human" {
-		steps = append(steps, ActionStep)
+// Step kinds the coordinator works.
+const (
+	Human   = "human"
+	Command = "command"
+)
+
+// DefaultTimeout bounds a command step whose board gives no timeout.
+const DefaultTimeout = 10 * time.Minute
+
+// Step is one thing a card waits on in doing: the column's action, then each gate in order.
+type Step struct {
+	Name    string
+	Kind    string
+	Run     string
+	Timeout time.Duration
+}
+
+// Steps lists the column's `human` and `command` steps in order: the action, then every gate.
+// Other step types are left out; a column that has any is not Workable.
+func (c Column) Steps() []Step {
+	var steps []Step
+	if c.Action != nil && (c.Action.Type == Human || c.Action.Type == Command) {
+		steps = append(steps, Step{Name: ActionStep, Kind: c.Action.Type, Run: c.Action.Run, Timeout: timeout(c.Action.Timeout)})
 	}
 	for _, g := range c.Gates {
-		if g.Type == "human" {
-			steps = append(steps, g.ID)
+		if g.Type == Human || g.Type == Command {
+			steps = append(steps, Step{Name: g.ID, Kind: g.Type, Run: g.Run, Timeout: timeout(g.Timeout)})
 		}
 	}
 	return steps
 }
 
-// Runnable reports whether the coordinator can work a card through this column today: its
-// action is absent or `human`, every gate is `human`, and publish is absent or `keep`.
-func (c Column) Runnable() bool {
-	if c.Action != nil && c.Action.Type != "human" {
+// PublishCommand is the column's `command` publish as a step, when it has one.
+func (c Column) PublishCommand() (Step, bool) {
+	if c.Publish == nil || c.Publish.Type != Command {
+		return Step{}, false
+	}
+	return Step{Name: "publish", Kind: Command, Run: c.Publish.Run, Timeout: timeout(c.Publish.Timeout)}, true
+}
+
+// Attempts is how many times the column's action may be tried before the card is failed: the
+// action's `attempts`, or 1.
+func (c Column) Attempts() int {
+	if c.Action != nil && c.Action.Attempts > 0 {
+		return c.Action.Attempts
+	}
+	return 1
+}
+
+// Workable reports whether the coordinator can work a card through this column today: its
+// action is absent, `human` or `command`, every gate is `human` or `command`, and publish is
+// absent, `keep` or `command`.
+func (c Column) Workable() bool {
+	if c.Action != nil && c.Action.Type != Human && c.Action.Type != Command {
 		return false
 	}
 	for _, g := range c.Gates {
-		if g.Type != "human" {
+		if g.Type != Human && g.Type != Command {
 			return false
 		}
 	}
-	return c.Publish == nil || c.Publish.Type == "keep"
+	return c.Publish == nil || c.Publish.Type == "keep" || c.Publish.Type == Command
+}
+
+// NeedsWorkspace reports whether a card in this column runs a command, and so binds a
+// workspace from start until it is published.
+func (c Column) NeedsWorkspace() bool {
+	if _, ok := c.PublishCommand(); ok {
+		return true
+	}
+	for _, s := range c.Steps() {
+		if s.Kind == Command {
+			return true
+		}
+	}
+	return false
+}
+
+// NeedsAgent reports whether anything in the column runs an agent — an `agent` action, an `llm`
+// gate or an `agent` publish — so a card holds an agent slot while it is here.
+func (c Column) NeedsAgent() bool {
+	if c.Action != nil && c.Action.Type == "agent" || c.Publish != nil && c.Publish.Type == "agent" {
+		return true
+	}
+	for _, g := range c.Gates {
+		if g.Type == "llm" {
+			return true
+		}
+	}
+	return false
+}
+
+// timeout parses a validated board timeout, defaulting when it is absent.
+func timeout(s string) time.Duration {
+	if d, err := time.ParseDuration(s); err == nil {
+		return d
+	}
+	return DefaultTimeout
 }
 
 // Open reports whether a column holding total cards across its four sub-columns can take one

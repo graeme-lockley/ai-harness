@@ -58,13 +58,17 @@ Same-host only (Architecture). No cluster auth in this package.
 Shipped paths: **`GET /health`** (liveness and runtime detail — agent slots, Pi, logs,
 store, registered projects; 503 when the store is unavailable), **`POST /projects`**
 (register a project from its GitHub URL), **`GET /boards`** (every project's boards in
-priority order, with columns, WIP limits, sub-columns and the card ids in each, plus the
+priority order, with columns, WIP limits, sub-columns and the cards in each (failed cards
+flagged), plus the
 `draft`, `closed` and `stranded` holding columns; invalid boards carry their errors),
 **`POST /cards`** (create a draft card, or submit it straight away), **`GET /cards/{ref}`**
-(a card by id or unique prefix, with its rendered file and position),
+(a card by id or unique prefix, with its rendered file, position, attempts, failed flag, the
+step it is running and its last command run),
 **`PUT /cards/{ref}/content`** (replace a draft's content),
 **`POST /cards/{ref}/submit`** (move a draft to the bottom of its entry column's `ready`;
 `column_full` when that column is at its WIP limit), **`POST /cards/{ref}/answer`** (pass
-the human step a card waits on, with a note and optional facts; `fail` is refused for now)
-and **`POST /cards/{ref}/reorder`** (top, up or down within its sub-column).
+or fail the human step a card waits on, with a note and optional facts),
+**`POST /cards/{ref}/reorder`** (top, up or down within its sub-column) and
+**`POST /cards/{ref}/restart`** (send a failed card back to its column's `ready`;
+`not_failed` otherwise).
 No AsyncAPI channels yet — add them with vertical slices.
