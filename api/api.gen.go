@@ -465,6 +465,10 @@ type CardRun struct {
 	// Log Path of the run's log file on the server host; empty for a card gate
 	Log string `json:"log"`
 
+	// Model The agent run's Pi model (`provider/id`), from the escalation rung its attempt falls
+	// in; empty for a command, a card gate, or Pi's default model
+	Model string `json:"model"`
+
 	// Outcome `ok`, `stuck` or `interrupted`; empty while the run is in flight
 	Outcome string `json:"outcome"`
 

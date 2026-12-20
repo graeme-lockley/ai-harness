@@ -532,14 +532,14 @@ func TestCardRuns(t *testing.T) {
 	failed.Position, failed.Failed, failed.Attempts, failed.Running = cards.Position{Column: "check", SubColumn: "doing"}, true, 2, ""
 	code := 1
 	failed.LastRun = &cards.Run{ID: "r1", Column: "check", Step: "unit", Kind: "gate", Attempt: 2, StartedAt: "s", EndedAt: "e",
-		Outcome: "stuck", ExitCode: &code, Summary: "3 tests failed", Log: "/runs/r1.log"}
+		Outcome: "stuck", ExitCode: &code, Summary: "3 tests failed", Log: "/runs/r1.log", Model: "litellm/smart"}
 	rec := do(t, cardServer(&stubCards{card: failed}), "GET", "/cards/74b3", "")
 	var c api.Card
 	if err := json.Unmarshal(rec.Body.Bytes(), &c); err != nil || !c.Failed || c.Attempts != 2 || c.LastRun == nil {
 		t.Fatalf("card = %+v %v", c, err)
 	}
 	want := api.CardRun{Id: "r1", Column: "check", Step: "unit", Kind: api.CardRunKindGate, Attempt: 2, StartedAt: "s", EndedAt: "e",
-		Outcome: "stuck", ExitCode: &code, Summary: "3 tests failed", Log: "/runs/r1.log"}
+		Outcome: "stuck", ExitCode: &code, Summary: "3 tests failed", Log: "/runs/r1.log", Model: "litellm/smart"}
 	if !reflect.DeepEqual(*c.LastRun, want) {
 		t.Errorf("last run = %+v", *c.LastRun)
 	}

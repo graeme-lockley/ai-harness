@@ -153,6 +153,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 		log.InfoContext(ctx, "store opened", "path", st.Path(), "from_version", from, "to_version", to)
 		g := d.newGit(log)
 		reg := project.New(st, g, layout.ReposDir(), d.remoteFor, log)
+		reg.SetModels(cfg.Defines)
 		if err := reg.Start(ctx, splitRepos(*repos)); err != nil {
 			log.ErrorContext(ctx, "repos failed", "err", err)
 			return 1

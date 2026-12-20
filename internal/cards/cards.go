@@ -44,6 +44,9 @@ var (
 	ErrNoWorkspace = errors.New("no workspace")
 	// ErrNoSlot: every agent slot is held.
 	ErrNoSlot = errors.New("no agent slot")
+	// ErrLadderExhausted: the card's next attempt fell beyond its column's escalation ladder,
+	// and the card has been failed.
+	ErrLadderExhausted = errors.New("escalation ladder exhausted")
 	// ErrNotFailed: restart is only for failed cards.
 	ErrNotFailed = errors.New("not failed")
 	// ErrRunning: a command is running for the card.
@@ -119,6 +122,9 @@ type Run struct {
 	Summary  string
 	// Log is the path of the run's log file.
 	Log string
+	// Model is an agent run's Pi model (`provider/id`); empty for a command, a card gate or
+	// Pi's default model.
+	Model string
 }
 
 // Ref is a card as a board lists it. Awaiting and Running are as on Card; Awaiting is empty
@@ -408,9 +414,9 @@ func (s *Service) lastRun(ctx context.Context, cardID string) (*Run, error) {
 	var exit sql.NullInt64
 	err := s.store.DB().QueryRowContext(ctx,
 		`SELECT id, column_id, step, kind, attempt, started_at, COALESCE(ended_at, ''), COALESCE(outcome, ''),
-		        exit_code, summary, log
+		        exit_code, summary, log, model
 		 FROM runs WHERE card_id = ? ORDER BY started_at DESC, rowid DESC LIMIT 1`, cardID).
-		Scan(&r.ID, &r.Column, &r.Step, &r.Kind, &r.Attempt, &r.StartedAt, &r.EndedAt, &r.Outcome, &exit, &r.Summary, &r.Log)
+		Scan(&r.ID, &r.Column, &r.Step, &r.Kind, &r.Attempt, &r.StartedAt, &r.EndedAt, &r.Outcome, &exit, &r.Summary, &r.Log, &r.Model)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return nil, nil

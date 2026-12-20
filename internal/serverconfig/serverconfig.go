@@ -72,6 +72,12 @@ func (c Config) ModelNames() []string {
 	return names
 }
 
+// Defines reports whether name is a model name the file defines.
+func (c Config) Defines(name string) bool {
+	_, ok := c.Models[name]
+	return ok
+}
+
 // Model resolves a board's model name: "" is Pi's default model, and an unknown name is an
 // error naming the file to add it to.
 func (c Config) Model(name string) (string, error) {

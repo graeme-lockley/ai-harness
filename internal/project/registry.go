@@ -68,6 +68,8 @@ type Registry struct {
 	templates map[string]map[string]template.Loaded
 	log       *slog.Logger
 	notify    func(projectID string)
+	// defined reports whether a board's model name is defined; nil skips the check.
+	defined func(name string) bool
 }
 
 // Definitions is what a card on one board needs from its project's definitions.
@@ -127,6 +129,10 @@ func (r *Registry) Register(ctx context.Context, rawURL string) (p Project, crea
 // SetNotifier registers fn to be told which project was registered or refreshed through
 // Register, so its boards are worked at once.
 func (r *Registry) SetNotifier(fn func(projectID string)) { r.notify = fn }
+
+// SetModels sets how boards' escalation model names are checked when boards are loaded; a
+// name it does not define is logged.
+func (r *Registry) SetModels(defined func(name string) bool) { r.defined = defined }
 
 // Start registers urls in order, serves them first in that order, and refreshes every other
 // registered project. Refresh failures are recorded per project, not returned.
@@ -215,11 +221,30 @@ func loadBoards(dir string) ([]board.Loaded, error) {
 	return loaded, nil
 }
 
+// checkModels logs each escalation model of a loaded board that server.yaml does not define;
+// an attempt on it is stuck when it runs.
+func (r *Registry) checkModels(ctx context.Context, p Project, l board.Loaded) {
+	if r.defined == nil {
+		return
+	}
+	for _, c := range l.Board.Columns {
+		if c.Action == nil || c.Action.Type != board.Agent {
+			continue
+		}
+		for _, e := range c.Action.Escalation {
+			if !r.defined(e.Model) {
+				r.log.WarnContext(ctx, "board model undefined", "project", p.Name, "board", l.Ref.ID, "column", c.ID, "model", e.Model)
+			}
+		}
+	}
+}
+
 func (r *Registry) cacheBoards(ctx context.Context, p Project, loaded []board.Loaded) {
 	r.boards[p.ID] = loaded
 	for _, l := range loaded {
 		if l.Valid() {
 			r.log.InfoContext(ctx, "board loaded", "project", p.Name, "board", l.Ref.ID, "columns", len(l.Board.Columns))
+			r.checkModels(ctx, p, l)
 		} else {
 			r.log.WarnContext(ctx, "board invalid", "project", p.Name, "board", l.Ref.ID, "errors", l.Errors)
 		}

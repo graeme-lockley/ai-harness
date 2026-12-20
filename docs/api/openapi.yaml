@@ -795,7 +795,7 @@ components:
         The card's latest run; absent when it has none. A card gate's check is recorded as a
         finished `gate` run with no log and no exit code, its summary listing what is unmet,
         one per line.
-      required: [id, column, step, kind, attempt, started_at, ended_at, outcome, exit_code, summary, log]
+      required: [id, column, step, kind, attempt, started_at, ended_at, outcome, exit_code, summary, log, model]
       properties:
         id:
           type: string
@@ -828,6 +828,11 @@ components:
         log:
           type: string
           description: Path of the run's log file on the server host; empty for a card gate
+        model:
+          type: string
+          description: |
+            The agent run's Pi model (`provider/id`), from the escalation rung its attempt falls
+            in; empty for a command, a card gate, or Pi's default model
 
     CardProject:
       type: object

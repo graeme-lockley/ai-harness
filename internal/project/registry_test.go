@@ -207,6 +207,49 @@ func TestRegister_Errors(t *testing.T) {
 	}
 }
 
+func TestRegister_WarnsOfUndefinedModels(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	files := map[string]string{
+		".ai-harness/harness.yaml": "integration: branch\nboards:\n  - { id: build, priority: 1 }\n",
+		".ai-harness/boards/build.board.yaml": `id: build
+version: 1
+entry: intake
+columns:
+  - id: intake
+    wip: unlimited
+    action: { type: human }
+  - id: park
+  - id: build
+    wip: 1
+    action: { type: agent, prompt: p.md, escalation: [{ model: cheap }, { model: missing }, { model: gone }] }
+  - id: polish
+    wip: 1
+    action: { type: agent, prompt: p.md }
+`,
+	}
+	f.remotes["acme/tools"] = testgit.Bare(t, "main", files)
+	f.reg.SetModels(func(name string) bool { return name == "cheap" })
+	if _, _, err := f.reg.Register(ctx, "https://github.com/acme/tools"); err != nil {
+		t.Fatal(err)
+	}
+	recs := f.records(t, "board model undefined")
+	if len(recs) != 2 || recs[0]["level"] != "WARN" || recs[0]["project"] != "acme/tools" || recs[0]["board"] != "build" ||
+		recs[0]["column"] != "build" || recs[0]["model"] != "missing" || recs[1]["model"] != "gone" {
+		t.Errorf("board model undefined = %v", recs)
+	}
+
+	g := newFixture(t)
+	g.remotes["acme/tools"] = f.remotes["acme/tools"]
+	g.reg.SetModels(func(string) bool { return true })
+	if _, _, err := g.reg.Register(ctx, "https://github.com/acme/tools"); err != nil {
+		t.Fatal(err)
+	}
+	if recs := g.records(t, "board model undefined"); len(recs) != 0 {
+		t.Errorf("defined models are not logged: %v", recs)
+	}
+}
+
 func TestRegister_LoadsBoards(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)

@@ -525,7 +525,7 @@ func cmdCardShow(stdout io.Writer, c *api.ClientWithResponses, ref string, jsonO
 	return err
 }
 
-// lastRun describes a card's latest command run, or nothing when it has none.
+// lastRun describes a card's latest run, or nothing when it has none.
 func lastRun(r *api.CardRun) string {
 	if r == nil {
 		return ""
@@ -535,6 +535,9 @@ func lastRun(r *api.CardRun) string {
 		outcome = "running"
 	}
 	s := fmt.Sprintf("last run: %s %s", r.Step, outcome)
+	if r.Model != "" {
+		s += " (model " + r.Model + ")"
+	}
 	if r.ExitCode != nil {
 		s += fmt.Sprintf(" (exit %d)", *r.ExitCode)
 	}

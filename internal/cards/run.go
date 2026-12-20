@@ -193,11 +193,15 @@ func (s *Service) Dispatch(ctx context.Context, id string) (execute.Job, error) 
 		Requirements: jobRequirements(col, c, d), Slot: -1,
 	}
 	if st.Kind == board.Agent {
+		name, ok := col.Model(c.Attempts + 1)
+		if !ok {
+			return execute.Job{}, s.exhaust(ctx, c)
+		}
 		job.Kind, job.PromptPath = execute.KindAgent, st.Prompt
 		if job.Appendix, err = s.appendix(ctx, col, c, d); err != nil {
 			return execute.Job{}, err
 		}
-		if job.Model, err = s.cfg.Model(st.Model); err != nil {
+		if job.Model, err = s.cfg.Model(name); err != nil {
 			job.ModelError = err.Error()
 		}
 	}
@@ -253,6 +257,30 @@ func (s *Service) Dispatch(ctx context.Context, id string) (execute.Job, error) 
 	s.log.InfoContext(ctx, "run started", "card", c.ID, "run_id", job.RunID, "column", col.ID, "step", st.Name,
 		"kind", kind, "attempt", c.Attempts+1, "workspace", job.Workspace)
 	return job, nil
+}
+
+// exhaust fails a card whose next attempt falls beyond its column's escalation ladder, and
+// returns ErrLadderExhausted.
+func (s *Service) exhaust(ctx context.Context, c Card) error {
+	c.Failed = true
+	at := s.now().UTC().Format(time.RFC3339)
+	if _, err := s.store.Mutate(ctx, func(tx *sql.Tx, seq int64) error {
+		err := tx.QueryRowContext(ctx,
+			`UPDATE cards SET failed = 1 WHERE id = ? AND column_id = ? AND sub_column = ? AND step = ? AND failed = 0 AND run_id IS NULL
+			 RETURNING id`, c.ID, c.Position.Column, c.Position.SubColumn, c.Step).Scan(new(string))
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: card %s moved", ErrWrongPosition, c.ID)
+		}
+		if err != nil {
+			return err
+		}
+		return addEvents(ctx, tx, c.ID, seq, at, failedEvent(c))
+	}); err != nil {
+		return err
+	}
+	s.logFailure(ctx, c)
+	s.notify(c.ProjectID)
+	return fmt.Errorf("%w: card %s is past attempt %d of %s", ErrLadderExhausted, c.ID, c.Attempts, c.Position.Column)
 }
 
 // branch is the branch a card's workspace works on: the one an action recorded in

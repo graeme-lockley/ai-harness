@@ -32,6 +32,9 @@ func TestLoad(t *testing.T) {
 	if m, err := cfg.Model(""); err != nil || m != "" {
 		t.Errorf("default = %q %v", m, err)
 	}
+	if !cfg.Defines("cheap") || cfg.Defines("fast") {
+		t.Error("defines")
+	}
 	if _, err := cfg.Model("fast"); err == nil || err.Error() != `model "fast" is not defined in server.yaml` {
 		t.Errorf("unknown = %v", err)
 	}

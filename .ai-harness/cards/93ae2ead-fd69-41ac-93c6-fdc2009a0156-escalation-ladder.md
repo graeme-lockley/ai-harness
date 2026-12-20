@@ -23,12 +23,15 @@ budgets.
 
 ## Tasks
 
-- [ ] A column's attempt limit is the sum of its rungs' attempts (a rung's 0 meaning 1)
-- [ ] Each agent run uses the model of the rung its attempt number falls in
-- [ ] A rung whose model `server.yaml` does not define makes that attempt stuck, not the column invalid
-- [ ] The run's model (`runs.model`, `agent started`) and the card's view show the rung in use
-- [ ] Technical design: Steps and attempts, Agent runs
-- [ ] Tests, including an end-to-end climb from one rung to the next with the fake runner
+- [x] A column's attempt limit is the sum of its rungs' attempts (a rung's 0 meaning 1)
+- [x] Each agent run uses the model of the rung its attempt number falls in
+- [x] A rung whose model `server.yaml` does not define makes that attempt stuck, not the column invalid
+- [x] `WARN board model undefined` when a loaded board names a model `server.yaml` does not define
+- [x] A card whose next attempt falls beyond a shortened ladder is failed at dispatch, with no run
+- [x] The run's model (`runs.model`, `agent started`) and the card's view show the rung in use
+  (`last_run.model`, `harness card show`)
+- [x] Technical design: Steps and attempts, Agent runs
+- [x] Tests, including an end-to-end climb from one rung to the next with the fake runner
 
 ## Acceptance criteria
 

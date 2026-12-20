@@ -281,6 +281,7 @@ func toCard(c cards.Card) api.Card {
 		out.LastRun = &api.CardRun{
 			Id: r.ID, Column: r.Column, Step: r.Step, Kind: api.CardRunKind(r.Kind), Attempt: r.Attempt,
 			StartedAt: r.StartedAt, EndedAt: r.EndedAt, Outcome: r.Outcome, ExitCode: r.ExitCode, Summary: r.Summary, Log: r.Log,
+			Model: r.Model,
 		}
 	}
 	for k, v := range c.Fields {

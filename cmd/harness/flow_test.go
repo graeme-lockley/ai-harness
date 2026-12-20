@@ -66,6 +66,16 @@ func TestCardShow_Runs(t *testing.T) {
 	}
 }
 
+func TestCardShow_AgentRun(t *testing.T) {
+	agent := strings.NewReplacer(`"exit_code":1`, `"exit_code":null`, `"step":"unit"`, `"step":"action"`, `"kind":"gate"`, `"kind":"action"`,
+		`"log":"/runs/r1.log"}`, `"log":"/runs/r1.log","model":"litellm/smart"}`).Replace(failedCard)
+	s := newCardServer(t, http.StatusOK, agent)
+	code, out, _ := runCard(s, nil, "card", "show", "74b3")
+	if want := "last run: action stuck (model litellm/smart)\nrun log: /runs/r1.log\n"; code != 0 || !strings.Contains(out, want) {
+		t.Errorf("show = %d %q", code, out)
+	}
+}
+
 func TestCardShow_CardGateRun(t *testing.T) {
 	gate := strings.NewReplacer(`"exit_code":1`, `"exit_code":null`, `"log":"/runs/r1.log"`, `"log":""`, `"step":"unit"`, `"step":"shape"`,
 		`"summary":"3 tests failed"`, `"summary":"section \"Scope\" is empty\nchecklist \"Tasks\" is missing"`).Replace(failedCard)

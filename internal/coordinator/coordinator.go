@@ -194,7 +194,7 @@ func (l *Loop) project(ctx context.Context, pb project.ProjectBoards) (int, erro
 			if !ok {
 				break
 			}
-			if err := l.apply(ctx, m); err != nil {
+			if err := l.apply(ctx, m); err != nil && !errors.Is(err, cards.ErrLadderExhausted) {
 				if errors.Is(err, cards.ErrColumnFull) || errors.Is(err, cards.ErrWrongPosition) || errors.Is(err, cards.ErrNoWorkspace) ||
 					errors.Is(err, cards.ErrNoSlot) {
 					break

@@ -66,13 +66,20 @@ columns:
 // cheap defined in server.yaml.
 func agentServer(t *testing.T, script string, agents string) (*running, string) {
 	t.Helper()
+	return agentServerWith(t, script, agents, agentBoard, "models:\n  cheap: litellm/deepseek-v4-flash\n")
+}
+
+// agentServerWith serves a repository with board and the fake runner playing script, with
+// serverYAML as server.yaml.
+func agentServerWith(t *testing.T, script, agents, board, serverYAML string) (*running, string) {
+	t.Helper()
 	t.Setenv("FAKE_RUNNER", script)
 	files := map[string]string{"prompts/implement.md": "Implement the card.\n"}
 	for k, v := range testgit.HarnessFiles {
 		files[k] = v
 	}
-	files[".ai-harness/boards/build.board.yaml"] = agentBoard
-	home := homeWith(t, "server.yaml", "models:\n  cheap: litellm/deepseek-v4-flash\n")
+	files[".ai-harness/boards/build.board.yaml"] = board
+	home := homeWith(t, "server.yaml", serverYAML)
 	d, addrs := testDeps(map[string]string{"acme/tools": testgit.Bare(t, "main", files)})
 	r := start(t, []string{"-home", home, "-agents", agents, "-log-format", "json", "-runner", fakeRunner(t),
 		"-repos", "https://github.com/acme/tools"}, d, addrs)
@@ -191,5 +198,47 @@ func TestRun_AgentRetryCarriesEvidence(t *testing.T) {
 	r.stop(t)
 	if f := byMsg(jsonRecords(t, r.stderr.String()), "agent finished"); len(f) != 2 || f[0]["outcome"] != "stuck" || f[1]["outcome"] != "ok" {
 		t.Errorf("agent finished = %v", f)
+	}
+}
+
+// ladderBoard climbs from cheap to strong in its build column.
+var ladderBoard = strings.Replace(agentBoard, "escalation: [{ model: cheap, attempts: 2 }]",
+	"escalation: [{ model: cheap, attempts: 1 }, { model: strong, attempts: 1 }]", 1)
+
+func TestRun_AgentEscalation(t *testing.T) {
+	t.Setenv("FAKE_RUNNER_STATE", filepath.Join(t.TempDir(), "count"))
+	r, _ := agentServerWith(t, "stuck,ok", "1", ladderBoard, "models:\n  cheap: litellm/auto\n  strong: litellm/smart\n")
+	defer r.stop(t)
+	id := submitAgentCard(t, r.addr)
+	c := waitCard(t, r.addr, id, closed)
+	if c.LastRun == nil || c.LastRun.Step != "unit" || c.LastRun.Model != "" {
+		t.Errorf("last run = %+v", c.LastRun)
+	}
+	r.stop(t)
+	recs := jsonRecords(t, r.stderr.String())
+	started := byMsg(recs, "agent started")
+	if len(started) != 2 || started[0]["model"] != "litellm/auto" || started[1]["model"] != "litellm/smart" {
+		t.Errorf("agent started = %v", started)
+	}
+	if len(byMsg(recs, "board model undefined")) != 0 || len(byMsg(recs, "card failed")) != 0 {
+		t.Error("a defined ladder that succeeds on its second rung warns of nothing")
+	}
+}
+
+func TestRun_AgentLadderExhausted(t *testing.T) {
+	r, _ := agentServerWith(t, "stuck", "1", ladderBoard, "models:\n  strong: litellm/smart\n")
+	defer r.stop(t)
+	id := submitAgentCard(t, r.addr)
+	c := waitCard(t, r.addr, id, func(c api.Card) bool { return c.Failed })
+	if c.Attempts != 2 || c.LastRun == nil || c.LastRun.Attempt != 2 || c.LastRun.Model != "litellm/smart" {
+		t.Errorf("failed card = attempts %d last run %+v", c.Attempts, c.LastRun)
+	}
+	r.stop(t)
+	recs := jsonRecords(t, r.stderr.String())
+	if w := byMsg(recs, "board model undefined"); len(w) != 1 || w[0]["level"] != "WARN" || w[0]["column"] != "build" || w[0]["model"] != "cheap" {
+		t.Errorf("board model undefined = %v", w)
+	}
+	if started := byMsg(recs, "agent started"); len(started) != 1 || started[0]["model"] != "litellm/smart" {
+		t.Errorf("only the defined rung starts an agent: %v", started)
 	}
 }

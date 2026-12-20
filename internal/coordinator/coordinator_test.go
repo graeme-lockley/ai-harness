@@ -229,6 +229,8 @@ type fakeCards struct {
 	// slots is the free agent slots, slotsErr what FreeSlots fails with.
 	slots    int
 	slotsErr error
+	// exhausted are the cards whose Dispatch fails them past their escalation ladder.
+	exhausted map[string]bool
 	// completeCtx is the context the last Complete was given.
 	completeCtx context.Context
 }
@@ -288,6 +290,10 @@ func (f *fakeCards) Pull(_ context.Context, id string) error {
 }
 
 func (f *fakeCards) Dispatch(_ context.Context, id string) (execute.Job, error) {
+	if f.exhausted[id] {
+		_ = f.verb(Dispatch, id, func(c *cards.FlowCard) { c.Failed = true })
+		return execute.Job{}, fmt.Errorf("%w: card %s", cards.ErrLadderExhausted, id)
+	}
 	err := f.verb(Dispatch, id, func(c *cards.FlowCard) { c.Running = true })
 	return execute.Job{RunID: "run-" + id, Card: id}, err
 }
@@ -573,6 +579,20 @@ func TestPass_Errors(t *testing.T) {
 		if f.cards.flow["p1"][0].Position.SubColumn != cards.Doing {
 			t.Errorf("%v: the next pass retries", err)
 		}
+	}
+}
+
+func TestPass_LadderExhaustedIsAMove(t *testing.T) {
+	f := boardFixture(t, withAgent, "p1")
+	held := func(c cards.FlowCard) cards.FlowCard { c.Bound, c.Slotted = true, true; return c }
+	f.cards.flow["p1"] = []cards.FlowCard{held(fc("a", "high", "build", "doing", 0, 0)), held(fc("b", "normal", "build", "doing", 1, 0))}
+	f.cards.exhausted = map[string]bool{"a": true}
+	f.loop.pass(context.Background())
+	if want := []string{"dispatch a", "dispatch b"}; !reflect.DeepEqual(f.cards.calls, want) || len(f.exec.jobs) != 1 {
+		t.Errorf("calls = %v jobs %d", f.cards.calls, len(f.exec.jobs))
+	}
+	if len(f.records(t, "coordinator pass failed")) != 0 {
+		t.Error("an exhausted ladder is not a pass failure")
 	}
 }
 

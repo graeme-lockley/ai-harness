@@ -33,14 +33,13 @@ type Step struct {
 	Timeout time.Duration
 	// Require is what a Card step checks.
 	Require *Require
-	// Prompt is an Agent step's prompt file; Model the model name it runs on, "" for Pi's default.
+	// Prompt is an Agent step's prompt file; its model depends on the attempt (Column.Model).
 	Prompt string
-	Model  string
 }
 
 // Steps lists the column's steps in order: its `human`, `command` or `agent` action, then each
 // `human`, `command` or `card` gate. Other gate types are left out; a column that has any is not
-// Workable. An agent action runs on its first escalation rung's model.
+// Workable.
 func (c Column) Steps() []Step {
 	var steps []Step
 	switch {
@@ -51,9 +50,6 @@ func (c Column) Steps() []Step {
 		st := Step{Name: ActionStep, Kind: Agent, Prompt: c.Action.Prompt, Timeout: DefaultBudget}
 		if d, err := time.ParseDuration(c.Action.Budget); err == nil {
 			st.Timeout = d
-		}
-		if len(c.Action.Escalation) > 0 {
-			st.Model = c.Action.Escalation[0].Model
 		}
 		steps = append(steps, st)
 	}
@@ -88,16 +84,45 @@ func (c Column) PublishCommand() (Step, bool) {
 }
 
 // Attempts is how many times the column's action may be tried before the card is failed: the
-// first escalation rung's `attempts` when the action has a ladder, else the action's
-// `attempts`, or 1.
+// sum of the escalation rungs' `attempts` (a rung of 0 counting as 1) for an agent action with
+// a ladder, else the action's `attempts`, or 1.
 func (c Column) Attempts() int {
-	if c.Action != nil && len(c.Action.Escalation) > 0 && c.Action.Escalation[0].Attempts > 0 {
-		return c.Action.Escalation[0].Attempts
+	if ladder := c.ladder(); len(ladder) > 0 {
+		total := 0
+		for _, r := range ladder {
+			total += max(r.Attempts, 1)
+		}
+		return total
 	}
 	if c.Action != nil && c.Action.Attempts > 0 {
 		return c.Action.Attempts
 	}
 	return 1
+}
+
+// Model is the model name attempt (1-based) of the column's agent action runs on: the rung the
+// attempt falls in, or "" (Pi's default) without a ladder. It is false when the attempt falls
+// beyond the ladder, as it can after the ladder is shortened under a card.
+func (c Column) Model(attempt int) (string, bool) {
+	ladder := c.ladder()
+	if len(ladder) == 0 {
+		return "", true
+	}
+	for _, r := range ladder {
+		if attempt <= max(r.Attempts, 1) {
+			return r.Model, true
+		}
+		attempt -= max(r.Attempts, 1)
+	}
+	return "", false
+}
+
+// ladder is the escalation ladder of the column's agent action, if it has one.
+func (c Column) ladder() []Escalation {
+	if c.Action == nil || c.Action.Type != Agent {
+		return nil
+	}
+	return c.Action.Escalation
 }
 
 // Workable reports whether the coordinator can work a card through this column today: its

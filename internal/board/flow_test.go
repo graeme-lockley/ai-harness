@@ -29,7 +29,7 @@ func TestColumnSteps(t *testing.T) {
 		}},
 		{"agent action with budget and ladder", Column{Action: &Action{Type: "agent", Prompt: "p.md", Budget: "45m",
 			Escalation: []Escalation{{Attempts: 3, Model: "cheap"}, {Attempts: 2, Model: "strong"}}}}, []Step{
-			{Name: ActionStep, Kind: Agent, Prompt: "p.md", Model: "cheap", Timeout: 45 * time.Minute},
+			{Name: ActionStep, Kind: Agent, Prompt: "p.md", Timeout: 45 * time.Minute},
 		}},
 		{"card gate", Column{Action: human, Gates: []Gate{{ID: "shape", Type: "card", Require: shape}}}, []Step{
 			{Name: ActionStep, Kind: Human, Timeout: DefaultTimeout},
@@ -97,12 +97,37 @@ func TestColumnPublishAndAttempts(t *testing.T) {
 	if c.Attempts() != 3 || (Column{}).Attempts() != 1 || (Column{Action: &Action{Type: "human"}}).Attempts() != 1 {
 		t.Error("attempts default to 1 and come from the action")
 	}
-	ladder := Column{Action: &Action{Type: "agent", Attempts: 9, Escalation: []Escalation{{Attempts: 3, Model: "cheap"}}}}
-	if ladder.Attempts() != 3 {
-		t.Errorf("attempts come from the first rung: %d", ladder.Attempts())
+	ladder := Column{Action: &Action{Type: "agent", Attempts: 9, Escalation: []Escalation{{Attempts: 3, Model: "cheap"}, {Attempts: 2, Model: "strong"}}}}
+	if ladder.Attempts() != 5 {
+		t.Errorf("attempts are the sum of the rungs: %d", ladder.Attempts())
 	}
-	if (Column{Action: &Action{Type: "agent", Attempts: 2, Escalation: []Escalation{{Model: "cheap"}}}}).Attempts() != 2 {
-		t.Error("a rung without attempts falls back to the action's")
+	if (Column{Action: &Action{Type: "agent", Attempts: 2, Escalation: []Escalation{{Model: "cheap"}, {Model: "strong"}}}}).Attempts() != 2 {
+		t.Error("a rung without attempts counts as 1, and the action's attempts are ignored")
+	}
+	if (Column{Action: &Action{Type: "agent", Attempts: 4}}).Attempts() != 4 {
+		t.Error("an agent without a ladder takes the action's attempts")
+	}
+	if (Column{Action: &Action{Type: "command", Attempts: 2, Escalation: []Escalation{{Attempts: 5, Model: "cheap"}}}}).Attempts() != 2 {
+		t.Error("only an agent action climbs a ladder")
+	}
+}
+
+func TestColumnModel(t *testing.T) {
+	ladder := Column{Action: &Action{Type: "agent", Escalation: []Escalation{{Attempts: 2, Model: "cheap"}, {Model: "strong"}, {Attempts: 1, Model: "reasoning"}}}}
+	want := []string{"cheap", "cheap", "strong", "reasoning"}
+	for i, w := range want {
+		if m, ok := ladder.Model(i + 1); !ok || m != w {
+			t.Errorf("attempt %d: model %q %v, want %q", i+1, m, ok, w)
+		}
+	}
+	if m, ok := ladder.Model(5); ok || m != "" {
+		t.Errorf("past the end: %q %v", m, ok)
+	}
+	if m, ok := (Column{Action: &Action{Type: "agent"}}).Model(7); !ok || m != "" {
+		t.Errorf("no ladder: %q %v", m, ok)
+	}
+	if m, ok := (Column{}).Model(1); !ok || m != "" {
+		t.Errorf("no action: %q %v", m, ok)
 	}
 }
 

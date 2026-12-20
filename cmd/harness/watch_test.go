@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"github.com/graeme-lockley/ai-harness/api"
 )
 
 const watchBoard = `{"id":"build","priority":1,"state":"valid","errors":[],"entry":"intake","draft":[],"closed":[],"stranded":[],"columns":[
@@ -228,5 +230,26 @@ func TestWatchSeams(t *testing.T) {
 	}
 	if err := sleep(ctx, time.Hour); !errors.Is(err, context.Canceled) {
 		t.Errorf("cancelled sleep = %v", err)
+	}
+}
+
+func TestFollow_DroppedConnection(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		_ = c.CloseNow()
+	}))
+	defer ts.Close()
+	conn, _, err := websocket.Dial(context.Background(), "ws"+strings.TrimPrefix(ts.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = follow(context.Background(), io.Discard, conn, api.BoardsSnapshot{})
+	var closed websocket.CloseError
+	if err == nil || errors.As(err, &closed) || !strings.HasPrefix(err.Error(), "board stream: ") {
+		t.Errorf("follow = %v", err)
 	}
 }
