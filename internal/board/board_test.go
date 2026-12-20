@@ -27,6 +27,7 @@ columns:
     gates:
       - { id: unit, type: command, run: go test ./..., timeout: 10m }
       - { id: fidelity, type: llm, model: strong, prompt: prompts/verify.md }
+      - { id: signoff, type: human, prompt: "Does it match the design?" }
     publish: { type: keep }
   - id: review
     wip: 1
@@ -101,7 +102,7 @@ func TestParseBoard_Invalid(t *testing.T) {
 		{"gate duplicate", "b", "id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    gates:\n      - { id: g, type: command }\n      - { id: g, type: command }\n",
 			`duplicate gate id "g"`},
 		{"gate type", "b", "id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    gates:\n      - { id: g, type: vibes }\n",
-			`gate "g" type must be command or llm, not "vibes"`},
+			`gate "g" type must be command, human or llm, not "vibes"`},
 		{"publish type", "b", "id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    publish: { type: ship }\n",
 			`publish type must be keep, land, command, agent or human, not "ship"`},
 		{"next missing", "b", "id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    next:\n      - { column: z }\n",

@@ -20,8 +20,9 @@ truth for in-flight position, facts, flags, or allocations.
 
 Until cards can be loaded into the store, this list stands in for board position: work the
 cards top to bottom, and do not start a card before the one above it is done. When seed cards
-are loaded with `harness card new`, load them in this order so they land in `intake`'s `ready`
-in the same order. After that, the store holds the order and this list is retired.
+are loaded with `harness card new --submit`, load them in this order so they land in `intake`'s
+`ready` in the same order. Each keeps the id in its frontmatter, so its `Card:` footers still
+point at it. After that, the store holds the order and this list is retired.
 
 | # | Card | Status |
 |---|---|---|
@@ -32,9 +33,10 @@ in the same order. After that, the store holds the order and this list is retire
 | 5 | [Card new and show](cards/74b3edb2-0c70-4ef6-9dfa-c14573065038-card-new-and-show.md) | next |
 | 6 | [Coordinator loop with human columns](cards/a873af34-d7fb-44d1-9196-dc6ab1683824-coordinator-human-columns.md) | |
 | 7 | [Workspaces and command actions](cards/b8336668-a00a-4455-95d6-96c7155dc3f2-workspaces-and-commands.md) | |
-| 8 | [Board stream over WebSocket](cards/5a3cab41-09c1-40b1-a3d7-ccb1d16990cb-board-stream.md) | |
-| 9 | [Pi runner and agent actions](cards/ed103471-ba55-4f78-afd0-b685d4a7076f-pi-runner.md) | |
-| 10 | [Land onto main](cards/e89145ba-df73-4b10-b10b-acb26baf4603-land.md) | |
+| 8 | [Card requirements gate](cards/e6a4f031-9909-4619-aebd-69d45fdda1b5-card-requirements-gate.md) | |
+| 9 | [Board stream over WebSocket](cards/5a3cab41-09c1-40b1-a3d7-ccb1d16990cb-board-stream.md) | |
+| 10 | [Pi runner and agent actions](cards/ed103471-ba55-4f78-afd0-b685d4a7076f-pi-runner.md) | |
+| 11 | [Land onto main](cards/e89145ba-df73-4b10-b10b-acb26baf4603-land.md) | |
 
 New cards are added at the bottom unless deliberately reordered, matching how a card arriving in
 a sub-column is appended.

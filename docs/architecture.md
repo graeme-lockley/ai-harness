@@ -63,9 +63,9 @@ Per-card workspace purge (disk housekeeping) stays separate from project purge.
 | Rule | Binding |
 |---|---|
 | **N** | Max **held agent slots** (server runtime config). A slot is a reservation, not a live Pi. |
-| **Pi** | Episodic: spawned only for agent / `llm` work via the runner wrapper. Idle while the slot is still held (command/human gates, between phases, `awaiting_human`, failed hold). |
+| **Pi** | Episodic: spawned only for agent / `llm` work via the runner wrapper. Idle while the slot is still held (card/command/human gates, between phases, `awaiting_human`, failed hold). |
 | **Workspace** | Holds work in progress for the card across those phases. |
-| **Who counts** | Slots held by columns that run an agent (action, `llm` gate, or agent publish), from `ready → doing` until `published`, including `failed` and `awaiting_human` holds. Command/human-only columns do not consume N. |
+| **Who counts** | Slots held by columns that run an agent (action, `llm` gate, or agent publish), from `ready → doing` until `published`, including `failed` and `awaiting_human` holds. Columns made only of command, human and card steps do not consume N. |
 | **Raise N** | Effective on the next `start`. |
 | **Lower N** | **Burn-down.** Do not kill Pi to meet N. Refuse new starts while held slots exceed N; capacity returns as work reaches `published` or `restart` clears a hold. |
 | **Not this** | `terminate` kills for shutdown; pool resize does not. |
@@ -103,7 +103,8 @@ invariant 16); the API does not. Apply-once / hold / replay rules stay Conceptua
 
 Every delegated execution — Pi (action / `llm` / agent publish), command action or gate, and
 `land` — has a **durable run record** under `runs/<project>/<card>/` (alongside logs and gate
-evidence). The record identifies at least: run id, card, kind, process identity while live, and
+evidence). A `card` gate is not delegated: the coordinator checks it in-process, and its result
+is recorded as gate evidence and an `attempt` history event, with no run record. The record identifies at least: run id, card, kind, process identity while live, and
 completion. `observe`, `reap`, and restart recovery read these records; they do not invent which
 orphans belong to which card, and they do not infer liveness from a timer alone (Conceptual
 invariant 10 — live liveness still comes from the runner event stream). Exact file/engine shape
@@ -169,7 +170,7 @@ All clients use the same operations (Conceptual **API**). Wire form is the API p
 
 One request, one reply. Used for:
 
-- All **commands**: `card new` / `edit`, `answer`, `reorder`, `restart`, `park`, `interrupt`,
+- All **commands**: `card new` / `edit` / `submit`, `answer`, `reorder`, `restart`, `park`, `interrupt`,
   `move`, project add/remove, agent count, `pause` / `resume` / `stop` / `terminate`.
 - **Point-in-time queries**: board snapshot, one card, one history page, agent list at a moment,
   a bounded log read without follow.
@@ -308,7 +309,7 @@ Architecture freezes **what counts as an event** (minimum set):
 | Kind | When |
 |---|---|
 | `created` | `card new` or emit apply |
-| `transition` | column/sub-column change (including pull, start, publish, move from stranded, restart) |
+| `transition` | column/sub-column change (including submit from draft, pull, start, publish, move from stranded, restart) |
 | `flag` | `failed`, `awaiting_human` set or cleared |
 | `attempt` | action/gate/publish attempt started or finished (`ok` / `stuck` / fail), with summary reference |
 | `facts` | facts map changed (keys written) |

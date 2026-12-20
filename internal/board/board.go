@@ -115,7 +115,7 @@ const (
 
 var (
 	actionTypes  = set("human", "agent", "command")
-	gateTypes    = set("command", "llm")
+	gateTypes    = set("command", "human", "llm")
 	publishTypes = set("keep", "land", "command", "agent", "human")
 	integrations = set("branch", "main")
 )
@@ -273,7 +273,7 @@ func validate(b Board, wantID string) []string {
 			}
 			gates[g.ID] = true
 			if !gateTypes[g.Type] {
-				add("%s: gate %q type must be command or llm, not %q", label, g.ID, g.Type)
+				add("%s: gate %q type must be command, human or llm, not %q", label, g.ID, g.Type)
 			}
 		}
 		if c.Publish != nil && !publishTypes[c.Publish.Type] {

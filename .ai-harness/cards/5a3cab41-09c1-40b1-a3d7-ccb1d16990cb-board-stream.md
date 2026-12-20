@@ -9,10 +9,10 @@ created_at: 2026-12-18T04:42:00Z
 
 ## Scope
 
-Builds on: Workspaces and command actions.
+Builds on: Card requirements gate.
 
 The first async channel (ADR-0001). Clients subscribe over WebSocket and receive board changes
-— positions, facts, flags — as the store changes. Catch-up is a sync snapshot followed by the
+— positions (including `draft`), facts, flags — as the store changes. Catch-up is a sync snapshot followed by the
 stream. A `harness status --watch` (or equivalent) client proves it end to end.
 
 Out of scope: agents stream, log follow, resume tokens.
