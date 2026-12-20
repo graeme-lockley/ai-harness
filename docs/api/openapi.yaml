@@ -249,10 +249,12 @@ paths:
     put:
       tags: [cards]
       operationId: editCard
-      summary: Replace a draft's content
+      summary: Replace a card's content
       description: |
-        Replaces the fields and body of a card in `draft`. `title` and `priority` are taken
-        from the content when present; the fixed header and `facts` are kept.
+        Replaces the fields and body of a card, in `draft` or anywhere in the flow while no
+        command runs for it — the way a human meets a card gate before answering again.
+        `title` and `priority` are taken from the content when present; the fixed header and
+        `facts` are kept.
       requestBody:
         required: true
         content:
@@ -279,7 +281,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "409":
-          description: "`ambiguous_card` or `not_draft` — the card has been submitted"
+          description: "`ambiguous_card` or `running` — a command is running for the card"
           content:
             application/json:
               schema:
@@ -742,7 +744,10 @@ components:
 
     CardRun:
       type: object
-      description: The card's latest command run; absent when it has none
+      description: |
+        The card's latest run; absent when it has none. A card gate's check is recorded as a
+        finished `gate` run with no log and no exit code, its summary listing what is unmet,
+        one per line.
       required: [id, column, step, kind, attempt, started_at, ended_at, outcome, exit_code, summary, log]
       properties:
         id:
@@ -775,7 +780,7 @@ components:
           type: string
         log:
           type: string
-          description: Path of the run's log file on the server host
+          description: Path of the run's log file on the server host; empty for a card gate
 
     CardProject:
       type: object

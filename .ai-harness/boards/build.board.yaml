@@ -20,6 +20,9 @@ columns:
         - { attempts: 3, model: cheap }
         - { attempts: 2, model: strong }
     gates:
+      - id: shape
+        type: card
+        require: { sections: [Scope, Acceptance criteria] }
       - id: unit-tests
         type: command
         run: go test ./...
@@ -34,6 +37,9 @@ columns:
       run: go test ./...
       timeout: 10m
     gates:
+      - id: done
+        type: card
+        require: { sections: [Scope, Acceptance criteria], checklists: [Tasks] }
       - id: health
         type: command
         run: harness health

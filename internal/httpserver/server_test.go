@@ -506,6 +506,7 @@ func TestCardErrors(t *testing.T) {
 		{cards.ErrAmbiguousCard, http.StatusConflict, "ambiguous_card"},
 		{cards.ErrCardExists, http.StatusConflict, "card_exists"},
 		{cards.ErrNotDraft, http.StatusConflict, "not_draft"},
+		{cards.ErrRunning, http.StatusConflict, "running"},
 		{cards.ErrInvalidBoard, http.StatusConflict, "invalid_board"},
 		{cards.ErrColumnFull, http.StatusConflict, "column_full"},
 		{cards.ErrNotAwaitingAnswer, http.StatusConflict, "not_awaiting_answer"},

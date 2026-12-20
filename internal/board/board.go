@@ -92,6 +92,15 @@ type Gate struct {
 	Timeout string `yaml:"timeout"`
 	Model   string `yaml:"model"`
 	Prompt  string `yaml:"prompt"`
+	// Require is what a `card` gate demands of the card.
+	Require *Require `yaml:"require"`
+}
+
+// Require names the template fields, sections and checklist sections a `card` gate checks.
+type Require struct {
+	Fields     []string `yaml:"fields" json:"fields"`
+	Sections   []string `yaml:"sections" json:"sections"`
+	Checklists []string `yaml:"checklists" json:"checklists"`
 }
 
 // Publish turns done into published.
@@ -116,7 +125,7 @@ const (
 
 var (
 	actionTypes  = set("human", "agent", "command")
-	gateTypes    = set("command", "human", "llm")
+	gateTypes    = set("command", "human", "llm", "card")
 	publishTypes = set("keep", "land", "command", "agent", "human")
 	integrations = set("branch", "main")
 )
@@ -282,9 +291,10 @@ func validate(b Board, wantID string) []string {
 			}
 			gates[g.ID] = true
 			if !gateTypes[g.Type] {
-				add("%s: gate %q type must be command, human or llm, not %q", label, g.ID, g.Type)
+				add("%s: gate %q type must be command, human, llm or card, not %q", label, g.ID, g.Type)
 			}
 			step(add, fmt.Sprintf("%s: gate %q", label, g.ID), g.Type, g.Run, g.Timeout)
+			require(add, fmt.Sprintf("%s: gate %q", label, g.ID), g)
 		}
 		if c.Publish != nil {
 			if !publishTypes[c.Publish.Type] {
@@ -305,6 +315,37 @@ func validate(b Board, wantID string) []string {
 		}
 	}
 	return errs
+}
+
+// require checks a gate's `require`: a `card` gate needs at least one name, no list repeats a
+// name, and no other gate has one.
+func require(add func(string, ...any), label string, g Gate) {
+	switch {
+	case g.Type != Card && g.Require != nil:
+		add("%s: require is only for a card gate", label)
+		return
+	case g.Type != Card:
+		return
+	case g.Require == nil || len(g.Require.Fields)+len(g.Require.Sections)+len(g.Require.Checklists) == 0:
+		add("%s: a card gate needs require with at least one field, section or checklist", label)
+		return
+	}
+	lists := []struct {
+		kind  string
+		names []string
+	}{{"fields", g.Require.Fields}, {"sections", g.Require.Sections}, {"checklists", g.Require.Checklists}}
+	for _, l := range lists {
+		seen := map[string]bool{}
+		for _, n := range l.names {
+			switch {
+			case strings.TrimSpace(n) == "":
+				add("%s: require %s: a name is empty", label, l.kind)
+			case seen[n]:
+				add("%s: require %s: %q is listed twice", label, l.kind, n)
+			}
+			seen[n] = true
+		}
+	}
 }
 
 // step checks what a command step needs: a command to run and, when given, a timeout that is

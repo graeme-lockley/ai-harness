@@ -149,6 +149,20 @@ func TestRun_BadOutputAndNoFacts(t *testing.T) {
 	}
 }
 
+func TestRun_Requirements(t *testing.T) {
+	log, _ := logger()
+	e := New(&fakeGit{}, "/h", log)
+	j := job(t, `test "$HARNESS_REQUIREMENTS" = "$PROJECT_HOME/.harness/requirements.json" && test "$(cat "$HARNESS_REQUIREMENTS")" = '{"gates":[]}'`)
+	j.Requirements = `{"gates":[]}`
+	if res, _ := e.run(context.Background(), j); res.Outcome != OK {
+		t.Errorf("with requirements = %+v\n%s", res, readLog(t, j))
+	}
+	j.Requirements, j.Run = "", `test -z "${HARNESS_REQUIREMENTS+set}" && test ! -e .harness/requirements.json`
+	if res, _ := e.run(context.Background(), j); res.Outcome != OK {
+		t.Errorf("a column without card gates must not see earlier requirements = %+v\n%s", res, readLog(t, j))
+	}
+}
+
 // background starts a sleep in the background of a command, recording its pid in the
 // workspace's bg.pid.
 const background = `sleep 30 & echo $! > "$PROJECT_HOME/bg.pid"; `

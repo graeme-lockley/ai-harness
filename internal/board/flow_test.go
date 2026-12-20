@@ -8,6 +8,7 @@ import (
 
 func TestColumnSteps(t *testing.T) {
 	human := &Action{Type: "human"}
+	shape := &Require{Sections: []string{"Scope"}}
 	cases := []struct {
 		name  string
 		col   Column
@@ -24,6 +25,10 @@ func TestColumnSteps(t *testing.T) {
 			{Name: "sign", Kind: Human, Timeout: DefaultTimeout},
 		}},
 		{"agent action is not a step", Column{Action: &Action{Type: "agent"}}, nil},
+		{"card gate", Column{Action: human, Gates: []Gate{{ID: "shape", Type: "card", Require: shape}}}, []Step{
+			{Name: ActionStep, Kind: Human, Timeout: DefaultTimeout},
+			{Name: "shape", Kind: Card, Require: shape},
+		}},
 	}
 	for _, tc := range cases {
 		if got := tc.col.Steps(); !reflect.DeepEqual(got, tc.steps) {
@@ -48,6 +53,7 @@ func TestColumnKinds(t *testing.T) {
 		{"llm gate", Column{Action: human, Gates: []Gate{{ID: "g", Type: "llm"}}}, false, false},
 		{"agent publish", Column{Publish: &Publish{Type: "agent"}}, false, false},
 		{"land publish", Column{Publish: &Publish{Type: "land"}}, false, false},
+		{"card gate", Column{Action: human, Gates: []Gate{{ID: "g", Type: Card}}}, true, false},
 	}
 	for _, tc := range cases {
 		if got := tc.col.Workable(); got != tc.workable {
@@ -56,6 +62,16 @@ func TestColumnKinds(t *testing.T) {
 		if got := tc.col.NeedsWorkspace(); got != tc.workspace {
 			t.Errorf("%s: needs workspace = %v", tc.name, got)
 		}
+	}
+}
+
+func TestColumnCardGates(t *testing.T) {
+	c := Column{Gates: []Gate{{ID: "a", Type: Card}, {ID: "u", Type: Command}, {ID: "b", Type: Card}}}
+	if got := c.CardGates(); len(got) != 2 || got[0].ID != "a" || got[1].ID != "b" {
+		t.Errorf("card gates = %+v", got)
+	}
+	if (Column{}).CardGates() != nil {
+		t.Error("a column without gates has no card gates")
 	}
 }
 

@@ -22,12 +22,12 @@ Out of scope: appending requirements to agent prompts (Pi runner card), `llm` ga
 
 ## Tasks
 
-- [ ] Board model: `type: card` gate with `require: { fields, sections, checklists }`
-- [ ] One checker shared by the coordinator and the CLI
-- [ ] Gate execution in the coordinator; unmet requirements as gate output for the retry
-- [ ] `$HARNESS_REQUIREMENTS` written into the workspace for columns with a `card` gate
-- [ ] `harness card check [--file <path>]` (local; no server)
-- [ ] Give this repo's `build` board a `card` gate on `implement` and `verify`
+- [x] Board model: `type: card` gate with `require: { fields, sections, checklists }`
+- [x] One checker shared by the coordinator and the CLI
+- [x] Gate execution in the coordinator; unmet requirements as gate output for the retry
+- [x] `$HARNESS_REQUIREMENTS` written into the workspace for columns with a `card` gate
+- [x] `harness card check [--file <path>]` (local; no server)
+- [x] Give this repo's `build` board a `card` gate on `implement` and `verify`
 
 ## Acceptance criteria
 

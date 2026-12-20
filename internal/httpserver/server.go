@@ -323,6 +323,8 @@ func writeCard(w http.ResponseWriter, status int, c cards.Card, err error) {
 		writeError(w, http.StatusConflict, "card_exists", err.Error())
 	case errors.Is(err, cards.ErrNotDraft):
 		writeError(w, http.StatusConflict, "not_draft", err.Error())
+	case errors.Is(err, cards.ErrRunning):
+		writeError(w, http.StatusConflict, "running", err.Error())
 	case errors.Is(err, cards.ErrInvalidBoard):
 		writeError(w, http.StatusConflict, "invalid_board", err.Error())
 	case errors.Is(err, cards.ErrColumnFull):

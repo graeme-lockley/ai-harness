@@ -52,6 +52,18 @@ const withCheck = twoHuman + `  - id: check
     publish: { type: command, run: ship }
 `
 
+// withCardGate is a human column with a card gate after its human gate.
+const withCardGate = `id: build
+version: 1
+entry: intake
+columns:
+  - id: intake
+    wip: unlimited
+    action: { type: human }
+    gates:
+      - { id: shape, type: card, require: { sections: [Scope] } }
+`
+
 func fc(id, priority, column, sub string, rank, step int) cards.FlowCard {
 	return cards.FlowCard{ID: id, Priority: priority, Position: cards.Position{Column: column, SubColumn: sub}, Rank: rank, Step: step}
 }
@@ -96,6 +108,37 @@ func TestNextMove(t *testing.T) {
 		if got != tc.want || found != tc.found {
 			t.Errorf("%s: got %+v %v, want %+v %v", tc.name, got, found, tc.want, tc.found)
 		}
+	}
+}
+
+func TestNextMove_CardGates(t *testing.T) {
+	b := parse(t, withCardGate)
+	running := fc("r", "high", "intake", "doing", 0, 1)
+	running.Running = true
+	cases := []struct {
+		name string
+		flow []cards.FlowCard
+		want Move
+	}{
+		{"check a card at a card gate", []cards.FlowCard{fc("a", "normal", "intake", "doing", 0, 1)}, Move{Check, "a"}},
+		{"finish before check", []cards.FlowCard{fc("a", "high", "intake", "doing", 0, 1), fc("b", "normal", "intake", "doing", 1, 2)}, Move{Finish, "b"}},
+		{"check before start", []cards.FlowCard{fc("r", "high", "intake", "ready", 0, 0), fc("a", "normal", "intake", "doing", 0, 1)}, Move{Check, "a"}},
+		{"the human action waits", []cards.FlowCard{fc("a", "normal", "intake", "doing", 0, 0), running}, Move{}},
+	}
+	for _, tc := range cases {
+		got, found := NextMove(b, tc.flow, 0)
+		if got != tc.want || found != (tc.want != Move{}) {
+			t.Errorf("%s: got %+v %v, want %+v", tc.name, got, found, tc.want)
+		}
+	}
+}
+
+func TestPass_ChecksCardGates(t *testing.T) {
+	f := boardFixture(t, withCardGate, "p1")
+	f.cards.flow["p1"] = []cards.FlowCard{fc("a", "normal", "intake", "doing", 0, 1)}
+	f.loop.pass(context.Background())
+	if want := []string{"check a", "finish a", "publish a", "pull a"}; !reflect.DeepEqual(f.cards.calls, want) {
+		t.Errorf("calls = %v, want %v", f.cards.calls, want)
 	}
 }
 
@@ -184,6 +227,10 @@ func (f *fakeCards) Start(_ context.Context, id string) error {
 
 func (f *fakeCards) Finish(_ context.Context, id string) error {
 	return f.verb(Finish, id, func(c *cards.FlowCard) { c.Position.SubColumn = cards.Done })
+}
+
+func (f *fakeCards) Check(_ context.Context, id string) error {
+	return f.verb(Check, id, func(c *cards.FlowCard) { c.Step++ })
 }
 
 func (f *fakeCards) Publish(_ context.Context, id string) error {

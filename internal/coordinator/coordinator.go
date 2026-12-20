@@ -30,6 +30,7 @@ type Cards interface {
 	Flow(ctx context.Context, projectID, boardID string) ([]cards.FlowCard, error)
 	Start(ctx context.Context, id string) error
 	Finish(ctx context.Context, id string) error
+	Check(ctx context.Context, id string) error
 	Publish(ctx context.Context, id string) error
 	Pull(ctx context.Context, id string) error
 	Dispatch(ctx context.Context, id string) (execute.Job, error)
@@ -50,6 +51,7 @@ type Boards interface {
 // Verbs a move can make.
 const (
 	Finish   = "finish"
+	Check    = "check"
 	Dispatch = "dispatch"
 	Publish  = "publish"
 	Pull     = "pull"
@@ -202,6 +204,8 @@ func (l *Loop) apply(ctx context.Context, m Move) error {
 	switch m.Verb {
 	case Finish:
 		return l.cards.Finish(ctx, m.Card)
+	case Check:
+		return l.cards.Check(ctx, m.Card)
 	case Dispatch:
 		job, err := l.cards.Dispatch(ctx, m.Card)
 		if err != nil {
@@ -224,7 +228,7 @@ func (l *Loop) apply(ctx context.Context, m Move) error {
 }
 
 // NextMove picks the board's next transition: finish a card whose steps have all passed, then
-// dispatch the command a card in doing is at, then publish a done card (keeping its output, or
+// check a card at a card gate, then dispatch the command a card in doing is at, then publish a done card (keeping its output, or
 // dispatching its publish command), then pull a published card into an open next column, then
 // start a ready card — in a column that runs commands only while one of the project's free
 // workspaces is left. A command is dispatched for a card without a workspace only while one is
@@ -264,6 +268,10 @@ func NextMove(b board.Board, flow []cards.FlowCard, freeWorkspaces int) (Move, b
 	}{
 		{cards.Doing, func(c cards.FlowCard, col board.Column) string {
 			return verbIf(col.Workable() && c.Step >= len(col.Steps()), Finish)
+		}},
+		{cards.Doing, func(c cards.FlowCard, col board.Column) string {
+			steps := col.Steps()
+			return verbIf(col.Workable() && c.Step < len(steps) && steps[c.Step].Kind == board.Card, Check)
 		}},
 		{cards.Doing, func(c cards.FlowCard, col board.Column) string {
 			steps := col.Steps()

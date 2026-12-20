@@ -63,8 +63,10 @@ flagged), plus the
 `draft`, `closed` and `stranded` holding columns; invalid boards carry their errors),
 **`POST /cards`** (create a draft card, or submit it straight away), **`GET /cards/{ref}`**
 (a card by id or unique prefix, with its rendered file, position, attempts, failed flag, the
-step it is running and its last command run),
-**`PUT /cards/{ref}/content`** (replace a draft's content),
+step it is running and its last run — a card gate's check is a `gate` run with no log, its
+summary listing what is unmet),
+**`PUT /cards/{ref}/content`** (replace a card's content, in draft or in the flow; `running`
+while a command runs for it),
 **`POST /cards/{ref}/submit`** (move a draft to the bottom of its entry column's `ready`;
 `column_full` when that column is at its WIP limit), **`POST /cards/{ref}/answer`** (pass
 or fail the human step a card waits on, with a note and optional facts),

@@ -66,6 +66,17 @@ func TestCardShow_Runs(t *testing.T) {
 	}
 }
 
+func TestCardShow_CardGateRun(t *testing.T) {
+	gate := strings.NewReplacer(`"exit_code":1`, `"exit_code":null`, `"log":"/runs/r1.log"`, `"log":""`, `"step":"unit"`, `"step":"shape"`,
+		`"summary":"3 tests failed"`, `"summary":"section \"Scope\" is empty\nchecklist \"Tasks\" is missing"`).Replace(failedCard)
+	s := newCardServer(t, http.StatusOK, gate)
+	code, out, _ := runCard(s, nil, "card", "show", "74b3")
+	want := "last run: shape stuck\nrun summary: section \"Scope\" is empty\nrun summary: checklist \"Tasks\" is missing\n"
+	if code != 0 || !strings.HasSuffix(out, want) {
+		t.Errorf("show = %d %q", code, out)
+	}
+}
+
 func TestRestartCommand(t *testing.T) {
 	s := newCardServer(t, http.StatusOK, draftCard)
 	if code, out, errOut := runCard(s, nil, "restart", "74b3"); code != 0 || !strings.Contains(out, "position: draft\n") {

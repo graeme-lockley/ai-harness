@@ -5,10 +5,11 @@ import "time"
 // ActionStep names a column's action among its steps; gates are named by their ids.
 const ActionStep = "action"
 
-// Step kinds the coordinator works.
+// Step kinds the coordinator works. A Card step is a `card` gate, checked in-process.
 const (
 	Human   = "human"
 	Command = "command"
+	Card    = "card"
 )
 
 // Keep is the publish that keeps a column's output where it is.
@@ -23,21 +24,37 @@ type Step struct {
 	Kind    string
 	Run     string
 	Timeout time.Duration
+	// Require is what a Card step checks.
+	Require *Require
 }
 
-// Steps lists the column's `human` and `command` steps in order: the action, then every gate.
-// Other step types are left out; a column that has any is not Workable.
+// Steps lists the column's `human` and `command` steps and `card` gates in order: the action,
+// then every gate. Other step types are left out; a column that has any is not Workable.
 func (c Column) Steps() []Step {
 	var steps []Step
 	if c.Action != nil && (c.Action.Type == Human || c.Action.Type == Command) {
 		steps = append(steps, Step{Name: ActionStep, Kind: c.Action.Type, Run: c.Action.Run, Timeout: timeout(c.Action.Timeout)})
 	}
 	for _, g := range c.Gates {
-		if g.Type == Human || g.Type == Command {
+		switch g.Type {
+		case Human, Command:
 			steps = append(steps, Step{Name: g.ID, Kind: g.Type, Run: g.Run, Timeout: timeout(g.Timeout)})
+		case Card:
+			steps = append(steps, Step{Name: g.ID, Kind: Card, Require: g.Require})
 		}
 	}
 	return steps
+}
+
+// CardGates lists the column's `card` gates in order.
+func (c Column) CardGates() []Gate {
+	var gates []Gate
+	for _, g := range c.Gates {
+		if g.Type == Card {
+			gates = append(gates, g)
+		}
+	}
+	return gates
 }
 
 // PublishCommand is the column's `command` publish as a step, when it has one.
@@ -58,14 +75,14 @@ func (c Column) Attempts() int {
 }
 
 // Workable reports whether the coordinator can work a card through this column today: its
-// action is absent, `human` or `command`, every gate is `human` or `command`, and publish is
-// absent, `keep` or `command`.
+// action is absent, `human` or `command`, every gate is `human`, `command` or `card`, and
+// publish is absent, `keep` or `command`.
 func (c Column) Workable() bool {
 	if c.Action != nil && c.Action.Type != Human && c.Action.Type != Command {
 		return false
 	}
 	for _, g := range c.Gates {
-		if g.Type != Human && g.Type != Command {
+		if g.Type != Human && g.Type != Command && g.Type != Card {
 			return false
 		}
 	}

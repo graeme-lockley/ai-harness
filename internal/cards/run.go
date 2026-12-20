@@ -122,6 +122,7 @@ func (s *Service) Dispatch(ctx context.Context, id string) (execute.Job, error) 
 	job := execute.Job{
 		RunID: s.newID(), Project: c.ProjectName, Card: c.ID, Step: st.Name, Run: st.Run, Timeout: st.Timeout,
 		Remote: d.Remote, Branch: branch(c.Facts), Content: c.File, Facts: c.Facts,
+		Requirements: jobRequirements(col, c, d),
 	}
 	job.Log = filepath.Join(s.ws.RunLogs, filepath.FromSlash(c.ProjectName), c.ID, job.RunID+".log")
 	bound := false

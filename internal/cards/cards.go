@@ -43,6 +43,8 @@ var (
 	ErrNoWorkspace = errors.New("no workspace")
 	// ErrNotFailed: restart is only for failed cards.
 	ErrNotFailed = errors.New("not failed")
+	// ErrRunning: a command is running for the card.
+	ErrRunning = errors.New("running")
 )
 
 // Holding columns.
@@ -297,8 +299,9 @@ func (s *Service) Submit(ctx context.Context, ref string) (Card, error) {
 	return c, nil
 }
 
-// Edit replaces a draft's fields and body. title and priority are taken from the content when
-// present; the fixed header and facts are kept.
+// Edit replaces a card's fields and body, in draft or anywhere in the flow while no command runs
+// for it. title and priority are taken from the content when present; the fixed header and
+// facts are kept.
 func (s *Service) Edit(ctx context.Context, ref, content string) (Card, error) {
 	front, body, err := cardfile.Parse([]byte(content))
 	if err != nil {
@@ -306,25 +309,32 @@ func (s *Service) Edit(ctx context.Context, ref, content string) (Card, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	c, err := s.draft(ctx, ref)
+	c, err := s.Get(ctx, ref)
 	if err != nil {
 		return Card{}, err
+	}
+	if c.Running != "" {
+		return Card{}, fmt.Errorf("%w: card %s is running %s", ErrRunning, c.ID, c.Running)
 	}
 	h, fields, notes := cardfile.Apply(c.Header, front)
 	at := s.now().UTC().Format(time.RFC3339)
 	if _, err := s.store.Mutate(ctx, func(tx *sql.Tx, seq int64) error {
 		err := tx.QueryRowContext(ctx,
 			`UPDATE cards SET title = ?, priority = ?, fields = ?, body = ?, revision = revision + 1
-			 WHERE id = ? AND column_id = 'draft' RETURNING revision`,
+			 WHERE id = ? AND run_id IS NULL RETURNING revision`,
 			h.Title, h.Priority, toJSON(fields), body, c.ID).Scan(&c.Revision)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: card %s started a run", ErrRunning, c.ID)
+		}
 		if err != nil {
-			return notDraft(err, c.ID)
+			return err
 		}
 		return addEvents(ctx, tx, c.ID, seq, at, []event{{"content", map[string]any{"revision": c.Revision}}})
 	}); err != nil {
 		return Card{}, err
 	}
 	s.log.InfoContext(ctx, "card edited", "card", c.ID, "revision", c.Revision)
+	s.notify(c.ProjectID)
 	c.Header, c.Fields, c.Body, c.Notes = h, fields, body, notes
 	s.decorate(ctx, &c)
 	return c, nil

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -17,9 +18,11 @@ import (
 	"time"
 
 	"github.com/graeme-lockley/ai-harness/api"
+	"github.com/graeme-lockley/ai-harness/internal/cardfile"
 	"github.com/graeme-lockley/ai-harness/internal/gitclient"
 	"github.com/graeme-lockley/ai-harness/internal/githubrepo"
 	"github.com/graeme-lockley/ai-harness/internal/logging"
+	"github.com/graeme-lockley/ai-harness/internal/requirements"
 	"github.com/graeme-lockley/ai-harness/internal/store"
 	"github.com/graeme-lockley/ai-harness/internal/syshome"
 	"github.com/graeme-lockley/ai-harness/internal/testgit"
@@ -542,6 +545,96 @@ func TestRun_CommandColumn(t *testing.T) {
 	}
 	if len(byMsg(recs, "workspace created")) != 1 || len(byMsg(recs, "card restarted")) != 1 {
 		t.Errorf("workspace and restart records missing")
+	}
+}
+
+// cardGateBoard is intake (a human action with a card gate on estimate) then fix: a command
+// action, tried twice, whose card gate needs a Scope. The action keeps each requirements file and
+// card it is given under $SYSTEM_HOME, and fills in Scope only when told what is unmet.
+const cardGateBoard = `id: build
+version: 1
+entry: intake
+columns:
+  - id: intake
+    wip: unlimited
+    action: { type: human }
+    gates:
+      - { id: shape, type: card, require: { fields: [estimate] } }
+  - id: fix
+    wip: unlimited
+    action:
+      type: command
+      attempts: 2
+      run: |
+        n=1; [ -e "$SYSTEM_HOME/seen-1.json" ] && n=2
+        cp "$HARNESS_REQUIREMENTS" "$SYSTEM_HOME/seen-$n.json"
+        cp "$HARNESS_CARD" "$SYSTEM_HOME/seen-$n.md"
+        if grep -q '"unmet"' "$HARNESS_REQUIREMENTS"; then printf 'Fixed.\n' >> "$HARNESS_CARD"; fi
+    gates:
+      - { id: done, type: card, require: { sections: [Scope] } }
+`
+
+func TestRun_CardGates(t *testing.T) {
+	home := t.TempDir()
+	d, addrs := testDeps(commandRepo(t, cardGateBoard))
+	r := start(t, []string{"-home", home, "-log-format", "json", "-repos", "https://github.com/acme/tools"}, d, addrs)
+	defer r.stop(t)
+
+	id := postCard(t, r.addr, "/cards", `{"board":"build","template":"story","submit":true}`, http.StatusCreated).Id
+	waitCard(t, r.addr, id, func(c api.Card) bool { return c.Awaiting == "action" })
+	postCard(t, r.addr, "/cards/"+id+"/answer", `{"outcome":"pass","note":"go"}`, http.StatusOK)
+	c := waitCard(t, r.addr, id, func(c api.Card) bool { return c.Awaiting == "action" && c.LastRun != nil })
+	if c.Attempts != 0 || c.LastRun.Kind != "gate" || c.LastRun.Step != "shape" || c.LastRun.Outcome != "stuck" ||
+		c.LastRun.Summary != `field "estimate" is missing` || c.LastRun.Log != "" || c.LastRun.ExitCode != nil {
+		t.Fatalf("after the failed human check: attempts %d last run %+v", c.Attempts, c.LastRun)
+	}
+
+	req, _ := http.NewRequest(http.MethodPut, "http://"+r.addr+"/cards/"+id+"/content",
+		strings.NewReader(`{"content":"---\nestimate: m\n---\n## Scope\n\n"}`))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("edit in the flow = %d", resp.StatusCode)
+	}
+	postCard(t, r.addr, "/cards/"+id+"/answer", `{"outcome":"pass","note":"estimated"}`, http.StatusOK)
+
+	c = waitCard(t, r.addr, id, closed)
+	if c.Attempts != 0 || !strings.HasSuffix(c.Body, "## Scope\n\nFixed.\n") || c.LastRun.Step != "done" || c.LastRun.Outcome != "ok" {
+		t.Errorf("closed card = attempts %d body %q last run %+v", c.Attempts, c.Body, c.LastRun)
+	}
+
+	read := func(name string) []byte {
+		b, err := os.ReadFile(filepath.Join(home, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	var first, retry requirements.Requirements
+	if err := json.Unmarshal(read("seen-1.json"), &first); err != nil || first.Unmet != nil || len(first.Gates) != 1 || first.Gates[0].ID != "done" {
+		t.Errorf("first requirements = %s %v", read("seen-1.json"), err)
+	}
+	if err := json.Unmarshal(read("seen-2.json"), &retry); err != nil {
+		t.Fatal(err)
+	}
+	fields, body, err := cardfile.Parse(read("seen-2.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{`done: section "Scope" is empty`}; !reflect.DeepEqual(retry.Unmet, want) || !reflect.DeepEqual(retry.CheckAll(fields, body), want) {
+		t.Errorf("retry unmet = %v, card check = %v", retry.Unmet, retry.CheckAll(fields, body))
+	}
+
+	checked := byMsg(jsonRecords(t, r.stderr.String()), "card checked")
+	var outcomes []string
+	for _, rec := range checked {
+		outcomes = append(outcomes, fmt.Sprint(rec["column"], " ", rec["outcome"]))
+	}
+	if want := []string{"intake stuck", "intake ok", "fix stuck", "fix ok"}; !reflect.DeepEqual(outcomes, want) {
+		t.Errorf("card checked = %v", outcomes)
 	}
 }
 

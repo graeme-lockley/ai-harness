@@ -370,8 +370,8 @@ func TestEdit(t *testing.T) {
 	if _, err := f.svc.Submit(ctx, c.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.svc.Edit(ctx, c.ID, "x"); !errors.Is(err, ErrNotDraft) {
-		t.Errorf("edit after submit: %v", err)
+	if got, err := f.svc.Edit(ctx, c.ID, "in flow\n"); err != nil || got.Body != "in flow\n" || got.Revision != 3 {
+		t.Errorf("edit after submit: %+v %v", got, err)
 	}
 }
 
@@ -392,10 +392,16 @@ func TestEdit_Errors(t *testing.T) {
 	if _, err := f.svc.Edit(ctx, c.ID, "x"); err == nil || !strings.Contains(err.Error(), "nope") {
 		t.Errorf("event failure: %v", err)
 	}
-	if _, err := f.st.DB().Exec(`DROP TRIGGER no_events; CREATE TRIGGER race BEFORE UPDATE ON cards BEGIN SELECT RAISE(IGNORE); END`); err != nil {
+	if _, err := f.st.DB().Exec(`DROP TRIGGER no_events; CREATE TRIGGER no_update BEFORE UPDATE ON cards BEGIN SELECT RAISE(ABORT, 'nope'); END`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.svc.Edit(ctx, c.ID, "x"); !errors.Is(err, ErrNotDraft) {
+	if _, err := f.svc.Edit(ctx, c.ID, "x"); err == nil || !strings.Contains(err.Error(), "nope") {
+		t.Errorf("update failure: %v", err)
+	}
+	if _, err := f.st.DB().Exec(`DROP TRIGGER no_update; CREATE TRIGGER race BEFORE UPDATE ON cards BEGIN SELECT RAISE(IGNORE); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.Edit(ctx, c.ID, "x"); !errors.Is(err, ErrRunning) {
 		t.Errorf("raced edit: %v", err)
 	}
 }

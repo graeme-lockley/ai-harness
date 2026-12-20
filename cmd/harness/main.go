@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/graeme-lockley/ai-harness/api"
+	"github.com/graeme-lockley/ai-harness/internal/cardfile"
+	"github.com/graeme-lockley/ai-harness/internal/requirements"
 	"github.com/graeme-lockley/ai-harness/internal/runtime"
 )
 
@@ -27,7 +29,11 @@ var commandUsage = map[string]string{
        harness card submit <card>
        harness card edit <card> [--from <file|->]
        harness card show <card> [--json]
-(every form accepts --addr host:port; <card> is an id or unique prefix)`,
+       harness card check [--file <card.md>]
+(the forms that call the server accept --addr host:port; <card> is an id or unique prefix.
+check runs inside a command step without the server: it reads $HARNESS_REQUIREMENTS and the
+card at $HARNESS_CARD or --file, prints ok or what the column's card gates find unmet, and
+exits 0 when all are met, else 1)`,
 	"health":  "Usage: harness health [--addr host:port]",
 	"project": "Usage: harness project add <github-url> [--addr host:port]",
 	"status":  "Usage: harness status [--json] [--addr host:port]",
@@ -36,12 +42,13 @@ var commandUsage = map[string]string{
 // commandFlags lists the flags each command or card subcommand accepts besides --addr, marking
 // those that take a value.
 var commandFlags = map[string]map[string]bool{
-	"status":    {"--json": false},
-	"card new":  {"--board": true, "--template": true, "--project": true, "--from": true, "--submit": false},
-	"card edit": {"--from": true},
-	"card show": {"--json": false},
-	"answer":    {"--pass": false, "--fail": false, "--note": true, "--fact": true},
-	"reorder":   {"--top": false, "--up": false, "--down": false},
+	"status":     {"--json": false},
+	"card new":   {"--board": true, "--template": true, "--project": true, "--from": true, "--submit": false},
+	"card edit":  {"--from": true},
+	"card show":  {"--json": false},
+	"card check": {"--file": true},
+	"answer":     {"--pass": false, "--fail": false, "--note": true, "--fact": true},
+	"reorder":    {"--top": false, "--up": false, "--down": false},
 }
 
 func main() {
@@ -146,6 +153,8 @@ func run(
 			err = cmdCardEdit(stdout, stdin, c, pos[1], flags["--from"])
 		case key == "card show" && len(pos) == 2:
 			err = cmdCardShow(stdout, c, pos[1], jsonOut)
+		case key == "card check" && len(pos) == 1:
+			return cmdCardCheck(stdout, stderr, getenv, flags["--file"])
 		default:
 			fmt.Fprintln(stderr, commandUsage[cmd])
 			return 2
@@ -194,12 +203,15 @@ Commands:
   card submit <card>                           move a draft to its board's entry column
   card edit <card> [--from <file|->]           replace a draft's content (default stdin)
   card show <card> [--json]                    print a card file and its position
+  card check [--file <card.md>]                in a command step, check the card against its column's card gates
   answer <card> --pass|--fail --note <text>    answer the human step a card waits on ([--fact k=v]...)
   reorder <card> --top|--up|--down             move a card within its sub-column
   restart <card>                               send a failed card back to its column's ready
 
 Environment:
-  HARNESS_ADDR   default server address (default %s)
+  HARNESS_ADDR          default server address (default %s)
+  HARNESS_REQUIREMENTS  the card requirements card check reads (set by the harness in a command step)
+  HARNESS_CARD          the card file card check reads without --file (set by the harness)
 `, runtime.DefaultListen)
 }
 
@@ -403,11 +415,59 @@ func lastRun(r *api.CardRun) string {
 	if r.ExitCode != nil {
 		s += fmt.Sprintf(" (exit %d)", *r.ExitCode)
 	}
-	s += "\nrun log: " + r.Log + "\n"
+	s += "\n"
+	if r.Log != "" {
+		s += "run log: " + r.Log + "\n"
+	}
 	if r.Summary != "" {
-		s += "run summary: " + r.Summary + "\n"
+		for _, line := range strings.Split(r.Summary, "\n") {
+			s += "run summary: " + line + "\n"
+		}
 	}
 	return s
+}
+
+// cmdCardCheck checks a card file against the requirements a command step was given, without
+// the server: 0 when every card gate is met, 1 when something is unmet, 2 when it cannot check.
+func cmdCardCheck(stdout, stderr io.Writer, getenv func(string) string, file string) int {
+	reqPath := getenv("HARNESS_REQUIREMENTS")
+	if reqPath == "" {
+		fmt.Fprintln(stderr, "HARNESS_REQUIREMENTS is not set: card check runs in a command step of a column with card gates")
+		return 2
+	}
+	if file == "" {
+		file = getenv("HARNESS_CARD")
+	}
+	if file == "" {
+		fmt.Fprintln(stderr, "no card file: pass --file or set HARNESS_CARD")
+		return 2
+	}
+	var req requirements.Requirements
+	data, err := os.ReadFile(reqPath)
+	if err == nil {
+		err = json.Unmarshal(data, &req)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "read requirements: %v\n", err)
+		return 2
+	}
+	content, err := os.ReadFile(file)
+	if err != nil {
+		fmt.Fprintf(stderr, "read card: %v\n", err)
+		return 2
+	}
+	fields, body, err := cardfile.Parse(content)
+	if err != nil {
+		fmt.Fprintf(stderr, "read card: %v\n", err)
+		return 2
+	}
+	unmet := req.CheckAll(fields, body)
+	if len(unmet) == 0 {
+		fmt.Fprintln(stdout, "ok")
+		return 0
+	}
+	fmt.Fprintln(stdout, strings.Join(unmet, "\n"))
+	return 1
 }
 
 // answerRequest builds the answer from its flags: exactly one of --pass and --fail, a note, and

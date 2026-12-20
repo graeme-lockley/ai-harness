@@ -317,7 +317,9 @@ type Card struct {
 	File string `json:"file"`
 	Id   string `json:"id"`
 
-	// LastRun The card's latest command run; absent when it has none
+	// LastRun The card's latest run; absent when it has none. A card gate's check is recorded as a
+	// finished `gate` run with no log and no exit code, its summary listing what is unmet,
+	// one per line.
 	LastRun *CardRun `json:"last_run,omitempty"`
 
 	// Notes Protected changes discarded by this write; empty on reads
@@ -407,7 +409,9 @@ type CardReorderRequest struct {
 // CardReorderRequestTo defines model for CardReorderRequest.To.
 type CardReorderRequestTo string
 
-// CardRun The card's latest command run; absent when it has none
+// CardRun The card's latest run; absent when it has none. A card gate's check is recorded as a
+// finished `gate` run with no log and no exit code, its summary listing what is unmet,
+// one per line.
 type CardRun struct {
 	Attempt int    `json:"attempt"`
 	Column  string `json:"column"`
@@ -420,7 +424,7 @@ type CardRun struct {
 	Id       string      `json:"id"`
 	Kind     CardRunKind `json:"kind"`
 
-	// Log Path of the run's log file on the server host
+	// Log Path of the run's log file on the server host; empty for a card gate
 	Log string `json:"log"`
 
 	// Outcome `ok`, `stuck` or `interrupted`; empty while the run is in flight
@@ -790,20 +794,24 @@ type ClientInterface interface {
 	// Corresponds with POST /cards/{ref}/answer (the `AnswerCard` operationId).
 	AnswerCard(ctx context.Context, ref CardRefParam, body AnswerCardJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// EditCardWithBody Replace a draft's content
+	// EditCardWithBody Replace a card's content
 	//
-	// Replaces the fields and body of a card in `draft`. `title` and `priority` are taken
-	// from the content when present; the fixed header and `facts` are kept.
+	// Replaces the fields and body of a card, in `draft` or anywhere in the flow while no
+	// command runs for it — the way a human meets a card gate before answering again.
+	// `title` and `priority` are taken from the content when present; the fixed header and
+	// `facts` are kept.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with PUT /cards/{ref}/content (the `EditCard` operationId).
 	EditCardWithBody(ctx context.Context, ref CardRefParam, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// EditCard Replace a draft's content
+	// EditCard Replace a card's content
 	//
-	// Replaces the fields and body of a card in `draft`. `title` and `priority` are taken
-	// from the content when present; the fixed header and `facts` are kept.
+	// Replaces the fields and body of a card, in `draft` or anywhere in the flow while no
+	// command runs for it — the way a human meets a card gate before answering again.
+	// `title` and `priority` are taken from the content when present; the fixed header and
+	// `facts` are kept.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -1011,10 +1019,12 @@ func (c *Client) AnswerCard(ctx context.Context, ref CardRefParam, body AnswerCa
 	return c.Client.Do(req)
 }
 
-// EditCardWithBody Replace a draft's content
+// EditCardWithBody Replace a card's content
 //
-// Replaces the fields and body of a card in `draft`. `title` and `priority` are taken
-// from the content when present; the fixed header and `facts` are kept.
+// Replaces the fields and body of a card, in `draft` or anywhere in the flow while no
+// command runs for it — the way a human meets a card gate before answering again.
+// `title` and `priority` are taken from the content when present; the fixed header and
+// `facts` are kept.
 //
 // Takes any type of body and a specified content type.
 //
@@ -1031,10 +1041,12 @@ func (c *Client) EditCardWithBody(ctx context.Context, ref CardRefParam, content
 	return c.Client.Do(req)
 }
 
-// EditCard Replace a draft's content
+// EditCard Replace a card's content
 //
-// Replaces the fields and body of a card in `draft`. `title` and `priority` are taken
-// from the content when present; the fixed header and `facts` are kept.
+// Replaces the fields and body of a card, in `draft` or anywhere in the flow while no
+// command runs for it — the way a human meets a card gate before answering again.
+// `title` and `priority` are taken from the content when present; the fixed header and
+// `facts` are kept.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -1686,20 +1698,24 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /cards/{ref}/answer (the `AnswerCard` operationId).
 	AnswerCardWithResponse(ctx context.Context, ref CardRefParam, body AnswerCardJSONRequestBody, reqEditors ...RequestEditorFn) (*AnswerCardResponse, error)
 
-	// EditCardWithBodyWithResponse Replace a draft's content
+	// EditCardWithBodyWithResponse Replace a card's content
 	//
-	// Replaces the fields and body of a card in `draft`. `title` and `priority` are taken
-	// from the content when present; the fixed header and `facts` are kept.
+	// Replaces the fields and body of a card, in `draft` or anywhere in the flow while no
+	// command runs for it — the way a human meets a card gate before answering again.
+	// `title` and `priority` are taken from the content when present; the fixed header and
+	// `facts` are kept.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with PUT /cards/{ref}/content (the `EditCard` operationId).
 	EditCardWithBodyWithResponse(ctx context.Context, ref CardRefParam, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*EditCardResponse, error)
 
-	// EditCardWithResponse Replace a draft's content
+	// EditCardWithResponse Replace a card's content
 	//
-	// Replaces the fields and body of a card in `draft`. `title` and `priority` are taken
-	// from the content when present; the fixed header and `facts` are kept.
+	// Replaces the fields and body of a card, in `draft` or anywhere in the flow while no
+	// command runs for it — the way a human meets a card gate before answering again.
+	// `title` and `priority` are taken from the content when present; the fixed header and
+	// `facts` are kept.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -2611,10 +2627,12 @@ func (c *ClientWithResponses) AnswerCardWithResponse(ctx context.Context, ref Ca
 	return ParseAnswerCardResponse(rsp)
 }
 
-// EditCardWithBodyWithResponse Replace a draft's content
+// EditCardWithBodyWithResponse Replace a card's content
 //
-// Replaces the fields and body of a card in `draft`. `title` and `priority` are taken
-// from the content when present; the fixed header and `facts` are kept.
+// Replaces the fields and body of a card, in `draft` or anywhere in the flow while no
+// command runs for it — the way a human meets a card gate before answering again.
+// `title` and `priority` are taken from the content when present; the fixed header and
+// `facts` are kept.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -2627,10 +2645,12 @@ func (c *ClientWithResponses) EditCardWithBodyWithResponse(ctx context.Context, 
 	return ParseEditCardResponse(rsp)
 }
 
-// EditCardWithResponse Replace a draft's content
+// EditCardWithResponse Replace a card's content
 //
-// Replaces the fields and body of a card in `draft`. `title` and `priority` are taken
-// from the content when present; the fixed header and `facts` are kept.
+// Replaces the fields and body of a card, in `draft` or anywhere in the flow while no
+// command runs for it — the way a human meets a card gate before answering again.
+// `title` and `priority` are taken from the content when present; the fixed header and
+// `facts` are kept.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

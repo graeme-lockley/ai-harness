@@ -32,6 +32,8 @@ const (
 	HarnessDir = ".harness"
 	CardFile   = "card.md"
 	OutputFile = "output.json"
+	// RequirementsFile holds Job.Requirements; it is absent when the column has no card gates.
+	RequirementsFile = "requirements.json"
 )
 
 // Git is what a workspace needs from git.
@@ -59,6 +61,9 @@ type Job struct {
 	// Content is the card file written to `$HARNESS_CARD`; Facts are passed as `$HARNESS_FACTS`.
 	Content string
 	Facts   map[string]any
+	// Requirements is the column's card requirements as JSON, written to `$HARNESS_REQUIREMENTS`;
+	// "" when the column has no card gates.
+	Requirements string
 	// Log receives the command's stdout and stderr and the harness's notes.
 	Log string
 }
@@ -138,6 +143,9 @@ func (e *Executor) run(ctx context.Context, job Job) (Result, bool) {
 		"HARNESS_FACTS="+facts(job.Facts),
 		"HARNESS_OUTPUT="+filepath.Join(dir, OutputFile),
 	)
+	if job.Requirements != "" {
+		cmd.Env = append(cmd.Env, "HARNESS_REQUIREMENTS="+filepath.Join(dir, RequirementsFile))
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	err = cmd.Run()
@@ -182,8 +190,8 @@ func (e *Executor) run(ctx context.Context, job Job) (Result, bool) {
 }
 
 // prepare makes the workspace ready for the command: cloned, `.harness/` excluded from git,
-// freshened when asked, with the card written and no output left from an earlier step. It
-// reports whether the workspace was freshened.
+// freshened when asked, with the card and its requirements written and no output or
+// requirements left from an earlier step. It reports whether the workspace was freshened.
 func (e *Executor) prepare(ctx context.Context, job Job) (freshened bool, err error) {
 	if _, err := os.Stat(job.Dir); errors.Is(err, fs.ErrNotExist) {
 		// Cloned aside and moved into place, so a clone cut short never passes for a workspace.
@@ -214,10 +222,21 @@ func (e *Executor) prepare(ctx context.Context, job Job) (freshened bool, err er
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return freshened, err
 	}
-	if err := os.Remove(filepath.Join(dir, OutputFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return freshened, err
+	for _, name := range []string{OutputFile, RequirementsFile} {
+		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return freshened, err
+		}
 	}
-	return freshened, os.WriteFile(filepath.Join(dir, CardFile), []byte(job.Content), 0o644)
+	files := [][2]string{{CardFile, job.Content}}
+	if job.Requirements != "" {
+		files = append(files, [2]string{RequirementsFile, job.Requirements})
+	}
+	for _, f := range files {
+		if err := os.WriteFile(filepath.Join(dir, f[0]), []byte(f[1]), 0o644); err != nil {
+			return freshened, err
+		}
+	}
+	return freshened, nil
 }
 
 // exclude keeps `.harness/` out of git in a clone, adding it to `.git/info/exclude` unless it
