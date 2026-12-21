@@ -1,7 +1,9 @@
 import { marked } from "https://cdn.jsdelivr.net/npm/marked@12/lib/marked.esm.js";
 import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.esm.min.mjs";
 
-mermaid.initialize({ startOnLoad: false, securityLevel: "loose" });
+// Card bodies are agent-written and agents read steerable repo content, so Mermaid must not
+// wire interactive handlers (click directives) or inject HTML labels.
+mermaid.initialize({ startOnLoad: false, securityLevel: "strict" });
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
