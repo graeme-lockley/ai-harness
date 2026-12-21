@@ -124,7 +124,7 @@ func (e Exec) Land(ctx context.Context, dir, branch string, out io.Writer) (Land
 			return Landing{}, err
 		}
 		fmt.Fprintf(out, "harness: push %d of %d: %s (%s) to origin/main\n", try, LandTries, branch, tip)
-		if _, pushErr = runGit(ctx, e.Log, dir, "push", "origin", branch+":main"); pushErr != nil {
+		if _, pushErr = runGit(ctx, e.Log, dir, "push", "origin", ref(branch)+":refs/heads/main"); pushErr != nil {
 			fmt.Fprintf(out, "harness: push rejected: %v\n", pushErr)
 			continue
 		}
