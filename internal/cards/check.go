@@ -34,6 +34,8 @@ func (s *Service) Check(ctx context.Context, id string) error {
 	unmet := req.Check(g, c.Fields, c.Body)
 
 	from, attempt := c.Step, c.Attempts+1
+	fromPos := c.Position
+	rework := ""
 	res := execute.Result{RunID: s.newID(), Outcome: execute.OK, ExitCode: -1, Summary: strings.Join(unmet, "\n")}
 	switch {
 	case len(unmet) == 0:
@@ -42,9 +44,11 @@ func (s *Service) Check(ctx context.Context, id string) error {
 		res.Outcome, c.Step = execute.Stuck, 0
 	default:
 		res.Outcome = execute.Stuck
-		c.Step, c.Attempts, c.Failed = failAttempt(c, col)
+		c.Step, c.Attempts, c.Failed, rework = failAttempt(c, col)
 	}
 	now := s.now().UTC()
+	var ws string
+	var reworked bool
 	if _, err := s.store.Mutate(ctx, func(tx *sql.Tx, seq int64) error {
 		at := now.Format(time.RFC3339Nano)
 		if _, err := tx.ExecContext(ctx,
@@ -69,12 +73,19 @@ func (s *Service) Check(ctx context.Context, id string) error {
 		if len(unmet) > 0 {
 			run["unmet"] = unmet
 		}
-		return addEvents(ctx, tx, c.ID, seq, now.Format(time.RFC3339), append([]event{{"run", run}}, failedEvent(c)...))
+		events := []event{{"run", run}}
+		if rework != "" {
+			if events, ws, reworked, err = s.applyRework(ctx, tx, &c, rework, events); err != nil {
+				return err
+			}
+		}
+		return addEvents(ctx, tx, c.ID, seq, now.Format(time.RFC3339), append(events, failedEvent(c)...))
 	}); err != nil {
 		return err
 	}
 	s.log.InfoContext(ctx, "card checked", "card", c.ID, "column", col.ID, "step", st.Name, "outcome", res.Outcome,
 		"unmet", len(unmet))
+	s.logRework(ctx, c, fromPos, rework, ws, reworked)
 	s.logFailure(ctx, c)
 	s.notify(c.ProjectID)
 	return nil

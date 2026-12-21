@@ -31,8 +31,10 @@ const storyTemplate = "---\nid: story\nversion: 1\nfields:\n  - { name: estimate
 
 // stubDefs serves one project with the build board, or returns err.
 type stubDefs struct {
-	d   project.Definitions
-	err error
+	d            project.Definitions
+	err          error
+	lookups      int
+	failLookupAt int
 }
 
 func (s *stubDefs) Definitions(_ context.Context, projectName, boardID string) (project.Definitions, error) {
@@ -46,6 +48,10 @@ func (s *stubDefs) Definitions(_ context.Context, projectName, boardID string) (
 }
 
 func (s *stubDefs) Lookup(_ context.Context, projectID, boardID string) (project.Definitions, error) {
+	s.lookups++
+	if s.failLookupAt > 0 && s.lookups >= s.failLookupAt {
+		return project.Definitions{}, errors.New("lookup failed")
+	}
 	if s.err != nil || boardID != s.d.Board.Ref.ID {
 		return project.Definitions{}, fmt.Errorf("%w: %s", project.ErrUnknownBoard, boardID)
 	}

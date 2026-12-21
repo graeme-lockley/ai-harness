@@ -351,6 +351,7 @@ func (s *Service) Complete(ctx context.Context, res execute.Result) error {
 	for k, v := range res.Facts {
 		c.Facts[k] = v
 	}
+	rework := ""
 	switch {
 	case res.Outcome == execute.OK && (kind == KindPublish || kind == KindLand):
 		c.Position, c.Step = Position{Column: col.ID, SubColumn: Published}, 0
@@ -359,12 +360,13 @@ func (s *Service) Complete(ctx context.Context, res execute.Result) error {
 	case kind == KindLand:
 		c.Attempts, c.Failed = c.Attempts+1, true
 	default:
-		c.Step, c.Attempts, c.Failed = failAttempt(c, col)
+		c.Step, c.Attempts, c.Failed, rework = failAttempt(c, col)
 	}
 	moved := c.Position != from
 
 	now := s.now().UTC()
 	var ws string
+	var reworked bool
 	if _, err := s.store.Mutate(ctx, func(tx *sql.Tx, seq int64) error {
 		if err := endRun(ctx, tx, now, res); err != nil {
 			return err
@@ -405,6 +407,11 @@ func (s *Service) Complete(ctx context.Context, res execute.Result) error {
 				"from": from.Column, "from_sub_column": from.SubColumn, "to": c.Position.Column, "sub_column": c.Position.SubColumn,
 			}})
 		}
+		if rework != "" {
+			if events, ws, reworked, err = s.applyRework(ctx, tx, &c, rework, events); err != nil {
+				return err
+			}
+		}
 		return addEvents(ctx, tx, c.ID, seq, now.Format(time.RFC3339), append(events, failedEvent(c)...))
 	}); err != nil {
 		return err
@@ -417,11 +424,10 @@ func (s *Service) Complete(ctx context.Context, res execute.Result) error {
 	}
 	if moved {
 		s.log.InfoContext(ctx, "card moved", "card", c.ID, "from", label(from), "to", label(c.Position))
-	}
-	if moved {
 		s.logSlot(ctx, "slot released", c, c.Slot)
+		s.logWorkspace(ctx, "workspace released", c, ws)
 	}
-	s.logWorkspace(ctx, "workspace released", c, ws)
+	s.logRework(ctx, c, from, rework, ws, reworked)
 	s.logFailure(ctx, c)
 	s.notify(c.ProjectID)
 	return nil

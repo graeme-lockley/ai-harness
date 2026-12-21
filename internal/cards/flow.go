@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/graeme-lockley/ai-harness/internal/board"
@@ -271,13 +272,17 @@ func (s *Service) Answer(ctx context.Context, ref string, req AnswerRequest) (Ca
 		c.Facts[k] = v
 	}
 	from, outcome := c.Step, "pass"
+	rework := ""
 	if req.Pass {
 		c.Step++
 	} else {
 		outcome = "fail"
-		c.Step, c.Attempts, c.Failed = failAttempt(c, col)
+		c.Step, c.Attempts, c.Failed, rework = failAttempt(c, col)
 	}
 	at := s.now().UTC().Format(time.RFC3339)
+	fromPos := c.Position
+	var ws string
+	var reworked bool
 	if _, err := s.store.Mutate(ctx, func(tx *sql.Tx, seq int64) error {
 		err := tx.QueryRowContext(ctx,
 			`UPDATE cards SET facts = ?, step = ?, attempts = ?, failed = ?
@@ -290,24 +295,137 @@ func (s *Service) Answer(ctx context.Context, ref string, req AnswerRequest) (Ca
 			return err
 		}
 		events := []event{{"answer", map[string]any{
-			"column": c.Position.Column, "step": step, "outcome": outcome, "note": req.Note, "facts": req.Facts,
+			"column": fromPos.Column, "step": step, "outcome": outcome, "note": req.Note, "facts": req.Facts,
 		}}}
+		if rework != "" {
+			events, ws, reworked, err = s.applyRework(ctx, tx, &c, rework, events)
+			if errors.Is(err, ErrWrongPosition) {
+				return fmt.Errorf("%w: card %s moved", ErrNotAwaitingAnswer, c.ID)
+			}
+			if err != nil {
+				return err
+			}
+		}
 		return addEvents(ctx, tx, c.ID, seq, at, append(events, failedEvent(c)...))
 	}); err != nil {
 		return Card{}, err
 	}
-	s.log.InfoContext(ctx, "card answered", "card", c.ID, "column", c.Position.Column, "step", step, "outcome", outcome)
+	s.log.InfoContext(ctx, "card answered", "card", c.ID, "column", fromPos.Column, "step", step, "outcome", outcome)
+	s.logRework(ctx, c, fromPos, rework, ws, reworked)
+	if reworked {
+		c.Slot = nil
+	}
 	s.logFailure(ctx, c)
 	s.notify(c.ProjectID)
 	s.decorate(ctx, &c)
 	return c, nil
 }
 
-// failAttempt counts a failed try at c's column: the card goes back to its first step, and
-// fails when the column's attempts are used up.
-func failAttempt(c Card, col board.Column) (step, attempts int, failed bool) {
+// failAttempt counts a failed try at c's column: the card goes back to its first step and
+// fails when the column's attempts are used up, unless the column declares a rework target
+// and the card has hops left there.
+func failAttempt(c Card, col board.Column) (step, attempts int, failed bool, rework string) {
 	attempts = c.Attempts + 1
-	return 0, attempts, attempts >= col.Attempts()
+	if attempts < col.Attempts() {
+		return 0, attempts, false, ""
+	}
+	if to, limit, ok := col.ReworkTarget(); ok && reworkCount(c) < limit {
+		return 0, attempts, false, to
+	}
+	return 0, attempts, true, ""
+}
+
+// reworkCount is how many rework hops c has made: facts.rework_count, or 0 when absent.
+func reworkCount(c Card) int {
+	n, _ := strconv.Atoi(fmt.Sprint(c.Facts["rework_count"]))
+	return n
+}
+
+// errReworkFull reports that a rework target had no room, so the card was failed in place.
+var errReworkFull = errors.New("rework target full")
+
+// reworkTo sends c to the bottom of to's ready after its column exhausted its attempts. It
+// re-checks to's WIP, writes the rework facts, clears the card's state and releases its
+// workspace and agent slot; when to is full it marks c failed in place and returns
+// errReworkFull.
+func (s *Service) reworkTo(ctx context.Context, tx *sql.Tx, c Card, to string) (ws string, err error) {
+	d, err := s.defs.Lookup(ctx, c.ProjectID, c.Board)
+	if err != nil {
+		return "", err
+	}
+	target, _, _ := d.Board.Board.Column(to)
+	total, err := countColumn(ctx, tx, c.ProjectID, c.Board, to)
+	if err != nil {
+		return "", err
+	}
+	if !target.Open(total) {
+		err := tx.QueryRowContext(ctx,
+			`UPDATE cards SET failed = 1 WHERE id = ? AND column_id = ? AND sub_column = ? AND step = ? AND failed = 0 AND run_id IS NULL
+			 RETURNING id`, c.ID, c.Position.Column, c.Position.SubColumn, c.Step).Scan(new(string))
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", fmt.Errorf("%w: card %s moved", ErrWrongPosition, c.ID)
+		}
+		if err != nil {
+			return "", err
+		}
+		return "", errReworkFull
+	}
+	c.Facts["rework_from"] = c.Position.Column
+	c.Facts["rework_count"] = float64(reworkCount(c) + 1)
+	err = tx.QueryRowContext(ctx,
+		`UPDATE cards SET column_id = ?, sub_column = 'ready', rank = `+nextRank+`,
+		        step = 0, attempts = 0, failed = 0, slot = NULL, facts = ?
+		 WHERE id = ? AND column_id = ? AND sub_column = ? AND step = ? AND failed = 0 AND run_id IS NULL
+		 RETURNING rank`,
+		to, c.ProjectID, c.Board, to, Ready, toJSON(c.Facts),
+		c.ID, c.Position.Column, c.Position.SubColumn, c.Step).Scan(new(int))
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", fmt.Errorf("%w: card %s moved", ErrWrongPosition, c.ID)
+	}
+	if err != nil {
+		return "", err
+	}
+	return release(ctx, tx, c.ID)
+}
+
+// applyRework hands c to its rework target, appending the transition and rework events to
+// events; when the target is full it marks c failed in place and returns events unchanged.
+func (s *Service) applyRework(ctx context.Context, tx *sql.Tx, c *Card, to string, events []event) ([]event, string, bool, error) {
+	from := c.Position
+	ws, err := s.reworkTo(ctx, tx, *c, to)
+	switch {
+	case errors.Is(err, errReworkFull):
+		c.Failed = true
+		return events, "", false, nil
+	case err != nil:
+		return nil, "", false, err
+	}
+	c.Position = Position{Column: to, SubColumn: Ready}
+	c.Step, c.Attempts, c.Failed = 0, 0, false
+	events = append(events,
+		event{"transition", map[string]any{
+			"from": from.Column, "from_sub_column": from.SubColumn, "to": to, "sub_column": Ready,
+		}},
+		event{"rework", map[string]any{"column": from.Column, "to": to, "count": reworkCount(*c)}},
+	)
+	return events, ws, true, nil
+}
+
+// logRework records a rework that moved c, or that was refused because its target was full.
+func (s *Service) logRework(ctx context.Context, c Card, from Position, to, ws string, reworked bool) {
+	if to == "" {
+		return
+	}
+	if !reworked {
+		s.log.WarnContext(ctx, "rework refused", "card", c.ID, "column", from.Column, "to", to)
+		return
+	}
+	moved := c
+	moved.Position = Position{Column: to, SubColumn: Ready}
+	s.log.InfoContext(ctx, "card moved", "card", c.ID, "from", label(from), "to", label(moved.Position))
+	s.log.InfoContext(ctx, "card reworked", "card", c.ID, "column", from.Column, "to", to, "count", reworkCount(c))
+	s.logSlot(ctx, "slot released", c, c.Slot)
+	s.logWorkspace(ctx, "workspace released", c, ws)
 }
 
 // failedEvent is the event recording that c has failed, if it has.
