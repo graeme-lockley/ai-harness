@@ -48,6 +48,10 @@ Do **not** tick Tasks or Quality — those gates run later.
    (e.g. branch `+x` must not force-update `main`).
 7. **Risks** name restart/land/docs hazards this change could introduce. If Conceptual would
    then lie, this card must update it (or say it is a later card).
+8. **`pr_title`** (frontmatter field) is the PR's Conventional Commits title, ≤80 chars:
+   `<type>(<scope>): <imperative summary of the whole card>`. Type follows `kind` (defect→`fix`,
+   refactor→`refactor`, gap→`feat` or `docs`, improvement→`feat`/`perf`/`test`); scope is the
+   main package or area (`gitclient`, `cards`, `docs`). A later column opens the PR with it.
 
 ## Gates (do not do their job)
 
@@ -60,5 +64,6 @@ If you cannot plan without implementing, write `{"outcome":"stuck","summary":"�
 
 ## Output
 
-Write `$HARNESS_OUTPUT` as JSON: `{"summary":"one line","facts":{"estimate":"s|m|l"}}`
-if you changed estimate. Keep `kind` as the card already has it unless it is wrong.
+Write `$HARNESS_OUTPUT` as JSON: `{"summary":"one line"}`. `estimate`, `kind` and `pr_title`
+are frontmatter fields on the card file, not facts — edit them there. Keep `kind` as the card
+already has it unless it is wrong.

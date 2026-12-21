@@ -10,6 +10,9 @@ fields:
     type: enum
     values: [s, m, l]
     guidance: "s = one column of work; m = a handful of commits; l = split if the Task graph has more than ~8 nodes."
+  - name: pr_title
+    type: string
+    guidance: "Conventional Commits title for the PR, <=80 chars, e.g. `fix(gitclient): stop land from force-pushing main`. Type follows kind (defect→fix, refactor→refactor, gap→feat or docs, improvement→feat/perf/test). Written by the plan column."
 sections:
   - heading: Scope
     guidance: "What changes, what stays out, and which card this follows (`Builds on:`). Enough that planning does not have to invent the problem."

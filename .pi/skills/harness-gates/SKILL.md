@@ -21,5 +21,8 @@ description: >-
   `runner/` changed), card-commits (`Card: <id>` on every commit), facts-sha, push-branch.
   If you re-run that suite in the agent, you are wasting budget; still fix anything you
   know would fail.
+- After review, the `pr` column opens a PR (`facts.pr`) titled with the card's `pr_title`.
+  `land` then fast-forwards `main` to that head and GitHub marks the PR merged. Never merge a
+  card's PR by hand, and never open one from an agent column.
 - `facts.branch` is required to land. `facts.sha` should be the landed or built tip.
 - Never log credentials or the card body to the server log.

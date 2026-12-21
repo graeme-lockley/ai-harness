@@ -9,8 +9,11 @@ Pass only if **all** of the following are true. Otherwise fail with a note the p
 3. **Solution** is a design, not a restatement of Scope. Alternatives were considered. You agree with the choice, or the card explains why the one you wanted lost.
 4. **Task graph** is a mermaid flowchart of small **commits**. Each node is independently shippable. Nothing in Tasks is missing from the graph or extra to it.
 5. **Acceptance** is observable. If this card changes Go or the runner, 100% coverage is listed.
-6. **Risks** are honest. A land/restart/docs lie is named if this card could create one.
-7. You would paste this card into Cursor as the plan and expect a good agent to execute it without coming back with “what should I do?”
+6. **`pr_title`** is a Conventional Commits title (≤80 chars) whose type matches `kind` and that
+   you would be happy to see in `main`'s PR list. Fix it in place with `harness card edit` if
+   only the wording is off.
+7. **Risks** are honest. A land/restart/docs lie is named if this card could create one.
+8. You would paste this card into Cursor as the plan and expect a good agent to execute it without coming back with “what should I do?”
 
 Fail examples (put these in the note):
 
@@ -20,3 +23,6 @@ Fail examples (put these in the note):
 - “This should be two cards; split at the registry lock.”
 
 Pass with a short note of what you are trusting (“plan is tight; ship it”).
+
+Failing here marks the card failed in `release`; it does **not** go back to `plan` yet (rework
+card `9b41c6e2`). Until then, fix small things with `harness card edit` and pass.

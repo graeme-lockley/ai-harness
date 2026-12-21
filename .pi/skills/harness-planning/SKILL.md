@@ -32,7 +32,9 @@ only if they would paste this into Cursor as the plan.
 
 ## Fields
 
-Set `estimate` (`s`/`m`/`l`) and keep `kind` (`defect`/`refactor`/`gap`/`improvement`) accurate.
+Set `estimate` (`s`/`m`/`l`), keep `kind` (`defect`/`refactor`/`gap`/`improvement`) accurate,
+and write `pr_title`: a Conventional Commits title ≤80 chars, type from `kind`
+(`fix`/`refactor`/`feat`/`docs`/…), scope the main package. The `pr` column opens the PR with it.
 
 ## Not your job
 

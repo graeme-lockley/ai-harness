@@ -26,7 +26,11 @@ column needs from git must already be on `origin/<facts.branch>`.
 | `branch` | command | — | Branch `card/<slug>-<idprefix>` from `origin/main`, push, `facts.branch` | on-branch gate |
 | `build` | agent | `fast`, then one `reasoning` retry | Walk the Task graph; small conventional commits; do not push | format, vet, generated, coverage, race, runner tests, commit footers, `facts.sha`, push, Tasks ticked |
 | `review` | agent | `reasoning` | Qualitative report; tick Quality honestly | Review section + Quality checklist |
-| `land` | coordinator | — | `publish: land` onto `main` | — |
+| `pr` | command | — | `gh pr create` titled with the card's Conventional `pr_title`; `facts.pr` | PR open, head is HEAD, title Conventional |
+| `land` | coordinator | — | `publish: land` onto `main`; GitHub then marks the PR merged | — |
+
+Do not merge a card's PR on GitHub: `land` does it, and a hand merge duplicates history.
+The server's host needs `gh` signed in (`gh auth login`).
 
 Agents **must not** run the gate suite. Gates after build are exhaustive. The only
 non-deterministic quality step is the **review agent** (`llm` gates are not implemented).

@@ -1,4 +1,4 @@
-# Delivery board: plan → human release → branch → build+QC → review → land.
+# Delivery board: plan → human release → branch → build+QC → review → pr → land.
 # Models: `reasoning` (design/review) and `fast` (build). Map them in $SYSTEM_HOME/server.yaml,
 # e.g. reasoning: litellm/reasoning  and  fast: litellm/fast.
 id: build
@@ -18,7 +18,7 @@ columns:
       - id: shape
         type: card
         require:
-          fields: [estimate, kind]
+          fields: [estimate, kind, pr_title]
           sections: [Scope, Context, Solution, Approach, Task graph, Tasks, Acceptance criteria, Risks]
     publish: { type: keep }
 
@@ -125,6 +125,21 @@ columns:
         require:
           sections: [Review]
           checklists: [Quality]
+    publish: { type: keep }
+
+  # Opens the PR with the plan's Conventional pr_title. Land fast-forwards main to the PR's
+  # head, so GitHub marks it merged; nobody merges it by hand.
+  - id: pr
+    wip: 1
+    action:
+      type: command
+      run: bash .ai-harness/gates/open-pr.sh
+      timeout: 2m
+    gates:
+      - id: pr-open
+        type: command
+        run: bash .ai-harness/gates/pr-open.sh
+        timeout: 1m
     publish: { type: keep }
 
   - id: land
