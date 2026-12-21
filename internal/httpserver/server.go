@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -244,7 +245,19 @@ func (s *Server) handleRestartCard(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "store_unavailable", "the store is not open")
 		return
 	}
-	c, err := s.cards.Restart(r.Context(), r.PathValue("ref"), cards.RestartRequest{})
+	var req api.CardRestartRequest
+	err := json.NewDecoder(r.Body).Decode(&req)
+	if err != nil && !errors.Is(err, io.EOF) {
+		writeError(w, http.StatusBadRequest, "invalid_request", "body must be JSON with optional to: action or publish and facts")
+		return
+	}
+	if req.To != "" && req.To != api.CardRestartRequestToAction && req.To != api.CardRestartRequestToPublish {
+		writeError(w, http.StatusBadRequest, "invalid_request", "body must be JSON with optional to: action or publish and facts")
+		return
+	}
+	c, err := s.cards.Restart(r.Context(), r.PathValue("ref"), cards.RestartRequest{
+		ToAction: req.To == api.CardRestartRequestToAction, Facts: req.Facts,
+	})
 	writeCard(w, http.StatusOK, c, err)
 }
 

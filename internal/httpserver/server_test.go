@@ -622,6 +622,28 @@ func TestCardRoutes(t *testing.T) {
 	}
 }
 
+func TestRestartCard(t *testing.T) {
+	cs := &stubCards{card: sampleCard}
+	srv := cardServer(cs)
+	for _, tc := range []struct{ body, want string }{
+		{`{"to":"action","facts":{"branch":"x"}}`, "restart 74b3 true map[branch:x]"},
+		{`{"to":"publish"}`, "restart 74b3 false map[]"},
+		{`{}`, "restart 74b3 false map[]"},
+		{``, "restart 74b3 false map[]"},
+	} {
+		cs.got = nil
+		rec := do(t, srv, "POST", "/cards/74b3/restart", tc.body)
+		if rec.Code != http.StatusOK || len(cs.got) != 1 || cs.got[0] != tc.want {
+			t.Errorf("%q: %d calls %q", tc.body, rec.Code, cs.got)
+		}
+	}
+	for _, body := range []string{`nope`, `{"to":"sideways"}`} {
+		if rec := do(t, srv, "POST", "/cards/74b3/restart", body); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_request") {
+			t.Errorf("%q: %d %s", body, rec.Code, rec.Body.String())
+		}
+	}
+}
+
 func TestCardAwaiting(t *testing.T) {
 	doing := sampleCard
 	doing.Position, doing.Awaiting = cards.Position{Column: "intake", SubColumn: "doing"}, "review"
