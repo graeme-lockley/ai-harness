@@ -243,6 +243,23 @@ func TestLand_Clean(t *testing.T) {
 	}
 }
 
+func TestLand_PushesLandedMarker(t *testing.T) {
+	bare, dir := landing(t)
+	got, err := (Exec{}).Land(context.Background(), dir, "card", io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tip := rev(t, bare, "refs/harness/landed/card"); tip != got.Commit {
+		t.Errorf("landed marker = %s, want %s", tip, got.Commit)
+	}
+	if main := rev(t, bare, "refs/heads/main"); main != got.Commit {
+		t.Errorf("remote main = %s, want %s", main, got.Commit)
+	}
+	if out := testgit.Run(t, bare, "ls-remote", bare, "refs/harness/landed/card"); !strings.Contains(out, got.Commit+"\trefs/harness/landed/card") {
+		t.Errorf("ls-remote landed marker = %q", out)
+	}
+}
+
 func TestLand_MainMoved(t *testing.T) {
 	bare, dir := landing(t)
 	testgit.Commit(t, bare, "main", "OTHER.md", "other")
@@ -320,7 +337,8 @@ func TestLand_PushRejectedEveryTime(t *testing.T) {
 		return false, "", nil
 	})
 	_, err := (Exec{}).Land(context.Background(), dir, "card", io.Discard)
-	if err == nil || !strings.HasPrefix(err.Error(), "push to main failed 3 times: git push origin refs/heads/card:refs/heads/main") {
+	want := "push to main failed 3 times: git push --atomic origin refs/heads/card:refs/heads/main refs/heads/card:refs/harness/landed/card"
+	if err == nil || !strings.HasPrefix(err.Error(), want) {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -337,7 +355,7 @@ func TestLand_PushArgv(t *testing.T) {
 	if _, err := (Exec{}).Land(context.Background(), dir, "card", io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := strings.Join(argv, " "), "push origin refs/heads/card:refs/heads/main"; got != want {
+	if got, want := strings.Join(argv, " "), "push --atomic origin refs/heads/card:refs/heads/main refs/heads/card:refs/harness/landed/card"; got != want {
 		t.Errorf("push argv = %q, want %q", got, want)
 	}
 }
@@ -368,7 +386,7 @@ func TestLand_PlusBranchCannotForceMain(t *testing.T) {
 	if _, err := (Exec{}).Land(context.Background(), dir, "+x", io.Discard); err != nil {
 		t.Fatalf("land of +x = %v", err)
 	}
-	if got, want := strings.Join(argv, " "), "push origin refs/heads/+x:refs/heads/main"; got != want {
+	if got, want := strings.Join(argv, " "), "push --atomic origin refs/heads/+x:refs/heads/main refs/heads/+x:refs/harness/landed/+x"; got != want {
 		t.Errorf("push argv = %q, want %q", got, want)
 	}
 	testgit.Run(t, bare, "merge-base", "--is-ancestor", before, "main")
@@ -411,7 +429,7 @@ func TestLand_PushRejectedNotRetried(t *testing.T) {
 	_, dir := landing(t)
 	pushes := 0
 	stubGit(t, func(args []string) (bool, string, error) {
-		if args[0] == "push" && strings.HasSuffix(strings.Join(args, " "), "refs/heads/card:refs/heads/main") {
+		if args[0] == "push" && strings.Contains(strings.Join(args, " "), "refs/heads/card:refs/heads/main") {
 			pushes++
 			return true, "", errors.New("remote: Invalid username or password")
 		}

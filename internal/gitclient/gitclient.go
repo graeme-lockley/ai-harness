@@ -87,8 +87,9 @@ type Landing struct {
 }
 
 // Land puts the commits of branch in the clone at dir onto origin's main as a fast-forward:
-// it fetches, rebases branch onto origin/main when main has moved, and pushes branch to main,
-// fetching and rebasing again when the push loses a race, up to LandTries pushes. A branch
+// it fetches, rebases branch onto origin/main when main has moved, and pushes branch to main
+// together with its landed marker ref atomically, fetching and rebasing again when the push
+// loses a race, up to LandTries pushes. A branch
 // already on main is left alone, so landing twice is harmless. It refuses `main` itself, a
 // clone with uncommitted changes and a branch the clone does not have; a rebase that
 // conflicts is aborted and its conflicted files named. Each step is written to out.
@@ -147,7 +148,8 @@ func (e Exec) Land(ctx context.Context, dir, branch string, out io.Writer) (Land
 		}
 		fmt.Fprintf(out, "harness: pushed %s (%s) to origin/%s\n", branch, tip, branch)
 		fmt.Fprintf(out, "harness: push %d of %d: %s (%s) to origin/main\n", try, LandTries, branch, tip)
-		if _, pushErr = runGit(ctx, e.Log, dir, "push", "origin", ref(branch)+":refs/heads/main"); pushErr != nil {
+		if _, pushErr = runGit(ctx, e.Log, dir, "push", "--atomic", "origin",
+			ref(branch)+":refs/heads/main", ref(branch)+":"+markerRef(branch)); pushErr != nil {
 			fmt.Fprintf(out, "harness: push rejected: %v\n", pushErr)
 			if !nonFastForward(pushErr) {
 				return Landing{}, fmt.Errorf("push to main rejected: %w", pushErr)
@@ -177,6 +179,9 @@ func nonFastForward(err error) bool {
 
 // ref is branch's fully qualified ref, so a branch name can never be read as an option or a tag.
 func ref(branch string) string { return "refs/heads/" + branch }
+
+// markerRef is the remote ref a land pushes with main to prove it landed this branch tip.
+func markerRef(branch string) string { return "refs/harness/landed/" + branch }
 
 // clearRebase aborts a rebase a killed land left behind, which would otherwise make every
 // later land see uncommitted changes. Both rebase backends are checked; a failure to ask git
