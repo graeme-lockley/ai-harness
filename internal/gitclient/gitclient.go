@@ -129,12 +129,30 @@ func (e Exec) Land(ctx context.Context, dir, branch string, out io.Writer) (Land
 		fmt.Fprintf(out, "harness: push %d of %d: %s (%s) to origin/main\n", try, LandTries, branch, tip)
 		if _, pushErr = runGit(ctx, e.Log, dir, "push", "origin", ref(branch)+":refs/heads/main"); pushErr != nil {
 			fmt.Fprintf(out, "harness: push rejected: %v\n", pushErr)
+			if !nonFastForward(pushErr) {
+				return Landing{}, fmt.Errorf("push to main rejected: %w", pushErr)
+			}
 			continue
 		}
 		fmt.Fprintf(out, "harness: landed %s (%s) on origin/main\n", branch, tip)
 		return Landing{Commit: tip, Tries: try}, nil
 	}
 	return Landing{}, fmt.Errorf("push to main failed %d times: %w", LandTries, pushErr)
+}
+
+// nonFastForward reports whether err is git refusing a push because main moved under it,
+// the one rejection a fetch, rebase and retry can fix. Auth, protected-branch and hook
+// rejections are not retried.
+func nonFastForward(err error) bool {
+	if err == nil {
+		return false
+	}
+	for _, reason := range []string{"non-fast-forward", "fetch first", "stale info"} {
+		if strings.Contains(err.Error(), reason) {
+			return true
+		}
+	}
+	return false
 }
 
 // ref is branch's fully qualified ref, so a branch name can never be read as an option or a tag.

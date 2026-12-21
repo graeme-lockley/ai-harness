@@ -385,6 +385,47 @@ func TestLand_InvalidBranchName(t *testing.T) {
 	}
 }
 
+func TestNonFastForward(t *testing.T) {
+	if nonFastForward(nil) {
+		t.Error("nil is not a non-fast-forward")
+	}
+	for _, tc := range []struct {
+		msg  string
+		want bool
+	}{
+		{"", false},
+		{"! [rejected] card -> main (non-fast-forward)", true},
+		{"! [rejected] card -> main (fetch first)", true},
+		{"! [rejected] card -> main (stale info)", true},
+		{"remote: Invalid username or password", false},
+		{"remote: error: protected branch update failed", false},
+		{"remote: error: pre-receive hook declined", false},
+	} {
+		if got := nonFastForward(errors.New(tc.msg)); got != tc.want {
+			t.Errorf("nonFastForward(%q) = %v, want %v", tc.msg, got, tc.want)
+		}
+	}
+}
+
+func TestLand_PushRejectedNotRetried(t *testing.T) {
+	_, dir := landing(t)
+	pushes := 0
+	stubGit(t, func(args []string) (bool, string, error) {
+		if args[0] == "push" {
+			pushes++
+			return true, "", errors.New("remote: Invalid username or password")
+		}
+		return false, "", nil
+	})
+	_, err := (Exec{}).Land(context.Background(), dir, "card", io.Discard)
+	if err == nil || !strings.HasPrefix(err.Error(), "push to main rejected: remote: Invalid username or password") {
+		t.Fatalf("err = %v", err)
+	}
+	if pushes != 1 {
+		t.Errorf("pushes = %d, want 1", pushes)
+	}
+}
+
 func TestLand_Refusals(t *testing.T) {
 	_, dir := landing(t)
 	for branch, want := range map[string]string{
