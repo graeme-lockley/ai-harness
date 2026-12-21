@@ -3,9 +3,11 @@
 import indexHTML from "./public/index.html" with { type: "text" };
 import appJS from "./public/app.js" with { type: "text" };
 import styleCSS from "./public/style.css" with { type: "text" };
+import { makeGuard } from "./guard";
 
 const upstream = process.env.HARNESS_ADDR || "127.0.0.1:8741";
 const port = Number(process.env.PORT || 8742);
+const guard = makeGuard(port, []);
 
 const assets: Record<string, [string, string]> = {
   "/": [indexHTML, "text/html; charset=utf-8"],
@@ -23,6 +25,13 @@ Bun.serve<Link>({
   port,
   hostname: "127.0.0.1",
   async fetch(req, server) {
+    const reason = guard(req);
+    if (reason) {
+      return Response.json(
+        { error: { code: "forbidden_origin", message: "the request's Host or Origin is not allowed" } },
+        { status: 403 },
+      );
+    }
     const url = new URL(req.url);
     if (url.pathname.startsWith("/ws/")) {
       const target = `ws://${upstream}${url.pathname}${url.search}`;
