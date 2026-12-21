@@ -176,4 +176,54 @@ describe("agentsHTML", () => {
     const html = agentsHTML({ held: 0, slots: 1 });
     expect(html).toContain(`<span class="slot" title="free">#0 free</span>`);
   });
+
+  test("a running slot shows its elapsed time and run tooltip", () => {
+    const run = {
+      started_at: "2026-12-21T19:47:46Z",
+      ended_at: "",
+      column: "build",
+      step: "action",
+      model: "pi/claude-sonnet",
+    };
+    const now = Date.parse("2026-12-21T19:59:50Z");
+    const html = agentsHTML(
+      { held: 1, slots: 1, running: [{ slot: 0, cardId: ID, piStatus: "running" }] },
+      { runs: new Map([[ID, run]]), now },
+    );
+    expect(html).toContain(`<span class="elapsed">12m 04s</span>`);
+    expect(html).toContain(`title="${ID} · build / action · pi/claude-sonnet"`);
+    expect(html).toContain("#0 386573dd running <span class=\"elapsed\">12m 04s</span></span>");
+  });
+
+  test("an idle slot and a free slot show no timer", () => {
+    const OTHER = "11111111-aaaa-bbbb-cccc-000000000002";
+    const finished = {
+      started_at: "2026-12-21T19:47:46Z",
+      ended_at: "2026-12-21T19:49:00Z",
+      column: "build",
+      step: "action",
+      model: "pi/claude-sonnet",
+    };
+    const html = agentsHTML(
+      {
+        held: 2,
+        slots: 3,
+        running: [
+          { slot: 0, cardId: ID, piStatus: "idle" },
+          { slot: 1, cardId: OTHER, piStatus: "running" },
+        ],
+      },
+      { runs: new Map([[ID, finished]]), now: Date.parse("2026-12-21T19:59:50Z") },
+    );
+    expect(html).not.toContain("elapsed");
+    expect(html).toContain(`<span class="slot idle" data-id="${ID}" title="${ID}">#0 386573dd idle</span>`);
+    expect(html).toContain(`<span class="slot running" data-id="${OTHER}" title="${OTHER}">#1 11111111 running</span>`);
+    expect(html).toContain(`<span class="slot" title="free">#2 free</span>`);
+  });
+
+  test("agentsHTML defaults to no runs and the current clock", () => {
+    const html = agentsHTML({ held: 1, slots: 1, running: [{ slot: 0, cardId: ID, piStatus: "running" }] });
+    expect(html).toContain(`<span class="slot running" data-id="${ID}" title="${ID}">#0 386573dd running</span>`);
+    expect(html).not.toContain("elapsed");
+  });
 });

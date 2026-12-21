@@ -1,5 +1,7 @@
 // Pure HTML builders for the board page. They take the state they need as an argument
 // instead of closing over the module-level state, so `bun test` can drive them without a DOM.
+import { elapsedText, runTitle, timedRun } from "./elapsed";
+
 export const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 export const short = (id) => id.slice(0, 8);
 
@@ -80,14 +82,20 @@ export function actionsHTML(c) {
   return html.join("");
 }
 
-export function agentsHTML(a) {
+export function agentsHTML(a, { runs = new Map(), now = Date.now() } = {}) {
   const byslot = new Map((a.running || []).map((r) => [r.slot, r]));
   const slots = [];
   for (let i = 0; i < a.slots; i++) {
     const r = byslot.get(i);
-    slots.push(r
-      ? `<span class="slot ${esc(r.piStatus)}" data-id="${esc(r.cardId)}" title="${esc(r.cardId)}">#${i} ${short(r.cardId || "")} ${esc(r.piStatus)}</span>`
-      : `<span class="slot" title="free">#${i} free</span>`);
+    if (!r) {
+      slots.push(`<span class="slot" title="free">#${i} free</span>`);
+      continue;
+    }
+    const live = timedRun({ last_run: runs.get(r.cardId) });
+    const elapsed = elapsedText(live, now);
+    const title = live ? runTitle(r.cardId, live) : r.cardId;
+    const timer = elapsed ? ` <span class="elapsed">${esc(elapsed)}</span>` : "";
+    slots.push(`<span class="slot ${esc(r.piStatus)}" data-id="${esc(r.cardId)}" title="${esc(title)}">#${i} ${short(r.cardId || "")} ${esc(r.piStatus)}${timer}</span>`);
   }
   return `agents ${a.held}/${a.slots} <button class="ghost" id="resize" title="Resize pool" style="color:#fff;padding:0 4px">⚙</button> ${slots.join("")}`;
 }
