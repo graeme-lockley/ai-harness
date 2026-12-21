@@ -85,7 +85,7 @@ func TestSlots_StartTakesTheLowestFree(t *testing.T) {
 	}
 
 	f.exec(t, `UPDATE cards SET failed = 1 WHERE id = ?`, a)
-	_, err := f.svc.Restart(ctx, a)
+	_, err := f.svc.Restart(ctx, a, RestartRequest{})
 	must(t, err)
 	if f.slot(t, a) != -1 || f.freeSlots(t) != 1 {
 		t.Errorf("restart kept slot %d", f.slot(t, a))
@@ -116,7 +116,7 @@ func TestSlots_BurnDown(t *testing.T) {
 		t.Errorf("lowering agents kills nothing: free=%d b=%d", f.freeSlots(t), f.slot(t, b))
 	}
 	f.exec(t, `UPDATE cards SET failed = 1 WHERE id = ?`, a)
-	_, err := f.svc.Restart(ctx, a)
+	_, err := f.svc.Restart(ctx, a, RestartRequest{})
 	must(t, err)
 	if err := f.svc.Start(ctx, c); !errors.Is(err, ErrNoSlot) {
 		t.Errorf("one slot is still held over the new limit: %v", err)

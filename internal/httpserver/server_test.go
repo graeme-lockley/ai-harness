@@ -410,8 +410,8 @@ func (s *stubCards) Reorder(_ context.Context, ref, dir string) (cards.Card, err
 	return s.card, s.err
 }
 
-func (s *stubCards) Restart(_ context.Context, ref string) (cards.Card, error) {
-	s.got = append(s.got, "restart "+ref)
+func (s *stubCards) Restart(_ context.Context, ref string, req cards.RestartRequest) (cards.Card, error) {
+	s.got = append(s.got, fmt.Sprintf("restart %s %v %v", ref, req.ToAction, req.Facts))
 	return s.card, s.err
 }
 
@@ -599,7 +599,7 @@ func TestCardRoutes(t *testing.T) {
 			}
 		}
 	}
-	want := []string{"get 74b3", "edit 74b3 new", "submit 74b3", "answer 74b3 true ok map[pr:42]", "answer 74b3 false no map[]", "reorder 74b3 top", "restart 74b3"}
+	want := []string{"get 74b3", "edit 74b3 new", "submit 74b3", "answer 74b3 true ok map[pr:42]", "answer 74b3 false no map[]", "reorder 74b3 top", "restart 74b3 false map[]"}
 	if strings.Join(cs.got, "|") != strings.Join(want, "|") {
 		t.Errorf("calls = %q", cs.got)
 	}

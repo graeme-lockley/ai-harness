@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/graeme-lockley/ai-harness/internal/board"
@@ -484,10 +485,17 @@ func exitCode(code int) any {
 	return code
 }
 
-// Restart sends a failed card to the bottom of its column's ready with its attempts cleared,
-// releasing its workspace and agent slot. A card that failed in done — its publish failed — stays
-// there with its workspace and slot, cleared to retry only the publish.
-func (s *Service) Restart(ctx context.Context, ref string) (Card, error) {
+// RestartRequest selects what a restart of a card failed in done retries, and records facts.
+type RestartRequest struct {
+	ToAction bool              // retry the column's action from ready, not just the publish
+	Facts    map[string]string // merged into the card's facts, last write wins
+}
+
+// Restart clears a failed card: by default a card failed in done stays there with its workspace
+// and retries only the publish, while any other card goes to the bottom of its column's ready
+// with its workspace and agent slot released. ToAction sends a failed done card back to ready
+// as well. Facts are merged into the card, last write wins.
+func (s *Service) Restart(ctx context.Context, ref string, req RestartRequest) (Card, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c, err := s.Get(ctx, ref)
@@ -497,16 +505,33 @@ func (s *Service) Restart(ctx context.Context, ref string) (Card, error) {
 	if !c.Failed {
 		return Card{}, fmt.Errorf("%w: card %s is in %s and has not failed", ErrNotFailed, c.ID, label(c.Position))
 	}
+	if len(req.Facts) > 0 {
+		merged := make(map[string]any, len(c.Facts)+len(req.Facts))
+		for k, v := range c.Facts {
+			merged[k] = v
+		}
+		for k, v := range req.Facts {
+			merged[k] = v
+		}
+		c.Facts = merged
+	}
 	at := s.now().UTC().Format(time.RFC3339)
 	inDone := c.Position.SubColumn == Done
+	retryPublish := inDone && !req.ToAction
+	to, facts := "action", ""
+	if retryPublish {
+		to, facts = "publish", toJSON(c.Facts)
+	} else if len(req.Facts) > 0 {
+		facts = toJSON(c.Facts)
+	}
 	var ws string
 	if _, err := s.store.Mutate(ctx, func(tx *sql.Tx, seq int64) (err error) {
-		if inDone {
+		if retryPublish {
 			err = tx.QueryRowContext(ctx,
-				`UPDATE cards SET attempts = 0, failed = 0 WHERE id = ? AND column_id = ? AND sub_column = ? AND failed = 1 AND run_id IS NULL
-				 RETURNING id`, c.ID, c.Position.Column, Done).Scan(new(string))
+				`UPDATE cards SET attempts = 0, failed = 0, facts = ? WHERE id = ? AND column_id = ? AND sub_column = ? AND failed = 1 AND run_id IS NULL
+				 RETURNING id`, facts, c.ID, c.Position.Column, Done).Scan(new(string))
 		} else {
-			ws, err = requeue(ctx, tx, c, "")
+			ws, err = requeue(ctx, tx, c, "", facts)
 		}
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("%w: card %s moved", ErrNotFailed, c.ID)
@@ -515,17 +540,23 @@ func (s *Service) Restart(ctx context.Context, ref string) (Card, error) {
 			return err
 		}
 		return addEvents(ctx, tx, c.ID, seq, at, []event{{"restart", map[string]any{
-			"column": c.Position.Column, "from_sub_column": c.Position.SubColumn,
+			"column": c.Position.Column, "from_sub_column": c.Position.SubColumn, "to": to, "facts": req.Facts,
 		}}})
 	}); err != nil {
 		return Card{}, err
 	}
 	c.Attempts, c.Failed = 0, false
-	if !inDone {
+	if !retryPublish {
 		c.Position.SubColumn, c.Step = Ready, 0
 	}
-	s.log.InfoContext(ctx, "card restarted", "card", c.ID, "column", c.Position.Column, "sub_column", c.Position.SubColumn)
-	if !inDone {
+	keys := make([]string, 0, len(req.Facts))
+	for k := range req.Facts {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	s.log.InfoContext(ctx, "card restarted", "card", c.ID, "column", c.Position.Column, "sub_column", c.Position.SubColumn,
+		"to", to, "fact_keys", keys)
+	if !retryPublish {
 		s.logSlot(ctx, "slot released", c, c.Slot)
 	}
 	s.logWorkspace(ctx, "workspace released", c, ws)
@@ -536,13 +567,18 @@ func (s *Service) Restart(ctx context.Context, ref string) (Card, error) {
 
 // requeue sends c to the bottom of its column's ready, cleared to start again, and releases its
 // workspace and agent slot — provided the card is still where c was read, failed as c is, and running run (""
-// for none). Otherwise it returns sql.ErrNoRows.
-func requeue(ctx context.Context, tx *sql.Tx, c Card, run string) (string, error) {
-	err := tx.QueryRowContext(ctx,
-		`UPDATE cards SET sub_column = 'ready', rank = `+nextRank+`, step = 0, attempts = 0, failed = 0, run_id = NULL, slot = NULL
-		 WHERE id = ? AND column_id = ? AND sub_column = ? AND failed = ? AND COALESCE(run_id, '') = ? RETURNING rank`,
-		c.ProjectID, c.Board, c.Position.Column, Ready,
-		c.ID, c.Position.Column, c.Position.SubColumn, c.Failed, run).Scan(new(int))
+// for none). A non-empty facts JSON is written in the same update. Otherwise it returns
+// sql.ErrNoRows.
+func requeue(ctx context.Context, tx *sql.Tx, c Card, run, facts string) (string, error) {
+	query := `UPDATE cards SET sub_column = 'ready', rank = ` + nextRank + `, step = 0, attempts = 0, failed = 0, run_id = NULL, slot = NULL`
+	args := []any{c.ProjectID, c.Board, c.Position.Column, Ready}
+	if facts != "" {
+		query += `, facts = ?`
+		args = append(args, facts)
+	}
+	query += ` WHERE id = ? AND column_id = ? AND sub_column = ? AND failed = ? AND COALESCE(run_id, '') = ? RETURNING rank`
+	args = append(args, c.ID, c.Position.Column, c.Position.SubColumn, c.Failed, run)
+	err := tx.QueryRowContext(ctx, query, args...).Scan(new(int))
 	if err != nil {
 		return "", err
 	}
@@ -579,7 +615,7 @@ func (s *Service) Requeue(ctx context.Context) error {
 				err = tx.QueryRowContext(ctx, `UPDATE cards SET run_id = NULL WHERE id = ? AND run_id = ? RETURNING id`,
 					f.c.ID, f.run).Scan(new(string))
 			} else {
-				ws, err = requeue(ctx, tx, f.c, f.run)
+				ws, err = requeue(ctx, tx, f.c, f.run, "")
 			}
 			if errors.Is(err, sql.ErrNoRows) {
 				return fmt.Errorf("%w: card %s moved", ErrWrongPosition, f.c.ID)

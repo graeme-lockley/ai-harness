@@ -290,7 +290,7 @@ func TestRun_AttemptsFailAndRestart(t *testing.T) {
 		t.Error("a failed card keeps its workspace")
 	}
 
-	c, err := f.svc.Restart(ctx, id[:8])
+	c, err := f.svc.Restart(ctx, id[:8], RestartRequest{})
 	if err != nil || c.Position != (Position{"check", Ready}) || c.Failed || c.Attempts != 0 {
 		t.Fatalf("restart = %+v %v", c, err)
 	}
@@ -300,10 +300,10 @@ func TestRun_AttemptsFailAndRestart(t *testing.T) {
 	if r := f.records(t, "card restarted"); len(r) != 1 || r[0]["column"] != "check" {
 		t.Errorf("card restarted = %v", r)
 	}
-	if _, err := f.svc.Restart(ctx, id); !errors.Is(err, ErrNotFailed) {
+	if _, err := f.svc.Restart(ctx, id, RestartRequest{}); !errors.Is(err, ErrNotFailed) {
 		t.Errorf("restart a card that has not failed: %v", err)
 	}
-	if _, err := f.svc.Restart(ctx, "abc"); !errors.Is(err, ErrCardNotFound) {
+	if _, err := f.svc.Restart(ctx, "abc", RestartRequest{}); !errors.Is(err, ErrCardNotFound) {
 		t.Errorf("restart unknown: %v", err)
 	}
 }
@@ -428,7 +428,7 @@ func TestComplete_AbandonsARunItsBoardNoLongerPlaces(t *testing.T) {
 		!strings.Contains(r[0]["err"].(string), "has errors") {
 		t.Errorf("card failed = %v", r)
 	}
-	if _, err := f.svc.Restart(ctx, id); err != nil || f.free(t) != 1 {
+	if _, err := f.svc.Restart(ctx, id, RestartRequest{}); err != nil || f.free(t) != 1 {
 		t.Errorf("restart after abandon: %v, free %d", err, f.free(t))
 	}
 }
@@ -476,7 +476,7 @@ func TestAnswer_Fail(t *testing.T) {
 	if _, err := f.svc.Answer(ctx, id, AnswerRequest{Pass: true}); !errors.Is(err, ErrNotAwaitingAnswer) {
 		t.Errorf("answer a failed card: %v", err)
 	}
-	if _, err := f.svc.Restart(ctx, id); err != nil {
+	if _, err := f.svc.Restart(ctx, id, RestartRequest{}); err != nil {
 		t.Fatal(err)
 	}
 	if c := f.position(t, id); c.Position != (Position{"intake", Ready}) {
@@ -506,7 +506,7 @@ func TestRun_WorkspaceCap(t *testing.T) {
 	}
 	f.exec(t, `UPDATE workspaces SET freshen = 0`)
 	f.exec(t, `UPDATE cards SET failed = 1 WHERE id = ?`, a)
-	_, err := f.svc.Restart(ctx, a)
+	_, err := f.svc.Restart(ctx, a, RestartRequest{})
 	must(t, err)
 	must(t, f.svc.Start(ctx, b))
 	if job := f.dispatch(t, b); job.Dir != "/ws/acme/tools/ws1" || !job.Freshen {
@@ -647,20 +647,20 @@ func TestRun_Errors(t *testing.T) {
 
 	f.exec(t, `UPDATE cards SET failed = 1, run_id = NULL WHERE id = ?`, id)
 	drop = trigger("t", `BEFORE UPDATE ON cards `+ignore)
-	_, err = f.svc.Restart(ctx, id)
+	_, err = f.svc.Restart(ctx, id, RestartRequest{})
 	fails("raced restart in done", err, ErrNotFailed)
 	drop()
 	f.exec(t, `UPDATE cards SET sub_column = 'doing' WHERE id = ?`, id)
 	drop = trigger("t", `BEFORE UPDATE ON cards `+ignore)
-	_, err = f.svc.Restart(ctx, id)
+	_, err = f.svc.Restart(ctx, id, RestartRequest{})
 	fails("raced restart", err, ErrNotFailed)
 	drop()
 	drop = trigger("t", `BEFORE UPDATE ON cards `+abort)
-	_, err = f.svc.Restart(ctx, id)
+	_, err = f.svc.Restart(ctx, id, RestartRequest{})
 	fails("restart update", err, nil)
 	drop()
 	drop = trigger("t", `BEFORE UPDATE ON workspaces `+abort)
-	_, err = f.svc.Restart(ctx, id)
+	_, err = f.svc.Restart(ctx, id, RestartRequest{})
 	fails("restart release", err, nil)
 	f.exec(t, `UPDATE cards SET column_id = 'keep', sub_column = 'done', failed = 0 WHERE id = ?`, id)
 	fails("keep publish release", f.svc.Publish(ctx, id), nil)

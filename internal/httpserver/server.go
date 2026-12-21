@@ -37,7 +37,7 @@ type CardService interface {
 	Submit(ctx context.Context, ref string) (cards.Card, error)
 	Answer(ctx context.Context, ref string, req cards.AnswerRequest) (cards.Card, error)
 	Reorder(ctx context.Context, ref, dir string) (cards.Card, error)
-	Restart(ctx context.Context, ref string) (cards.Card, error)
+	Restart(ctx context.Context, ref string, req cards.RestartRequest) (cards.Card, error)
 	Positions(ctx context.Context, projectID, boardID string) (cards.Positions, error)
 	Seq(ctx context.Context) (int64, error)
 }
@@ -244,7 +244,7 @@ func (s *Server) handleRestartCard(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "store_unavailable", "the store is not open")
 		return
 	}
-	c, err := s.cards.Restart(r.Context(), r.PathValue("ref"))
+	c, err := s.cards.Restart(r.Context(), r.PathValue("ref"), cards.RestartRequest{})
 	writeCard(w, http.StatusOK, c, err)
 }
 

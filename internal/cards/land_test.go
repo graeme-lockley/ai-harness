@@ -88,7 +88,7 @@ func TestLand_FailureRestartsAtPublish(t *testing.T) {
 		t.Errorf("a failed land must not run again until restarted: %v", err)
 	}
 
-	got, err := f.svc.Restart(ctx, id)
+	got, err := f.svc.Restart(ctx, id, RestartRequest{})
 	must(t, err)
 	if got.Position != (Position{"ship", Done}) || got.Failed || got.Attempts != 0 {
 		t.Errorf("restarted = %+v", got)
@@ -102,10 +102,30 @@ func TestLand_FailureRestartsAtPublish(t *testing.T) {
 	if r := f.records(t, "workspace released"); len(r) != 0 {
 		t.Errorf("workspace released = %v", r)
 	}
-	if ev := f.events(t, id); ev[len(ev)-1] != `restart@5 {"column":"ship","from_sub_column":"done"}` {
+	if ev := f.events(t, id); ev[len(ev)-1] != `restart@5 {"column":"ship","facts":null,"from_sub_column":"done","to":"publish"}` {
 		t.Errorf("events = %v", ev)
 	}
 	if again := f.dispatch(t, id); again.Kind != execute.KindLand || again.Dir != job.Dir {
+		t.Errorf("redispatch = %+v", again)
+	}
+}
+
+func TestLand_RestartWithBranchFactRedispatches(t *testing.T) {
+	ctx := context.Background()
+	f, id := landing(t)
+	f.exec(t, `UPDATE cards SET facts = '{}' WHERE id = ?`, id)
+	job := f.dispatch(t, id)
+	f.complete(t, execute.Result{RunID: job.RunID, Outcome: execute.Stuck, ExitCode: -1, Summary: "no card branch to land: facts.branch is not set"})
+	if c := f.position(t, id); !c.Failed || c.Position != (Position{"ship", Done}) {
+		t.Fatalf("failed land without branch = %+v", c)
+	}
+	got, err := f.svc.Restart(ctx, id, RestartRequest{Facts: map[string]string{"branch": "card-1"}})
+	must(t, err)
+	if got.Position != (Position{"ship", Done}) || got.Facts["branch"] != "card-1" || got.Failed {
+		t.Errorf("restarted = %+v facts %v", got, got.Facts)
+	}
+	again := f.dispatch(t, id)
+	if again.Branch != "card-1" || again.Kind != execute.KindLand || again.Dir != job.Dir {
 		t.Errorf("redispatch = %+v", again)
 	}
 }

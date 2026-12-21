@@ -214,7 +214,7 @@ func TestRework_BoundedAtLimit(t *testing.T) {
 		t.Errorf("card failed = %v", r)
 	}
 
-	c, err = f.svc.Restart(ctx, id)
+	c, err = f.svc.Restart(ctx, id, RestartRequest{})
 	must(t, err)
 	if c.Position != (Position{"release", Ready}) || c.Failed || c.Attempts != 0 {
 		t.Errorf("restart = %+v", c)
@@ -258,7 +258,7 @@ func TestRework_TargetFullFailsInPlace(t *testing.T) {
 		t.Errorf("card failed = %v", r)
 	}
 
-	c, err := f.svc.Restart(ctx, id)
+	c, err := f.svc.Restart(ctx, id, RestartRequest{})
 	must(t, err)
 	if c.Position != (Position{"bounce", Ready}) || c.Failed || c.Attempts != 0 {
 		t.Errorf("restart = %+v", c)
