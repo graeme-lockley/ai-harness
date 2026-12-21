@@ -1,3 +1,10 @@
+// Web UI for the harness API.
+//
+// Card markdown rule: card bodies are agent-written and agents read steerable repo content,
+// so any HTML derived from markdown is sanitised with DOMPurify (see PURIFY) before it reaches
+// the DOM, and Mermaid runs with securityLevel "strict". `#tab-card` is the only markdown
+// sink; the raw edit textarea shows `c.file` untouched. There is no UI design document for
+// this rule to live in (docs/README.md says UI presentation is outside the docs spine).
 import { marked } from "https://cdn.jsdelivr.net/npm/marked@12/lib/marked.esm.js";
 // Card bodies are agent-written and agents read steerable repo content, so rendered markdown
 // must be sanitised before it reaches the DOM. Pinned to a major like marked and mermaid.
