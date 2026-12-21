@@ -320,8 +320,60 @@ func TestLand_PushRejectedEveryTime(t *testing.T) {
 		return false, "", nil
 	})
 	_, err := (Exec{}).Land(context.Background(), dir, "card", io.Discard)
-	if err == nil || !strings.HasPrefix(err.Error(), "push to main failed 3 times: git push origin card:main") {
+	if err == nil || !strings.HasPrefix(err.Error(), "push to main failed 3 times: git push origin refs/heads/card:refs/heads/main") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestLand_PushArgv(t *testing.T) {
+	_, dir := landing(t)
+	var argv []string
+	stubGit(t, func(args []string) (bool, string, error) {
+		if args[0] == "push" {
+			argv = append([]string(nil), args...)
+		}
+		return false, "", nil
+	})
+	if _, err := (Exec{}).Land(context.Background(), dir, "card", io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.Join(argv, " "), "push origin refs/heads/card:refs/heads/main"; got != want {
+		t.Errorf("push argv = %q, want %q", got, want)
+	}
+}
+
+func TestLand_PlusBranchCannotForceMain(t *testing.T) {
+	bare := testgit.Bare(t, "main", map[string]string{"README.md": "base\n"})
+	for k, v := range map[string]string{"GIT_AUTHOR_NAME": "test", "GIT_AUTHOR_EMAIL": "test@example.com",
+		"GIT_COMMITTER_NAME": "test", "GIT_COMMITTER_EMAIL": "test@example.com"} {
+		t.Setenv(k, v)
+	}
+	dir := filepath.Join(t.TempDir(), "ws")
+	if _, err := (Exec{}).Clone(context.Background(), bare, dir); err != nil {
+		t.Fatal(err)
+	}
+	testgit.Run(t, dir, "checkout", "-b", "+x")
+	testgit.Write(t, filepath.Join(dir, "CARD.md"), "card\n")
+	testgit.Run(t, dir, "add", "-A")
+	testgit.Run(t, dir, "-c", "commit.gpgsign=false", "commit", "-m", "card work")
+	testgit.Commit(t, bare, "main", "OTHER.md", "unrelated\n")
+	before := rev(t, bare, "main")
+	var argv []string
+	stubGit(t, func(args []string) (bool, string, error) {
+		if args[0] == "push" {
+			argv = append([]string(nil), args...)
+		}
+		return false, "", nil
+	})
+	if _, err := (Exec{}).Land(context.Background(), dir, "+x", io.Discard); err != nil {
+		t.Fatalf("land of +x = %v", err)
+	}
+	if got, want := strings.Join(argv, " "), "push origin refs/heads/+x:refs/heads/main"; got != want {
+		t.Errorf("push argv = %q, want %q", got, want)
+	}
+	testgit.Run(t, bare, "merge-base", "--is-ancestor", before, "main")
+	if rev(t, bare, "main") == before {
+		t.Error("main did not move")
 	}
 }
 
