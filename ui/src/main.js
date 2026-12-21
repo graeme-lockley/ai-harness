@@ -8,13 +8,13 @@
 import mermaid from "mermaid";
 import { renderMarkdown } from "./markdown";
 import { actionsHTML, agentsHTML, boardHTML, esc, metaBits, short } from "./html";
+import { api, wsURL } from "./api";
 
 // Card bodies are agent-written and agents read steerable repo content, so Mermaid must not
 // wire interactive handlers (click directives) or inject HTML labels.
 mermaid.initialize({ startOnLoad: false, securityLevel: "strict" });
 
 const $ = (id) => document.getElementById(id);
-const wsURL = (path) => `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${path}`;
 
 const state = {
   boards: [], // [{project, board}]
@@ -29,22 +29,6 @@ const state = {
   logWS: null,
   positions: new Map(), // card id -> "column/sub" for flash on move
 };
-
-async function api(method, path, body) {
-  const res = await fetch(`/api${path}`, {
-    method,
-    headers: body ? { "content-type": "application/json" } : {},
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const text = await res.text();
-  let json = null;
-  try { json = text ? JSON.parse(text) : null; } catch { /* plain text */ }
-  if (!res.ok) {
-    const e = json?.error;
-    throw new Error(e ? `${e.code}: ${e.message}` : `${res.status} ${text}`);
-  }
-  return json;
-}
 
 // ---------- board selection + stream ----------
 
