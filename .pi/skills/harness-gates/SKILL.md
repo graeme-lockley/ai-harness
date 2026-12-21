@@ -23,7 +23,9 @@ description: >-
   node label double-quoted `A["…"]`, labels equal to the Tasks lines.
 - Command gates are the only deterministic product checks. Build's suite is: not-main,
   has-commits, clean-tree, gofmt, govet, generated, coverage, race, runner-test (if
-  `runner/` changed), card-commits (`Card: <id>` on every commit), facts-sha, push-branch.
+  `runner/` changed), ui-test (if `ui/` changed; runs `bun run test` so the bundle exists
+  before the guard test spawns the server), card-commits (`Card: <id>` on every commit),
+  facts-sha, push-branch.
   If you re-run that suite in the agent, you are wasting budget; still fix anything you
   know would fail.
 - After review, the `pr` column opens a PR (`facts.pr`) titled with the card's `pr_title`.

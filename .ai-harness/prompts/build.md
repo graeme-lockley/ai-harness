@@ -30,7 +30,8 @@ a later gate pushes the branch.
 
 After you finish, the harness will run, in order: not-main, has-commits, clean-tree, gofmt,
 govet, generated-files, `./scripts/check-coverage.sh`, `go test -race`, bun test of `runner/`
-when that tree changed, every commit Conventional with `Card: <id>`, `facts.sha == HEAD`,
+when that tree changed, `bun run test` of `ui/` when that tree changed, every commit
+Conventional with `Card: <id>`, `facts.sha == HEAD`,
 push-branch, then a card gate that every Task is ticked and Work log is non-empty.
 
 - You **may** run a focused `go test` for the package you just changed so you are not surprised.
