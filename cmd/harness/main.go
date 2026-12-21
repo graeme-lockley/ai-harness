@@ -687,7 +687,7 @@ func cmdReorder(stdout io.Writer, c *api.ClientWithResponses, ref, dir string) e
 }
 
 func cmdRestart(stdout io.Writer, c *api.ClientWithResponses, ref string) error {
-	resp, err := c.RestartCardWithResponse(context.Background(), ref)
+	resp, err := c.RestartCardWithResponse(context.Background(), ref, api.RestartCardJSONRequestBody{})
 	if err != nil {
 		return fmt.Errorf("POST /cards/%s/restart: %w", ref, err)
 	}

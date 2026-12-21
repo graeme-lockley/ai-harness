@@ -512,9 +512,18 @@ paths:
       summary: Restart a failed card
       description: |
         Restarts a failed card. A card that failed in `done` (its publish failed) stays in `done`
-        with `failed` and its attempts cleared and keeps its workspace and agent slot, so only the
-        publish runs again; any other failed card goes to the bottom of its column's `ready` with
-        its attempts cleared and its workspace and agent slot released.
+        with `failed` and its attempts cleared and keeps its workspace (its agent slot was
+        released on entering `done`), so only the publish runs again, unless the request asks for
+        `to: action`, which sends it to the bottom of its column's `ready` and releases its
+        workspace. Any other failed card goes to the bottom of its column's `ready` with its
+        attempts cleared and its workspace and agent slot released. `facts` are merged into the
+        card.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CardRestartRequest"
       responses:
         "403":
           $ref: "#/components/responses/Forbidden"
@@ -524,6 +533,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Card"
+        "400":
+          description: "`invalid_request` (malformed body or unknown target)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "404":
           description: "`card_not_found`"
           content:
@@ -918,6 +933,20 @@ components:
         to:
           type: string
           enum: [top, up, down]
+
+    CardRestartRequest:
+      type: object
+      properties:
+        to:
+          type: string
+          enum: [action, publish]
+          default: publish
+          description: "`action` sends a failed card in `done` back to its column's action; default `publish` retries only the publish"
+        facts:
+          type: object
+          additionalProperties:
+            type: string
+          description: Facts to merge into the card
 
     Card:
       type: object

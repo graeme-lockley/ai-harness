@@ -132,6 +132,24 @@ func (e CardReorderRequestTo) Valid() bool {
 	}
 }
 
+// Defines values for CardRestartRequestTo.
+const (
+	CardRestartRequestToAction  CardRestartRequestTo = "action"
+	CardRestartRequestToPublish CardRestartRequestTo = "publish"
+)
+
+// Valid indicates whether the value is a known member of the CardRestartRequestTo enum.
+func (e CardRestartRequestTo) Valid() bool {
+	switch e {
+	case CardRestartRequestToAction:
+		return true
+	case CardRestartRequestToPublish:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CardRunKind.
 const (
 	CardRunKindAction  CardRunKind = "action"
@@ -467,6 +485,18 @@ type CardReorderRequest struct {
 // CardReorderRequestTo defines model for CardReorderRequest.To.
 type CardReorderRequestTo string
 
+// CardRestartRequest defines model for CardRestartRequest.
+type CardRestartRequest struct {
+	// Facts Facts to merge into the card
+	Facts map[string]string `json:"facts,omitempty"`
+
+	// To `action` sends a failed card in `done` back to its column's action; default `publish` retries only the publish
+	To CardRestartRequestTo `json:"to,omitempty"`
+}
+
+// CardRestartRequestTo `action` sends a failed card in `done` back to its column's action; default `publish` retries only the publish
+type CardRestartRequestTo string
+
 // CardRun The card's latest run; absent when it has none. A card gate's check is recorded as a
 // finished `gate` run with no log and no exit code, its summary listing what is unmet,
 // one per line.
@@ -768,6 +798,9 @@ type EditCardJSONRequestBody = CardContentRequest
 // ReorderCardJSONRequestBody defines body for ReorderCard for application/json ContentType.
 type ReorderCardJSONRequestBody = CardReorderRequest
 
+// RestartCardJSONRequestBody defines body for RestartCard for application/json ContentType.
+type RestartCardJSONRequestBody = CardRestartRequest
+
 // AddProjectJSONRequestBody defines body for AddProject for application/json ContentType.
 type AddProjectJSONRequestBody = ProjectAddRequest
 
@@ -999,15 +1032,35 @@ type ClientInterface interface {
 	// Corresponds with POST /cards/{ref}/reorder (the `ReorderCard` operationId).
 	ReorderCard(ctx context.Context, ref CardRefParam, body ReorderCardJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// RestartCardWithBody Restart a failed card
+	//
+	// Restarts a failed card. A card that failed in `done` (its publish failed) stays in `done`
+	// with `failed` and its attempts cleared and keeps its workspace (its agent slot was
+	// released on entering `done`), so only the publish runs again, unless the request asks for
+	// `to: action`, which sends it to the bottom of its column's `ready` and releases its
+	// workspace. Any other failed card goes to the bottom of its column's `ready` with its
+	// attempts cleared and its workspace and agent slot released. `facts` are merged into the
+	// card.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /cards/{ref}/restart (the `RestartCard` operationId).
+	RestartCardWithBody(ctx context.Context, ref CardRefParam, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// RestartCard Restart a failed card
 	//
 	// Restarts a failed card. A card that failed in `done` (its publish failed) stays in `done`
-	// with `failed` and its attempts cleared and keeps its workspace and agent slot, so only the
-	// publish runs again; any other failed card goes to the bottom of its column's `ready` with
-	// its attempts cleared and its workspace and agent slot released.
+	// with `failed` and its attempts cleared and keeps its workspace (its agent slot was
+	// released on entering `done`), so only the publish runs again, unless the request asks for
+	// `to: action`, which sends it to the bottom of its column's `ready` and releases its
+	// workspace. Any other failed card goes to the bottom of its column's `ready` with its
+	// attempts cleared and its workspace and agent slot released. `facts` are merged into the
+	// card.
+	//
+	// Takes a body of the `application/json` content type.
 	//
 	// Corresponds with POST /cards/{ref}/restart (the `RestartCard` operationId).
-	RestartCard(ctx context.Context, ref CardRefParam, reqEditors ...RequestEditorFn) (*http.Response, error)
+	RestartCard(ctx context.Context, ref CardRefParam, body RestartCardJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// SubmitCard Move a draft into the flow
 	//
@@ -1345,16 +1398,46 @@ func (c *Client) ReorderCard(ctx context.Context, ref CardRefParam, body Reorder
 	return c.Client.Do(req)
 }
 
+// RestartCardWithBody Restart a failed card
+//
+// Restarts a failed card. A card that failed in `done` (its publish failed) stays in `done`
+// with `failed` and its attempts cleared and keeps its workspace (its agent slot was
+// released on entering `done`), so only the publish runs again, unless the request asks for
+// `to: action`, which sends it to the bottom of its column's `ready` and releases its
+// workspace. Any other failed card goes to the bottom of its column's `ready` with its
+// attempts cleared and its workspace and agent slot released. `facts` are merged into the
+// card.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /cards/{ref}/restart (the `RestartCard` operationId).
+func (c *Client) RestartCardWithBody(ctx context.Context, ref CardRefParam, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRestartCardRequestWithBody(c.Server, ref, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // RestartCard Restart a failed card
 //
 // Restarts a failed card. A card that failed in `done` (its publish failed) stays in `done`
-// with `failed` and its attempts cleared and keeps its workspace and agent slot, so only the
-// publish runs again; any other failed card goes to the bottom of its column's `ready` with
-// its attempts cleared and its workspace and agent slot released.
+// with `failed` and its attempts cleared and keeps its workspace (its agent slot was
+// released on entering `done`), so only the publish runs again, unless the request asks for
+// `to: action`, which sends it to the bottom of its column's `ready` and releases its
+// workspace. Any other failed card goes to the bottom of its column's `ready` with its
+// attempts cleared and its workspace and agent slot released. `facts` are merged into the
+// card.
+//
+// Takes a body of the `application/json` content type.
 //
 // Corresponds with POST /cards/{ref}/restart (the `RestartCard` operationId).
-func (c *Client) RestartCard(ctx context.Context, ref CardRefParam, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewRestartCardRequest(c.Server, ref)
+func (c *Client) RestartCard(ctx context.Context, ref CardRefParam, body RestartCardJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRestartCardRequest(c.Server, ref, body)
 	if err != nil {
 		return nil, err
 	}
@@ -1806,8 +1889,19 @@ func NewReorderCardRequestWithBody(server string, ref CardRefParam, contentType 
 	return req, nil
 }
 
-// NewRestartCardRequest constructs an http.Request for the RestartCard method
-func NewRestartCardRequest(server string, ref CardRefParam) (*http.Request, error) {
+// NewRestartCardRequest calls the generic RestartCard builder with application/json body
+func NewRestartCardRequest(server string, ref CardRefParam, body RestartCardJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewRestartCardRequestWithBody(server, ref, "application/json", bodyReader)
+}
+
+// NewRestartCardRequestWithBody constructs an http.Request for the RestartCard method, with any body, and a specified content type
+func NewRestartCardRequestWithBody(server string, ref CardRefParam, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -1832,10 +1926,12 @@ func NewRestartCardRequest(server string, ref CardRefParam) (*http.Request, erro
 		return nil, err
 	}
 
-	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
 	if err != nil {
 		return nil, err
 	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }
@@ -2223,17 +2319,35 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /cards/{ref}/reorder (the `ReorderCard` operationId).
 	ReorderCardWithResponse(ctx context.Context, ref CardRefParam, body ReorderCardJSONRequestBody, reqEditors ...RequestEditorFn) (*ReorderCardResponse, error)
 
+	// RestartCardWithBodyWithResponse Restart a failed card
+	//
+	// Restarts a failed card. A card that failed in `done` (its publish failed) stays in `done`
+	// with `failed` and its attempts cleared and keeps its workspace (its agent slot was
+	// released on entering `done`), so only the publish runs again, unless the request asks for
+	// `to: action`, which sends it to the bottom of its column's `ready` and releases its
+	// workspace. Any other failed card goes to the bottom of its column's `ready` with its
+	// attempts cleared and its workspace and agent slot released. `facts` are merged into the
+	// card.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /cards/{ref}/restart (the `RestartCard` operationId).
+	RestartCardWithBodyWithResponse(ctx context.Context, ref CardRefParam, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RestartCardResponse, error)
+
 	// RestartCardWithResponse Restart a failed card
 	//
 	// Restarts a failed card. A card that failed in `done` (its publish failed) stays in `done`
-	// with `failed` and its attempts cleared and keeps its workspace and agent slot, so only the
-	// publish runs again; any other failed card goes to the bottom of its column's `ready` with
-	// its attempts cleared and its workspace and agent slot released.
+	// with `failed` and its attempts cleared and keeps its workspace (its agent slot was
+	// released on entering `done`), so only the publish runs again, unless the request asks for
+	// `to: action`, which sends it to the bottom of its column's `ready` and releases its
+	// workspace. Any other failed card goes to the bottom of its column's `ready` with its
+	// attempts cleared and its workspace and agent slot released. `facts` are merged into the
+	// card.
 	//
-	// Returns a wrapper object for the known response body format(s).
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /cards/{ref}/restart (the `RestartCard` operationId).
-	RestartCardWithResponse(ctx context.Context, ref CardRefParam, reqEditors ...RequestEditorFn) (*RestartCardResponse, error)
+	RestartCardWithResponse(ctx context.Context, ref CardRefParam, body RestartCardJSONRequestBody, reqEditors ...RequestEditorFn) (*RestartCardResponse, error)
 
 	// SubmitCardWithResponse Move a draft into the flow
 	//
@@ -2927,6 +3041,8 @@ type RestartCardResponse struct {
 	HTTPResponse *http.Response
 	// JSON200 the response for an HTTP 200 `application/json` response
 	JSON200 *Card
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
 	// JSON403 the response for an HTTP 403 `application/json` response
 	JSON403 *Forbidden
 	// JSON404 the response for an HTTP 404 `application/json` response
@@ -2942,6 +3058,11 @@ type RestartCardResponse struct {
 // GetJSON200 returns the response for an HTTP 200 `application/json` response
 func (r RestartCardResponse) GetJSON200() *Card {
 	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r RestartCardResponse) GetJSON400() *Error {
+	return r.JSON400
 }
 
 // GetJSON403 returns the response for an HTTP 403 `application/json` response
@@ -3547,18 +3668,42 @@ func (c *ClientWithResponses) ReorderCardWithResponse(ctx context.Context, ref C
 	return ParseReorderCardResponse(rsp)
 }
 
+// RestartCardWithBodyWithResponse Restart a failed card
+//
+// Restarts a failed card. A card that failed in `done` (its publish failed) stays in `done`
+// with `failed` and its attempts cleared and keeps its workspace (its agent slot was
+// released on entering `done`), so only the publish runs again, unless the request asks for
+// `to: action`, which sends it to the bottom of its column's `ready` and releases its
+// workspace. Any other failed card goes to the bottom of its column's `ready` with its
+// attempts cleared and its workspace and agent slot released. `facts` are merged into the
+// card.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /cards/{ref}/restart (the `RestartCard` operationId).
+func (c *ClientWithResponses) RestartCardWithBodyWithResponse(ctx context.Context, ref CardRefParam, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RestartCardResponse, error) {
+	rsp, err := c.RestartCardWithBody(ctx, ref, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRestartCardResponse(rsp)
+}
+
 // RestartCardWithResponse Restart a failed card
 //
 // Restarts a failed card. A card that failed in `done` (its publish failed) stays in `done`
-// with `failed` and its attempts cleared and keeps its workspace and agent slot, so only the
-// publish runs again; any other failed card goes to the bottom of its column's `ready` with
-// its attempts cleared and its workspace and agent slot released.
+// with `failed` and its attempts cleared and keeps its workspace (its agent slot was
+// released on entering `done`), so only the publish runs again, unless the request asks for
+// `to: action`, which sends it to the bottom of its column's `ready` and releases its
+// workspace. Any other failed card goes to the bottom of its column's `ready` with its
+// attempts cleared and its workspace and agent slot released. `facts` are merged into the
+// card.
 //
-// Returns a wrapper object for the known response body format(s).
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with POST /cards/{ref}/restart (the `RestartCard` operationId).
-func (c *ClientWithResponses) RestartCardWithResponse(ctx context.Context, ref CardRefParam, reqEditors ...RequestEditorFn) (*RestartCardResponse, error) {
-	rsp, err := c.RestartCard(ctx, ref, reqEditors...)
+func (c *ClientWithResponses) RestartCardWithResponse(ctx context.Context, ref CardRefParam, body RestartCardJSONRequestBody, reqEditors ...RequestEditorFn) (*RestartCardResponse, error) {
+	rsp, err := c.RestartCard(ctx, ref, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
@@ -4181,6 +4326,13 @@ func ParseRestartCardResponse(rsp *http.Response) (*RestartCardResponse, error) 
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
 		var dest Forbidden
