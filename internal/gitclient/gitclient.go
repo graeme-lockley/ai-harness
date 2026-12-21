@@ -89,6 +89,9 @@ func (e Exec) Land(ctx context.Context, dir, branch string, out io.Writer) (Land
 	if branch == "" || branch == "main" {
 		return Landing{}, errors.New("no card branch to land: facts.branch is not set")
 	}
+	if _, err := runGit(ctx, e.Log, dir, "check-ref-format", ref(branch)); err != nil {
+		return Landing{}, fmt.Errorf("invalid branch name %q", branch)
+	}
 	status, err := runGit(ctx, e.Log, dir, "status", "--porcelain")
 	if err != nil {
 		return Landing{}, err
