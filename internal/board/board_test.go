@@ -67,8 +67,16 @@ func TestParseBoard_ThisRepo(t *testing.T) {
 	for _, c := range b.Columns {
 		ids = append(ids, c.ID)
 	}
-	if !reflect.DeepEqual(ids, []string{"intake", "implement", "verify", "land"}) {
+	if !reflect.DeepEqual(ids, []string{"plan", "release", "branch", "build", "review", "land"}) {
 		t.Errorf("columns = %v", ids)
+	}
+	if b.Entry != "plan" {
+		t.Errorf("entry = %q", b.Entry)
+	}
+	for _, c := range b.Columns {
+		if !c.Workable() {
+			t.Errorf("column %q is not workable", c.ID)
+		}
 	}
 }
 

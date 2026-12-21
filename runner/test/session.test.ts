@@ -95,7 +95,7 @@ describe("runSession", () => {
     expect(delta.assistantMessageEvent.delta).toBe("line\u2028separated");
     expect(h.of("pi_stderr").map((m) => (m.payload as { line: string }).line)).toEqual(["warming up"]);
     const args = JSON.parse(readFileSync(join(dir, "args.json"), "utf8"));
-    expect(args.args).toEqual(["--mode", "rpc", "--no-session", "--model", "litellm/deepseek-v4-flash"]);
+    expect(args.args).toEqual(["--mode", "rpc", "--no-session", "--approve", "--model", "litellm/deepseek-v4-flash"]);
     expect(args.cwd).toEndWith(dir.split("/").pop()!);
     const cmds = readFileSync(join(dir, "commands.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
     expect(cmds).toEqual([{ id: "prompt", type: "prompt", message: "Do it" }]);
@@ -105,7 +105,7 @@ describe("runSession", () => {
     const { dir, exit, run } = setup("ok");
     await run({ prompt: "Do it", cwd: dir });
     expect(await exit).toBe(0);
-    expect(JSON.parse(readFileSync(join(dir, "args.json"), "utf8")).args).toEqual(["--mode", "rpc", "--no-session"]);
+    expect(JSON.parse(readFileSync(join(dir, "args.json"), "utf8")).args).toEqual(["--mode", "rpc", "--no-session", "--approve"]);
   });
 
   test("an assistant error is stuck with its message", async () => {

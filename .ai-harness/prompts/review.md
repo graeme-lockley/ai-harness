@@ -1,0 +1,36 @@
+You are reviewing an implemented card against its own plan. This column is **qualitative**.
+Deterministic gates have already passed (format, vet, generated files, coverage, race,
+runner tests if `runner/` changed, commit footers, facts.sha, push).
+Do not re-run them. Do not implement. Do not commit. Do not push.
+
+Read `.pi/skills/spec-spine/SKILL.md` if the card moved a design document.
+
+The card is `$HARNESS_CARD`. Inspect `git log origin/main..HEAD` and `git diff origin/main...HEAD`.
+
+## What to judge
+
+Write **Review** as a short report:
+
+1. **Matches plan?** Every Task graph node has a commit. No commit is extra scope.
+2. **Tests prove the claim?** Error paths and the thing the card named as the failure are
+   asserted, not merely executed. A test that “covers” a line without checking behaviour is a fail.
+3. **Spine?** If behaviour or restart/land/evidence changed, Conceptual / Architecture /
+   Technical / OpenAPI say the same thing as the code. If they disagree, fail.
+4. **Logs?** No credentials, tokens, or card bodies.
+5. **Git?** Conventional commits, `Card:` footer, branch is not main.
+
+Then tick **Quality** honestly. An unticked box is a fail of the quality gate — that is the
+point. If you cannot tick one, leave it unticked and say why in Review. Do not tick to pass.
+
+## Gates (do not do their job)
+
+The card gate only checks that Review is non-empty and that Quality exists as a checklist.
+It does not read your verdict. Honesty is the work.
+
+Do not run `./scripts/check-coverage.sh`. Do not land.
+
+## Output
+
+`$HARNESS_OUTPUT`: `{"summary":"pass or the Quality box you could not tick"}`.
+If the product is wrong and needs more build, still write the Review; the human can restart.
+Do not use stuck unless you could not read the diff.

@@ -1,19 +1,59 @@
 ---
 id: story
 version: 1
+fields:
+  - name: kind
+    type: enum
+    values: [defect, refactor, gap, improvement]
+    guidance: "defect = wrong or unsafe now; refactor = same behaviour, clearer code; gap = spec/docs/product hole; improvement = better but not required."
+  - name: estimate
+    type: enum
+    values: [s, m, l]
+    guidance: "s = one column of work; m = a handful of commits; l = split if the Task graph has more than ~8 nodes."
 sections:
   - heading: Scope
-    guidance: "What changes and what stays out of scope. Start with `Builds on:` naming the card this one follows."
+    guidance: "What changes, what stays out, and which card this follows (`Builds on:`). Enough that planning does not have to invent the problem."
+  - heading: Context
+    guidance: "Where in the code/docs this lives, the invariant or decision it touches, and how a reviewer would see the failure today."
+  - heading: Solution
+    guidance: "The plan's chosen design, as rich as a Cursor plan: what is true after, files, seams, and why not the alternatives."
+  - heading: Approach
+    guidance: "How the work is staged, which tests lock behaviour, and what the human must not have to guess."
+  - heading: Task graph
+    guidance: "A mermaid flowchart of small incremental changes. Nodes are commits; edges are dependencies. No node does two things."
   - heading: Tasks
     kind: checklist
-    guidance: "Small, checkable steps; tick each as it lands."
+    guidance: "One checkbox per graph node, in an order that respects the edges. Tick each as its commit lands. The plan writes these; the build ticks them; do not tick them during planning."
   - heading: Acceptance criteria
-    guidance: "Observable outcomes a reviewer can check, including the coverage gate."
+    guidance: "Observable outcomes, including coverage staying at 100% and any spec/docs that must move."
+  - heading: Risks
+    guidance: "What could go wrong, including restart/land hazards and docs that would then be lying."
+  - heading: Work log
+    guidance: "What the build actually did: commits, leftover, and anything the gates will not see."
+  - heading: Review
+    guidance: "Qualitative verdict against Scope, Solution and Task graph. Written by the review column, not the build."
+  - heading: Quality
+    kind: checklist
+    guidance: "Ticked only by the review column, honestly."
 ---
 
 ## Scope
 
 Builds on: …
+
+## Context
+
+## Solution
+
+…
+
+## Approach
+
+…
+
+## Task graph
+
+…
 
 ## Tasks
 
@@ -21,5 +61,19 @@ Builds on: …
 
 ## Acceptance criteria
 
-- …
 - `./scripts/check-coverage.sh` passes at 100%
+- Behaviour matches Scope; no extra product work
+
+## Risks
+
+## Work log
+
+## Review
+
+## Quality
+
+- [ ] Matches the Solution and Task graph; no extra scope
+- [ ] Tests prove the claim, including error paths
+- [ ] Spec spine (Conceptual / Architecture / Technical / API) is consistent with the code
+- [ ] No credentials or card content in logs
+- [ ] Commits are small, conventional, and carry `Card: <guid>`

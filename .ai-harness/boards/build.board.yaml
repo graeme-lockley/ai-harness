@@ -1,56 +1,133 @@
-# Dogfood board for building the harness itself.
+# Delivery board: plan → human release → branch → build+QC → review → land.
+# Models: `reasoning` (design/review) and `fast` (build). Map them in $SYSTEM_HOME/server.yaml,
+# e.g. reasoning: litellm/reasoning  and  fast: litellm/fast.
 id: build
 version: 1
-entry: intake
+entry: plan
 
 columns:
-  - id: intake
-    wip: unlimited
-    action:
-      type: human
-      prompt: "Confirm the card is specific enough to implement."
-
-  - id: implement
-    wip: 2
+  - id: plan
+    wip: 1
     action:
       type: agent
-      prompt: prompts/implement.md
-      budget: 45m
+      prompt: prompts/plan.md
+      budget: 60m
       escalation:
-        - { attempts: 3, model: cheap }
-        - { attempts: 2, model: strong }
+        - { attempts: 2, model: reasoning }
     gates:
       - id: shape
         type: card
-        require: { sections: [Scope, Acceptance criteria] }
-      - id: unit-tests
-        type: command
-        run: go test ./...
-        timeout: 10m
-    publish:
-      type: keep
+        require:
+          fields: [estimate, kind]
+          sections: [Scope, Context, Solution, Approach, Task graph, Tasks, Acceptance criteria, Risks]
+    publish: { type: keep }
 
-  - id: verify
+  - id: release
+    wip: unlimited
+    action:
+      type: human
+      prompt: >-
+        Read .ai-harness/prompts/release.md in the project (this column has no
+        workspace). Pass only if you would execute the plan as-is. Fail with
+        what is missing or vague.
+    publish: { type: keep }
+
+  - id: branch
     wip: 1
     action:
       type: command
-      run: go test ./...
-      timeout: 10m
+      run: bash .ai-harness/gates/create-branch.sh
+      timeout: 2m
     gates:
-      - id: done
-        type: card
-        require: { sections: [Scope, Acceptance criteria], checklists: [Tasks] }
-      - id: health
+      - id: on-branch
         type: command
-        run: harness health
-        timeout: 1m
-    publish:
-      type: keep
+        run: bash .ai-harness/gates/on-branch.sh
+        timeout: 30s
+    publish: { type: keep }
 
-  - id: land
+  - id: build
     wip: 1
     action:
       type: agent
-      prompt: prompts/land-prep.md
+      prompt: prompts/build.md
+      budget: 45m
+      escalation:
+        - { attempts: 3, model: fast }
+        - { attempts: 1, model: reasoning }
+    gates:
+      - id: not-main
+        type: command
+        run: bash .ai-harness/gates/not-main.sh
+        timeout: 30s
+      - id: has-commits
+        type: command
+        run: bash .ai-harness/gates/has-commits.sh
+        timeout: 30s
+      - id: clean-tree
+        type: command
+        run: bash .ai-harness/gates/clean-tree.sh
+        timeout: 30s
+      - id: gofmt
+        type: command
+        run: bash .ai-harness/gates/gofmt.sh
+        timeout: 2m
+      - id: govet
+        type: command
+        run: bash .ai-harness/gates/govet.sh
+        timeout: 5m
+      - id: generated
+        type: command
+        run: bash .ai-harness/gates/generated.sh
+        timeout: 2m
+      - id: coverage
+        type: command
+        run: bash .ai-harness/gates/coverage.sh
+        timeout: 15m
+      - id: race
+        type: command
+        run: bash .ai-harness/gates/race.sh
+        timeout: 20m
+      - id: runner-test
+        type: command
+        run: bash .ai-harness/gates/runner-test.sh
+        timeout: 5m
+      - id: card-commits
+        type: command
+        run: bash .ai-harness/gates/card-commits.sh
+        timeout: 30s
+      - id: facts-sha
+        type: command
+        run: bash .ai-harness/gates/facts-sha.sh
+        timeout: 10s
+      - id: push-branch
+        type: command
+        run: bash .ai-harness/gates/push-branch.sh
+        timeout: 2m
+      - id: done
+        type: card
+        require:
+          sections: [Work log]
+          checklists: [Tasks]
+    publish: { type: keep }
+
+  - id: review
+    wip: 1
+    action:
+      type: agent
+      prompt: prompts/review.md
+      budget: 20m
+      escalation:
+        - { attempts: 2, model: reasoning }
+    gates:
+      - id: quality
+        type: card
+        require:
+          sections: [Review]
+          checklists: [Quality]
+    publish: { type: keep }
+
+  - id: land
+    wip: 1
     publish:
       type: land
+      timeout: 10m

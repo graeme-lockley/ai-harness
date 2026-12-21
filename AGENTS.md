@@ -1,5 +1,23 @@
 # Agent guide — ai-harness
 
+Pi skills for this repo live in [`.pi/skills/`](.pi/skills/). Load them by reading the
+matching `SKILL.md` (RPC runs pass `--approve` so Pi can also auto-discover them):
+
+| Skill | When |
+|---|---|
+| `spec-spine` | Behaviour, restart, land, evidence, or wire fields change |
+| `harness-planning` | Filling a card in the plan column |
+| `harness-gates` | Columns, keep-publish, facts, what a gate will check |
+| `deep-modules` | A seam or interface is moving |
+| `go-coverage` | Any Go or runner change |
+| `conventional-commits` | Creating a commit |
+| `incremental-commits` | Walking the Task graph in the build column |
+
+The delivery board is `.ai-harness/boards/build.board.yaml`: plan (reasoning) → human
+release → branch → build+QC (fast) → review (reasoning) → land. Agents must not do a
+later column's job. Gates after build are exhaustive; do not treat a local `go test` as
+the gate.
+
 ## Test coverage (mandatory)
 
 Every change that touches Go code must leave **100% statement coverage** across all

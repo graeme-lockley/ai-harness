@@ -1,0 +1,25 @@
+---
+name: harness-gates
+description: >-
+  How ai-harness columns, gates, facts, and keep-publish work. Use when planning
+  or building so you do not duplicate a gate or land in the wrong clone.
+---
+
+# Harness gates
+
+- The card file is `$HARNESS_CARD`. Facts JSON is `$HARNESS_FACTS`. Output JSON is `$HARNESS_OUTPUT`.
+- **Keep-publish releases the workspace.** Anything a later column needs from git must already
+  be on `origin/<facts.branch>`. That is why build ends with a push gate.
+- `land` runs in the **card workspace**, then pulls `repos/<project>/`. It does not merge on
+  `repos/`.
+- `llm` gates are not implemented. Qualitative work is an **agent action** plus a `card` gate,
+  or a **human** gate. Do not put `type: llm` on a board you expect to run.
+- `card` gates check template names: sections non-empty, checklists **all ticked**. They do
+  not read for quality.
+- Command gates are the only deterministic product checks. Build's suite is: not-main,
+  has-commits, clean-tree, gofmt, govet, generated, coverage, race, runner-test (if
+  `runner/` changed), card-commits (`Card: <id>` on every commit), facts-sha, push-branch.
+  If you re-run that suite in the agent, you are wasting budget; still fix anything you
+  know would fail.
+- `facts.branch` is required to land. `facts.sha` should be the landed or built tip.
+- Never log credentials or the card body to the server log.

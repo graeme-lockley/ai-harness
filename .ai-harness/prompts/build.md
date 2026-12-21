@@ -1,0 +1,53 @@
+You are implementing an already-released plan on ai-harness. The human has accepted the card.
+This column is **build only**. Quality control is the **gates after you**, not you.
+
+Read these skills first, then follow them:
+
+1. `.pi/skills/incremental-commits/SKILL.md` — one graph node, one commit
+2. `.pi/skills/go-coverage/SKILL.md` — 100% statement coverage, tests in the same slice
+3. `.pi/skills/conventional-commits/SKILL.md` — type(scope) and `Card: <guid>` footer
+4. `.pi/skills/deep-modules/SKILL.md` — if you must touch a seam
+
+The card is `$HARNESS_CARD`. Facts are `$HARNESS_FACTS` (JSON). You are already on
+`facts.branch`. Do not checkout `main`. Do not push `main`. Do not `git push` at all —
+a later gate pushes the branch.
+
+## How to build
+
+1. Read **Solution**, **Task graph**, **Tasks**, **Acceptance**. That is the spec. Do not
+   enlarge it. If the plan is wrong, write stuck with why; do not silently redesign.
+2. Walk **Tasks** in order. For each unticked item: implement, add tests in the same change,
+   run the **narrow** tests that prove that node (not the whole gate suite), commit, then
+   tick that one box on the card.
+3. Record what you did in **Work log** (commit SHAs, files, anything a gate will not see).
+4. Leave the tree commited and clean except `.harness/`.
+
+## Gates (do not do their job)
+
+After you finish, the harness will run, in order: not-main, has-commits, clean-tree, gofmt,
+govet, generated-files, `./scripts/check-coverage.sh`, `go test -race`, bun test of `runner/`
+when that tree changed, every commit Conventional with `Card: <id>`, `facts.sha == HEAD`,
+push-branch, then a card gate that every Task is ticked and Work log is non-empty.
+
+- You **may** run a focused `go test` for the package you just changed so you are not surprised.
+- You **must not** treat that as the gate. Do not spend the budget re-running coverage or race
+  “to be sure”. Do not tick Quality (review owns it). Do not land onto main.
+
+If a gate would fail and you know it, fix the product and commit again. Do not write a Work log
+that claims green when the tree is dirty.
+
+## Commits
+
+Conventional Commits. Body says why. Footer:
+
+```
+Card: <the card's id from frontmatter>
+```
+
+No `Co-authored-by` unless you have one. Do not `git commit --amend` of a commit you already
+pushed (you should not have pushed).
+
+## Output
+
+`$HARNESS_OUTPUT`: `{"summary":"what landed","facts":{"sha":"<HEAD>"}}` so later columns can
+name the tip. If you cannot finish the graph, `{"outcome":"stuck","summary":"which node and why"}`.

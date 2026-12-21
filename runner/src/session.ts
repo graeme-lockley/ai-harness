@@ -65,7 +65,9 @@ export function runSession(opts: Options): Promise<number> {
     };
 
     const start = (p: RunPayload) => {
-      const args = [...opts.pi, "--mode", "rpc", "--no-session"];
+      // --approve trusts project .pi/skills and AGENTS.md in the card workspace (the
+      // registered project's clone). RPC cannot prompt for project trust.
+      const args = [...opts.pi, "--mode", "rpc", "--no-session", "--approve"];
       if (p.model) args.push("--model", p.model);
       try {
         pi = spawnPi(args, p.cwd, {
