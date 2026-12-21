@@ -7,7 +7,7 @@ entry: plan
 
 columns:
   - id: plan
-    wip: 1
+    wip: unlimited
     action:
       type: agent
       prompt: .ai-harness/prompts/plan.md
@@ -23,7 +23,7 @@ columns:
     publish: { type: keep }
 
   - id: release
-    wip: unlimited
+    wip: 5
     action:
       type: human
       prompt: >-
