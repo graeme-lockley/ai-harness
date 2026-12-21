@@ -7,8 +7,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
+	"time"
 )
 
 // Git is the subset of git the project registry uses.
@@ -69,6 +72,10 @@ func (e Exec) Freshen(ctx context.Context, dir, branch string) (string, error) {
 // LandTries bounds how many times Land fetches, rebases and pushes when main moves under it.
 const LandTries = 3
 
+// abortTimeout bounds the best-effort rebase abort, which must run even when the land's
+// context is already cancelled by a timeout or shutdown.
+const abortTimeout = 30 * time.Second
+
 // Landing is what a successful Land did.
 type Landing struct {
 	// Commit is the card branch's tip, now an ancestor of origin's main.
@@ -92,6 +99,7 @@ func (e Exec) Land(ctx context.Context, dir, branch string, out io.Writer) (Land
 	if _, err := runGit(ctx, e.Log, dir, "check-ref-format", ref(branch)); err != nil {
 		return Landing{}, fmt.Errorf("invalid branch name %q", branch)
 	}
+	e.clearRebase(ctx, dir, branch, out)
 	status, err := runGit(ctx, e.Log, dir, "status", "--porcelain")
 	if err != nil {
 		return Landing{}, err
@@ -162,12 +170,40 @@ func nonFastForward(err error) bool {
 // ref is branch's fully qualified ref, so a branch name can never be read as an option or a tag.
 func ref(branch string) string { return "refs/heads/" + branch }
 
+// clearRebase aborts a rebase a killed land left behind, which would otherwise make every
+// later land see uncommitted changes. Both rebase backends are checked; a failure to ask git
+// where they live is treated as no rebase in progress.
+func (e Exec) clearRebase(ctx context.Context, dir, branch string, out io.Writer) {
+	for _, name := range []string{"rebase-merge", "rebase-apply"} {
+		path, err := runGit(ctx, e.Log, dir, "rev-parse", "--git-path", name)
+		if err != nil {
+			return
+		}
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(dir, path)
+		}
+		if _, err := os.Stat(path); err != nil {
+			continue
+		}
+		abortCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), abortTimeout)
+		_, _ = runGit(abortCtx, e.Log, dir, "rebase", "--abort")
+		cancel()
+		if e.Log != nil {
+			e.Log.InfoContext(ctx, "cleared interrupted rebase", "dir", dir, "branch", branch)
+		}
+		fmt.Fprintf(out, "harness: cleared interrupted rebase in %s\n", dir)
+		return
+	}
+}
+
 // conflict aborts a failed rebase of branch and describes it by its conflicted files. A rebase
 // that failed before starting (no identity, say) has nothing to list or abort, so both are best
 // effort and the rebase's own error is the description.
 func (e Exec) conflict(ctx context.Context, dir, branch string, rebaseErr error) error {
 	files, _ := runGit(ctx, e.Log, dir, "diff", "--name-only", "--diff-filter=U")
-	_, _ = runGit(ctx, e.Log, dir, "rebase", "--abort")
+	abortCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), abortTimeout)
+	defer cancel()
+	_, _ = runGit(abortCtx, e.Log, dir, "rebase", "--abort")
 	if files == "" {
 		return fmt.Errorf("rebase of %s onto origin/main failed: %w", branch, rebaseErr)
 	}

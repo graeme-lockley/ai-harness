@@ -461,6 +461,79 @@ func TestLand_DirtyStatusKeepsColumns(t *testing.T) {
 	}
 }
 
+func TestLand_ClearsInterruptedRebase(t *testing.T) {
+	bare, dir := landing(t)
+	testgit.Write(t, filepath.Join(dir, "README.md"), "card side\n")
+	testgit.Run(t, dir, "-c", "commit.gpgsign=false", "commit", "-am", "card readme")
+	testgit.Commit(t, bare, "main", "README.md", "main side\n")
+	testgit.Run(t, dir, "fetch", "origin")
+	if _, err := run(context.Background(), nil, dir, "rebase", "refs/remotes/origin/main", "--", "card"); err == nil {
+		t.Fatal("expected the manual rebase to conflict")
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".git", "rebase-merge")); err != nil {
+		t.Fatalf("manual rebase left no rebase-merge: %v", err)
+	}
+
+	var logBuf bytes.Buffer
+	var out bytes.Buffer
+	_, err := (Exec{Log: slog.New(slog.NewJSONHandler(&logBuf, nil))}).Land(context.Background(), dir, "card", &out)
+	if err == nil || !strings.Contains(err.Error(), "conflicts in: README.md") {
+		t.Fatalf("land after interrupted rebase = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".git", "rebase-merge")); !os.IsNotExist(err) {
+		t.Errorf("land left rebase-merge behind: %v", err)
+	}
+	if !strings.Contains(out.String(), "harness: cleared interrupted rebase in "+dir) {
+		t.Errorf("run log missing cleared rebase:\n%s", out.String())
+	}
+	logs := logBuf.String()
+	if !strings.Contains(logs, `"msg":"cleared interrupted rebase"`) || !strings.Contains(logs, `"branch":"card"`) || !strings.Contains(logs, `"dir":`) {
+		t.Errorf("INFO log missing cleared interrupted rebase:\n%s", logs)
+	}
+
+	_, again := (Exec{}).Land(context.Background(), dir, "card", io.Discard)
+	if again == nil || strings.Contains(again.Error(), "uncommitted changes") {
+		t.Errorf("second land = %v, want a conflict not uncommitted changes", again)
+	}
+}
+
+func TestLand_ClearRebasePathError(t *testing.T) {
+	_, dir := landing(t)
+	stubGit(t, func(args []string) (bool, string, error) {
+		if args[0] == "rev-parse" && len(args) > 1 && args[1] == "--git-path" {
+			return true, "", errors.New("boom")
+		}
+		return false, "", nil
+	})
+	if _, err := (Exec{}).Land(context.Background(), dir, "card", io.Discard); err != nil {
+		t.Fatalf("land with an unreadable rebase path = %v", err)
+	}
+}
+
+func TestLand_ConflictAbortsOnCancelledContext(t *testing.T) {
+	bare, dir := landing(t)
+	testgit.Write(t, filepath.Join(dir, "README.md"), "card side\n")
+	testgit.Run(t, dir, "-c", "commit.gpgsign=false", "commit", "-am", "card readme")
+	testgit.Commit(t, bare, "main", "README.md", "main side\n")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	orig := runGit
+	t.Cleanup(func() { runGit = orig })
+	runGit = func(c context.Context, log *slog.Logger, d string, args ...string) (string, error) {
+		out, err := orig(c, log, d, args...)
+		if args[0] == "rebase" && len(args) > 1 && args[1] == "refs/remotes/origin/main" {
+			cancel()
+		}
+		return out, err
+	}
+	if _, err := (Exec{}).Land(ctx, dir, "card", io.Discard); err == nil {
+		t.Fatal("expected a conflicted land to fail")
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".git", "rebase-merge")); !os.IsNotExist(err) {
+		t.Errorf("rebase was not aborted on a cancelled context: %v", err)
+	}
+}
+
 func TestLand_GitErrors(t *testing.T) {
 	for _, tc := range []struct {
 		name string
