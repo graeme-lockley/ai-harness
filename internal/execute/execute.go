@@ -325,12 +325,14 @@ func (e *Executor) runLand(ctx context.Context, job Job, logf io.Writer, res *Re
 		return true
 	}
 	res.Outcome, res.ExitCode = OK, 0
+	res.Facts = map[string]any{"sha": landing.Commit}
 	res.Summary = fmt.Sprintf("landed %s at %s", job.Branch, landing.Commit)
 	if landing.Already {
 		res.Summary = fmt.Sprintf("%s was already on main at %s", job.Branch, landing.Commit)
 	}
 	e.log.InfoContext(ctx, "card landed", "project", job.Project, "card", job.Card, "run_id", job.RunID,
-		"branch", job.Branch, "commit", landing.Commit, "tries", landing.Tries, "already", landing.Already)
+		"branch", job.Branch, "commit", landing.Commit, "tries", landing.Tries, "already", landing.Already,
+		"marker", "refs/harness/landed/"+job.Branch)
 	return true
 }
 

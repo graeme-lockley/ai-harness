@@ -75,14 +75,36 @@ func TestRun_LandReal(t *testing.T) {
 		!strings.Contains(out, "harness: evidence: "+tip+" is on origin/main and on main in "+repos) {
 		t.Errorf("log =\n%s", out)
 	}
-	landed := `"msg":"card landed","project":"acme/tools","card":"card-1","run_id":"r1","branch":"card","commit":"` + tip + `","tries":1,"already":false`
+	landed := `"msg":"card landed","project":"acme/tools","card":"card-1","run_id":"r1","branch":"card","commit":"` + tip + `","tries":1,"already":false,"marker":"refs/harness/landed/card"`
 	if !strings.Contains(buf.String(), landed) {
 		t.Errorf("server log missing %s:\n%s", landed, buf.String())
+	}
+	if res.Facts["sha"] != tip {
+		t.Errorf("land facts = %v, want sha %s", res.Facts, tip)
 	}
 
 	j.RunID = "r2"
 	if res, _ := e.run(ctx, j); res.Outcome != OK || res.Summary != "card was already on main at "+tip {
 		t.Errorf("second land = %+v", res)
+	}
+}
+
+func TestRun_LandRecordsShaFact(t *testing.T) {
+	log, _ := logger()
+	g := &fakeGit{landing: gitclient.Landing{Commit: "c9", Tries: 1}, onMain: true}
+	e := New(g, "/h", log)
+	e.SetMirror(stubMirror{&mirror{}})
+	res, _ := e.run(context.Background(), landJob(t))
+	if res.Outcome != OK || res.Facts["sha"] != "c9" {
+		t.Errorf("landed result = %+v, facts = %v", res, res.Facts)
+	}
+
+	g = &fakeGit{landErr: errors.New("rebase conflicts")}
+	e = New(g, "/h", log)
+	e.SetMirror(stubMirror{&mirror{}})
+	res, _ = e.run(context.Background(), landJob(t))
+	if res.Outcome != Stuck || res.Facts != nil {
+		t.Errorf("failed land result = %+v, facts = %v", res, res.Facts)
 	}
 }
 

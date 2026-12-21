@@ -54,6 +54,20 @@ func TestLand_DispatchAndLand(t *testing.T) {
 	}
 }
 
+func TestLand_PublishesWithShaFact(t *testing.T) {
+	f, id := landing(t)
+	job := f.dispatch(t, id)
+	f.complete(t, execute.Result{RunID: job.RunID, Outcome: execute.OK, ExitCode: 0, Summary: "landed card-1 at abc",
+		Facts: map[string]any{"sha": "abc"}})
+	c := f.position(t, id)
+	if c.Position != (Position{"ship", Published}) || c.Failed {
+		t.Errorf("landed = %+v failed %v", c.Position, c.Failed)
+	}
+	if c.Facts["sha"] != "abc" || c.Facts["branch"] != "card-1" {
+		t.Errorf("facts = %v", c.Facts)
+	}
+}
+
 func TestLand_FailureRestartsAtPublish(t *testing.T) {
 	ctx := context.Background()
 	f, id := landing(t)
