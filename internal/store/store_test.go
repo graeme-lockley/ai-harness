@@ -33,8 +33,8 @@ func TestOpen_MigratesAndIsIdempotent(t *testing.T) {
 	if s.Path() != path {
 		t.Errorf("Path = %q", s.Path())
 	}
-	if from, to := s.Migrated(); from != 0 || to != 6 {
-		t.Errorf("first open Migrated = %d, %d; want 0, 6", from, to)
+	if from, to := s.Migrated(); from != 0 || to != 7 {
+		t.Errorf("first open Migrated = %d, %d; want 0, 7", from, to)
 	}
 	if _, err := s.DB().ExecContext(ctx,
 		`INSERT INTO projects (id, name, url, position, state, created_at) VALUES ('u1','a/b','https://github.com/a/b',0,'serving','t')`); err != nil {
@@ -47,8 +47,8 @@ func TestOpen_MigratesAndIsIdempotent(t *testing.T) {
 		t.Fatalf("reopen: %v", err)
 	}
 	defer s2.Close()
-	if from, to := s2.Migrated(); from != 6 || to != 6 {
-		t.Errorf("reopen Migrated = %d, %d; want 6, 6", from, to)
+	if from, to := s2.Migrated(); from != 7 || to != 7 {
+		t.Errorf("reopen Migrated = %d, %d; want 7, 7", from, to)
 	}
 	var n int
 	if err := s2.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM projects`).Scan(&n); err != nil || n != 1 {
@@ -57,6 +57,28 @@ func TestOpen_MigratesAndIsIdempotent(t *testing.T) {
 	var mode string
 	if err := s2.DB().QueryRowContext(ctx, `PRAGMA journal_mode`).Scan(&mode); err != nil || mode != "wal" {
 		t.Fatalf("journal_mode = %q, err = %v", mode, err)
+	}
+}
+
+func TestMigration07_AllowsReworkEvents(t *testing.T) {
+	ctx := context.Background()
+	s := openTemp(t)
+	if _, err := s.DB().ExecContext(ctx,
+		`INSERT INTO projects (id, name, url, position, state, created_at) VALUES ('u1','a/b','u',0,'serving','t')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB().ExecContext(ctx,
+		`INSERT INTO cards (id, project_id, board, template, title, priority, created_by, created_at, fields, body, column_id, sub_column, rank, revision)
+		 VALUES ('c1','u1','build','story','t','normal','human','t','{}','','plan','ready',0,1)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB().ExecContext(ctx,
+		`INSERT INTO card_events (card_id, seq, kind, at, detail) VALUES ('c1', 1, 'rework', 't', '{}')`); err != nil {
+		t.Fatalf("rework event refused: %v", err)
+	}
+	if _, err := s.DB().ExecContext(ctx,
+		`INSERT INTO card_events (card_id, seq, kind, at, detail) VALUES ('c1', 2, 'bogus', 't', '{}')`); err == nil {
+		t.Fatal("unknown event kind accepted")
 	}
 }
 
