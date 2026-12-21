@@ -96,6 +96,10 @@ columns:
         type: command
         run: bash .ai-harness/gates/runner-test.sh
         timeout: 5m
+      - id: ui-test
+        type: command
+        run: bash .ai-harness/gates/ui-test.sh
+        timeout: 5m
       - id: card-commits
         type: command
         run: bash .ai-harness/gates/card-commits.sh
