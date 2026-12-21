@@ -101,6 +101,19 @@ func TestRestartCommand(t *testing.T) {
 	}
 }
 
+func TestRestartUsageNamesDoneCase(t *testing.T) {
+	var out bytes.Buffer
+	if code := run([]string{"restart", "-h"}, nil, &out, io.Discard, getenvEmpty, nil); code != 0 ||
+		!strings.Contains(out.String(), "failed in done") || !strings.Contains(out.String(), "retries only the publish") {
+		t.Errorf("restart usage = %d %q", code, out.String())
+	}
+	out.Reset()
+	if code := run([]string{"help"}, nil, io.Discard, &out, getenvEmpty, nil); code != 0 ||
+		!strings.Contains(out.String(), "restart <card>") || !strings.Contains(out.String(), "retry the publish in done") {
+		t.Errorf("help = %d %q", code, out.String())
+	}
+}
+
 func TestReorderCommand(t *testing.T) {
 	for _, dir := range []string{"top", "up", "down"} {
 		s := newCardServer(t, http.StatusOK, draftCard)

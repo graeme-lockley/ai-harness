@@ -38,7 +38,8 @@ is running, and new starts wait until fewer than N slots are held)`,
 card. Prints the current or latest run's log; -f follows the run from its start until it ends)`,
 	"answer":  "Usage: harness answer <card> --pass|--fail --note <text> [--fact k=v]... [--addr host:port]",
 	"reorder": "Usage: harness reorder <card> --top|--up|--down [--addr host:port]",
-	"restart": "Usage: harness restart <card> [--addr host:port]",
+	"restart": `Usage: harness restart <card> [--addr host:port]
+(a card that failed in done keeps its workspace and retries only the publish; any other failed card goes back to its column's ready)`,
 	"card": `Usage: harness card new --board <id> --template <id> [--project owner/repo] [--from <file|->] [--submit]
        harness card submit <card>
        harness card edit <card> [--from <file|->]
@@ -261,7 +262,7 @@ Commands:
   card check [--file <card.md>]                in a command step, check the card against its column's card gates
   answer <card> --pass|--fail --note <text>    answer the human step a card waits on ([--fact k=v]...)
   reorder <card> --top|--up|--down             move a card within its sub-column
-  restart <card>                               send a failed card back to its column's ready
+  restart <card>                               restart a failed card (retry the publish in done; else back to ready)
   agents [--json]                              the agent slot pool and the card in each slot
   agents set <N>                               resize the agent slot pool live (saved to server.yaml)
   logs <slot|card> [-f] [--card]               print a run log (-f follows the run until it ends)
