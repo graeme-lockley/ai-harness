@@ -182,8 +182,8 @@ func (r *Registry) Start(ctx context.Context, urls []string) error {
 }
 
 // Refresh pulls the named project's definition clone and reloads its boards and templates as
-// Start does, then tells the notifier. It returns the clone's directory, and the pull's error,
-// which is also recorded on the project.
+// Start does, then tells the notifier. It returns the clone's directory and the pull's error.
+// A pull failure is reported to the caller only: it does not mark the project in error.
 func (r *Registry) Refresh(ctx context.Context, projectName string) (string, error) {
 	r.mu.Lock()
 	p, found, err := r.find(ctx, projectName)
@@ -200,7 +200,7 @@ func (r *Registry) Refresh(ctx context.Context, projectName string) (string, err
 	pullErr := r.ensureClone(ctx, repo)
 	pull.Unlock()
 	r.mu.Lock()
-	dir := r.reload(ctx, p, repo, pullErr)
+	dir := r.reload(ctx, p, repo, pullErr, false)
 	r.mu.Unlock()
 	r.notify(p.ID)
 	return dir, pullErr
@@ -222,12 +222,13 @@ func (r *Registry) pullLock(id string) *sync.Mutex {
 func (r *Registry) refresh(ctx context.Context, p Project) (string, error) {
 	repo, _ := githubrepo.Parse(p.URL)
 	pullErr := r.ensureClone(ctx, repo)
-	return r.reload(ctx, p, repo, pullErr), pullErr
+	return r.reload(ctx, p, repo, pullErr, true), pullErr
 }
 
-// reload loads the project's boards and templates into the caches and records whether it is in
-// error. It assumes r.mu is held. It returns the clone's directory.
-func (r *Registry) reload(ctx context.Context, p Project, repo githubrepo.Repo, pullErr error) string {
+// reload loads the project's boards and templates into the caches and records cfgErr/pullErr
+// per recordPull: a land-time reload reports a pull failure to the land run only, while an
+// invalid config is always recorded. It assumes r.mu is held. It returns the clone's directory.
+func (r *Registry) reload(ctx context.Context, p Project, repo githubrepo.Repo, pullErr error, recordPull bool) string {
 	if pullErr != nil {
 		r.log.WarnContext(ctx, "pull failed", "project", p.Name, "project_id", p.ID, "err", pullErr)
 	}
@@ -238,10 +239,11 @@ func (r *Registry) reload(ctx context.Context, p Project, repo githubrepo.Repo, 
 	r.cacheBoards(ctx, p, loaded)
 	r.cacheTemplates(ctx, p, template.LoadDir(r.dir(repo)))
 	switch {
-	case pullErr != nil:
-		r.errs[p.ID] = pullErr.Error()
 	case cfgErr != nil:
 		r.errs[p.ID] = cfgErr.Error()
+	case !recordPull:
+	case pullErr != nil:
+		r.errs[p.ID] = pullErr.Error()
 	default:
 		delete(r.errs, p.ID)
 	}

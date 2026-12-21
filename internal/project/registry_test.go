@@ -739,8 +739,8 @@ func TestRefresh(t *testing.T) {
 	if dir2, err := f.reg.Refresh(ctx, "acme/a"); !errors.Is(err, ErrGit) || dir2 != dir {
 		t.Errorf("failed pull = %q, %v", dir2, err)
 	}
-	if ps, _ := f.reg.List(ctx); ps[0].State != StateError {
-		t.Errorf("a failed refresh is not recorded: %+v", ps[0])
+	if ps, _ := f.reg.List(ctx); ps[0].State != StateServing || ps[0].Error != "" {
+		t.Errorf("a failed land-time pull changed the project state: %+v", ps[0])
 	}
 
 	if _, err := f.reg.Refresh(ctx, "acme/none"); !errors.Is(err, ErrUnknownProject) {
@@ -749,5 +749,51 @@ func TestRefresh(t *testing.T) {
 	f.st.Close()
 	if _, err := f.reg.Refresh(ctx, "acme/a"); err == nil || errors.Is(err, ErrUnknownProject) {
 		t.Errorf("closed store: %v", err)
+	}
+}
+
+func TestRefresh_PullFailureDoesNotMarkProjectError(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.remote(t, "acme/a")
+	p, _, err := f.reg.Register(ctx, "https://github.com/acme/a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.reg.git = &stubGit{pullErr: errors.New("offline")}
+
+	if _, err := f.reg.Refresh(ctx, "acme/a"); !errors.Is(err, ErrGit) {
+		t.Fatalf("refresh err = %v", err)
+	}
+	ps, err := f.reg.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ps[0].State != StateServing || ps[0].Error != "" {
+		t.Errorf("project = %+v, want serving", ps[0])
+	}
+	failed := f.only(t, "pull failed")
+	if failed["level"] != "WARN" || failed["project"] != "acme/a" || failed["project_id"] != p.ID || failed["err"] != "git failed: acme/a: offline" {
+		t.Errorf("pull failed record = %v", failed)
+	}
+}
+
+func TestRefresh_InvalidConfigStillRecorded(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.remote(t, "acme/a")
+	if _, _, err := f.reg.Register(ctx, "https://github.com/acme/a"); err != nil {
+		t.Fatal(err)
+	}
+	testgit.Commit(t, f.remotes["acme/a"], "main", ".ai-harness/harness.yaml", "integration: trunk\nboards: []\n")
+	if _, err := f.reg.Refresh(ctx, "acme/a"); err != nil {
+		t.Fatalf("refresh err = %v", err)
+	}
+	ps, _ := f.reg.List(ctx)
+	if ps[0].State != StateError || !strings.Contains(ps[0].Error, "invalid harness.yaml") {
+		t.Errorf("project = %+v, want config error", ps[0])
+	}
+	if w := f.only(t, "project config invalid"); w["level"] != "WARN" || w["project"] != "acme/a" {
+		t.Errorf("config invalid = %v", w)
 	}
 }
