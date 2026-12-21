@@ -28,7 +28,12 @@ const state = {
   tab: "card",
   logWS: null,
   positions: new Map(), // card id -> "column/sub" for flash on move
+  agents: null, // latest agents snapshot
+  runs: new Map(), // card id -> last_run for held slots
+  tickTimer: null,
 };
+
+const seenSlots = new Map(); // slot -> {cardId, piStatus} last fetched for
 
 // ---------- board selection + stream ----------
 
@@ -117,8 +122,38 @@ function connectAgents() {
   ws.onclose = () => setTimeout(connectAgents, 2000);
 }
 
+function paintAgents() {
+  if (!state.agents) return;
+  $("agents").innerHTML = agentsHTML(state.agents, { runs: state.runs, now: Date.now() });
+}
+
 function renderAgents(a) {
-  $("agents").innerHTML = agentsHTML(a);
+  state.agents = a;
+  const held = a.running || [];
+  const heldIds = new Set(held.map((r) => r.cardId));
+  for (const id of Array.from(state.runs.keys())) {
+    if (!heldIds.has(id)) state.runs.delete(id);
+  }
+  const currentSlots = new Set(held.map((r) => r.slot));
+  for (const slot of Array.from(seenSlots.keys())) {
+    if (!currentSlots.has(slot)) seenSlots.delete(slot);
+  }
+  paintAgents();
+  for (const r of held) {
+    const prev = seenSlots.get(r.slot);
+    const changed = !prev || prev.cardId !== r.cardId || prev.piStatus !== r.piStatus;
+    seenSlots.set(r.slot, { cardId: r.cardId, piStatus: r.piStatus });
+    if (!changed) continue;
+    api("GET", `/cards/${r.cardId}`)
+      .then((card) => {
+        state.runs.set(r.cardId, card?.last_run ?? null);
+        paintAgents();
+      })
+      .catch(() => {
+        state.runs.set(r.cardId, null);
+        paintAgents();
+      });
+  }
 }
 
 $("agents").addEventListener("click", async (e) => {
@@ -360,5 +395,6 @@ $("new-card").addEventListener("click", () => {
 
 $("board-select").addEventListener("change", (e) => selectBoard(state.boards[Number(e.target.value)]));
 
+state.tickTimer = setInterval(paintAgents, 1000);
 loadBoards().catch((e) => { setConn(false, e.message); $("board").innerHTML = `<p class="message err">${esc(e.message)}</p>`; });
 connectAgents();
