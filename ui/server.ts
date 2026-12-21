@@ -1,10 +1,18 @@
 // Web UI for ai-harness: serves the static page and forwards /api/* and /ws/* to the harness
 // server unchanged, so the browser talks to one origin (the harness sends no CORS headers).
-import { join } from "node:path";
+import indexHTML from "./public/index.html" with { type: "text" };
+import appJS from "./public/app.js" with { type: "text" };
+import styleCSS from "./public/style.css" with { type: "text" };
 
 const upstream = process.env.HARNESS_ADDR || "127.0.0.1:8741";
 const port = Number(process.env.PORT || 8742);
-const pub = join(import.meta.dir, "public");
+
+const assets: Record<string, [string, string]> = {
+  "/": [indexHTML, "text/html; charset=utf-8"],
+  "/index.html": [indexHTML, "text/html; charset=utf-8"],
+  "/app.js": [appJS, "text/javascript; charset=utf-8"],
+  "/style.css": [styleCSS, "text/css; charset=utf-8"],
+};
 
 type Link = { target: string; up?: WebSocket; queue: (string | Buffer)[] };
 
@@ -41,9 +49,10 @@ Bun.serve<Link>({
         );
       }
     }
-    const path = url.pathname === "/" ? "/index.html" : url.pathname;
-    const file = Bun.file(join(pub, path.replace(/\.\.+/g, "")));
-    return (await file.exists()) ? new Response(file) : new Response("not found", { status: 404 });
+    const asset = assets[url.pathname];
+    return asset
+      ? new Response(asset[0], { headers: { "content-type": asset[1] } })
+      : new Response("not found", { status: 404 });
   },
   websocket: {
     open(ws) {

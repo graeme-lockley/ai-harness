@@ -2,7 +2,7 @@
 # Build every binary under cmd/ into an output directory: the first argument, else $OUT, else
 # bin/ at the repo root.
 # cmd/harness builds as `harness`; every other cmd/<name> as `harness-<name>`. The Pi runner
-# (runner/, Bun) compiles to `harness-runner`.
+# (runner/, Bun) compiles to `harness-runner`, and the web UI (ui/, Bun) to `harness-ui`.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
@@ -21,3 +21,6 @@ done
 
 (cd runner && bun build --compile src/main.ts --outfile "$out/harness-runner" >/dev/null)
 echo "$out/harness-runner"
+
+(cd ui && bun build --compile server.ts --outfile "$out/harness-ui" >/dev/null)
+echo "$out/harness-ui"
