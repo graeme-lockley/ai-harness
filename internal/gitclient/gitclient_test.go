@@ -377,6 +377,14 @@ func TestLand_PlusBranchCannotForceMain(t *testing.T) {
 	}
 }
 
+func TestLand_InvalidBranchName(t *testing.T) {
+	_, dir := landing(t)
+	_, err := (Exec{}).Land(context.Background(), dir, "a..b", io.Discard)
+	if err == nil || err.Error() != `invalid branch name "a..b"` {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func TestLand_Refusals(t *testing.T) {
 	_, dir := landing(t)
 	for branch, want := range map[string]string{
