@@ -143,6 +143,34 @@ func TestReadLog_Errors(t *testing.T) {
 	}
 }
 
+func TestLogStreamAcceptsUIOrigin(t *testing.T) {
+	logs := &stubLogs{run: cards.LogRun{Card: "c1", Run: "r1", Path: writeLog(t, "first\n")}}
+	srv := logsServer(logs)
+	hub := boardstream.New(slog.New(slog.NewJSONHandler(&syncLogs{}, nil)))
+	srv.SetHub(hub)
+	ts := httptest.NewServer(srv.Handler())
+	srv.SetGuard(httpserver.NewGuard(ts.Listener.Addr().String(), nil))
+	t.Cleanup(func() {
+		hub.Close()
+		ts.Close()
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws/logs?slot=0", &websocket.DialOptions{
+		HTTPHeader: http.Header{"Origin": {"http://127.0.0.1:8742"}},
+	})
+	if err != nil {
+		t.Fatalf("UI origin was refused: %v", err)
+	}
+	defer c.CloseNow()
+	_, data, err := c.Read(ctx)
+	var chunk boardstream.LogMessage
+	if err != nil || json.Unmarshal(data, &chunk) != nil || chunk.Type != boardstream.TypeLog {
+		t.Fatalf("chunk %s: %v", data, err)
+	}
+}
+
 func TestLogStream(t *testing.T) {
 	logs := &stubLogs{run: cards.LogRun{Card: "c1", Run: "r1", Path: writeLog(t, "first\n")}}
 	srv := logsServer(logs)

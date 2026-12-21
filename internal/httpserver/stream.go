@@ -20,6 +20,11 @@ func (s *Server) SetHub(h *boardstream.Hub) { s.hub = h }
 // SetRunner serves the Pi runners' WebSocket (not part of the client API) through h.
 func (s *Server) SetRunner(h http.Handler) { s.mux.Handle("GET /runner", h) }
 
+// acceptOptions is the WebSocket accept configuration shared by every stream.
+func (s *Server) acceptOptions() *websocket.AcceptOptions {
+	return &websocket.AcceptOptions{OriginPatterns: s.guard.OriginPatterns()}
+}
+
 // handleBoardStream upgrades to a WebSocket that streams one board. The request is checked
 // before the upgrade, so a bad one gets an ordinary error response.
 func (s *Server) handleBoardStream(w http.ResponseWriter, r *http.Request) {
@@ -41,7 +46,7 @@ func (s *Server) handleBoardStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := snap.Projects[0]
-	conn, err := websocket.Accept(w, r, nil)
+	conn, err := websocket.Accept(w, r, s.acceptOptions())
 	if err != nil {
 		return
 	}

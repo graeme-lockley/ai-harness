@@ -111,6 +111,37 @@ func TestSetAgents(t *testing.T) {
 	}
 }
 
+func TestAgentsStreamAcceptsUIOrigin(t *testing.T) {
+	logs := &syncLogs{}
+	log := slog.New(slog.NewJSONHandler(logs, nil))
+	pool := &stubPool{agents: api.HealthAgents{Slots: 1, Running: []api.HealthAgentRun{}}}
+	srv := httpserver.New(runtime.New("", 1, "", ""), nil, nil, &stubCards{}, log)
+	srv.SetAgents(pool)
+	hub := boardstream.New(log)
+	srv.SetHub(hub)
+	ts := httptest.NewServer(srv.Handler())
+	srv.SetGuard(httpserver.NewGuard(ts.Listener.Addr().String(), nil))
+	t.Cleanup(func() {
+		hub.Close()
+		ts.Close()
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws/agents", &websocket.DialOptions{
+		HTTPHeader: http.Header{"Origin": {"http://127.0.0.1:8742"}},
+	})
+	if err != nil {
+		t.Fatalf("UI origin was refused: %v", err)
+	}
+	defer c.CloseNow()
+	_, data, err := c.Read(ctx)
+	var m boardstream.AgentsMessage
+	if err != nil || json.Unmarshal(data, &m) != nil || m.Type != boardstream.TypeAgents || m.Data.Slots != 1 {
+		t.Fatalf("first %s: %v", data, err)
+	}
+}
+
 func TestAgentsStream(t *testing.T) {
 	logs := &syncLogs{}
 	log := slog.New(slog.NewJSONHandler(logs, nil))

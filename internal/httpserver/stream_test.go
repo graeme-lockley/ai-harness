@@ -84,6 +84,8 @@ func (c *liveCards) draft(id string) {
 
 type streamEnv struct {
 	url    string
+	addr   string
+	srv    *httpserver.Server
 	hub    *boardstream.Hub
 	boards *liveBoards
 	cards  *liveCards
@@ -120,6 +122,8 @@ func newStreamEnv(t *testing.T) *streamEnv {
 		ts.Close()
 	})
 	e.url = "ws" + strings.TrimPrefix(ts.URL, "http") + "/ws/board?project=acme/tools&board=build"
+	e.addr = ts.Listener.Addr().String()
+	e.srv = srv
 	return e
 }
 
@@ -133,6 +137,21 @@ func (e *streamEnv) dial(t *testing.T, since int64) *websocket.Conn {
 	}
 	t.Cleanup(func() { _ = c.CloseNow() })
 	return c
+}
+
+func TestBoardStreamAcceptsUIOrigin(t *testing.T) {
+	e := newStreamEnv(t)
+	e.srv.SetGuard(httpserver.NewGuard(e.addr, nil))
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c, _, err := websocket.Dial(ctx, fmt.Sprintf("%s&since=3", e.url), &websocket.DialOptions{
+		HTTPHeader: http.Header{"Origin": {"http://127.0.0.1:8742"}},
+	})
+	if err != nil {
+		t.Fatalf("UI origin was refused: %v", err)
+	}
+	defer c.CloseNow()
+	e.waitSubscribed(t, 1)
 }
 
 // waitSubscribed waits until n streams have logged that they subscribed.
