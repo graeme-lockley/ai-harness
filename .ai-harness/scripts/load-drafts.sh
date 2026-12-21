@@ -22,7 +22,8 @@ for f in \
   .ai-harness/cards/5d2e7a19-3c84-4b6f-a1d0-9e8f2c7b4a63-command-env-isolation.md \
   .ai-harness/cards/9b41c6e2-7d05-4a8f-b3e1-2c6f0a9d8e17-rework-path.md \
   .ai-harness/cards/89a8193c-ec4e-4c37-9ad5-20f763675465-land-timeout-wording.md \
-  .ai-harness/cards/0e8ffe99-dd4c-408c-bc8a-62f204966e40-health-mirror-pull.md
+  .ai-harness/cards/0e8ffe99-dd4c-408c-bc8a-62f204966e40-health-mirror-pull.md \
+  .ai-harness/cards/0b38756c-411c-47e6-8036-f21de5294757-ui-testable.md
 do
   "$harness" card new --addr "$addr" --board build --template story --project graeme-lockley/ai-harness --from "$f"
 done

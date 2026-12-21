@@ -37,6 +37,11 @@ Do **not** tick Tasks or Quality — those gates run later.
    - Logging: `INFO` fields for new state changes; never credentials or card bodies.
    **Approach** holds rejected alternatives (one line each on why not), the test names that
    lock the behaviour, and how you will keep 100% coverage (which error paths).
+   **Every claim must be provable by an automated test.** Review cannot tick "Tests prove the
+   claim" for a manual script, and it cannot add tests, so a card that scopes tests out fails
+   at review. If the area has no test setup (e.g. `ui/`), the **first** Task graph node adds
+   it, or write stuck and name the card that must come first. Never plan a manual check as the
+   proof.
 4. **Stage the work.** **Task graph** is a mermaid `flowchart TD` of **commits**, not a wish
    list. One node = one conventional commit that leaves the tree green. Edges are “must land
    before”. No node does two things (code+docs of different packages is two nodes). If the

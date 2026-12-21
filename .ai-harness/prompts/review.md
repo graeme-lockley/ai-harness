@@ -24,6 +24,11 @@ Write **Review** as a short report:
 4. **Logs?** No credentials, tokens, or card bodies.
 5. **Git?** Conventional commits, `Card:` footer, branch is not main.
 
+A **Human waiver** on the card (a dated entry under Acceptance criteria naming the gap and the
+follow-up card) is the human's decision, not yours to overrule: if the work matches what the
+waiver accepts, tick the box it covers and quote the waiver in Review. A waiver never covers
+anything it does not name.
+
 Then tick **Quality** honestly. An unticked box is a fail of the quality gate — that is the
 point. If you cannot tick one, leave it unticked and say why in Review. Do not tick to pass.
 
