@@ -564,3 +564,46 @@ func TestList_Errors(t *testing.T) {
 		t.Error("expected error on closed store")
 	}
 }
+
+func TestRefresh(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.remote(t, "acme/a")
+	p, _, err := f.reg.Register(ctx, "https://github.com/acme/a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var notified []string
+	f.reg.SetNotifier(func(id string) { notified = append(notified, id) })
+
+	testgit.Commit(t, f.remotes["acme/a"], "main", "NEW.md", "x")
+	dir, err := f.reg.Refresh(ctx, "acme/a")
+	if err != nil || dir != filepath.Join(f.reposDir, "acme", "a") {
+		t.Fatalf("refresh = %q, %v", dir, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "NEW.md")); err != nil {
+		t.Errorf("refresh did not pull: %v", err)
+	}
+	if !reflect.DeepEqual(notified, []string{p.ID}) {
+		t.Errorf("notified = %v", notified)
+	}
+	if pull := f.records(t, "pull"); len(pull) != 1 || pull[0]["up_to_date"] != false {
+		t.Errorf("pull records = %v", pull)
+	}
+
+	testgit.Run(t, dir, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone"))
+	if dir2, err := f.reg.Refresh(ctx, "acme/a"); !errors.Is(err, ErrGit) || dir2 != dir {
+		t.Errorf("failed pull = %q, %v", dir2, err)
+	}
+	if ps, _ := f.reg.List(ctx); ps[0].State != StateError {
+		t.Errorf("a failed refresh is not recorded: %+v", ps[0])
+	}
+
+	if _, err := f.reg.Refresh(ctx, "acme/none"); !errors.Is(err, ErrUnknownProject) {
+		t.Errorf("unknown project: %v", err)
+	}
+	f.st.Close()
+	if _, err := f.reg.Refresh(ctx, "acme/a"); err == nil || errors.Is(err, ErrUnknownProject) {
+		t.Errorf("closed store: %v", err)
+	}
+}

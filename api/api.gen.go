@@ -136,6 +136,7 @@ func (e CardReorderRequestTo) Valid() bool {
 const (
 	CardRunKindAction  CardRunKind = "action"
 	CardRunKindGate    CardRunKind = "gate"
+	CardRunKindLand    CardRunKind = "land"
 	CardRunKindPublish CardRunKind = "publish"
 )
 
@@ -145,6 +146,8 @@ func (e CardRunKind) Valid() bool {
 	case CardRunKindAction:
 		return true
 	case CardRunKindGate:
+		return true
+	case CardRunKindLand:
 		return true
 	case CardRunKindPublish:
 		return true
@@ -475,9 +478,11 @@ type CardRun struct {
 	EndedAt string `json:"ended_at"`
 
 	// ExitCode Null until the command exits, and when it timed out or could not start
-	ExitCode *int        `json:"exit_code"`
-	Id       string      `json:"id"`
-	Kind     CardRunKind `json:"kind"`
+	ExitCode *int   `json:"exit_code"`
+	Id       string `json:"id"`
+
+	// Kind `land` is a `publish` step that lands the card branch onto `main`
+	Kind CardRunKind `json:"kind"`
 
 	// Log Path of the run's log file on the server host; empty for a card gate
 	Log string `json:"log"`
@@ -497,7 +502,7 @@ type CardRun struct {
 	Summary string `json:"summary"`
 }
 
-// CardRunKind defines model for CardRun.Kind.
+// CardRunKind `land` is a `publish` step that lands the card branch onto `main`
 type CardRunKind string
 
 // Column defines model for Column.

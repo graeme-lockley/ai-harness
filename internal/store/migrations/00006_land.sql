@@ -1,0 +1,46 @@
+-- +goose Up
+CREATE TABLE runs_new (
+    id         TEXT PRIMARY KEY,
+    card_id    TEXT NOT NULL REFERENCES cards (id),
+    project_id TEXT NOT NULL REFERENCES projects (id),
+    column_id  TEXT NOT NULL,
+    step       TEXT NOT NULL,
+    kind       TEXT NOT NULL CHECK (kind IN ('action', 'gate', 'publish', 'land')),
+    attempt    INTEGER NOT NULL,
+    started_at TEXT NOT NULL,
+    ended_at   TEXT,
+    outcome    TEXT CHECK (outcome IN ('ok', 'stuck', 'interrupted')),
+    exit_code  INTEGER,
+    summary    TEXT NOT NULL DEFAULT '',
+    log        TEXT NOT NULL,
+    model      TEXT NOT NULL DEFAULT ''
+);
+INSERT INTO runs_new (id, card_id, project_id, column_id, step, kind, attempt, started_at, ended_at, outcome, exit_code, summary, log, model)
+    SELECT id, card_id, project_id, column_id, step, kind, attempt, started_at, ended_at, outcome, exit_code, summary, log, model FROM runs;
+DROP TABLE runs;
+ALTER TABLE runs_new RENAME TO runs;
+CREATE INDEX runs_card ON runs (card_id, started_at);
+
+-- +goose Down
+CREATE TABLE runs_old (
+    id         TEXT PRIMARY KEY,
+    card_id    TEXT NOT NULL REFERENCES cards (id),
+    project_id TEXT NOT NULL REFERENCES projects (id),
+    column_id  TEXT NOT NULL,
+    step       TEXT NOT NULL,
+    kind       TEXT NOT NULL CHECK (kind IN ('action', 'gate', 'publish')),
+    attempt    INTEGER NOT NULL,
+    started_at TEXT NOT NULL,
+    ended_at   TEXT,
+    outcome    TEXT CHECK (outcome IN ('ok', 'stuck', 'interrupted')),
+    exit_code  INTEGER,
+    summary    TEXT NOT NULL DEFAULT '',
+    log        TEXT NOT NULL,
+    model      TEXT NOT NULL DEFAULT ''
+);
+INSERT INTO runs_old (id, card_id, project_id, column_id, step, kind, attempt, started_at, ended_at, outcome, exit_code, summary, log, model)
+    SELECT id, card_id, project_id, column_id, step, CASE kind WHEN 'land' THEN 'publish' ELSE kind END,
+        attempt, started_at, ended_at, outcome, exit_code, summary, log, model FROM runs;
+DROP TABLE runs;
+ALTER TABLE runs_old RENAME TO runs;
+CREATE INDEX runs_card ON runs (card_id, started_at);

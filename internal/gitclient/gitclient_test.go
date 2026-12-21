@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -177,5 +178,216 @@ func TestPull_RevParseAfterError(t *testing.T) {
 	failRevParse(t, 2)
 	if _, _, err := (Exec{}).Pull(ctx, dir); err == nil {
 		t.Fatal("expected error")
+	}
+}
+
+// landing is a workspace cloned from a bare remote, on branch card with one commit main lacks.
+func landing(t *testing.T) (bare, dir string) {
+	t.Helper()
+	for k, v := range map[string]string{"GIT_AUTHOR_NAME": "test", "GIT_AUTHOR_EMAIL": "test@example.com",
+		"GIT_COMMITTER_NAME": "test", "GIT_COMMITTER_EMAIL": "test@example.com"} {
+		t.Setenv(k, v)
+	}
+	bare = testgit.Bare(t, "main", map[string]string{"README.md": "base\n"})
+	dir = filepath.Join(t.TempDir(), "ws")
+	if _, err := (Exec{}).Clone(context.Background(), bare, dir); err != nil {
+		t.Fatal(err)
+	}
+	testgit.Run(t, dir, "checkout", "-b", "card")
+	testgit.Write(t, filepath.Join(dir, "CARD.md"), "card\n")
+	testgit.Run(t, dir, "add", "-A")
+	testgit.Run(t, dir, "-c", "commit.gpgsign=false", "commit", "-m", "card work")
+	return bare, dir
+}
+
+func rev(t *testing.T, dir, ref string) string {
+	t.Helper()
+	return strings.TrimSpace(testgit.Run(t, dir, "rev-parse", ref))
+}
+
+// stubGit routes every git call through fake, which returns handled=false to run git for real.
+func stubGit(t *testing.T, fake func(args []string) (handled bool, out string, err error)) {
+	orig := runGit
+	t.Cleanup(func() { runGit = orig })
+	runGit = func(ctx context.Context, log *slog.Logger, dir string, args ...string) (string, error) {
+		if handled, out, err := fake(args); handled {
+			return out, err
+		}
+		return orig(ctx, log, dir, args...)
+	}
+}
+
+func TestLand_Clean(t *testing.T) {
+	bare, dir := landing(t)
+	var out bytes.Buffer
+	got, err := (Exec{}).Land(context.Background(), dir, "card", &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != (Landing{Commit: rev(t, dir, "card"), Tries: 1}) || rev(t, bare, "main") != got.Commit {
+		t.Errorf("landing = %+v, remote main = %s", got, rev(t, bare, "main"))
+	}
+	for _, want := range []string{"harness: push 1 of 3: card (" + got.Commit + ") to origin/main", "harness: landed card"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("log missing %q:\n%s", want, out.String())
+		}
+	}
+
+	out.Reset()
+	again, err := (Exec{}).Land(context.Background(), dir, "card", &out)
+	if err != nil || again != (Landing{Commit: got.Commit, Already: true}) {
+		t.Errorf("second land = %+v, %v", again, err)
+	}
+	if !strings.Contains(out.String(), "is already on origin/main") {
+		t.Errorf("log = %s", out.String())
+	}
+}
+
+func TestLand_MainMoved(t *testing.T) {
+	bare, dir := landing(t)
+	testgit.Commit(t, bare, "main", "OTHER.md", "other")
+	moved := rev(t, bare, "main")
+	got, err := (Exec{}).Land(context.Background(), dir, "card", io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rev(t, bare, "main") != got.Commit || rev(t, bare, "main~1") != moved {
+		t.Errorf("main was not fast-forwarded onto the rebased card: %+v", got)
+	}
+}
+
+func TestLand_Conflict(t *testing.T) {
+	bare, dir := landing(t)
+	testgit.Write(t, filepath.Join(dir, "README.md"), "card side\n")
+	testgit.Run(t, dir, "-c", "commit.gpgsign=false", "commit", "-am", "card readme")
+	testgit.Commit(t, bare, "main", "README.md", "main side\n")
+	before := rev(t, bare, "main")
+	_, err := (Exec{}).Land(context.Background(), dir, "card", io.Discard)
+	if err == nil || err.Error() != "rebase of card onto origin/main conflicts in: README.md" {
+		t.Fatalf("err = %v", err)
+	}
+	if rev(t, bare, "main") != before {
+		t.Error("a conflicted land moved main")
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".git", "rebase-merge")); !os.IsNotExist(err) {
+		t.Errorf("rebase was not aborted: %v", err)
+	}
+}
+
+func TestLand_RebaseFailsWithoutConflict(t *testing.T) {
+	bare, dir := landing(t)
+	testgit.Commit(t, bare, "main", "OTHER.md", "other")
+	stubGit(t, func(args []string) (bool, string, error) {
+		return args[0] == "rebase" && args[1] == "origin/main", "", errors.New("no identity")
+	})
+	_, err := (Exec{}).Land(context.Background(), dir, "card", io.Discard)
+	if err == nil || err.Error() != "rebase of card onto origin/main failed: no identity" {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestLand_PushRace(t *testing.T) {
+	bare, dir := landing(t)
+	pushes := 0
+	stubGit(t, func(args []string) (bool, string, error) {
+		if args[0] == "push" {
+			pushes++
+			if pushes == 1 {
+				testgit.Commit(t, bare, "main", "RACE.md", "race")
+			}
+		}
+		return false, "", nil
+	})
+	var out bytes.Buffer
+	got, err := (Exec{}).Land(context.Background(), dir, "card", &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Tries != 2 || rev(t, bare, "main") != got.Commit {
+		t.Errorf("landing = %+v", got)
+	}
+	if !strings.Contains(out.String(), "harness: push rejected:") || !strings.Contains(out.String(), "push 2 of 3") {
+		t.Errorf("log = %s", out.String())
+	}
+}
+
+func TestLand_PushRejectedEveryTime(t *testing.T) {
+	bare, dir := landing(t)
+	stubGit(t, func(args []string) (bool, string, error) {
+		if args[0] == "push" {
+			testgit.Commit(t, bare, "main", "RACE.md", rev(t, bare, "main"))
+		}
+		return false, "", nil
+	})
+	_, err := (Exec{}).Land(context.Background(), dir, "card", io.Discard)
+	if err == nil || !strings.HasPrefix(err.Error(), "push to main failed 3 times: git push origin card:main") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestLand_Refusals(t *testing.T) {
+	_, dir := landing(t)
+	for branch, want := range map[string]string{
+		"":     "no card branch to land: facts.branch is not set",
+		"main": "no card branch to land: facts.branch is not set",
+		"nope": "branch nope is not in the workspace",
+	} {
+		if _, err := (Exec{}).Land(context.Background(), dir, branch, io.Discard); err == nil || err.Error() != want {
+			t.Errorf("%q: err = %v", branch, err)
+		}
+	}
+	testgit.Write(t, filepath.Join(dir, "README.md"), "edited\n")
+	testgit.Write(t, filepath.Join(dir, "new.txt"), "new\n")
+	if _, err := (Exec{}).Land(context.Background(), dir, "card", io.Discard); err == nil ||
+		err.Error() != "workspace has uncommitted changes: M README.md, ?? new.txt" {
+		t.Errorf("dirty: err = %v", err)
+	}
+	if _, err := (Exec{}).Land(context.Background(), t.TempDir(), "card", io.Discard); err == nil {
+		t.Error("expected land outside a repo to fail")
+	}
+}
+
+func TestLand_GitErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		fail func(args []string) bool
+		move bool
+	}{
+		{"fetch", func(a []string) bool { return a[0] == "fetch" }, false},
+		{"is-ancestor", func(a []string) bool { return a[0] == "merge-base" }, false},
+		{"landed tip", func(a []string) bool { return a[0] == "rev-parse" && a[1] == "card" }, true},
+		{"rebased tip", func(a []string) bool { return a[0] == "rev-parse" && a[1] == "card" }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, dir := landing(t)
+			if tc.move {
+				if _, err := (Exec{}).Land(context.Background(), dir, "card", io.Discard); err != nil {
+					t.Fatal(err)
+				}
+			}
+			stubGit(t, func(args []string) (bool, string, error) {
+				if tc.fail(args) {
+					return true, "", errors.New("boom")
+				}
+				return false, "", nil
+			})
+			if _, err := (Exec{}).Land(context.Background(), dir, "card", io.Discard); err == nil || err.Error() != "boom" {
+				t.Errorf("err = %v", err)
+			}
+		})
+	}
+}
+
+func TestIsAncestor(t *testing.T) {
+	_, dir := landing(t)
+	ctx := context.Background()
+	if ok, err := (Exec{}).IsAncestor(ctx, dir, "main", "card"); !ok || err != nil {
+		t.Errorf("main in card = %v, %v", ok, err)
+	}
+	if ok, err := (Exec{}).IsAncestor(ctx, dir, "card", "main"); ok || err != nil {
+		t.Errorf("card in main = %v, %v", ok, err)
+	}
+	if ok, err := (Exec{}).IsAncestor(ctx, dir, "nope", "main"); ok || err == nil {
+		t.Errorf("unknown commit = %v, %v", ok, err)
 	}
 }

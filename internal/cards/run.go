@@ -19,6 +19,7 @@ const (
 	KindAction  = board.ActionStep
 	KindGate    = "gate"
 	KindPublish = "publish"
+	KindLand    = board.Land
 )
 
 // Interrupted is the outcome of a run the server stopped before it reported.
@@ -166,12 +167,15 @@ func (s *Service) logWorkspace(ctx context.Context, msg string, c Card, ws strin
 }
 
 // commandStep is the command c is waiting to run: its current step in doing, or the column's
-// command publish in done.
+// command or land publish in done.
 func commandStep(b board.Board, col board.Column, c Card) (board.Step, string, bool) {
 	if c.Failed || c.Running != "" {
 		return board.Step{}, "", false
 	}
 	if c.Position.SubColumn == Done {
+		if st, ok := col.PublishLand(); ok {
+			return st, KindLand, col.Workable()
+		}
 		st, ok := col.PublishCommand()
 		return st, KindPublish, ok && col.Workable()
 	}
@@ -201,6 +205,9 @@ func (s *Service) Dispatch(ctx context.Context, id string) (execute.Job, error) 
 		RunID: s.newID(), Project: c.ProjectName, Card: c.ID, Step: st.Name, Kind: execute.KindCommand, Run: st.Run,
 		Timeout: st.Timeout, Remote: d.Remote, Branch: branch(c.Facts), Content: c.File, Facts: c.Facts,
 		Requirements: jobRequirements(col, c, d), Slot: -1,
+	}
+	if st.Kind == board.Land {
+		job.Kind = execute.KindLand
 	}
 	if st.Kind == board.Agent {
 		name, ok := col.Model(c.Attempts + 1)
@@ -304,8 +311,10 @@ func branch(facts map[string]any) string {
 
 // Complete ends a run in flight. The card file the command left is taken back as an edit (the
 // fixed header kept) and its facts are merged. ok moves the card to its next step, or for a
-// publish to published, releasing its workspace; anything else counts an attempt as Answer's
-// fail does. A card that can no longer be placed on its board is failed instead.
+// publish or land to published, releasing its workspace; anything else counts an attempt as
+// Answer's fail does, except that a land that is not ok fails the card at once, in done with its
+// workspace, so a restart retries only the land. A card that can no longer be placed on its
+// board is failed instead.
 func (s *Service) Complete(ctx context.Context, res execute.Result) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -343,10 +352,12 @@ func (s *Service) Complete(ctx context.Context, res execute.Result) error {
 		c.Facts[k] = v
 	}
 	switch {
-	case res.Outcome == execute.OK && kind == KindPublish:
+	case res.Outcome == execute.OK && (kind == KindPublish || kind == KindLand):
 		c.Position, c.Step = Position{Column: col.ID, SubColumn: Published}, 0
 	case res.Outcome == execute.OK:
 		c.Step++
+	case kind == KindLand:
+		c.Attempts, c.Failed = c.Attempts+1, true
 	default:
 		c.Step, c.Attempts, c.Failed = failAttempt(c, col)
 	}
@@ -468,7 +479,8 @@ func exitCode(code int) any {
 }
 
 // Restart sends a failed card to the bottom of its column's ready with its attempts cleared,
-// releasing its workspace and agent slot.
+// releasing its workspace and agent slot. A card that failed in done — its publish failed — stays
+// there with its workspace and slot, cleared to retry only the publish.
 func (s *Service) Restart(ctx context.Context, ref string) (Card, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -480,9 +492,16 @@ func (s *Service) Restart(ctx context.Context, ref string) (Card, error) {
 		return Card{}, fmt.Errorf("%w: card %s is in %s and has not failed", ErrNotFailed, c.ID, label(c.Position))
 	}
 	at := s.now().UTC().Format(time.RFC3339)
+	inDone := c.Position.SubColumn == Done
 	var ws string
 	if _, err := s.store.Mutate(ctx, func(tx *sql.Tx, seq int64) (err error) {
-		ws, err = requeue(ctx, tx, c, "")
+		if inDone {
+			err = tx.QueryRowContext(ctx,
+				`UPDATE cards SET attempts = 0, failed = 0 WHERE id = ? AND column_id = ? AND sub_column = ? AND failed = 1 AND run_id IS NULL
+				 RETURNING id`, c.ID, c.Position.Column, Done).Scan(new(string))
+		} else {
+			ws, err = requeue(ctx, tx, c, "")
+		}
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("%w: card %s moved", ErrNotFailed, c.ID)
 		}
@@ -495,9 +514,14 @@ func (s *Service) Restart(ctx context.Context, ref string) (Card, error) {
 	}); err != nil {
 		return Card{}, err
 	}
-	c.Position.SubColumn, c.Step, c.Attempts, c.Failed = Ready, 0, 0, false
-	s.log.InfoContext(ctx, "card restarted", "card", c.ID, "column", c.Position.Column)
-	s.logSlot(ctx, "slot released", c, c.Slot)
+	c.Attempts, c.Failed = 0, false
+	if !inDone {
+		c.Position.SubColumn, c.Step = Ready, 0
+	}
+	s.log.InfoContext(ctx, "card restarted", "card", c.ID, "column", c.Position.Column, "sub_column", c.Position.SubColumn)
+	if !inDone {
+		s.logSlot(ctx, "slot released", c, c.Slot)
+	}
 	s.logWorkspace(ctx, "workspace released", c, ws)
 	s.notify(c.ProjectID)
 	s.decorate(ctx, &c)
@@ -521,13 +545,15 @@ func requeue(ctx context.Context, tx *sql.Tx, c Card, run string) (string, error
 
 // inFlight is a run the store still has in flight, with its card.
 type inFlight struct {
-	c         Card
-	run, step string
+	c               Card
+	run, step, kind string
 }
 
 // Requeue recovers from a stop with runs in flight: each such run is marked interrupted and its
-// card goes back to the bottom of its column's ready, releasing its workspace and agent slot. The server calls
-// it before the coordinator starts.
+// card goes back to the bottom of its column's ready, releasing its workspace and agent slot. The
+// run of an interrupted land is its write-ahead intent: its card stays in done with its
+// workspace, so the land is run again and git says whether it already happened. The server
+// calls it before the coordinator starts.
 func (s *Service) Requeue(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -543,7 +569,12 @@ func (s *Service) Requeue(ctx context.Context) error {
 			if err := endRun(ctx, tx, now, res); err != nil {
 				return err
 			}
-			ws, err = requeue(ctx, tx, f.c, f.run)
+			if f.kind == KindLand {
+				err = tx.QueryRowContext(ctx, `UPDATE cards SET run_id = NULL WHERE id = ? AND run_id = ? RETURNING id`,
+					f.c.ID, f.run).Scan(new(string))
+			} else {
+				ws, err = requeue(ctx, tx, f.c, f.run)
+			}
 			if errors.Is(err, sql.ErrNoRows) {
 				return fmt.Errorf("%w: card %s moved", ErrWrongPosition, f.c.ID)
 			}
@@ -554,12 +585,14 @@ func (s *Service) Requeue(ctx context.Context) error {
 		}); err != nil {
 			return err
 		}
-		to := f.c.Position
-		to.SubColumn = Ready
-		s.log.WarnContext(ctx, "run interrupted", "card", f.c.ID, "run_id", f.run, "step", f.step)
-		s.log.InfoContext(ctx, "card moved", "card", f.c.ID, "from", label(f.c.Position), "to", label(to))
-		s.logSlot(ctx, "slot released", f.c, f.c.Slot)
-		s.logWorkspace(ctx, "workspace released", f.c, ws)
+		s.log.WarnContext(ctx, "run interrupted", "card", f.c.ID, "run_id", f.run, "step", f.step, "kind", f.kind)
+		if f.kind != KindLand {
+			to := f.c.Position
+			to.SubColumn = Ready
+			s.log.InfoContext(ctx, "card moved", "card", f.c.ID, "from", label(f.c.Position), "to", label(to))
+			s.logSlot(ctx, "slot released", f.c, f.c.Slot)
+			s.logWorkspace(ctx, "workspace released", f.c, ws)
+		}
 		s.notify(f.c.ProjectID)
 	}
 	return nil
@@ -568,7 +601,7 @@ func (s *Service) Requeue(ctx context.Context) error {
 // inFlight lists the runs in flight, top of the board first.
 func (s *Service) inFlight(ctx context.Context) ([]inFlight, error) {
 	rows, err := s.store.DB().QueryContext(ctx,
-		`SELECT c.id, c.project_id, p.name, c.board, c.column_id, c.sub_column, c.slot, r.id, r.step
+		`SELECT c.id, c.project_id, p.name, c.board, c.column_id, c.sub_column, c.slot, r.id, r.step, r.kind
 		 FROM cards c JOIN runs r ON r.id = c.run_id JOIN projects p ON p.id = c.project_id ORDER BY c.rank, c.id`)
 	if err != nil {
 		return nil, err
@@ -578,7 +611,7 @@ func (s *Service) inFlight(ctx context.Context) ([]inFlight, error) {
 	for rows.Next() {
 		var f inFlight
 		if err := rows.Scan(&f.c.ID, &f.c.ProjectID, &f.c.ProjectName, &f.c.Board, &f.c.Position.Column,
-			&f.c.Position.SubColumn, &f.c.Slot, &f.run, &f.step); err != nil {
+			&f.c.Position.SubColumn, &f.c.Slot, &f.run, &f.step, &f.kind); err != nil {
 			return nil, err
 		}
 		found = append(found, f)

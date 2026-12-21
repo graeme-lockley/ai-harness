@@ -12,6 +12,7 @@ const (
 	Command = "command"
 	Card    = "card"
 	Agent   = "agent"
+	Land    = "land"
 )
 
 // Keep is the publish that keeps a column's output where it is.
@@ -83,6 +84,15 @@ func (c Column) PublishCommand() (Step, bool) {
 	return Step{Name: "publish", Kind: Command, Run: c.Publish.Run, Timeout: timeout(c.Publish.Timeout)}, true
 }
 
+// PublishLand is the column's `land` publish as a step, when it has one. It is bounded by the
+// publish's timeout like a command publish.
+func (c Column) PublishLand() (Step, bool) {
+	if c.Publish == nil || c.Publish.Type != Land {
+		return Step{}, false
+	}
+	return Step{Name: "publish", Kind: Land, Timeout: timeout(c.Publish.Timeout)}, true
+}
+
 // Attempts is how many times the column's action may be tried before the card is failed: the
 // sum of the escalation rungs' `attempts` (a rung of 0 counting as 1) for an agent action with
 // a ladder, else the action's `attempts`, or 1.
@@ -127,7 +137,7 @@ func (c Column) ladder() []Escalation {
 
 // Workable reports whether the coordinator can work a card through this column today: its
 // action is absent, `human`, `command` or `agent`, every gate is `human`, `command` or `card`,
-// and publish is absent, `keep` or `command`.
+// and publish is absent, `keep`, `command` or `land`.
 func (c Column) Workable() bool {
 	if c.Action != nil && c.Action.Type != Human && c.Action.Type != Command && c.Action.Type != Agent {
 		return false
@@ -137,13 +147,16 @@ func (c Column) Workable() bool {
 			return false
 		}
 	}
-	return c.Publish == nil || c.Publish.Type == Keep || c.Publish.Type == Command
+	return c.Publish == nil || c.Publish.Type == Keep || c.Publish.Type == Command || c.Publish.Type == Land
 }
 
-// NeedsWorkspace reports whether a card in this column runs a command or an agent, and so binds
-// a workspace from start until it is published.
+// NeedsWorkspace reports whether a card in this column runs a command, an agent or a land, and
+// so binds a workspace from start until it is published.
 func (c Column) NeedsWorkspace() bool {
 	if _, ok := c.PublishCommand(); ok {
+		return true
+	}
+	if _, ok := c.PublishLand(); ok {
 		return true
 	}
 	for _, s := range c.Steps() {

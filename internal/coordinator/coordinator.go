@@ -309,7 +309,8 @@ func NextMove(b board.Board, flow []cards.FlowCard, freeWorkspaces, freeSlots in
 			return ""
 		}},
 		{cards.Done, func(c cards.FlowCard, col board.Column) string {
-			if _, command := col.PublishCommand(); command {
+			_, command := col.PublishCommand()
+			if _, land := col.PublishLand(); command || land {
 				return verbIf(col.Workable() && canRun(c), Dispatch)
 			}
 			return verbIf(col.Workable(), Publish)

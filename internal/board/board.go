@@ -173,6 +173,13 @@ func LoadProject(repoDir string) (ProjectConfig, []Loaded, error) {
 			continue
 		}
 		b, errs := ParseBoard(ref.ID, data)
+		if cfg.Integration != "branch" {
+			for _, c := range b.Columns {
+				if c.Publish != nil && c.Publish.Type == Land {
+					errs = append(errs, fmt.Sprintf("columns.%s.publish: land needs integration: branch", c.ID))
+				}
+			}
+		}
 		loaded = append(loaded, Loaded{Ref: ref, Board: b, Errors: errs})
 	}
 	return cfg, loaded, nil

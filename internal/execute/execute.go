@@ -19,6 +19,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/graeme-lockley/ai-harness/internal/gitclient"
 )
 
 // Outcomes of a run.
@@ -40,12 +42,21 @@ const (
 type Git interface {
 	Clone(ctx context.Context, remote, dir string) (commit string, err error)
 	Freshen(ctx context.Context, dir, branch string) (commit string, err error)
+	Land(ctx context.Context, dir, branch string, out io.Writer) (gitclient.Landing, error)
+	IsAncestor(ctx context.Context, dir, commit, of string) (bool, error)
+}
+
+// Mirror keeps the server's `repos/<project>/` clones; Refresh pulls one and returns its
+// directory.
+type Mirror interface {
+	Refresh(ctx context.Context, project string) (dir string, err error)
 }
 
 // Kinds of job.
 const (
 	KindCommand = "command"
 	KindAgent   = "agent"
+	KindLand    = "land"
 )
 
 // Job is one command or agent step to run for a card.
@@ -54,7 +65,7 @@ type Job struct {
 	Project string
 	Card    string
 	Step    string
-	// Kind is KindCommand, or KindAgent for an agent step.
+	// Kind is KindCommand, KindAgent for an agent step, or KindLand to land Branch onto main.
 	Kind string
 	// Run is a command's shell command, run with `sh -c` in the workspace.
 	Run string
@@ -136,6 +147,7 @@ type Result struct {
 type Executor struct {
 	git    Git
 	agents Agents
+	mirror Mirror
 	home   string
 	log    *slog.Logger
 	shell  string
@@ -149,6 +161,10 @@ func New(git Git, home string, log *slog.Logger) *Executor {
 
 // SetAgents gives the executor its agent runner; until it is called every agent run is stuck.
 func (e *Executor) SetAgents(a Agents) { e.agents = a }
+
+// SetMirror gives the executor the `repos/` clones a land is confirmed in; until it is called
+// every land is stuck after its push.
+func (e *Executor) SetMirror(m Mirror) { e.mirror = m }
 
 // Run starts job and returns at once. done is called with the result from the run's goroutine,
 // and not at all when ctx is cancelled first.
@@ -196,12 +212,19 @@ func (e *Executor) run(ctx context.Context, job Job) (Result, bool) {
 	if job.Requirements != "" {
 		env = append(env, "HARNESS_REQUIREMENTS="+filepath.Join(dir, RequirementsFile))
 	}
-	if job.Kind == KindAgent {
+	switch job.Kind {
+	case KindAgent:
 		if !e.runAgent(ctx, job, logf, env, &res) {
 			return Result{}, false
 		}
-	} else if !e.runCommand(ctx, job, logf, env, &res) {
-		return Result{}, false
+	case KindLand:
+		if !e.runLand(ctx, job, logf, &res) {
+			return Result{}, false
+		}
+	default:
+		if !e.runCommand(ctx, job, logf, env, &res) {
+			return Result{}, false
+		}
 	}
 
 	if data, err := os.ReadFile(filepath.Join(dir, OutputFile)); err == nil {
@@ -271,6 +294,58 @@ func (e *Executor) prompt(job Job) (string, error) {
 		return "", fmt.Errorf("prompt: %w", err)
 	}
 	return strings.TrimRight(string(data), "\n") + "\n\n" + job.Appendix, nil
+}
+
+// runLand lands the card's branch from the workspace onto origin's main, then pulls the
+// project's `repos/` clone and confirms the landed commit is on main there too. Every step and
+// the evidence go to the run log; any failure makes the run stuck with it as the summary. It
+// reports false when ctx ended first.
+func (e *Executor) runLand(ctx context.Context, job Job, logf io.Writer, res *Result) bool {
+	tctx, cancel := context.WithTimeout(ctx, job.Timeout)
+	defer cancel()
+	landing, err := e.land(tctx, job, logf)
+	switch {
+	case ctx.Err() != nil:
+		return false
+	case err != nil:
+		res.Summary = err.Error()
+		fmt.Fprintf(logf, "harness: land failed: %s\n", res.Summary)
+		e.log.WarnContext(ctx, "land failed", "project", job.Project, "card", job.Card, "run_id", job.RunID,
+			"branch", job.Branch, "err", err)
+		return true
+	}
+	res.Outcome, res.ExitCode = OK, 0
+	res.Summary = fmt.Sprintf("landed %s at %s", job.Branch, landing.Commit)
+	if landing.Already {
+		res.Summary = fmt.Sprintf("%s was already on main at %s", job.Branch, landing.Commit)
+	}
+	e.log.InfoContext(ctx, "card landed", "project", job.Project, "card", job.Card, "run_id", job.RunID,
+		"branch", job.Branch, "commit", landing.Commit, "tries", landing.Tries, "already", landing.Already)
+	return true
+}
+
+// land does runLand's git work and checks its evidence.
+func (e *Executor) land(ctx context.Context, job Job, logf io.Writer) (gitclient.Landing, error) {
+	landing, err := e.git.Land(ctx, job.Dir, job.Branch, logf)
+	if err != nil {
+		return landing, err
+	}
+	if e.mirror == nil {
+		return landing, errors.New("no project mirror is configured to confirm the land")
+	}
+	dir, err := e.mirror.Refresh(ctx, job.Project)
+	if err != nil {
+		return landing, fmt.Errorf("pull repos/%s: %w", job.Project, err)
+	}
+	on, err := e.git.IsAncestor(ctx, dir, landing.Commit, "HEAD")
+	if err != nil {
+		return landing, err
+	}
+	if !on {
+		return landing, fmt.Errorf("%s is not on main in %s after the pull", landing.Commit, dir)
+	}
+	fmt.Fprintf(logf, "harness: evidence: %s is on origin/main and on main in %s\n", landing.Commit, dir)
+	return landing, nil
 }
 
 // runCommand runs a command job with `sh -c`, reporting false when ctx ended first.

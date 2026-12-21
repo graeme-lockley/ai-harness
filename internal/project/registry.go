@@ -171,28 +171,53 @@ func (r *Registry) Start(ctx context.Context, urls []string) error {
 		if listed[p.Name] {
 			continue
 		}
-		repo, _ := githubrepo.Parse(p.URL)
-		pullErr := r.ensureClone(ctx, repo)
-		if pullErr != nil {
-			r.log.WarnContext(ctx, "pull failed", "project", p.Name, "project_id", p.ID, "err", pullErr)
-		}
-		loaded, cfgErr := loadBoards(r.dir(repo))
-		if cfgErr != nil {
-			r.log.WarnContext(ctx, "project config invalid", "project", p.Name, "project_id", p.ID, "err", cfgErr)
-		}
-		r.cacheBoards(ctx, p, loaded)
-		r.cacheTemplates(ctx, p, template.LoadDir(r.dir(repo)))
-		switch {
-		case pullErr != nil:
-			r.errs[p.ID] = pullErr.Error()
-		case cfgErr != nil:
-			r.errs[p.ID] = cfgErr.Error()
-		default:
-			delete(r.errs, p.ID)
-		}
+		r.refresh(ctx, p)
 		order = append(order, p.ID)
 	}
 	return r.setOrder(ctx, order)
+}
+
+// Refresh pulls the named project's definition clone and reloads its boards and templates as
+// Start does, then tells the notifier. It returns the clone's directory, and the pull's error,
+// which is also recorded on the project.
+func (r *Registry) Refresh(ctx context.Context, projectName string) (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	p, found, err := r.find(ctx, projectName)
+	if err != nil {
+		return "", err
+	}
+	if !found {
+		return "", fmt.Errorf("%w: %s is not registered", ErrUnknownProject, projectName)
+	}
+	dir, pullErr := r.refresh(ctx, p)
+	r.notify(p.ID)
+	return dir, pullErr
+}
+
+// refresh pulls a registered project's clone, reloads its definitions and records whether it
+// is in error. It returns the clone's directory and the pull's error.
+func (r *Registry) refresh(ctx context.Context, p Project) (string, error) {
+	repo, _ := githubrepo.Parse(p.URL)
+	pullErr := r.ensureClone(ctx, repo)
+	if pullErr != nil {
+		r.log.WarnContext(ctx, "pull failed", "project", p.Name, "project_id", p.ID, "err", pullErr)
+	}
+	loaded, cfgErr := loadBoards(r.dir(repo))
+	if cfgErr != nil {
+		r.log.WarnContext(ctx, "project config invalid", "project", p.Name, "project_id", p.ID, "err", cfgErr)
+	}
+	r.cacheBoards(ctx, p, loaded)
+	r.cacheTemplates(ctx, p, template.LoadDir(r.dir(repo)))
+	switch {
+	case pullErr != nil:
+		r.errs[p.ID] = pullErr.Error()
+	case cfgErr != nil:
+		r.errs[p.ID] = cfgErr.Error()
+	default:
+		delete(r.errs, p.ID)
+	}
+	return r.dir(repo), pullErr
 }
 
 // Boards returns registered projects in serving order, each with its boards in priority order

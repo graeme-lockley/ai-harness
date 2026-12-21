@@ -181,6 +181,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 		executor := execute.New(g, layout.Root, log)
 		agentHub = runner.New(*runnerPath, log)
 		executor.SetAgents(agentHub)
+		executor.SetMirror(reg)
 		pool.SetSlots(svc, agentHub.Status)
 		loop := coordinator.New(svc, reg, executor, log)
 		pool.SetHooks(svc.SetAgents, loop.WakeAll, hub.Changed)

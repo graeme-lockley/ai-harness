@@ -954,7 +954,8 @@ components:
           description: "`action`, a gate id or `publish`"
         kind:
           type: string
-          enum: [action, gate, publish]
+          description: "`land` is a `publish` step that lands the card branch onto `main`"
+          enum: [action, gate, publish, land]
         attempt:
           type: integer
         started_at:

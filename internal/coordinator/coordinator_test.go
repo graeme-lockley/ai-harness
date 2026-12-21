@@ -175,6 +175,28 @@ func TestNextMove_Commands(t *testing.T) {
 	}
 }
 
+func TestNextMove_Land(t *testing.T) {
+	b := parse(t, twoHuman+"  - id: land\n    wip: 1\n    publish: { type: land }\n")
+	bound := fc("d", "normal", "land", "done", 0, 0)
+	bound.Bound = true
+	failed := bound
+	failed.Failed = true
+	for _, tc := range []struct {
+		name string
+		c    cards.FlowCard
+		want Move
+	}{
+		{"a land publish dispatches", bound, Move{Dispatch, "d"}},
+		{"an unbound land waits for a workspace", fc("d", "normal", "land", "done", 0, 0), Move{}},
+		{"a failed land waits for a restart", failed, Move{}},
+	} {
+		got, found := NextMove(b, []cards.FlowCard{tc.c}, 0, 0)
+		if got != tc.want || found != (tc.want != Move{}) {
+			t.Errorf("%s: got %+v %v, want %+v", tc.name, got, found, tc.want)
+		}
+	}
+}
+
 // withAgent is an agent column after intake.
 const withAgent = `id: build
 version: 1

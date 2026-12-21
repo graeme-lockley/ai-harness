@@ -3,7 +3,9 @@ package gitclient
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os/exec"
 	"strings"
@@ -62,6 +64,96 @@ func (e Exec) Freshen(ctx context.Context, dir, branch string) (string, error) {
 		}
 	}
 	return runGit(ctx, e.Log, dir, "rev-parse", "HEAD")
+}
+
+// LandTries bounds how many times Land fetches, rebases and pushes when main moves under it.
+const LandTries = 3
+
+// Landing is what a successful Land did.
+type Landing struct {
+	// Commit is the card branch's tip, now an ancestor of origin's main.
+	Commit string
+	// Already is set when the tip was on main before this land pushed anything.
+	Already bool
+	// Tries is how many pushes were made.
+	Tries int
+}
+
+// Land puts the commits of branch in the clone at dir onto origin's main as a fast-forward:
+// it fetches, rebases branch onto origin/main when main has moved, and pushes branch to main,
+// fetching and rebasing again when the push loses a race, up to LandTries pushes. A branch
+// already on main is left alone, so landing twice is harmless. It refuses `main` itself, a
+// clone with uncommitted changes and a branch the clone does not have; a rebase that
+// conflicts is aborted and its conflicted files named. Each step is written to out.
+func (e Exec) Land(ctx context.Context, dir, branch string, out io.Writer) (Landing, error) {
+	if branch == "" || branch == "main" {
+		return Landing{}, errors.New("no card branch to land: facts.branch is not set")
+	}
+	status, err := runGit(ctx, e.Log, dir, "status", "--porcelain")
+	if err != nil {
+		return Landing{}, err
+	}
+	if status != "" {
+		return Landing{}, fmt.Errorf("workspace has uncommitted changes: %s", strings.Join(strings.Split(status, "\n"), ", "))
+	}
+	if _, err := runGit(ctx, e.Log, dir, "rev-parse", "--verify", "refs/heads/"+branch); err != nil {
+		return Landing{}, fmt.Errorf("branch %s is not in the workspace", branch)
+	}
+	var pushErr error
+	for try := 1; try <= LandTries; try++ {
+		if _, err := runGit(ctx, e.Log, dir, "fetch", "origin"); err != nil {
+			return Landing{}, err
+		}
+		landed, err := e.IsAncestor(ctx, dir, branch, "origin/main")
+		if err != nil {
+			return Landing{}, err
+		}
+		if landed {
+			tip, err := runGit(ctx, e.Log, dir, "rev-parse", branch)
+			if err != nil {
+				return Landing{}, err
+			}
+			fmt.Fprintf(out, "harness: %s (%s) is already on origin/main\n", branch, tip)
+			return Landing{Commit: tip, Already: try == 1, Tries: try - 1}, nil
+		}
+		if _, err := runGit(ctx, e.Log, dir, "rebase", "origin/main", branch); err != nil {
+			return Landing{}, e.conflict(ctx, dir, branch, err)
+		}
+		tip, err := runGit(ctx, e.Log, dir, "rev-parse", branch)
+		if err != nil {
+			return Landing{}, err
+		}
+		fmt.Fprintf(out, "harness: push %d of %d: %s (%s) to origin/main\n", try, LandTries, branch, tip)
+		if _, pushErr = runGit(ctx, e.Log, dir, "push", "origin", branch+":main"); pushErr != nil {
+			fmt.Fprintf(out, "harness: push rejected: %v\n", pushErr)
+			continue
+		}
+		fmt.Fprintf(out, "harness: landed %s (%s) on origin/main\n", branch, tip)
+		return Landing{Commit: tip, Tries: try}, nil
+	}
+	return Landing{}, fmt.Errorf("push to main failed %d times: %w", LandTries, pushErr)
+}
+
+// conflict aborts a failed rebase of branch and describes it by its conflicted files. A rebase
+// that failed before starting (no identity, say) has nothing to list or abort, so both are best
+// effort and the rebase's own error is the description.
+func (e Exec) conflict(ctx context.Context, dir, branch string, rebaseErr error) error {
+	files, _ := runGit(ctx, e.Log, dir, "diff", "--name-only", "--diff-filter=U")
+	_, _ = runGit(ctx, e.Log, dir, "rebase", "--abort")
+	if files == "" {
+		return fmt.Errorf("rebase of %s onto origin/main failed: %w", branch, rebaseErr)
+	}
+	return fmt.Errorf("rebase of %s onto origin/main conflicts in: %s", branch, strings.Join(strings.Split(files, "\n"), ", "))
+}
+
+// IsAncestor reports whether commit is an ancestor of (or is) of in the clone at dir.
+func (e Exec) IsAncestor(ctx context.Context, dir, commit, of string) (bool, error) {
+	_, err := runGit(ctx, e.Log, dir, "merge-base", "--is-ancestor", commit, of)
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func run(ctx context.Context, log *slog.Logger, dir string, args ...string) (string, error) {

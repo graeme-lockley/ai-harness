@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -29,6 +31,13 @@ type fakeGit struct {
 	cloneErr error
 	freshErr error
 	freshens []string
+
+	landing     gitclient.Landing
+	landErr     error
+	landHook    func(ctx context.Context)
+	onMain      bool
+	ancestorErr error
+	ancestry    []string
 }
 
 func (f *fakeGit) Clone(_ context.Context, _, dir string) (string, error) {
@@ -47,6 +56,19 @@ func (f *fakeGit) Clone(_ context.Context, _, dir string) (string, error) {
 func (f *fakeGit) Freshen(_ context.Context, _, branch string) (string, error) {
 	f.freshens = append(f.freshens, branch)
 	return "c1", f.freshErr
+}
+
+func (f *fakeGit) Land(ctx context.Context, _, _ string, out io.Writer) (gitclient.Landing, error) {
+	if f.landHook != nil {
+		f.landHook(ctx)
+	}
+	fmt.Fprintln(out, "harness: fake land")
+	return f.landing, f.landErr
+}
+
+func (f *fakeGit) IsAncestor(_ context.Context, dir, commit, of string) (bool, error) {
+	f.ancestry = append(f.ancestry, dir+" "+commit+" "+of)
+	return f.onMain, f.ancestorErr
 }
 
 func job(t *testing.T, run string) Job {

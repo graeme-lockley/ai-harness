@@ -56,11 +56,11 @@ func TestColumnKinds(t *testing.T) {
 		{"human with command gate", Column{Action: human, Gates: []Gate{{ID: "g", Type: "command"}}}, true, true, false},
 		{"command publish", Column{Action: human, Publish: &Publish{Type: "command", Run: "x"}}, true, true, false},
 		{"agent action", Column{Action: agent}, true, true, true},
-		{"agent action with land publish", Column{Action: agent, Publish: &Publish{Type: "land"}}, false, true, true},
+		{"agent action with land publish", Column{Action: agent, Publish: &Publish{Type: "land"}}, true, true, true},
 		{"unknown action", Column{Action: &Action{Type: "robot"}}, false, false, false},
 		{"llm gate", Column{Action: human, Gates: []Gate{{ID: "g", Type: "llm"}}}, false, false, false},
 		{"agent publish", Column{Publish: &Publish{Type: "agent"}}, false, false, false},
-		{"land publish", Column{Publish: &Publish{Type: "land"}}, false, false, false},
+		{"land publish", Column{Publish: &Publish{Type: "land"}}, true, true, false},
 		{"card gate", Column{Action: human, Gates: []Gate{{ID: "g", Type: Card}}}, true, false, false},
 	}
 	for _, tc := range cases {
@@ -93,6 +93,16 @@ func TestColumnPublishAndAttempts(t *testing.T) {
 	}
 	if _, ok := (Column{Publish: &Publish{Type: "keep"}}).PublishCommand(); ok {
 		t.Error("keep is not a command publish")
+	}
+	land := Column{Publish: &Publish{Type: "land", Timeout: "2m"}}
+	if s, ok := land.PublishLand(); !ok || s != (Step{Name: "publish", Kind: Land, Timeout: 2 * time.Minute}) {
+		t.Errorf("land publish = %+v %v", s, ok)
+	}
+	if _, ok := c.PublishLand(); ok {
+		t.Error("a command publish is not a land")
+	}
+	if _, ok := (Column{}).PublishLand(); ok {
+		t.Error("no publish is not a land")
 	}
 	if c.Attempts() != 3 || (Column{}).Attempts() != 1 || (Column{Action: &Action{Type: "human"}}).Attempts() != 1 {
 		t.Error("attempts default to 1 and come from the action")

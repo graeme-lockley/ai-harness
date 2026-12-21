@@ -199,6 +199,26 @@ func TestLoadProject(t *testing.T) {
 	}
 }
 
+func TestLoadProject_LandNeedsBranchIntegration(t *testing.T) {
+	landBoard := "id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    publish: { type: keep }\n  - id: ship\n    publish: { type: land }\n"
+	for integration, valid := range map[string]bool{"branch": true, "main": false} {
+		dir := writeProject(t, map[string]string{
+			"harness.yaml":        "integration: " + integration + "\nboards:\n  - { id: b, priority: 1 }\n",
+			"boards/b.board.yaml": landBoard,
+		})
+		_, loaded, err := LoadProject(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if loaded[0].Valid() != valid {
+			t.Errorf("%s: errors = %v", integration, loaded[0].Errors)
+		}
+		if !valid && !reflect.DeepEqual(loaded[0].Errors, []string{"columns.ship.publish: land needs integration: branch"}) {
+			t.Errorf("%s: errors = %v", integration, loaded[0].Errors)
+		}
+	}
+}
+
 func TestLoadProject_ConfigErrors(t *testing.T) {
 	if _, _, err := LoadProject(t.TempDir()); err == nil || !strings.Contains(err.Error(), "read harness.yaml") {
 		t.Errorf("missing: %v", err)

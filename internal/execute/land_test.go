@@ -1,0 +1,154 @@
+package execute
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/graeme-lockley/ai-harness/internal/gitclient"
+	"github.com/graeme-lockley/ai-harness/internal/testgit"
+)
+
+// mirror pulls a real `repos/` clone, or fails with err.
+type mirror struct {
+	dir   string
+	err   error
+	asked []string
+}
+
+func (m *mirror) Refresh(ctx context.Context, project string) (string, error) {
+	m.asked = append(m.asked, project)
+	if m.err != nil {
+		return "", m.err
+	}
+	if _, _, err := (gitclient.Exec{}).Pull(ctx, m.dir); err != nil {
+		return "", err
+	}
+	return m.dir, nil
+}
+
+func landJob(t *testing.T) Job {
+	j := job(t, "")
+	j.Kind, j.Step, j.Branch = KindLand, "publish", "card"
+	return j
+}
+
+func TestRun_LandReal(t *testing.T) {
+	for k, v := range map[string]string{"GIT_AUTHOR_NAME": "test", "GIT_AUTHOR_EMAIL": "test@example.com",
+		"GIT_COMMITTER_NAME": "test", "GIT_COMMITTER_EMAIL": "test@example.com"} {
+		t.Setenv(k, v)
+	}
+	ctx := context.Background()
+	bare := testgit.Bare(t, "main", testgit.HarnessFiles)
+	repos := filepath.Join(t.TempDir(), "repos")
+	if _, err := (gitclient.Exec{}).Clone(ctx, bare, repos); err != nil {
+		t.Fatal(err)
+	}
+	log, buf := logger()
+	e := New(gitclient.Exec{}, "/h", log)
+	m := &mirror{dir: repos}
+	e.SetMirror(m)
+
+	j := landJob(t)
+	j.Remote = bare
+	if _, err := (gitclient.Exec{}).Clone(ctx, bare, j.Dir); err != nil {
+		t.Fatal(err)
+	}
+	testgit.Run(t, j.Dir, "checkout", "-b", "card")
+	testgit.Write(t, filepath.Join(j.Dir, "CARD.md"), "card\n")
+	testgit.Run(t, j.Dir, "add", "-A")
+	testgit.Run(t, j.Dir, "-c", "commit.gpgsign=false", "commit", "-m", "card work")
+	tip := strings.TrimSpace(testgit.Run(t, j.Dir, "rev-parse", "card"))
+
+	res, ok := e.run(ctx, j)
+	if !ok || res.Outcome != OK || res.ExitCode != 0 || res.Summary != "landed card at "+tip {
+		t.Fatalf("result = %+v\n%s", res, readLog(t, j))
+	}
+	if strings.TrimSpace(testgit.Run(t, repos, "rev-parse", "HEAD")) != tip || m.asked[0] != "acme/tools" {
+		t.Errorf("repos/ was not pulled to the landed commit: %v", m.asked)
+	}
+	out := readLog(t, j)
+	if !strings.Contains(out, "harness: landed card ("+tip+") on origin/main") ||
+		!strings.Contains(out, "harness: evidence: "+tip+" is on origin/main and on main in "+repos) {
+		t.Errorf("log =\n%s", out)
+	}
+	landed := `"msg":"card landed","project":"acme/tools","card":"card-1","run_id":"r1","branch":"card","commit":"` + tip + `","tries":1,"already":false`
+	if !strings.Contains(buf.String(), landed) {
+		t.Errorf("server log missing %s:\n%s", landed, buf.String())
+	}
+
+	j.RunID = "r2"
+	if res, _ := e.run(ctx, j); res.Outcome != OK || res.Summary != "card was already on main at "+tip {
+		t.Errorf("second land = %+v", res)
+	}
+}
+
+func TestRun_LandFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		git     *fakeGit
+		mirror  *mirror
+		summary string
+	}{
+		{"land", &fakeGit{landErr: errors.New("rebase of card onto origin/main conflicts in: a.go")}, &mirror{},
+			"rebase of card onto origin/main conflicts in: a.go"},
+		{"no mirror", &fakeGit{landing: gitclient.Landing{Commit: "c9"}}, nil,
+			"no project mirror is configured to confirm the land"},
+		{"pull", &fakeGit{landing: gitclient.Landing{Commit: "c9"}}, &mirror{err: errors.New("offline")},
+			"pull repos/acme/tools: offline"},
+		{"ancestry", &fakeGit{landing: gitclient.Landing{Commit: "c9"}, ancestorErr: errors.New("bad object")}, &mirror{},
+			"bad object"},
+		{"not on main", &fakeGit{landing: gitclient.Landing{Commit: "c9"}}, &mirror{},
+			"c9 is not on main in /repos/acme/tools after the pull"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			log, buf := logger()
+			e := New(tc.git, "/h", log)
+			if tc.mirror != nil {
+				e.SetMirror(stubMirror{tc.mirror})
+			}
+			j := landJob(t)
+			res, ok := e.run(context.Background(), j)
+			if !ok || res.Outcome != Stuck || res.ExitCode != -1 || res.Summary != tc.summary {
+				t.Errorf("result = %+v", res)
+			}
+			if out := readLog(t, j); !strings.Contains(out, "harness: land failed: "+tc.summary+"\n") {
+				t.Errorf("log =\n%s", out)
+			}
+			if !strings.Contains(buf.String(), `"msg":"land failed","project":"acme/tools","card":"card-1","run_id":"r1","branch":"card","err":`) {
+				t.Errorf("server log =\n%s", buf.String())
+			}
+		})
+	}
+}
+
+func TestRun_LandOnMainChecksTheMirror(t *testing.T) {
+	g := &fakeGit{landing: gitclient.Landing{Commit: "c9", Tries: 2}, onMain: true}
+	log, _ := logger()
+	e := New(g, "/h", log)
+	e.SetMirror(stubMirror{&mirror{}})
+	if res, _ := e.run(context.Background(), landJob(t)); res.Outcome != OK || len(g.ancestry) != 1 || g.ancestry[0] != "/repos/acme/tools c9 HEAD" {
+		t.Errorf("result = %+v, ancestry = %v", res, g.ancestry)
+	}
+}
+
+func TestRun_LandShutdown(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	g := &fakeGit{landHook: func(context.Context) { cancel() }, landErr: context.Canceled}
+	log, _ := logger()
+	if _, ok := New(g, "/h", log).run(ctx, landJob(t)); ok {
+		t.Error("a land cut short by shutdown must not report")
+	}
+}
+
+// stubMirror answers Refresh from m without touching git: its error, or "/repos/<project>".
+type stubMirror struct{ m *mirror }
+
+func (s stubMirror) Refresh(_ context.Context, project string) (string, error) {
+	if s.m.err != nil {
+		return "", s.m.err
+	}
+	return s.m.dir + "/repos/" + project, nil
+}
