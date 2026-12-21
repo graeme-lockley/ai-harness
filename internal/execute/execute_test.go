@@ -185,6 +185,33 @@ func TestRun_Requirements(t *testing.T) {
 	}
 }
 
+func TestChildEnv(t *testing.T) {
+	t.Setenv("PROJECT_HOME", "/leaked")
+	t.Setenv("HARNESS_REQUIREMENTS", "/leaked.json")
+	t.Setenv("HARNESS_ADDR", "127.0.0.1:1")
+	got := ChildEnv([]string{"HARNESS_CARD=/c"})
+	has := func(prefix string) bool {
+		for _, kv := range got {
+			if strings.HasPrefix(kv, prefix) {
+				return true
+			}
+		}
+		return false
+	}
+	if has("PROJECT_HOME=") || has("HARNESS_REQUIREMENTS=") {
+		t.Errorf("ChildEnv kept an inherited run variable: %v", got)
+	}
+	if !has("HARNESS_ADDR=") {
+		t.Errorf("ChildEnv dropped HARNESS_ADDR: %v", got)
+	}
+	if !has("PATH=") {
+		t.Errorf("ChildEnv dropped PATH: %v", got)
+	}
+	if len(got) == 0 || got[len(got)-1] != "HARNESS_CARD=/c" {
+		t.Errorf("ChildEnv must end with env: %v", got)
+	}
+}
+
 // background starts a sleep in the background of a command, recording its pid in the
 // workspace's bg.pid.
 const background = `sleep 30 & echo $! > "$PROJECT_HOME/bg.pid"; `

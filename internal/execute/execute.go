@@ -361,6 +361,22 @@ func (e *Executor) land(ctx, tctx context.Context, job Job, logf io.Writer) (git
 	return landing, nil
 }
 
+// RunVars are the environment variables a run sets for its child. They are removed from the
+// inherited environment before the run's own are appended, so a child never sees the server's
+// own (the server may itself be running under a harness).
+var RunVars = []string{"PROJECT_HOME", "SYSTEM_HOME", "HARNESS_CARD", "HARNESS_FACTS",
+	"HARNESS_OUTPUT", "HARNESS_REQUIREMENTS"}
+
+// ChildEnv is the environment for a run's child: the process environment with every RunVars
+// entry removed, then env appended.
+func ChildEnv(env []string) []string {
+	kept := slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		return slices.Contains(RunVars, name)
+	})
+	return append(kept, env...)
+}
+
 // runCommand runs a command job with `sh -c`, reporting false when ctx ended first.
 func (e *Executor) runCommand(ctx context.Context, job Job, logf io.Writer, env []string, res *Result) bool {
 	tctx, cancel := context.WithTimeout(ctx, job.Timeout)
