@@ -1,15 +1,12 @@
 // Web UI for the harness API.
 //
 // Card markdown rule: card bodies are agent-written and agents read steerable repo content,
-// so any HTML derived from markdown is sanitised with DOMPurify (see PURIFY) before it reaches
+// so any HTML derived from markdown is sanitised with DOMPurify (see src/markdown.js) before it reaches
 // the DOM, and Mermaid runs with securityLevel "strict". `#tab-card` is the only markdown
 // sink; the raw edit textarea shows `c.file` untouched. There is no UI design document for
 // this rule to live in (docs/README.md says UI presentation is outside the docs spine).
-import { marked } from "marked";
-// Card bodies are agent-written and agents read steerable repo content, so rendered markdown
-// must be sanitised before it reaches the DOM. Pinned to a major like marked and mermaid.
-import DOMPurify from "dompurify";
 import mermaid from "mermaid";
+import { renderMarkdown } from "./markdown";
 
 // Card bodies are agent-written and agents read steerable repo content, so Mermaid must not
 // wire interactive handlers (click directives) or inject HTML labels.
@@ -18,15 +15,6 @@ mermaid.initialize({ startOnLoad: false, securityLevel: "strict" });
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const short = (id) => id.slice(0, 8);
-// Sanitiser policy for rendered card markdown, in one place. `class` is listed explicitly
-// because the Mermaid renderer override emits `<pre class="mermaid">` and `mermaid.run`
-// selects it via `#tab-card pre.mermaid`.
-const PURIFY = {
-  USE_PROFILES: { html: true },
-  ADD_ATTR: ["class"],
-  FORBID_TAGS: ["style", "form", "iframe", "object", "embed"],
-  FORBID_ATTR: ["style"],
-};
 const wsURL = (path) => `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${path}`;
 
 const state = {
@@ -294,13 +282,6 @@ async function renderDiagrams(root) {
     }
   }
   if (ok.length) mermaid.run({ nodes: ok }).catch(() => {});
-}
-
-function renderMarkdown(md) {
-  const renderer = new marked.Renderer();
-  const code = renderer.code.bind(renderer);
-  renderer.code = (src, lang, escaped) => lang === "mermaid" ? `<pre class="mermaid">${esc(src)}</pre>` : code(src, lang, escaped);
-  return DOMPurify.sanitize(marked.parse(md || "", { renderer, gfm: true }), PURIFY);
 }
 
 function renderActions() {
