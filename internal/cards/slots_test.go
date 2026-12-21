@@ -246,3 +246,62 @@ func TestSlots_Errors(t *testing.T) {
 		t.Error("free slots without the column must fail")
 	}
 }
+
+func TestSlots_ReleasedWhenACardReachesDone(t *testing.T) {
+	ctx := context.Background()
+	f := agentFixture(t, 1)
+	id := f.at(t, "build")
+	must(t, f.svc.Start(ctx, id))
+	if f.slot(t, id) != 0 || f.freeSlots(t) != 0 {
+		t.Fatalf("start held slot %d free %d", f.slot(t, id), f.freeSlots(t))
+	}
+	job := f.dispatch(t, id)
+	f.complete(t, execute.Result{RunID: job.RunID, Outcome: execute.OK})
+	if _, err := f.svc.Answer(ctx, id, AnswerRequest{Pass: true}); err != nil {
+		t.Fatal(err)
+	}
+	if f.slot(t, id) != 0 {
+		t.Fatal("a card still in doing keeps its slot")
+	}
+	must(t, f.svc.Finish(ctx, id))
+	if got := f.position(t, id); got.Position != (Position{"build", Done}) || got.Slot != nil {
+		t.Errorf("done = %+v slot %v", got.Position, got.Slot)
+	}
+	if f.freeSlots(t) != 1 {
+		t.Errorf("free slots at done = %d, want 1", f.freeSlots(t))
+	}
+	if r := f.records(t, "slot released"); len(r) != 1 || r[0]["slot"] != float64(0) ||
+		r[0]["card"] != id || r[0]["project"] != "acme/tools" {
+		t.Errorf("slot released = %v", r)
+	}
+}
+
+func TestSlots_FailedPublishHoldsNoSlot(t *testing.T) {
+	ctx := context.Background()
+	f := agentFixture(t, 1)
+	id := f.at(t, "build")
+	must(t, f.svc.Start(ctx, id))
+	job := f.dispatch(t, id)
+	f.complete(t, execute.Result{RunID: job.RunID, Outcome: execute.OK})
+	if _, err := f.svc.Answer(ctx, id, AnswerRequest{Pass: true}); err != nil {
+		t.Fatal(err)
+	}
+	must(t, f.svc.Finish(ctx, id))
+	for i := 0; i < 2; i++ {
+		job = f.dispatch(t, id)
+		f.complete(t, execute.Result{RunID: job.RunID, Outcome: execute.Stuck, Summary: "ship failed"})
+	}
+	c := f.position(t, id)
+	if c.Position != (Position{"build", Done}) || !c.Failed || c.Slot != nil {
+		t.Errorf("failed publish = %+v slot %v failed %v", c.Position, c.Slot, c.Failed)
+	}
+	if f.freeSlots(t) != 1 {
+		t.Errorf("a failed publish in done holds a slot: free = %d", f.freeSlots(t))
+	}
+	if f.free(t) != 0 {
+		t.Errorf("a failed publish in done must keep its workspace bound: free workspaces = %d", f.free(t))
+	}
+	if r := f.records(t, "slot released"); len(r) != 1 {
+		t.Errorf("slot released = %v", r)
+	}
+}

@@ -105,14 +105,23 @@ func (s *Service) Start(ctx context.Context, id string) error {
 	return err
 }
 
-// Finish moves a card from doing to done once every step has passed.
+// Finish moves a card from doing to done once every step has passed, releasing its agent slot:
+// nothing in done runs Pi.
 func (s *Service) Finish(ctx context.Context, id string) error {
-	return s.advance(ctx, id, Doing, func(c Card, col board.Column, _ board.Board) (Position, error) {
+	var c Card
+	err := s.advance(ctx, id, Doing, func(c Card, col board.Column, _ board.Board) (Position, error) {
 		if c.Step < len(col.Steps()) {
 			return Position{}, fmt.Errorf("%w: card %s still awaits %s", ErrWrongPosition, c.ID, col.Steps()[c.Step].Name)
 		}
 		return Position{Column: col.ID, SubColumn: Done}, nil
-	}, nil)
+	}, func(_ context.Context, _ *sql.Tx, card Card, _ board.Board, _ Position) error {
+		c = card
+		return nil
+	})
+	if err == nil {
+		s.logSlot(ctx, "slot released", c, c.Slot)
+	}
+	return err
 }
 
 // Publish moves a card from done to published when the column keeps its output, releasing
@@ -204,7 +213,7 @@ func (s *Service) advance(
 			        attempts = CASE WHEN ? THEN 0 ELSE attempts END, slot = CASE WHEN ? THEN NULL ELSE slot END
 			 WHERE id = ? AND column_id = ? AND sub_column = ? AND failed = 0 AND run_id IS NULL RETURNING id`,
 			to.Column, nullable(to.SubColumn), c.ProjectID, c.Board, to.Column, to.SubColumn, to.Column != c.Position.Column,
-			to.SubColumn == Published,
+			to.SubColumn == Published || to.SubColumn == Done,
 			c.ID, c.Position.Column, c.Position.SubColumn).Scan(new(string))
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("%w: card %s moved", ErrWrongPosition, c.ID)
