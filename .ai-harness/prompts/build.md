@@ -33,8 +33,14 @@ push-branch, then a card gate that every Task is ticked and Work log is non-empt
 - You **must not** treat that as the gate. Do not spend the budget re-running coverage or race
   “to be sure”. Do not tick Quality (review owns it). Do not land onto main.
 
-If a gate would fail and you know it, fix the product and commit again. Do not write a Work log
-that claims green when the tree is dirty.
+If a gate would fail **because of this card's work**, fix it and commit again. Do not write a
+Work log that claims green when the tree is dirty.
+
+If a gate fails for a reason **outside the Task graph** — a test in a package the card does not
+touch, the environment, the harness itself, a flaky tool — do **not** fix it here. Write
+`{"outcome":"stuck","summary":"gate <id> fails outside this card: <evidence>"}`. Fixing it on
+this branch is extra scope; the review column will fail the card for it, and the human cannot
+send it back to you.
 
 ## Commits
 

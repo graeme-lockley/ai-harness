@@ -16,6 +16,8 @@ The **Task graph** on the card is the program. You are the interpreter.
 5. Tick that one box on `$HARNESS_CARD`.
 6. Repeat until the checklist is complete.
 
-If a node is blocked by a missing fact in the plan, stop with stuck naming the node. Do not
+If a node is blocked by a missing fact in the plan, stop with stuck naming the node. If a gate
+fails outside the graph (another package, the environment, the harness), stop with stuck and
+the evidence — do not add an off-graph commit. Do not
 invent a twelfth commit the graph does not have. Do not push `main`. Do not push the card
 branch (a gate does).

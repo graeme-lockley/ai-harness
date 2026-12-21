@@ -26,6 +26,10 @@ Do **not** tick Tasks or Quality — those gates run later.
    and function names. If the card's Context is thin, thicken it from the code you read.
 2. **Explore the code.** Read the functions you will change and their tests. Do not guess at
    call sites. Note existing seams (package vars, `Git` interfaces, `httptest`).
+   **Verify every external command, flag and argument form you name** (git, go, bun, sqlite)
+   by running its `--help` or a throwaway invocation in a temp dir. The card's own text can be
+   wrong — e.g. `git push` has no `--ff-only`, and `rev-parse --verify` / `check-ref-format`
+   do not take `--`. Never copy a command from the card into Solution without checking it.
 3. **Choose a design.** **Solution** is the plan another agent will execute:
    - What is true after this card (observable, not “make it safer”).
    - Files and types that own the behaviour.

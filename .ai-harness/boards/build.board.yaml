@@ -116,8 +116,9 @@ columns:
       type: agent
       prompt: .ai-harness/prompts/review.md
       budget: 20m
+      # One attempt: review cannot change the branch, so a retry sees the same diff.
       escalation:
-        - { attempts: 2, model: reasoning }
+        - { attempts: 1, model: reasoning }
     gates:
       - id: quality
         type: card
