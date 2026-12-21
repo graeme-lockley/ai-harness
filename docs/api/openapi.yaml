@@ -5,6 +5,10 @@ info:
     HTTP request/response surface for ai-harness.
     Grown incrementally — see docs/api/README.md and ADR-0004.
     Conceptual owns which operations exist; this file owns the wire.
+
+    The server listens on loopback and only answers a loopback `Host` (or its
+    listen address) and an allowed `Origin`; any other request is refused with
+    403 and error code `forbidden_origin`.
   version: 0.1.0
 
 servers:
@@ -35,6 +39,8 @@ paths:
         projects. Does not imply the coordinator loop is running. When the store
         cannot be opened or read, the status is `unavailable` and the response is 503.
       responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "200":
           description: OK
           content:
@@ -70,6 +76,8 @@ paths:
             schema:
               $ref: "#/components/schemas/ProjectAddRequest"
       responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "201":
           description: Registered
           content:
@@ -140,6 +148,8 @@ paths:
             type: string
           description: Only boards with this id
       responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "200":
           description: OK
           content:
@@ -185,6 +195,8 @@ paths:
             schema:
               $ref: "#/components/schemas/CardNewRequest"
       responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "201":
           description: Created
           content:
@@ -236,6 +248,8 @@ paths:
       operationId: getCard
       summary: Read one card
       responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "200":
           description: OK
           content:
@@ -286,6 +300,8 @@ paths:
             schema:
               $ref: "#/components/schemas/CardContentRequest"
       responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "200":
           description: OK
           content:
@@ -338,6 +354,8 @@ paths:
       summary: Move a draft into the flow
       description: The author's "this card is finished" — `draft` to the bottom of the entry column's `ready`.
       responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "200":
           description: OK
           content:
@@ -389,6 +407,8 @@ paths:
             schema:
               $ref: "#/components/schemas/CardAnswerRequest"
       responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "200":
           description: OK
           content:
@@ -444,6 +464,8 @@ paths:
             schema:
               $ref: "#/components/schemas/CardReorderRequest"
       responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "200":
           description: OK
           content:
@@ -492,6 +514,8 @@ paths:
         Sends a failed card to the bottom of its column's `ready` with its attempts cleared and
         its workspace released; the coordinator starts it again from the column's action.
       responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "200":
           description: OK
           content:
@@ -532,6 +556,8 @@ paths:
         The same view as `agents` in `GET /health`: the live pool size N, how many slots are
         held, and each held slot. The agents stream (`/ws/agents`) pushes it on every change.
       responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "200":
           description: OK
           content:
@@ -567,6 +593,8 @@ paths:
             schema:
               $ref: "#/components/schemas/AgentsSetRequest"
       responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "200":
           description: OK
           content:
@@ -632,6 +660,8 @@ paths:
             type: integer
             minimum: 1
       responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "200":
           description: OK
           content:
@@ -678,6 +708,14 @@ components:
       description: A card GUID or any unique prefix of one
       schema:
         type: string
+
+  responses:
+    Forbidden:
+      description: "`forbidden_origin` — the request's Host or Origin is not the loopback listener or an allowed origin"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
 
 
   schemas:
