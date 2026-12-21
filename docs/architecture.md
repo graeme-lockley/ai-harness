@@ -63,11 +63,11 @@ Per-card workspace purge (disk housekeeping) stays separate from project purge.
 | Rule | Binding |
 |---|---|
 | **N** | Max **held agent slots** (server runtime config). A slot is a reservation, not a live Pi. |
-| **Pi** | Episodic: spawned only for agent / `llm` work via the runner wrapper. Idle while the slot is still held (card/command/human gates, between phases, `awaiting_human`, failed hold). |
+| **Pi** | Episodic: spawned only for agent / `llm` work via the runner wrapper. Idle while the slot is still held (card/command/human gates, between phases, `awaiting_human`, failed hold in `doing`); a card in `done` holds its workspace and no slot. |
 | **Workspace** | Holds work in progress for the card across those phases. |
-| **Who counts** | Slots held by columns that run an agent (action, `llm` gate, or agent publish), from `ready → doing` until `published`, including `failed` and `awaiting_human` holds; an exhausted column's `rework` hop releases its slot when it sends the card back. Columns made only of command, human and card steps do not consume N. |
+| **Who counts** | Slots held by columns that run an agent (action, `llm` gate, or agent publish), from `ready → doing` until `done`, including `failed` and `awaiting_human` holds in `doing`; the slot is released at `doing → done`, and an exhausted column's `rework` hop or `restart` releases it earlier. A card in `done` holds its workspace, not a slot. Columns made only of command, human and card steps do not consume N. |
 | **Raise N** | Effective on the next `start`. |
-| **Lower N** | **Burn-down.** Do not kill Pi to meet N. Refuse new starts while held slots exceed N; capacity returns as work reaches `published`, a `rework` hop sends the card back, or `restart` clears a hold. |
+| **Lower N** | **Burn-down.** Do not kill Pi to meet N. Refuse new starts while held slots exceed N; capacity returns as work reaches `done`, a `rework` hop sends the card back, or `restart` clears a hold in `doing`. |
 | **Not this** | `terminate` kills for shutdown; pool resize does not. |
 
 Detail and selection interaction stay Conceptual **Agent pool** / **Selection**.

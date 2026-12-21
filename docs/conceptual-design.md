@@ -198,9 +198,10 @@ deliberately rejects; using one of them is a defect in the document, not a style
 entered the flow yet; its author submits it with `harness card submit`. A card in `closed` has
 left the flow. A card in `stranded` lost its column; a human moves it into a named column with
 `harness move`. `failed` and `awaiting_human` are flags, not sub-columns. A failed card cannot
-continue. It keeps its sub-column, its WIP, and its allocation until a human clears it; the
-runner is dead and the agent slot stays taken. A waiting card is blocked on a human. It stays
-exactly where it is and keeps its WIP.
+continue. It keeps its sub-column, its WIP, and its workspace and branch until a human clears it;
+the runner is dead. An agent slot is kept while a failed card is in `doing`; one that failed in
+`done` holds no slot. A waiting card is blocked on a human. It stays exactly where it is and
+keeps its WIP.
 
 ### Moves
 
@@ -384,10 +385,11 @@ These are the load-bearing rules. Everything else is negotiable.
    published-but-unpulled work block new starts.
 8. **A card enters `doing` only when work actually starts on it.** A column that runs an agent —
    an agent action, an `llm` gate, or an agent publish — takes its allocation with the
-   `ready → doing` move and holds it until the card reaches `published`. A `failed` card has not
-   reached `published`; invariant 17 says a failed card holds its slot until `restart` clears it,
-   while an exhausted column with `rework` releases it when it sends the card back. The bound
-   workspace is held for that allocation; after release it returns to the pool and the next start
+   `ready → doing` move. Its **workspace** is held until the card reaches `published`, while its
+   **agent slot** is released when the card reaches `done`: nothing in `done` runs Pi, so the
+   workspace (not the slot) holds the line there. A `failed` card still in `doing` keeps its slot
+   until `restart` or an exhausted column's `rework` hop clears it (invariant 17); one failed in
+   `done` holds no slot. After release the workspace returns to the pool and the next start
    freshens (possibly another workspace). Columns are never pre-filled with cards nobody is
    working on.
 9. **The pull is separate from the start.** `published(here) → ready(selected next)` moves a
@@ -421,18 +423,20 @@ These are the load-bearing rules. Everything else is negotiable.
     and the emit still fits in its `wip`, the validated emit is held and the action is not run
     again. If the emit is larger than a target's `wip`, it can never land, and the card is marked
     `failed`.
-17. **A failed card holds the line.** It keeps its sub-column, its WIP, and its allocation —
-    workspace, branch, and agent slot — until a human clears it with `restart` — unless the
-    column declares where its failure goes: on attempt exhaustion a column with `rework` sends
-    the card back to its target's `ready`, releasing its allocation and recording `rework_from`
-    and `rework_count`, while the count is below `rework.limit` and the target has room. At the
+17. **A failed card holds the line.** It keeps its sub-column, its WIP, and its workspace and
+    branch until a human clears it with `restart` — unless the column declares where its failure
+    goes: on attempt exhaustion a column with `rework` sends the card back to its target's
+    `ready`, releasing its workspace and agent slot and recording `rework_from` and
+    `rework_count`, while the count is below `rework.limit` and the target has room. At the
     bound, or when the target is full, the card is marked `failed` in place. The runner is
-    already dead. The slot stays taken so the pool cannot spend it on another card. Releasing
-    the slot, or moving the card aside, hides a process defect and lets the board keep
-    producing it. A card whose **publish** failed is failed **in `done`**: it keeps its
-    workspace, branch and agent slot there, and `restart` clears `failed` and the attempt
-    count **in place**, so only the publish runs again. Every other failed card goes back to
-    its column's `ready`, releasing workspace and slot.
+    already dead. A card failed in `doing` still holds its agent slot so the pool cannot spend
+    it on another card; in `done` the slot was already released as the card entered `done`,
+    because nothing in `done` runs Pi, and the **workspace** is what holds the line there.
+    Releasing the workspace, or moving the card aside, hides a process defect and lets the
+    board keep producing it. A card whose **publish** failed is failed **in `done`**: it keeps
+    its workspace and branch there, and `restart` clears `failed` and the attempt count **in
+    place**, so only the publish runs again (unless `--to-action` sends it back to the action).
+    Every other failed card goes back to its column's `ready`, releasing workspace and slot.
 18. **Card content and status share the board clock.** The server owns the card. While a
     workspace is bound, freshen/materialize copies the card into the workspace; the end of the
     action, the gates, and publish each harvest it back. A human edit writes the store and
@@ -463,7 +467,7 @@ These are the load-bearing rules. Everything else is negotiable.
 | **next** | Exclusive successor list. Default: the next column in the board's declared order; after the last, `closed`. May name a preceding column (rework). |
 | **Sub-column** | `ready`, `doing`, `done`, `published`. All four count to WIP. |
 | **Holding column** | `draft`, `closed` and `stranded`. Outside the flow, not subject to WIP. |
-| **failed** | A flag on a card that cannot continue. It stays in its sub-column and keeps its WIP and its allocation, including the agent slot, after the runner is dead. A human clears it with `restart`. An exhausted column with `rework` sends the card back instead while its bound allows; at the bound or when the target is full the flag is set in place. |
+| **failed** | A flag on a card that cannot continue. It stays in its sub-column and keeps its WIP and its workspace and branch after the runner is dead; an agent slot is kept only while it is in `doing`, and released when the card reaches `done`. A human clears it with `restart` (retrying only the publish in `done`, or with `--to-action` sending it back to its column's action and discarding the workspace; `--fact` merges facts). An exhausted column with `rework` sends the card back instead while its bound allows; at the bound or when the target is full the flag is set in place. |
 | **Runner** | The server's Pi wrapper. Only agent backend. |
 | **Agent** | One running Pi process, allocated to a card. |
 | **Agent slot** | One unit of pool capacity. |
@@ -472,7 +476,7 @@ These are the load-bearing rules. Everything else is negotiable.
 | **Integration** | Project choice: `branch` (coordinator `land`) or `main` (the agent may push `main`). |
 | **Gate** | An executable acceptance criterion: `card`, `command`, `human`, or `llm`. |
 | **Attempt** | One action run for a card in a column. Counted per column, reset on pull. |
-| **Allocation** | `(card → workspace, branch, agent slot?, started_at)`. Taken at `ready → doing`, held until the card is `published`. Reserves the slot and owns the workspace WIP; it does **not** mean Pi is running the whole time. |
+| **Allocation** | `(card → workspace, branch, agent slot?, started_at)`. Taken at `ready → doing`; the workspace is held until the card is `published`, the agent slot only until the card reaches `done`. Reserves the slot and owns the workspace WIP; it does **not** mean Pi is running the whole time. |
 | **Workspace** | A reusable full clone of the project. Bound to a card while allocated; freshened on start; returned to the pool when the allocation ends. Not a worktree. |
 | **Held emit** | A validated emit recorded on the card until every target has room. Applied once. The action is not run again. |
 | **Verdict** | Structured output of an `llm` gate: pass/fail + reasons. |
@@ -836,7 +840,8 @@ that path. The agent, a command, or a human edit may change it.
 A workspace is a **full clone of the project**, not a worktree and not a permanent per-card
 directory. The server keeps a **pool** of them per project. An allocation binds one workspace to
 one card for the hold; when the allocation ends (`published`, a `rework` hop sending the card
-back, or `restart` clearing a failed hold), the workspace returns to the pool for another card. Binding: [ADR-0003](adr/0003-reusable-project-workspaces.md).
+back, or `restart` clearing a failed hold or sending a failed `done` card to its action), the
+workspace returns to the pool for another card. Binding: [ADR-0003](adr/0003-reusable-project-workspaces.md).
 
 **Freshen** runs when an agent **starts** a card on a workspace (pick-up for that column):
 
@@ -1029,9 +1034,11 @@ start_one():
   urgent it is. That is what "priority does not usurp WIP" means.
 - The pull never allocates; the start does. A card is never moved into `doing` before something
   is ready to work it.
-- When the column runs an agent, the allocation is held from `ready → doing` until the card reaches
-  `published`. A slow publish blocks its own agent, not anyone else's.
-- A human wait holds the agent slot too, deliberately.
+- When the column runs an agent, the workspace is held from `ready → doing` until the card reaches
+  `published`; the agent slot is released at `doing → done`. A slow publish blocks its own
+  workspace, not anyone else's slot.
+- A human wait holds the agent slot too, deliberately; a card in `done` (the publish phase) holds
+  the workspace and no slot.
 
 **The cost of prioritisation.** Card priority is compared before rank, so a `high` card at
 `intake` is started ahead of a `normal` card waiting at `merge.ready` — the fresher card wins,
@@ -1093,12 +1100,13 @@ Three distinct idle conditions, which `status` must tell apart:
 ```
 
 In a column that runs an agent, the **slot** is not released between the action and the publish.
-It holds the card — slot and workspace — from `ready → doing` until the card is `published`. Pi
-runs only for the agent/`llm` stretches; command and human gates run with the slot still held and
-Pi idle. A column that runs no agent holds only the workspace. Gates are delegated by the
-coordinator, not run inside the agent's action (invariant 6). Phases on that workspace stay
-serial (invariant 11). Once published, the slot is released; the next allocation may be this
-same card at its selected `next` (forward or rework), with the workspace already warm.
+It holds the workspace from `ready → doing` until the card is `published`, and the agent slot
+only until the card reaches `done`. Pi runs only for the agent/`llm` stretches; command and human
+gates in `doing` run with the slot still held and Pi idle, and once in `done` nothing runs Pi so
+the slot is released. A column that runs no agent holds only the workspace. Gates are delegated by
+the coordinator, not run inside the agent's action (invariant 6). Phases on that workspace stay
+serial (invariant 11). Once published, the workspace is released; the next allocation may be
+this same card at its selected `next` (forward or rework).
 
 When the card starts and its workspace is bound, the coordinator materializes it. At the end of the action, the
 gates, and publish, it harvests the gitignored copy into the store. Each step returns structured
@@ -1163,11 +1171,12 @@ space cannot take every child, the emit is held until it can. It is not applied 
 | `command` gate fails | Retry the action, with the gate output appended to the prompt |
 | `llm` gate returns `fail` | Retry the action, with the verdict and reasons appended |
 | `human` gate returns `fail` | Retry the action, with the human's note appended |
-| Publish fails | Mark the card `failed` in `done`, keeping its workspace, branch and slot. `restart` retries only the publish; `land` surfaces a git conflict by naming the conflicted files in the run summary |
+| Publish fails | Mark the card `failed` in `done`, keeping its workspace and branch (its agent slot was released on entering `done`). `restart` retries only the publish, or `--to-action` sends the card back to the column's action; `land` surfaces a git conflict by naming the conflicted files in the run summary |
+| Interrupted command publish or land | Leave the card in `done` with its workspace and mark the run `interrupted`; the coordinator dispatches the publish again (a publish command must be replayable; `land` already is) |
 | Emit does not currently fit | Hold the emit. The action is not retried |
 | Emit larger than the target `wip` | Mark the card `failed`. It can never be applied |
 | Attempt budget exceeded | Kill the agent run, count a failed attempt, retry in the same allocation |
-| Attempts exhausted | Card is marked `failed`. It stays in its sub-column, keeps its WIP and allocation, stops retrying, and waits for a human |
+| Attempts exhausted | Card is marked `failed`. It stays in its sub-column, keeps its WIP and its workspace and branch, stops retrying, and waits for a human; a card failed in `doing` keeps its agent slot, one that failed in `done` holds none |
 | Attempts exhausted in a column with `rework` | Send the card to the bottom of the target column's `ready`, clearing `step`, `attempts` and `failed`, releasing its workspace and agent slot, and recording `rework_from` and `rework_count`. Once `rework_count` reaches `rework.limit`, or if the target is full, mark the card `failed` in place as usual |
 | Runner silent past threshold | Probe it; no answer → kill the agent run, count a failed attempt, retry in the same allocation. The slot is not released |
 
@@ -1181,17 +1190,21 @@ Harvested content from a failed attempt stays in the store; the next attempt mat
 version.
 
 A failed card holds the line, unless its column's `rework` rule sent the card back on attempt
-exhaustion. Once `failed`, it keeps its sub-column, its WIP, and its allocation — workspace,
-branch, and agent slot — until a human clears it with `restart`. The runner is dead; the slot
-stays taken, so the pool cannot route around the card. On a column with finite WIP the column
-stops with it. On an `unlimited` column the held slot is what stops the line. Moving the card
-aside, or freeing the slot, hides a process defect and lets the board keep producing it.
+exhaustion. Once `failed`, it keeps its sub-column, its WIP, and its workspace and branch until a
+human clears it with `restart`. A card failed in `doing` also keeps its agent slot, so the pool
+cannot route around it. A card failed in `done` holds no slot — the slot was released when the
+card reached `done` — but its workspace still holds the line. The runner is dead. On a column
+with finite WIP the column stops with it. On an `unlimited` column the held slot (in `doing`) or
+workspace (in `done`) is what stops the line. Moving the card aside, or freeing the workspace,
+hides a process defect and lets the board keep producing it.
 
-`restart` on a card that failed in `done` (its publish failed) clears `failed` and the attempt
-count in place, keeping its workspace, branch and slot, so only the publish runs again. On any
-other failed card it sends the card back to the same column's `ready` and clears `failed`, the
-attempt count, and the agent slot; the workspace returns to the pool and the next start binds
-(possibly another) workspace and freshens.
+`restart` sends a failed card back to the same column's `ready` and clears `failed`, the attempt
+count, and the agent slot; the workspace returns to the pool and the next start binds (possibly
+another) workspace and freshens. A card that failed in `done` has an escape and a default: with
+`--to-action` it goes back to the column's action (releasing workspace and slot, discarding the
+workspace), while without it, or with `--fact`, it stays in `done`, clearing `failed` and
+attempts, keeping its workspace, retrying only the publish, and merging the facts. `--to-action`
+is never the default because it discards uncommitted work in the workspace.
 
 The single most important signal in the system is the failure evidence fed into the retry prompt.
 Without it, a retry is a re-roll.
@@ -1205,17 +1218,17 @@ there is agent or `llm` work** for that card; between phases the slot can stay h
 **workspace** keeps the work in progress.
 
 - A column **consumes a slot** when it runs an agent — an agent action, an `llm` gate, or an
-  agent publish. That slot is taken at `ready → doing` and held until the card reaches
-  `published`, or is released when a `rework` hop sends the card back or `restart` clears it
-  from `failed`. `failed` and `awaiting_human` on such a column keep the slot held even when no
-  Pi is live (invariants 8 and 17).
+  agent publish. That slot is taken at `ready → doing` and released when the card reaches
+  `done` (nothing in `done` runs Pi), or when a `rework` hop or `restart` sends the card back.
+  `failed` and `awaiting_human` in `doing` keep the slot held even when no Pi is live
+  (invariants 8 and 17); a card failed in `done` holds its workspace, not a slot.
 - A column made only of `command`, `human` and/or `card` steps **does not** consume a pool slot.
 - Concurrent Pi runs cannot exceed held slots, and held slots cannot exceed N.
 - **Raising N** takes effect on the next `start`: more free slots become available immediately.
 - **Lowering N** is a **burn-down**, not a kill. If held slots already exceed the new N, in-flight
   work continues; no Pi is killed to honour N. New starts are refused until held slots fall
-  to ≤ N (cards reach `published`, a `rework` hop sends the card back, or `restart` releases a
-  failed hold). `terminate` remains the only path that kills agents for server shutdown — not
+  to ≤ N (cards reach `done`, a `rework` hop sends the card back, or `restart` releases a
+  failed hold in `doing`). `terminate` remains the only path that kills agents for server shutdown — not
   for resizing the pool.
 
 ## Server lifecycle
@@ -1275,7 +1288,7 @@ harness agents                                     # running agents and the card
 harness logs <agent|card> -f                       # tail a run log
 harness answer <card> --pass|--fail --note "..." [--fact k=v]...  # human action/gate/publish + optional facts
 harness reorder <card> --top|--up|--down           # change rank inside a sub-column
-harness restart <card>                             # clear failed: in done retry only the publish; else back to ready
+harness restart <card> [--to-action] [--fact k=v]...  # clear failed and attempts; in done retry only publish unless --to-action (back to ready, discards workspace); --fact merges facts
 harness card new --board <id> --template <name> [--from <file|->] [--submit]   # create a card in draft
 harness card submit <card>                         # draft → entry column's ready: the card is finished
 harness card edit <card> [--from <file|->]         # write store + rematerialize workspace
