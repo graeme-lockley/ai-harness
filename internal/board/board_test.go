@@ -80,6 +80,117 @@ func TestParseBoard_ThisRepo(t *testing.T) {
 	}
 }
 
+func TestParseBoard_Rework(t *testing.T) {
+	const src = `id: delivery
+version: 1
+entry: a
+columns:
+  - id: a
+    wip: 1
+    action: { type: human }
+  - id: b
+    wip: 1
+    action: { type: human }
+    rework: { column: a, limit: 2 }
+  - id: c
+    wip: 1
+    rework: { column: a }
+`
+	b, errs := ParseBoard("delivery", []byte(src))
+	if len(errs) != 0 {
+		t.Fatalf("errors: %v", errs)
+	}
+	if b.Columns[1].Rework == nil || b.Columns[1].Rework.Column != "a" || b.Columns[1].Rework.Limit != 2 {
+		t.Errorf("rework = %+v", b.Columns[1].Rework)
+	}
+	if b.Columns[2].Rework == nil || b.Columns[2].Rework.Column != "a" || b.Columns[2].Rework.Limit != 0 {
+		t.Errorf("rework = %+v", b.Columns[2].Rework)
+	}
+	if to, limit, ok := b.Columns[1].ReworkTarget(); !ok || to != "a" || limit != 2 {
+		t.Errorf("ReworkTarget = %q %d %v", to, limit, ok)
+	}
+	if to, limit, ok := b.Columns[2].ReworkTarget(); !ok || to != "a" || limit != 1 {
+		t.Errorf("default ReworkTarget = %q %d %v", to, limit, ok)
+	}
+}
+
+func TestParseBoard_ReworkErrors(t *testing.T) {
+	cases := []struct {
+		name, yaml, want string
+	}{
+		{"unknown column", "id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    rework: { column: z }\n",
+			`column "a": rework column "z" does not exist`},
+		{"self", "id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    rework: { column: a }\n",
+			`column "a": rework column must not be itself`},
+		{"closed", "id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    rework: { column: closed }\n",
+			`column "a": rework column "closed" is a holding column`},
+		{"stranded", "id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    rework: { column: stranded }\n",
+			`column "a": rework column "stranded" is a holding column`},
+		{"limit zero", "id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    rework: { column: a, limit: 0 }\n",
+			`column "a": rework limit must be at least 1, not 0`},
+		{"limit word", "id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    rework: { column: a, limit: lots }\n",
+			`column "a": rework limit must be a positive integer, not "lots"`},
+		{"unknown key", "id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    rework: { column: a, limt: 2 }\n",
+			"field limt not found"},
+		{"not a mapping", "id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    rework: a\n",
+			"rework must be a mapping"},
+		{"column not a string", "id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    rework: { column: [a] }\n",
+			"yaml:"},
+	}
+	for _, tc := range cases {
+		_, errs := ParseBoard("b", []byte(tc.yaml))
+		if !strings.Contains(strings.Join(errs, "\n"), tc.want) {
+			t.Errorf("%s: errors %q, want one containing %q", tc.name, errs, tc.want)
+		}
+	}
+	const many = `id: b
+version: 1
+entry: a
+columns:
+  - id: a
+    rework: { column: a }
+  - id: b
+    rework: { column: missing }
+  - id: c
+    rework: { column: closed }
+  - id: d
+    rework: { column: a, limit: 0 }
+`
+	_, errs := ParseBoard("b", []byte(many))
+	want := []string{
+		`column "a": rework column must not be itself`,
+		`column "b": rework column "missing" does not exist`,
+		`column "c": rework column "closed" is a holding column`,
+		`column "d": rework limit must be at least 1, not 0`,
+	}
+	if !reflect.DeepEqual(errs, want) {
+		t.Errorf("collective errors = %q\nwant %q", errs, want)
+	}
+}
+
+func TestColumnReworkTarget(t *testing.T) {
+	cases := []struct {
+		name  string
+		col   Column
+		want  string
+		limit int
+		ok    bool
+	}{
+		{"none", Column{}, "", 0, false},
+		{"empty", Column{Rework: &Rework{}}, "", 0, false},
+		{"blank", Column{Rework: &Rework{Column: "  "}}, "", 0, false},
+		{"default", Column{Rework: &Rework{Column: "plan"}}, "plan", 1, true},
+		{"zero", Column{Rework: &Rework{Column: "plan", Limit: 0}}, "plan", 1, true},
+		{"explicit", Column{Rework: &Rework{Column: "plan", Limit: 3}}, "plan", 3, true},
+	}
+	for _, tc := range cases {
+		got, limit, ok := tc.col.ReworkTarget()
+		if got != tc.want || limit != tc.limit || ok != tc.ok {
+			t.Errorf("%s: ReworkTarget = %q %d %v, want %q %d %v", tc.name, got, limit, ok, tc.want, tc.limit, tc.ok)
+		}
+	}
+}
+
 func TestParseBoard_Invalid(t *testing.T) {
 	cases := []struct {
 		name, id, yaml, want string

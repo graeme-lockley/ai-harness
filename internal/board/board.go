@@ -45,6 +45,43 @@ type Column struct {
 	Gates   []Gate   `yaml:"gates"`
 	Publish *Publish `yaml:"publish"`
 	Next    []Next   `yaml:"next"`
+	// Rework declares where an exhausted failure goes instead of failing in place.
+	Rework *Rework `yaml:"rework"`
+}
+
+// Rework is a column's bounded way back to a column that can fix the failure.
+type Rework struct {
+	Column       string `yaml:"column"`
+	Limit        int    `yaml:"limit"`
+	limitSet     bool
+	invalidLimit string
+}
+
+// UnmarshalYAML records whether limit was given so validation can reject an explicit limit: 0
+// while keeping the default of 1, and reports unknown keys that KnownFields cannot see once a
+// custom unmarshaler owns the mapping.
+func (r *Rework) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind != yaml.MappingNode {
+		return fmt.Errorf("line %d: rework must be a mapping", node.Line)
+	}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		key, val := node.Content[i], node.Content[i+1]
+		switch key.Value {
+		case "column":
+			if err := val.Decode(&r.Column); err != nil {
+				return err
+			}
+		case "limit":
+			r.limitSet = true
+			if err := val.Decode(&r.Limit); err != nil {
+				r.invalidLimit = val.Value
+				r.Limit = 0
+			}
+		default:
+			return fmt.Errorf("line %d: field %s not found in type board.Rework", key.Line, key.Value)
+		}
+	}
+	return nil
 }
 
 // WIP is a column's limit: a positive integer, or `unlimited`.
@@ -319,6 +356,22 @@ func validate(b Board, wantID string) []string {
 		for _, n := range c.Next {
 			if n.Column != Closed && !ids[n.Column] {
 				add("column %q: next column %q does not exist", c.ID, n.Column)
+			}
+		}
+		if r := c.Rework; r != nil {
+			switch {
+			case r.Column == c.ID:
+				add("column %q: rework column must not be itself", c.ID)
+			case r.Column == Closed || r.Column == Stranded:
+				add("column %q: rework column %q is a holding column", c.ID, r.Column)
+			case !ids[r.Column]:
+				add("column %q: rework column %q does not exist", c.ID, r.Column)
+			}
+			switch {
+			case r.invalidLimit != "":
+				add("column %q: rework limit must be a positive integer, not %q", c.ID, r.invalidLimit)
+			case r.limitSet && r.Limit < 1:
+				add("column %q: rework limit must be at least 1, not %d", c.ID, r.Limit)
 			}
 		}
 	}

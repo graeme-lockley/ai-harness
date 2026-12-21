@@ -1,6 +1,9 @@
 package board
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // ActionStep names a column's action among its steps; gates are named by their ids.
 const ActionStep = "action"
@@ -179,6 +182,19 @@ func timeout(s string) time.Duration {
 		return d
 	}
 	return DefaultTimeout
+}
+
+// ReworkTarget is where an exhausted failure in this column goes: the target column and the
+// effective hop limit (default 1). It is false when the column declares no target.
+func (c Column) ReworkTarget() (string, int, bool) {
+	if c.Rework == nil || strings.TrimSpace(c.Rework.Column) == "" {
+		return "", 0, false
+	}
+	limit := c.Rework.Limit
+	if limit < 1 {
+		limit = 1
+	}
+	return c.Rework.Column, limit, true
 }
 
 // Open reports whether a column holding total cards across its four sub-columns can take one
