@@ -7,7 +7,10 @@ description: >-
 
 # Harness gates
 
-- The card file is `$HARNESS_CARD`. Facts JSON is `$HARNESS_FACTS`. Output JSON is `$HARNESS_OUTPUT`.
+- The card file is `$HARNESS_CARD` and the output file is `$HARNESS_OUTPUT` (both paths).
+  `$HARNESS_FACTS` is the facts JSON itself, not a path: `echo "$HARNESS_FACTS"`, never `cat`.
+- Your shell carries the harness's `HARNESS_*` variables. Run any local tests with them
+  scrubbed, as the gates do: `(. .ai-harness/gates/harness-env.sh; go test ./...)`.
 - **Keep-publish releases the workspace.** Anything a later column needs from git must already
   be on `origin/<facts.branch>`. That is why build ends with a push gate.
 - `land` runs in the **card workspace**, then pulls `repos/<project>/`. It does not merge on

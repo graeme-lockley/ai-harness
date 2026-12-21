@@ -8,7 +8,8 @@ Read these skills first, then follow them:
 3. `.pi/skills/conventional-commits/SKILL.md` — type(scope) and `Card: <guid>` footer
 4. `.pi/skills/deep-modules/SKILL.md` — if you must touch a seam
 
-The card is `$HARNESS_CARD`. Facts are `$HARNESS_FACTS` (JSON). You are already on
+The card is `$HARNESS_CARD` (a file path). `$HARNESS_FACTS` holds the facts JSON itself, not
+a path: `echo "$HARNESS_FACTS"`, never `cat` it. You are already on
 `facts.branch`. Do not checkout `main`. Do not push `main`. Do not `git push` at all —
 a later gate pushes the branch.
 
@@ -30,6 +31,9 @@ when that tree changed, every commit Conventional with `Card: <id>`, `facts.sha 
 push-branch, then a card gate that every Task is ticked and Work log is non-empty.
 
 - You **may** run a focused `go test` for the package you just changed so you are not surprised.
+  Your shell carries the harness's own `HARNESS_*` variables, which break tests that start
+  child processes (e.g. `TestRun_Requirements`). Run tests the way the gates do:
+  `(. .ai-harness/gates/harness-env.sh; go test ./internal/<pkg>/ -count=1)`.
 - You **must not** treat that as the gate. Do not spend the budget re-running coverage or race
   “to be sure”. Do not tick Quality (review owns it). Do not land onto main.
 

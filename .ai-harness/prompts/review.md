@@ -7,6 +7,11 @@ Read `.pi/skills/spec-spine/SKILL.md` if the card moved a design document.
 
 The card is `$HARNESS_CARD`. Inspect `git log origin/main..HEAD` and `git diff origin/main...HEAD`.
 
+Read the **whole** diff. Never pipe it through `head`, `tail` or a line cap: a review that did
+not see every changed line has not reviewed it. If it is large, start from
+`git diff --stat origin/main...HEAD` and read it one file at a time
+(`git diff origin/main...HEAD -- <file>`) until every file in the stat has been read.
+
 ## What to judge
 
 Write **Review** as a short report:

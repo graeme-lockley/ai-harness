@@ -2,7 +2,7 @@
 id: 5d2e7a19-3c84-4b6f-a1d0-9e8f2c7b4a63
 title: Command runs must not inherit the server's own harness env
 board: build
-priority: normal
+priority: high
 template: story
 created_at: 2026-12-21T14:45:00Z
 kind: defect
@@ -20,6 +20,8 @@ gates passes the server's value to its child, and `harness card check` reads the
 Strip those names from the inherited environment before appending the run's own. This was found
 on card `78f5bd1d`, whose build worked around it out of scope (dropped commit `8515135`); the
 gates now scrub the env (`.ai-harness/gates/harness-env.sh`), so this card is the product fix only.
+It bit again on card `44ef354d`: the build agent's shell carries `HARNESS_REQUIREMENTS`, so
+`TestRun_Requirements` failed locally and cost the agent several steps to diagnose.
 
 Out of scope: the gate scrub (already on main); agent runs' env (check whether the runner path
 has the same leak and say so in Risks, but fix only command runs unless the plan shows it is one
