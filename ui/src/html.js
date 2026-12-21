@@ -1,0 +1,93 @@
+// Pure HTML builders for the board page. They take the state they need as an argument
+// instead of closing over the module-level state, so `bun test` can drive them without a DOM.
+export const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+export const short = (id) => id.slice(0, 8);
+
+export function where(card) {
+  const p = card.position;
+  return p.sub_column ? `${p.column} / ${p.sub_column}` : p.column;
+}
+
+export function metaBits(card) {
+  const bits = [short(card.id), where(card), card.priority, `rev ${card.revision}`];
+  if (card.running) bits.push(`running ${card.running}`);
+  if (card.awaiting) bits.push(`awaits ${card.awaiting}`);
+  if (card.failed) bits.push(`FAILED after ${card.attempts}`);
+  return bits.join(" · ");
+}
+
+export function cardHTML(c, where, { selected, positions }) {
+  const prev = positions.get(c.id);
+  const moved = prev !== undefined && prev !== where;
+  positions.set(c.id, where);
+  const cls = ["card"];
+  if (c.failed) cls.push("failed");
+  else if (c.running) cls.push("running");
+  else if (c.awaiting) cls.push("awaiting");
+  if (c.id === selected) cls.push("sel");
+  if (moved) cls.push("flash");
+  const tags = [`<span>${short(c.id)}</span>`];
+  if (c.priority === "high") tags.push(`<span class="tag high">high</span>`);
+  if (c.failed) tags.push(`<span class="tag fail">failed</span>`);
+  if (c.running) tags.push(`<span class="tag run">▶ ${esc(c.running)}</span>`);
+  if (c.awaiting) tags.push(`<span class="tag wait">awaits ${esc(c.awaiting)}</span>`);
+  if (c.attempts) tags.push(`<span class="tag">tries ${c.attempts}</span>`);
+  return `<div class="${cls.join(" ")}" data-id="${c.id}"><div class="t">${esc(c.title)}</div><div class="m">${tags.join("")}</div></div>`;
+}
+
+export function listHTML(cards, where, ctx) {
+  return cards?.length ? cards.map((c) => cardHTML(c, where, ctx)).join("") : `<div class="empty">—</div>`;
+}
+
+export function holdingHTML(name, cards, ctx) {
+  return `<div class="column holding"><h2><span>${name}</span><span>${cards?.length || 0}</span></h2>${listHTML(cards, name, ctx)}</div>`;
+}
+
+export function boardHTML(b, ctx) {
+  const parts = [holdingHTML("draft", b.draft, ctx)];
+  for (const col of b.columns) {
+    const subs = ["ready", "doing", "done"];
+    if (col.publish !== "keep" || col.published?.length) subs.push("published");
+    const count = subs.reduce((n, s) => n + (col[s]?.length || 0), 0);
+    const meta = [col.action, col.wip ? `wip ${col.wip}` : "wip ∞", col.gates?.length ? `gates: ${col.gates.join(", ")}` : "", col.publish ? `publish: ${col.publish}` : ""]
+      .filter(Boolean).join(" · ");
+    parts.push(`<div class="column${col.full ? " full" : ""}">
+      <h2><span>${esc(col.id)}${col.id === b.entry ? " ⤵" : ""}</span><span>${count}</span></h2>
+      <div class="cmeta">${esc(meta)}</div>
+      ${subs.map((s) => `<div class="sub"><div class="sub-name">${s}</div>${listHTML(col[s], `${col.id}/${s}`, ctx)}</div>`).join("")}
+    </div>`);
+  }
+  parts.push(holdingHTML("closed", b.closed, ctx));
+  if (b.stranded?.length) parts.push(holdingHTML("stranded", b.stranded, ctx));
+  return parts.join("");
+}
+
+export function actionsHTML(c) {
+  const inDraft = c.position.column === "draft";
+  const closed = c.position.column === "closed";
+  const btn = (act, label, cls = "") => `<button data-act="${act}" class="${cls}">${label}</button>`;
+  const html = [];
+  if (inDraft) html.push(btn("submit", "Submit", "primary"));
+  if (c.awaiting) {
+    html.push(btn("pass", `Pass (${esc(c.awaiting)})`, "primary"));
+    html.push(btn("fail", `Fail (${esc(c.awaiting)})`, "danger"));
+  }
+  if (!inDraft && !closed) html.push(btn("restart", "Restart", c.failed ? "primary" : ""));
+  if (!closed) {
+    html.push(btn("top", "⇈ Top"), btn("up", "↑ Up"), btn("down", "↓ Down"));
+  }
+  html.push(btn("refresh", "⟳", "ghost"));
+  return html.join("");
+}
+
+export function agentsHTML(a) {
+  const byslot = new Map((a.running || []).map((r) => [r.slot, r]));
+  const slots = [];
+  for (let i = 0; i < a.slots; i++) {
+    const r = byslot.get(i);
+    slots.push(r
+      ? `<span class="slot ${esc(r.piStatus)}" data-id="${esc(r.cardId)}" title="${esc(r.cardId)}">#${i} ${short(r.cardId || "")} ${esc(r.piStatus)}</span>`
+      : `<span class="slot" title="free">#${i} free</span>`);
+  }
+  return `agents ${a.held}/${a.slots} <button class="ghost" id="resize" title="Resize pool" style="color:#fff;padding:0 4px">⚙</button> ${slots.join("")}`;
+}

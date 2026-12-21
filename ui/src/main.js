@@ -7,14 +7,13 @@
 // this rule to live in (docs/README.md says UI presentation is outside the docs spine).
 import mermaid from "mermaid";
 import { renderMarkdown } from "./markdown";
+import { actionsHTML, agentsHTML, boardHTML, esc, metaBits, short } from "./html";
 
 // Card bodies are agent-written and agents read steerable repo content, so Mermaid must not
 // wire interactive handlers (click directives) or inject HTML labels.
 mermaid.initialize({ startOnLoad: false, securityLevel: "strict" });
 
 const $ = (id) => document.getElementById(id);
-const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-const short = (id) => id.slice(0, 8);
 const wsURL = (path) => `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}${path}`;
 
 const state = {
@@ -114,51 +113,8 @@ function applyBoard(board) {
 
 // ---------- board render ----------
 
-function cardHTML(c, where) {
-  const prev = state.positions.get(c.id);
-  const moved = prev !== undefined && prev !== where;
-  state.positions.set(c.id, where);
-  const cls = ["card"];
-  if (c.failed) cls.push("failed");
-  else if (c.running) cls.push("running");
-  else if (c.awaiting) cls.push("awaiting");
-  if (c.id === state.selected) cls.push("sel");
-  if (moved) cls.push("flash");
-  const tags = [`<span>${short(c.id)}</span>`];
-  if (c.priority === "high") tags.push(`<span class="tag high">high</span>`);
-  if (c.failed) tags.push(`<span class="tag fail">failed</span>`);
-  if (c.running) tags.push(`<span class="tag run">▶ ${esc(c.running)}</span>`);
-  if (c.awaiting) tags.push(`<span class="tag wait">awaits ${esc(c.awaiting)}</span>`);
-  if (c.attempts) tags.push(`<span class="tag">tries ${c.attempts}</span>`);
-  return `<div class="${cls.join(" ")}" data-id="${c.id}"><div class="t">${esc(c.title)}</div><div class="m">${tags.join("")}</div></div>`;
-}
-
-function listHTML(cards, where) {
-  return cards?.length ? cards.map((c) => cardHTML(c, where)).join("") : `<div class="empty">—</div>`;
-}
-
-function holdingHTML(name, cards) {
-  return `<div class="column holding"><h2><span>${name}</span><span>${cards?.length || 0}</span></h2>${listHTML(cards, name)}</div>`;
-}
-
 function renderBoard() {
-  const b = state.data;
-  const parts = [holdingHTML("draft", b.draft)];
-  for (const col of b.columns) {
-    const subs = ["ready", "doing", "done"];
-    if (col.publish !== "keep" || col.published?.length) subs.push("published");
-    const count = subs.reduce((n, s) => n + (col[s]?.length || 0), 0);
-    const meta = [col.action, col.wip ? `wip ${col.wip}` : "wip ∞", col.gates?.length ? `gates: ${col.gates.join(", ")}` : "", col.publish ? `publish: ${col.publish}` : ""]
-      .filter(Boolean).join(" · ");
-    parts.push(`<div class="column${col.full ? " full" : ""}">
-      <h2><span>${esc(col.id)}${col.id === b.entry ? " ⤵" : ""}</span><span>${count}</span></h2>
-      <div class="cmeta">${esc(meta)}</div>
-      ${subs.map((s) => `<div class="sub"><div class="sub-name">${s}</div>${listHTML(col[s], `${col.id}/${s}`)}</div>`).join("")}
-    </div>`);
-  }
-  parts.push(holdingHTML("closed", b.closed));
-  if (b.stranded?.length) parts.push(holdingHTML("stranded", b.stranded));
-  $("board").innerHTML = parts.join("");
+  $("board").innerHTML = boardHTML(state.data, { selected: state.selected, positions: state.positions });
 }
 
 $("board").addEventListener("click", (e) => {
@@ -178,15 +134,7 @@ function connectAgents() {
 }
 
 function renderAgents(a) {
-  const byslot = new Map((a.running || []).map((r) => [r.slot, r]));
-  const slots = [];
-  for (let i = 0; i < a.slots; i++) {
-    const r = byslot.get(i);
-    slots.push(r
-      ? `<span class="slot ${esc(r.piStatus)}" data-id="${esc(r.cardId)}" title="${esc(r.cardId)}">#${i} ${short(r.cardId || "")} ${esc(r.piStatus)}</span>`
-      : `<span class="slot" title="free">#${i} free</span>`);
-  }
-  $("agents").innerHTML = `agents ${a.held}/${a.slots} <button class="ghost" id="resize" title="Resize pool" style="color:#fff;padding:0 4px">⚙</button> ${slots.join("")}`;
+  $("agents").innerHTML = agentsHTML(a);
 }
 
 $("agents").addEventListener("click", async (e) => {
@@ -234,19 +182,10 @@ async function refreshCard() {
   }
 }
 
-function where(card) {
-  const p = card.position;
-  return p.sub_column ? `${p.column} / ${p.sub_column}` : p.column;
-}
-
 function renderCard() {
   const c = state.card;
   $("d-title").textContent = c.title;
-  const bits = [short(c.id), where(c), c.priority, `rev ${c.revision}`];
-  if (c.running) bits.push(`running ${c.running}`);
-  if (c.awaiting) bits.push(`awaits ${c.awaiting}`);
-  if (c.failed) bits.push(`FAILED after ${c.attempts}`);
-  $("d-meta").textContent = bits.join(" · ");
+  $("d-meta").textContent = metaBits(c);
 
   const fm = Object.entries(c.fields || {}).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(typeof v === "string" ? v : JSON.stringify(v))}</td></tr>`);
   const facts = Object.entries(c.facts || {}).map(([k, v]) => `<tr><td>fact: ${esc(k)}</td><td><code>${esc(typeof v === "string" ? v : JSON.stringify(v))}</code></td></tr>`);
@@ -285,22 +224,7 @@ async function renderDiagrams(root) {
 }
 
 function renderActions() {
-  const c = state.card;
-  const inDraft = c.position.column === "draft";
-  const closed = c.position.column === "closed";
-  const btn = (act, label, cls = "", on = true) => `<button data-act="${act}" class="${cls}" ${on ? "" : "disabled"}>${label}</button>`;
-  const html = [];
-  if (inDraft) html.push(btn("submit", "Submit", "primary"));
-  if (c.awaiting) {
-    html.push(btn("pass", `Pass (${esc(c.awaiting)})`, "primary"));
-    html.push(btn("fail", `Fail (${esc(c.awaiting)})`, "danger"));
-  }
-  if (!inDraft && !closed) html.push(btn("restart", "Restart", c.failed ? "primary" : ""));
-  if (!closed) {
-    html.push(btn("top", "⇈ Top"), btn("up", "↑ Up"), btn("down", "↓ Down"));
-  }
-  html.push(btn("refresh", "⟳", "ghost"));
-  $("d-actions").innerHTML = html.join("");
+  $("d-actions").innerHTML = actionsHTML(state.card);
 }
 
 $("d-actions").addEventListener("click", async (e) => {
