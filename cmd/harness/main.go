@@ -38,8 +38,9 @@ is running, and new starts wait until fewer than N slots are held)`,
 card. Prints the current or latest run's log; -f follows the run from its start until it ends)`,
 	"answer":  "Usage: harness answer <card> --pass|--fail --note <text> [--fact k=v]... [--addr host:port]",
 	"reorder": "Usage: harness reorder <card> --top|--up|--down [--addr host:port]",
-	"restart": `Usage: harness restart <card> [--addr host:port]
-(a card that failed in done keeps its workspace and retries only the publish; any other failed card goes back to its column's ready)`,
+	"restart": `Usage: harness restart <card> [--to-action] [--fact k=v]... [--addr host:port]
+(clears failed and attempts; a card failed in done retries only the publish, unless --to-action
+sends it back to its column's ready and discards its workspace; --fact merges facts)`,
 	"card": `Usage: harness card new --board <id> --template <id> [--project owner/repo] [--from <file|->] [--submit]
        harness card submit <card>
        harness card edit <card> [--from <file|->]
@@ -68,6 +69,7 @@ var commandFlags = map[string]map[string]bool{
 	"card check": {"--file": true},
 	"answer":     {"--pass": false, "--fail": false, "--note": true, "--fact": true},
 	"reorder":    {"--top": false, "--up": false, "--down": false},
+	"restart":    {"--to-action": false, "--fact": true},
 }
 
 func main() {
@@ -206,11 +208,12 @@ func run(
 		}
 		err = cmdReorder(stdout, newClient(client, addr), pos[0], dirs[0])
 	case "restart":
-		if len(pos) != 1 {
+		req, ok := restartRequest(flags, facts)
+		if len(pos) != 1 || !ok {
 			fmt.Fprintln(stderr, commandUsage[cmd])
 			return 2
 		}
-		err = cmdRestart(stdout, newClient(client, addr), pos[0])
+		err = cmdRestart(stdout, newClient(client, addr), pos[0], req)
 	case "agents":
 		switch {
 		case len(pos) == 0:
@@ -262,7 +265,7 @@ Commands:
   card check [--file <card.md>]                in a command step, check the card against its column's card gates
   answer <card> --pass|--fail --note <text>    answer the human step a card waits on ([--fact k=v]...)
   reorder <card> --top|--up|--down             move a card within its sub-column
-  restart <card>                               restart a failed card (retry the publish in done; else back to ready)
+  restart <card> [--to-action] [--fact k=v]...  clear failed: retry the publish in done, or --to-action back to ready (discards workspace)
   agents [--json]                              the agent slot pool and the card in each slot
   agents set <N>                               resize the agent slot pool live (saved to server.yaml)
   logs <slot|card> [-f] [--card]               print a run log (-f follows the run until it ends)
@@ -649,17 +652,37 @@ func answerRequest(flags map[string]string, facts []string) (api.CardAnswerReque
 	if pass == fail || strings.TrimSpace(req.Note) == "" {
 		return req, false
 	}
+	var ok bool
+	req.Facts, ok = factsMap(facts)
+	return req, ok
+}
+
+// restartRequest builds the restart from its flags: --to-action sends a failed done card back to
+// its column's ready; --fact k=v merges facts.
+func restartRequest(flags map[string]string, facts []string) (api.CardRestartRequest, bool) {
+	req := api.CardRestartRequest{}
+	if flags["--to-action"] != "" {
+		req.To = api.CardRestartRequestToAction
+	}
+	var ok bool
+	req.Facts, ok = factsMap(facts)
+	return req, ok
+}
+
+// factsMap parses --fact k=v pairs with a non-empty key; none is a nil map.
+func factsMap(facts []string) (map[string]string, bool) {
+	if len(facts) == 0 {
+		return nil, true
+	}
+	out := make(map[string]string, len(facts))
 	for _, f := range facts {
 		k, v, ok := strings.Cut(f, "=")
 		if !ok || k == "" {
-			return req, false
+			return nil, false
 		}
-		if req.Facts == nil {
-			req.Facts = map[string]string{}
-		}
-		req.Facts[k] = v
+		out[k] = v
 	}
-	return req, true
+	return out, true
 }
 
 func cmdAnswer(stdout io.Writer, c *api.ClientWithResponses, ref string, req api.CardAnswerRequest) error {
@@ -686,8 +709,8 @@ func cmdReorder(stdout io.Writer, c *api.ClientWithResponses, ref, dir string) e
 	return printCardSummary(stdout, card)
 }
 
-func cmdRestart(stdout io.Writer, c *api.ClientWithResponses, ref string) error {
-	resp, err := c.RestartCardWithResponse(context.Background(), ref, api.RestartCardJSONRequestBody{})
+func cmdRestart(stdout io.Writer, c *api.ClientWithResponses, ref string, req api.CardRestartRequest) error {
+	resp, err := c.RestartCardWithResponse(context.Background(), ref, req)
 	if err != nil {
 		return fmt.Errorf("POST /cards/%s/restart: %w", ref, err)
 	}

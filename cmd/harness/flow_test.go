@@ -88,14 +88,25 @@ func TestCardShow_CardGateRun(t *testing.T) {
 }
 
 func TestRestartCommand(t *testing.T) {
-	s := newCardServer(t, http.StatusOK, draftCard)
-	if code, out, errOut := runCard(s, nil, "restart", "74b3"); code != 0 || !strings.Contains(out, "position: draft\n") {
-		t.Fatalf("restart: %d %q %q", code, out, errOut)
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"74b3"}, `POST /cards/74b3/restart {}`},
+		{[]string{"74b3", "--to-action", "--fact", "branch=card-1", "--fact", "url=a=b"},
+			`POST /cards/74b3/restart {"facts":{"branch":"card-1","url":"a=b"},"to":"action"}`},
+		{[]string{"74b3", "--fact", "branch=card-2"}, `POST /cards/74b3/restart {"facts":{"branch":"card-2"}}`},
+		{[]string{"74b3", "--to-action"}, `POST /cards/74b3/restart {"to":"action"}`},
+	} {
+		s := newCardServer(t, http.StatusOK, draftCard)
+		if code, out, errOut := runCard(s, nil, append([]string{"restart"}, tc.args...)...); code != 0 || !strings.Contains(out, "position: draft\n") {
+			t.Fatalf("restart %v: %d %q %q", tc.args, code, out, errOut)
+		}
+		if len(s.got) != 1 || s.got[0] != tc.want {
+			t.Errorf("restart %v request = %q want %q", tc.args, s.got, tc.want)
+		}
 	}
-	if len(s.got) != 1 || !strings.HasPrefix(s.got[0], "POST /cards/74b3/restart") {
-		t.Errorf("request = %q", s.got)
-	}
-	s = newCardServer(t, http.StatusConflict, `{"error":{"code":"not_failed","message":"card has not failed"}}`)
+	s := newCardServer(t, http.StatusConflict, `{"error":{"code":"not_failed","message":"card has not failed"}}`)
 	if code, _, errOut := runCard(s, nil, "restart", "74b3"); code != 1 || !strings.Contains(errOut, "not_failed") {
 		t.Errorf("not failed: %d %q", code, errOut)
 	}
@@ -154,6 +165,8 @@ func TestAnswerReorder_Usage(t *testing.T) {
 		{"reorder", "--up"},
 		{"restart"},
 		{"restart", "a", "b"},
+		{"restart", "a", "--fact", "novalue"},
+		{"restart", "a", "--fact", "=v"},
 	}
 	for _, args := range cases {
 		var stderr bytes.Buffer
@@ -161,8 +174,14 @@ func TestAnswerReorder_Usage(t *testing.T) {
 			t.Errorf("%v: code=%d stderr=%q", args, code, stderr.String())
 		}
 	}
+	for _, cmd := range []string{"answer", "restart"} {
+		var stderr bytes.Buffer
+		if code := run([]string{cmd, "a", "--fact"}, nil, io.Discard, &stderr, getenvEmpty, nil); code != 2 || !strings.Contains(stderr.String(), "--fact requires a value") {
+			t.Errorf("%s --fact without a value: %d %q", cmd, code, stderr.String())
+		}
+	}
 	var stderr bytes.Buffer
-	if code := run([]string{"answer", "a", "--fact"}, nil, io.Discard, &stderr, getenvEmpty, nil); code != 2 || !strings.Contains(stderr.String(), "--fact requires a value") {
-		t.Errorf("--fact without a value: %d %q", code, stderr.String())
+	if code := run([]string{"restart", "a", "--to-publish"}, nil, io.Discard, &stderr, getenvEmpty, nil); code != 2 || !strings.Contains(stderr.String(), "unknown argument: --to-publish") {
+		t.Errorf("restart unknown flag: %d %q", code, stderr.String())
 	}
 }
