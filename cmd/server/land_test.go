@@ -30,8 +30,14 @@ columns:
 `
 
 // workScript commits CARD.txt on card-x and records the branch. With LAND_SCENARIO=conflict
-// it first pushes a different CARD.txt straight to main, so the land conflicts.
+// it first pushes a different CARD.txt straight to main, so the land conflicts. With
+// LAND_SCENARIO=nobranch its first run records no branch, so the land fails.
 const workScript = `set -e
+if [ "$LAND_SCENARIO" = nobranch ] && [ ! -f "$SYSTEM_HOME/ran" ]; then
+  touch "$SYSTEM_HOME/ran"
+  echo '{"summary":"no branch recorded"}' > "$HARNESS_OUTPUT"
+  exit 0
+fi
 git checkout -q -b card-x
 echo card > CARD.txt
 git add CARD.txt
@@ -184,5 +190,36 @@ func TestRun_LandConflictRestartsAtPublish(t *testing.T) {
 	}
 	if actions != 1 {
 		t.Errorf("the action ran %d times", actions)
+	}
+}
+
+func TestRun_LandWithoutBranchRestartsToAction(t *testing.T) {
+	r, _, remote, _ := landServer(t, "nobranch")
+	defer r.stop(t)
+	id := submitLandCard(t, r.addr)
+	c := waitCard(t, r.addr, id, func(c api.Card) bool { return c.Failed })
+	if c.Position.Column != "ship" || c.Position.SubColumn == nil || *c.Position.SubColumn != api.CardPositionSubColumnDone ||
+		c.LastRun == nil || c.LastRun.Kind != api.CardRunKindLand || !strings.Contains(c.LastRun.Summary, "no card branch to land") {
+		t.Fatalf("failed land = %+v %+v", c.Position, c.LastRun)
+	}
+	c = postCard(t, r.addr, "/cards/"+id+"/restart", `{"to":"action"}`, http.StatusOK)
+	if c.Failed || c.Position.Column != "ship" || c.Position.SubColumn == nil || *c.Position.SubColumn != api.CardPositionSubColumnReady {
+		t.Fatalf("restart to action = %+v", c.Position)
+	}
+	c = waitCard(t, r.addr, id, closed)
+	if c.LastRun == nil || c.LastRun.Outcome != "ok" || onRemoteMain(t, remote, "CARD.txt") != "card\n" {
+		t.Fatalf("second action and land = %+v", c.LastRun)
+	}
+	actions := 0
+	for _, rec := range records(t, r, "run started") {
+		if rec["card"] == id && rec["step"] == "action" {
+			actions++
+		}
+	}
+	if actions != 2 {
+		t.Errorf("the action ran %d times", actions)
+	}
+	if rec := records(t, r, "card restarted"); len(rec) != 1 || rec[0]["to"] != "action" {
+		t.Errorf("card restarted = %v", rec)
 	}
 }

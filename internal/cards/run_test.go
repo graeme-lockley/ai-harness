@@ -529,45 +529,70 @@ func TestRequeue(t *testing.T) {
 	f := runFixture(t, 3)
 	var woken int
 	f.svc.SetNotifier(func(string) { woken++ })
-	a, idle, publishing := f.at(t, "check"), f.at(t, "check"), f.at(t, "check")
-	for _, id := range []string{a, idle, publishing} {
+	a, idle := f.at(t, "check"), f.at(t, "check")
+	for _, id := range []string{a, idle} {
 		must(t, f.svc.Start(ctx, id))
 	}
 	job := f.dispatch(t, a)
-	f.exec(t, `UPDATE cards SET sub_column = 'done', attempts = 1 WHERE id = ?`, publishing)
-	publish := f.dispatch(t, publishing)
 	woken = 0
 
 	must(t, f.svc.Requeue(ctx))
-	for _, id := range []string{a, publishing} {
-		c := f.position(t, id)
-		if c.Position != (Position{"check", Ready}) || c.Running != "" || c.Attempts != 0 ||
-			c.LastRun.Outcome != Interrupted || c.LastRun.EndedAt == "" || c.LastRun.ExitCode != nil {
-			t.Errorf("requeued = %+v %+v", c.Position, c.LastRun)
-		}
-	}
-	if c := f.position(t, publishing); c.LastRun.ID != publish.RunID || c.LastRun.Kind != KindPublish {
-		t.Errorf("requeued publish = %+v", c.LastRun)
+	c := f.position(t, a)
+	if c.Position != (Position{"check", Ready}) || c.Running != "" || c.Attempts != 0 ||
+		c.LastRun.Outcome != Interrupted || c.LastRun.EndedAt == "" || c.LastRun.ExitCode != nil {
+		t.Errorf("requeued = %+v %+v", c.Position, c.LastRun)
 	}
 	if c := f.position(t, idle); c.Position != (Position{"check", Doing}) {
 		t.Errorf("a card without a run is left alone: %+v", c.Position)
 	}
-	if f.free(t) != 2 || woken != 2 {
+	if f.free(t) != 2 || woken != 1 {
 		t.Errorf("free %d woken %d", f.free(t), woken)
 	}
-	if n := f.count(t, `SELECT COUNT(*) FROM workspaces WHERE card_id IN (?, ?)`, a, publishing); n != 0 {
-		t.Errorf("%d requeued cards still hold a workspace", n)
+	if n := f.count(t, `SELECT COUNT(*) FROM workspaces WHERE card_id = ?`, a); n != 0 {
+		t.Errorf("the requeued card still holds a workspace")
 	}
-	if r := f.records(t, "run interrupted"); len(r) != 2 || r[0]["run_id"] != job.RunID || r[0]["level"] != "WARN" {
+	if r := f.records(t, "run interrupted"); len(r) != 1 || r[0]["run_id"] != job.RunID || r[0]["level"] != "WARN" {
 		t.Errorf("run interrupted = %v", r)
 	}
-	if r := f.records(t, "workspace released"); len(r) != 2 || r[0]["card"] != a {
+	if r := f.records(t, "workspace released"); len(r) != 1 || r[0]["card"] != a {
 		t.Errorf("workspace released = %v", r)
 	}
 	if err := f.svc.Complete(ctx, execute.Result{RunID: job.RunID, Outcome: execute.OK}); !errors.Is(err, ErrWrongPosition) {
 		t.Errorf("late result for an interrupted run: %v", err)
 	}
 	must(t, f.svc.Requeue(ctx))
+}
+
+func TestRequeue_InterruptedCommandPublishStaysInDone(t *testing.T) {
+	ctx := context.Background()
+	f := runFixture(t, 1)
+	id := f.at(t, "check")
+	must(t, f.svc.Start(ctx, id))
+	f.exec(t, `UPDATE cards SET sub_column = 'done' WHERE id = ?`, id)
+	job := f.dispatch(t, id)
+	if job.Step != "publish" {
+		t.Fatalf("dispatched = %+v", job)
+	}
+	moved := len(f.records(t, "card moved"))
+	must(t, f.svc.Requeue(ctx))
+	c := f.position(t, id)
+	if c.Position != (Position{"check", Done}) || c.Running != "" || c.Failed ||
+		c.LastRun.ID != job.RunID || c.LastRun.Kind != KindPublish || c.LastRun.Outcome != Interrupted ||
+		c.LastRun.EndedAt == "" || c.LastRun.ExitCode != nil {
+		t.Errorf("after requeue = %+v last %+v", c.Position, c.LastRun)
+	}
+	if f.free(t) != 0 || f.count(t, `SELECT COUNT(*) FROM workspaces WHERE card_id = ?`, id) != 1 {
+		t.Errorf("an interrupted publish keeps its workspace: free %d", f.free(t))
+	}
+	if r := f.records(t, "run interrupted"); len(r) != 1 || r[0]["kind"] != KindPublish || r[0]["run_id"] != job.RunID {
+		t.Errorf("run interrupted = %v", r)
+	}
+	if len(f.records(t, "card moved")) != moved || len(f.records(t, "workspace released")) != 0 {
+		t.Error("an interrupted publish neither moves nor releases")
+	}
+	if again := f.dispatch(t, id); again.Step != "publish" || again.Run != "ship" || again.Dir != job.Dir {
+		t.Errorf("redispatch = %+v", again)
+	}
 }
 
 func TestComplete_HarvestRefused(t *testing.T) {

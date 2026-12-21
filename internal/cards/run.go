@@ -593,9 +593,9 @@ type inFlight struct {
 
 // Requeue recovers from a stop with runs in flight: each such run is marked interrupted and its
 // card goes back to the bottom of its column's ready, releasing its workspace and agent slot. The
-// run of an interrupted land is its write-ahead intent: its card stays in done with its
-// workspace, so the land is run again and git says whether it already happened. The server
-// calls it before the coordinator starts.
+// run of an interrupted publish (command or land) is the intent to finish the card: its card stays
+// in done with its workspace, so the publish is run again and a land says whether it already
+// happened. The server calls it before the coordinator starts.
 func (s *Service) Requeue(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -606,12 +606,13 @@ func (s *Service) Requeue(ctx context.Context) error {
 	for _, f := range found {
 		now := s.now().UTC()
 		var ws string
+		stay := f.kind == KindLand || f.kind == KindPublish
 		if _, err := s.store.Mutate(ctx, func(tx *sql.Tx, seq int64) (err error) {
 			res := execute.Result{RunID: f.run, Outcome: Interrupted, ExitCode: -1}
 			if err := endRun(ctx, tx, now, res); err != nil {
 				return err
 			}
-			if f.kind == KindLand {
+			if stay {
 				err = tx.QueryRowContext(ctx, `UPDATE cards SET run_id = NULL WHERE id = ? AND run_id = ? RETURNING id`,
 					f.c.ID, f.run).Scan(new(string))
 			} else {
@@ -628,7 +629,7 @@ func (s *Service) Requeue(ctx context.Context) error {
 			return err
 		}
 		s.log.WarnContext(ctx, "run interrupted", "card", f.c.ID, "run_id", f.run, "step", f.step, "kind", f.kind)
-		if f.kind != KindLand {
+		if !stay {
 			to := f.c.Position
 			to.SubColumn = Ready
 			s.log.InfoContext(ctx, "card moved", "card", f.c.ID, "from", label(f.c.Position), "to", label(to))
