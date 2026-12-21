@@ -367,9 +367,8 @@ These are the load-bearing rules. Everything else is negotiable.
    `repos/<project>/`. `main`: the agent may commit and push `main` from the workspace; there is
    no `land`. `repos/<project>/` is pull/read only. Agents on the same project **collide like
    people** — concurrent pushes and merges are ordinary git contention, not something the harness
-   serializes away. Detailed git mechanics (merge vs rebase, conflict loops, how “on `main`” is
-   detected) are not conceptual; see **Open decisions**,
-   [ADR-0002](adr/0002-land-in-workspace-repos-pull-only.md), and
+   serializes away. Detailed git mechanics (merge vs rebase, conflict loops) are not
+   conceptual; see [ADR-0002](adr/0002-land-in-workspace-repos-pull-only.md) and
    [ADR-0003](adr/0003-reusable-project-workspaces.md).
 3. **One coordinator per project store.** Two would both write the store and clobber each other.
    Several servers across disjoint repos (and stores) are fine.
@@ -430,7 +429,10 @@ These are the load-bearing rules. Everything else is negotiable.
     bound, or when the target is full, the card is marked `failed` in place. The runner is
     already dead. The slot stays taken so the pool cannot spend it on another card. Releasing
     the slot, or moving the card aside, hides a process defect and lets the board keep
-    producing it.
+    producing it. A card whose **publish** failed is failed **in `done`**: it keeps its
+    workspace, branch and agent slot there, and `restart` clears `failed` and the attempt
+    count **in place**, so only the publish runs again. Every other failed card goes back to
+    its column's `ready`, releasing workspace and slot.
 18. **Card content and status share the board clock.** The server owns the card. While a
     workspace is bound, freshen/materialize copies the card into the workspace; the end of the
     action, the gates, and publish each harvest it back. A human edit writes the store and
@@ -618,8 +620,11 @@ Rules:
   coordinator integrating that work onto `main` in the **same workspace**, then pulling
   `repos/<project>/`. `land` merges product code only; the card file is gitignored and already
   harvested into the store. Agents collide like people: concurrent integration is ordinary git
-  contention. How conflicts are surfaced, how “on `main`” is detected, and merge-vs-rebase detail
-  are open — see **Open decisions**. Binding: [ADR-0002](adr/0002-land-in-workspace-repos-pull-only.md).
+  contention. A conflicted rebase is surfaced in the run summary by naming the conflicted files,
+  the card fails in `done`, and a human fixes the branch and runs `restart`. On-`main` evidence
+  is the card branch tip that a land pushed — proved by its landed marker ref and recorded as
+  `facts.sha` — reachable from `main` in the pulled `repos/<project>/` mirror. Binding:
+  [ADR-0002](adr/0002-land-in-workspace-repos-pull-only.md).
 - A `main` project does not use `land`. The last column's agent action may commit and push
   `main` from its workspace clone; publish is typically `keep`. After a product push, the
   coordinator pulls `repos/<project>/`. Card content stays in the gitignored directory either way.
@@ -1123,8 +1128,9 @@ output and never edits the board directly:
 
 `land` is not an agent result. On a `branch` project the coordinator integrates the product work
 onto `main` in the card workspace, pulls `repos/<project>/`, and then publishes the card as
-itself in the store. An agent publish returns an emit list; `land` does not. Conflict and
-completion detail are open — see **Open decisions**.
+itself in the store. An agent publish returns an emit list; `land` does not. A conflicted rebase
+fails the land at once, naming the conflicted files in the run summary; completion is recorded as
+`facts.sha`, the landed tip proved by the landed marker ref.
 
 The coordinator validates the output (each target is a served board and column; child content is
 not judged here, the target's `card` gate does that) and assigns child ids in
@@ -1157,7 +1163,7 @@ space cannot take every child, the emit is held until it can. It is not applied 
 | `command` gate fails | Retry the action, with the gate output appended to the prompt |
 | `llm` gate returns `fail` | Retry the action, with the verdict and reasons appended |
 | `human` gate returns `fail` | Retry the action, with the human's note appended |
-| Publish fails | Retry the publish action only — the action's work is not thrown away. How `land` surfaces git conflicts is an open decision |
+| Publish fails | Mark the card `failed` in `done`, keeping its workspace, branch and slot. `restart` retries only the publish; `land` surfaces a git conflict by naming the conflicted files in the run summary |
 | Emit does not currently fit | Hold the emit. The action is not retried |
 | Emit larger than the target `wip` | Mark the card `failed`. It can never be applied |
 | Attempt budget exceeded | Kill the agent run, count a failed attempt, retry in the same allocation |
@@ -1181,9 +1187,11 @@ stays taken, so the pool cannot route around the card. On a column with finite W
 stops with it. On an `unlimited` column the held slot is what stops the line. Moving the card
 aside, or freeing the slot, hides a process defect and lets the board keep producing it.
 
-`restart` sends the card back to the same column's `ready` and clears `failed`, the attempt
-count, and the agent slot. The workspace returns to the pool; the next start binds (possibly
-another) workspace and freshens.
+`restart` on a card that failed in `done` (its publish failed) clears `failed` and the attempt
+count in place, keeping its workspace, branch and slot, so only the publish runs again. On any
+other failed card it sends the card back to the same column's `ready` and clears `failed`, the
+attempt count, and the agent slot; the workspace returns to the pool and the next start binds
+(possibly another) workspace and freshens.
 
 The single most important signal in the system is the failure evidence fed into the retry prompt.
 Without it, a retry is a re-roll.
@@ -1267,7 +1275,7 @@ harness agents                                     # running agents and the card
 harness logs <agent|card> -f                       # tail a run log
 harness answer <card> --pass|--fail --note "..." [--fact k=v]...  # human action/gate/publish + optional facts
 harness reorder <card> --top|--up|--down           # change rank inside a sub-column
-harness restart <card>                             # back to ready; clear attempts, slot, and failed; workspace returns to pool
+harness restart <card>                             # clear failed: in done retry only the publish; else back to ready
 harness card new --board <id> --template <name> [--from <file|->] [--submit]   # create a card in draft
 harness card submit <card>                         # draft → entry column's ready: the card is finished
 harness card edit <card> [--from <file|->]         # write store + rematerialize workspace
@@ -1306,7 +1314,6 @@ invariants above; if an invariant must move, it moves here first.
 
 | Open question | Why it is open | Responsible |
 |---|---|---|
-| Concrete on-`main` git/forge checks (Architecture: evidence families + coordinator decides) | Boundary settled in [architecture.md](architecture.md); land in workspace / `repos/` pull-only in [ADR-0002](adr/0002-land-in-workspace-repos-pull-only.md); algorithms are not. | Technical design |
 | Exact freshen git invocations and workspace pool sizing (Architecture/Conceptual: freshen steps + reuse) | Steps frozen in Conceptual / ADR-0003; commands and pool size not. | Technical design |
 | History storage and retention (Architecture: event kinds frozen) | Event kinds in Architecture; engine/retention not. | Technical design |
 | Store persistence engine and atomic `seq` writes | Engine frozen: SQLite + goose ([ADR-0007](adr/0007-sqlite-goose-store.md)); schema/`seq` detail is Technical. | Technical design |
