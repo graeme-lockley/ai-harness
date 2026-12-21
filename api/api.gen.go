@@ -524,6 +524,9 @@ type Column struct {
 	Published []CardRef     `json:"published"`
 	Ready     []CardRef     `json:"ready"`
 
+	// Rework Column id an exhausted failure is sent back to; absent when none
+	Rework string `json:"rework,omitempty"`
+
 	// Wip WIP limit; null when unlimited
 	Wip *int `json:"wip"`
 }

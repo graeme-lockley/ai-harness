@@ -818,6 +818,9 @@ components:
           type: string
           enum: [keep, land, command, agent, human]
           description: Publish type; absent means keep
+        rework:
+          type: string
+          description: Column id an exhausted failure is sent back to; absent when none
         ready:
           type: array
           items:

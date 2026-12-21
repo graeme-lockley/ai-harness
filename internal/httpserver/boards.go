@@ -137,5 +137,8 @@ func toColumn(c board.Column, pos cards.Positions) api.Column {
 	if c.Publish != nil {
 		col.Publish = api.ColumnPublish(c.Publish.Type)
 	}
+	if to, _, ok := c.ReworkTarget(); ok {
+		col.Rework = to
+	}
 	return col
 }

@@ -214,7 +214,8 @@ func getBoardsAt(t *testing.T, path string, boards httpserver.BoardLister, cs ht
 func TestGetBoards(t *testing.T) {
 	data := testgit.HarnessFiles[".ai-harness/boards/build.board.yaml"] +
 		"  - id: implement\n    wip: 2\n    action: { type: agent, prompt: p.md }\n" +
-		"    gates:\n      - { id: unit, type: command, run: go test }\n    publish: { type: land }\n  - id: archive\n"
+		"    gates:\n      - { id: unit, type: command, run: go test }\n    publish: { type: land }\n" +
+		"    rework: { column: intake }\n  - id: archive\n"
 	valid, errs := board.ParseBoard("build", []byte(data))
 	if len(errs) != 0 {
 		t.Fatal(errs)
@@ -254,6 +255,9 @@ func TestGetBoards(t *testing.T) {
 	intake, impl, archive := b[0].Columns[0], b[0].Columns[1], b[0].Columns[2]
 	if intake.Wip != nil || intake.Action != api.ColumnActionHuman || len(intake.Ready) != 2 || intake.Ready[1].Id != "c2" {
 		t.Errorf("intake = %+v", intake)
+	}
+	if intake.Rework != "" || impl.Rework != "intake" || archive.Rework != "" {
+		t.Errorf("rework: intake %q implement %q archive %q", intake.Rework, impl.Rework, archive.Rework)
 	}
 	if len(impl.Doing) != 2 || impl.Doing[0].Id != "c3" || !impl.Doing[0].Failed || intake.Ready[0].Failed || len(impl.Ready) != 0 {
 		t.Errorf("implement cards = %+v", impl)
