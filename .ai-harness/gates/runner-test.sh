@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # bun test the TypeScript runner when this branch touched it.
 set -euo pipefail
+. "$(dirname "$0")/harness-env.sh"
 if ! git diff --name-only origin/main...HEAD | grep -q '^runner/'; then
   echo "runner/ unchanged; skip"
   exit 0
