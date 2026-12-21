@@ -267,10 +267,14 @@ when a fact points there).
 
 ### On-`main` evidence
 
-Allowed evidence families (Technical design picks the concrete checks):
+On-`main` evidence is the **card branch tip that a land pushed**: the land records it on the card
+as `facts.sha` and proves it with a landed marker ref `refs/harness/landed/<branch>` pushed
+atomically with `main`, and the commit is reachable from `main` on the refreshed
+`repos/<project>/` mirror. An already-landed shortcut is accepted only when the marker names the
+branch tip; a branch that is an ancestor of `main` with no matching marker did not land.
 
-- a **commit identity** on the card (`facts.sha` or equivalent) that is reachable from `main`
-  on the refreshed `repos/<project>/` mirror;
+The other evidence families:
+
 - a **pull request identity** (`facts.pr`) reported merged, with the merged result on `main`;
 - for `integration: main`, the action’s reported commit identity reachable from `main` after
   pull.
@@ -301,8 +305,10 @@ is **`project purge`** (later); see **Project add and soft remove**.
 
 `land` runs in the execution plane, in the **card workspace**, delegated like other long work.
 It never uses `repos/<project>/` as its working tree. Conflict and retry loops stay Technical
-design; Architecture requires that conflicts surface as action/publish failure evidence fed back
-into the card’s retry path (Conceptual failure table), not as silent coordinator guesses.
+design; Architecture requires that a land conflict surfaces in the run summary by naming the
+conflicted files, fails the card in `done` with its workspace, branch and slot, and is retried
+only by `restart` after a human fixes the branch (Conceptual failure table), not as a silent
+coordinator guess.
 
 ## Card history (event kinds)
 
