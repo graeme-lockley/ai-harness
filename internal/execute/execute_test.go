@@ -172,6 +172,8 @@ func TestRun_BadOutputAndNoFacts(t *testing.T) {
 }
 
 func TestRun_Requirements(t *testing.T) {
+	t.Setenv("HARNESS_REQUIREMENTS", "/leaked.json")
+	t.Setenv("PROJECT_HOME", "/leaked")
 	log, _ := logger()
 	e := New(&fakeGit{}, "/h", log)
 	j := job(t, `test "$HARNESS_REQUIREMENTS" = "$PROJECT_HOME/.harness/requirements.json" && test "$(cat "$HARNESS_REQUIREMENTS")" = '{"gates":[]}'`)
@@ -182,6 +184,22 @@ func TestRun_Requirements(t *testing.T) {
 	j.Requirements, j.Run = "", `test -z "${HARNESS_REQUIREMENTS+set}" && test ! -e .harness/requirements.json`
 	if res, _ := e.run(context.Background(), j); res.Outcome != OK {
 		t.Errorf("a column without card gates must not see earlier requirements = %+v\n%s", res, readLog(t, j))
+	}
+}
+
+func TestRun_InheritedEnvIsStripped(t *testing.T) {
+	t.Setenv("PROJECT_HOME", "/leaked")
+	t.Setenv("HARNESS_CARD", "/leaked/card.md")
+	t.Setenv("HARNESS_ADDR", "127.0.0.1:1")
+	log, _ := logger()
+	e := New(&fakeGit{}, "/sys/home", log)
+	j := job(t, `printf '%s|%s|%s\n' "$PROJECT_HOME" "$HARNESS_CARD" "$HARNESS_ADDR"`)
+	if res, _ := e.run(context.Background(), j); res.Outcome != OK {
+		t.Errorf("run = %+v\n%s", res, readLog(t, j))
+	}
+	want := j.Dir + "|" + filepath.Join(j.Dir, ".harness", "card.md") + "|127.0.0.1:1"
+	if got := strings.TrimSpace(readLog(t, j)); got != want {
+		t.Errorf("child env = %q, want %q", got, want)
 	}
 }
 

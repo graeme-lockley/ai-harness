@@ -384,7 +384,7 @@ func (e *Executor) runCommand(ctx context.Context, job Job, logf io.Writer, env 
 	cmd := exec.CommandContext(tctx, e.shell, "-c", job.Run)
 	cmd.Dir = job.Dir
 	cmd.Stdout, cmd.Stderr = logf, logf
-	cmd.Env = append(os.Environ(), env...)
+	cmd.Env = ChildEnv(env)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	err := cmd.Run()
