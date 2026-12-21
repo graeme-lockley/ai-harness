@@ -411,7 +411,7 @@ func TestLand_PushRejectedNotRetried(t *testing.T) {
 	_, dir := landing(t)
 	pushes := 0
 	stubGit(t, func(args []string) (bool, string, error) {
-		if args[0] == "push" {
+		if args[0] == "push" && strings.HasSuffix(strings.Join(args, " "), "refs/heads/card:refs/heads/main") {
 			pushes++
 			return true, "", errors.New("remote: Invalid username or password")
 		}
@@ -423,6 +423,50 @@ func TestLand_PushRejectedNotRetried(t *testing.T) {
 	}
 	if pushes != 1 {
 		t.Errorf("pushes = %d, want 1", pushes)
+	}
+}
+
+func TestLand_PushesCardBranch(t *testing.T) {
+	bare, dir := landing(t)
+	testgit.Commit(t, bare, "main", "OTHER.md", "other")
+	before := rev(t, dir, "refs/heads/card")
+	var logBuf bytes.Buffer
+	var out bytes.Buffer
+	got, err := (Exec{Log: slog.New(slog.NewJSONHandler(&logBuf, nil))}).Land(context.Background(), dir, "card", &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Commit == before {
+		t.Fatal("card branch was not rebased")
+	}
+	if remote := rev(t, bare, "refs/heads/card"); remote != got.Commit {
+		t.Errorf("remote card = %s, want rebased tip %s (pre-rebase %s)", remote, got.Commit, before)
+	}
+	logs := logBuf.String()
+	if !strings.Contains(logs, `"msg":"card branch pushed"`) || !strings.Contains(logs, `"branch":"card"`) || !strings.Contains(logs, `"commit":"`+got.Commit+`"`) || !strings.Contains(logs, `"dir":`) {
+		t.Errorf("INFO log missing card branch pushed:\n%s", logs)
+	}
+	if !strings.Contains(out.String(), "harness: pushed card ("+got.Commit+") to origin/card") {
+		t.Errorf("run log missing card branch push:\n%s", out.String())
+	}
+}
+
+func TestLand_PushCardBranchFails(t *testing.T) {
+	bare, dir := landing(t)
+	testgit.Commit(t, bare, "main", "OTHER.md", "other")
+	before := rev(t, bare, "main")
+	stubGit(t, func(args []string) (bool, string, error) {
+		if args[0] == "push" && strings.Contains(strings.Join(args, " "), ":refs/heads/card") {
+			return true, "", errors.New("lease lost")
+		}
+		return false, "", nil
+	})
+	_, err := (Exec{}).Land(context.Background(), dir, "card", io.Discard)
+	if err == nil || !strings.HasPrefix(err.Error(), "push card branch card failed: lease lost") {
+		t.Fatalf("err = %v", err)
+	}
+	if rev(t, bare, "main") != before {
+		t.Error("main moved after the card branch push failed")
 	}
 }
 
