@@ -260,6 +260,104 @@ func TestLand_PushesLandedMarker(t *testing.T) {
 	}
 }
 
+func TestLand_AlreadySeesMarker(t *testing.T) {
+	bare, dir := landing(t)
+	first, err := (Exec{}).Land(context.Background(), dir, "card", io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := rev(t, bare, "refs/heads/main")
+	pushes := 0
+	stubGit(t, func(args []string) (bool, string, error) {
+		if args[0] == "push" {
+			pushes++
+		}
+		return false, "", nil
+	})
+	again, err := (Exec{}).Land(context.Background(), dir, "card", io.Discard)
+	if err != nil || again != (Landing{Commit: first.Commit, Already: true}) {
+		t.Errorf("second land = %+v, %v", again, err)
+	}
+	if pushes != 0 || rev(t, bare, "refs/heads/main") != before {
+		t.Errorf("second land pushed %d times, remote main = %s (was %s)", pushes, rev(t, bare, "refs/heads/main"), before)
+	}
+}
+
+func TestLand_EmptyBranchRefused(t *testing.T) {
+	bare := testgit.Bare(t, "main", map[string]string{"README.md": "base\n"})
+	dir := filepath.Join(t.TempDir(), "ws")
+	if _, err := (Exec{}).Clone(context.Background(), bare, dir); err != nil {
+		t.Fatal(err)
+	}
+	testgit.Run(t, dir, "checkout", "-b", "empty")
+	before := rev(t, bare, "refs/heads/main")
+	_, err := (Exec{}).Land(context.Background(), dir, "empty", io.Discard)
+	want := "branch empty is already an ancestor of origin/main but no land pushed it: it has no commits of its own"
+	if err == nil || err.Error() != want {
+		t.Fatalf("err = %v", err)
+	}
+	if rev(t, bare, "refs/heads/main") != before {
+		t.Error("a refused empty branch moved main")
+	}
+}
+
+func TestLand_MarkerAtAnotherCommit(t *testing.T) {
+	bare, dir := landing(t)
+	if _, err := (Exec{}).Land(context.Background(), dir, "card", io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	other := rev(t, bare, "refs/heads/main~1")
+	testgit.Run(t, bare, "update-ref", "refs/harness/landed/card", other)
+	before := rev(t, bare, "refs/heads/main")
+	_, err := (Exec{}).Land(context.Background(), dir, "card", io.Discard)
+	want := "branch card is already an ancestor of origin/main but no land pushed it: it has no commits of its own"
+	if err == nil || err.Error() != want {
+		t.Fatalf("err = %v", err)
+	}
+	if rev(t, bare, "refs/heads/main") != before {
+		t.Error("a marker mismatch moved main")
+	}
+}
+
+func TestLand_MarkerLookupFails(t *testing.T) {
+	_, dir := landing(t)
+	if _, err := (Exec{}).Land(context.Background(), dir, "card", io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	stubGit(t, func(args []string) (bool, string, error) {
+		if args[0] == "ls-remote" {
+			return true, "", errors.New("ls-remote failed")
+		}
+		return false, "", nil
+	})
+	if _, err := (Exec{}).Land(context.Background(), dir, "card", io.Discard); err == nil || err.Error() != "ls-remote failed" {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestLand_AtomicPushRejected(t *testing.T) {
+	bare, dir := landing(t)
+	before := rev(t, bare, "refs/heads/main")
+	pushes := 0
+	stubGit(t, func(args []string) (bool, string, error) {
+		if args[0] == "push" && len(args) > 1 && args[1] == "--atomic" {
+			pushes++
+			return true, "", errors.New("! [rejected] card -> main (non-fast-forward)")
+		}
+		return false, "", nil
+	})
+	_, err := (Exec{}).Land(context.Background(), dir, "card", io.Discard)
+	if err == nil || !strings.HasPrefix(err.Error(), "push to main failed 3 times:") {
+		t.Fatalf("err = %v", err)
+	}
+	if pushes != 3 {
+		t.Errorf("atomic pushes = %d, want 3", pushes)
+	}
+	if rev(t, bare, "refs/heads/main") != before {
+		t.Error("main moved after every atomic push was rejected")
+	}
+}
+
 func TestLand_MainMoved(t *testing.T) {
 	bare, dir := landing(t)
 	testgit.Commit(t, bare, "main", "OTHER.md", "other")

@@ -89,8 +89,9 @@ type Landing struct {
 // Land puts the commits of branch in the clone at dir onto origin's main as a fast-forward:
 // it fetches, rebases branch onto origin/main when main has moved, and pushes branch to main
 // together with its landed marker ref atomically, fetching and rebasing again when the push
-// loses a race, up to LandTries pushes. A branch
-// already on main is left alone, so landing twice is harmless. It refuses `main` itself, a
+// loses a race, up to LandTries pushes. A branch already on main is left alone only when the
+// landed marker names its tip, so landing twice is harmless while a branch that merely looks
+// landed is refused. It refuses `main` itself, a
 // clone with uncommitted changes and a branch the clone does not have; a rebase that
 // conflicts is aborted and its conflicted files named. Each step is written to out.
 func (e Exec) Land(ctx context.Context, dir, branch string, out io.Writer) (Landing, error) {
@@ -128,6 +129,13 @@ func (e Exec) Land(ctx context.Context, dir, branch string, out io.Writer) (Land
 			tip, err := runGit(ctx, e.Log, dir, "rev-parse", ref(branch))
 			if err != nil {
 				return Landing{}, err
+			}
+			marker, err := e.landedMarker(ctx, dir, branch)
+			if err != nil {
+				return Landing{}, err
+			}
+			if marker != tip {
+				return Landing{}, fmt.Errorf("branch %s is already an ancestor of origin/main but no land pushed it: it has no commits of its own", branch)
 			}
 			fmt.Fprintf(out, "harness: %s (%s) is already on origin/main\n", branch, tip)
 			return Landing{Commit: tip, Already: try == 1, Tries: try - 1}, nil
@@ -182,6 +190,20 @@ func ref(branch string) string { return "refs/heads/" + branch }
 
 // markerRef is the remote ref a land pushes with main to prove it landed this branch tip.
 func markerRef(branch string) string { return "refs/harness/landed/" + branch }
+
+// landedMarker is the commit the remote's landed marker names for branch, or "" when the marker
+// is absent.
+func (e Exec) landedMarker(ctx context.Context, dir, branch string) (string, error) {
+	out, err := runGit(ctx, e.Log, dir, "ls-remote", "origin", markerRef(branch))
+	if err != nil {
+		return "", err
+	}
+	fields := strings.Fields(out)
+	if len(fields) == 0 {
+		return "", nil
+	}
+	return fields[0], nil
+}
 
 // clearRebase aborts a rebase a killed land left behind, which would otherwise make every
 // later land see uncommitted changes. Both rebase backends are checked; a failure to ask git
