@@ -97,7 +97,11 @@ func (e Exec) Land(ctx context.Context, dir, branch string, out io.Writer) (Land
 		return Landing{}, err
 	}
 	if status != "" {
-		return Landing{}, fmt.Errorf("workspace has uncommitted changes: %s", strings.Join(strings.Split(status, "\n"), ", "))
+		lines := strings.Split(status, "\n")
+		for i, line := range lines {
+			lines[i] = strings.TrimRight(line, " \t\r")
+		}
+		return Landing{}, fmt.Errorf("workspace has uncommitted changes: %s", strings.Join(lines, ", "))
 	}
 	if _, err := runGit(ctx, e.Log, dir, "rev-parse", "--verify", ref(branch)); err != nil {
 		return Landing{}, fmt.Errorf("branch %s is not in the workspace", branch)
@@ -190,5 +194,5 @@ func run(ctx context.Context, log *slog.Logger, dir string, args ...string) (str
 	if err != nil {
 		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}
-	return strings.TrimSpace(string(out)), nil
+	return strings.TrimRight(string(out), "\r\n"), nil
 }

@@ -440,11 +440,24 @@ func TestLand_Refusals(t *testing.T) {
 	testgit.Write(t, filepath.Join(dir, "README.md"), "edited\n")
 	testgit.Write(t, filepath.Join(dir, "new.txt"), "new\n")
 	if _, err := (Exec{}).Land(context.Background(), dir, "card", io.Discard); err == nil ||
-		err.Error() != "workspace has uncommitted changes: M README.md, ?? new.txt" {
+		err.Error() != "workspace has uncommitted changes:  M README.md, ?? new.txt" {
 		t.Errorf("dirty: err = %v", err)
 	}
 	if _, err := (Exec{}).Land(context.Background(), t.TempDir(), "card", io.Discard); err == nil {
 		t.Error("expected land outside a repo to fail")
+	}
+}
+
+func TestLand_DirtyStatusKeepsColumns(t *testing.T) {
+	_, dir := landing(t)
+	testgit.Write(t, filepath.Join(dir, "README.md"), "edited\n")
+	testgit.Write(t, filepath.Join(dir, "new.txt"), "new\n")
+	_, err := (Exec{}).Land(context.Background(), dir, "card", io.Discard)
+	if err == nil {
+		t.Fatal("expected a dirty workspace to be refused")
+	}
+	if !strings.Contains(err.Error(), " M README.md") || !strings.Contains(err.Error(), "?? new.txt") {
+		t.Errorf("dirty error lost its status columns: %q", err.Error())
 	}
 }
 
