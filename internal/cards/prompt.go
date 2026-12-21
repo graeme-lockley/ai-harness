@@ -22,7 +22,8 @@ const LogTail = 4096
 func (s *Service) SetServerConfig(cfg serverconfig.Config) { s.cfg = cfg }
 
 // appendix is what follows an agent's prompt file: what the column's card gates require, the
-// evidence of the latest failure in the column when this is a retry, and the harness contract.
+// evidence of the latest failure in the column when this is a retry, the evidence from the
+// column that sent the card back here, and the harness contract.
 func (s *Service) appendix(ctx context.Context, col board.Column, c Card, d project.Definitions) (string, error) {
 	var b strings.Builder
 	if len(col.CardGates()) > 0 {
@@ -35,6 +36,15 @@ func (s *Service) appendix(ctx context.Context, col board.Column, c Card, d proj
 		}
 		if evidence != "" {
 			b.WriteString("## Previous attempt\n\n" + evidence + "\n")
+		}
+	}
+	if from, ok := c.Facts["rework_from"].(string); ok && from != "" {
+		evidence, err := s.evidence(ctx, board.Column{ID: from}, c)
+		if err != nil {
+			return "", err
+		}
+		if evidence != "" {
+			b.WriteString("## Sent back from " + from + "\n\n" + evidence + "\n")
 		}
 	}
 	b.WriteString(contract)

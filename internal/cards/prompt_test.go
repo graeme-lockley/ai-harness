@@ -159,6 +159,56 @@ func TestDispatch_RetryEvidence(t *testing.T) {
 	}
 }
 
+func TestAppendix_CarriesReworkEvidence(t *testing.T) {
+	ctx := context.Background()
+	f := reworkFixture(t)
+	id := f.at(t, "release")
+	must(t, f.svc.Start(ctx, id))
+	job := f.dispatch(t, id)
+	f.complete(t, execute.Result{RunID: job.RunID, Outcome: execute.OK})
+	_, err := f.svc.Answer(ctx, id, AnswerRequest{Note: "split the story\nand add tests"})
+	must(t, err)
+	must(t, f.svc.Start(ctx, id))
+	next := f.dispatch(t, id)
+	contains(t, "rework evidence", next.Appendix,
+		"## Sent back from release\n\nThe human step sign failed the card with this note:\n\n> split the story\n> and add tests\n")
+	if strings.Contains(next.Appendix, "Previous attempt") {
+		t.Errorf("the reworked card starts a fresh attempt:\n%s", next.Appendix)
+	}
+}
+
+func TestAppendix_ReworkEvidenceMissing(t *testing.T) {
+	ctx := context.Background()
+	f := reworkFixture(t)
+	id := f.at(t, "plan")
+	f.exec(t, `UPDATE cards SET facts = '{"rework_from":"release"}' WHERE id = ?`, id)
+	must(t, f.svc.Start(ctx, id))
+	job := f.dispatch(t, id)
+	if strings.Contains(job.Appendix, "Sent back from") || strings.Contains(job.Appendix, "Previous attempt") {
+		t.Errorf("no failure event, no evidence section:\n%s", job.Appendix)
+	}
+
+	broken := f.doing(t, "plan", 0)
+	f.exec(t, `UPDATE cards SET facts = '{"rework_from":"release"}' WHERE id = ?`, broken)
+	f.exec(t, `ALTER TABLE card_events RENAME TO events_gone`)
+	if _, err := f.svc.Dispatch(ctx, broken); err == nil {
+		t.Error("an unreadable rework evidence query must fail the dispatch")
+	}
+	f.exec(t, `ALTER TABLE events_gone RENAME TO card_events`)
+
+	// A non-string or empty fact is ignored.
+	quiet := f.doing(t, "plan", 0)
+	f.exec(t, `UPDATE cards SET facts = '{"rework_from": 7}' WHERE id = ?`, quiet)
+	if job := f.dispatch(t, quiet); strings.Contains(job.Appendix, "Sent back from") {
+		t.Errorf("a non-string rework_from has no section:\n%s", job.Appendix)
+	}
+	empty := f.doing(t, "plan", 0)
+	f.exec(t, `UPDATE cards SET facts = '{"rework_from": ""}' WHERE id = ?`, empty)
+	if job := f.dispatch(t, empty); strings.Contains(job.Appendix, "Sent back from") {
+		t.Errorf("an empty rework_from has no section:\n%s", job.Appendix)
+	}
+}
+
 func TestDeclared_Guidance(t *testing.T) {
 	if got := declared(true, "", "Say why it matters.", "story"); got != ": Say why it matters." {
 		t.Errorf("guidance = %q", got)
