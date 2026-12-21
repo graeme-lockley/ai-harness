@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/graeme-lockley/ai-harness/internal/gitclient"
 	"github.com/graeme-lockley/ai-harness/internal/testgit"
@@ -140,6 +141,54 @@ func TestRun_LandShutdown(t *testing.T) {
 	log, _ := logger()
 	if _, ok := New(g, "/h", log).run(ctx, landJob(t)); ok {
 		t.Error("a land cut short by shutdown must not report")
+	}
+}
+
+func TestRun_LandMirrorPullOutlivesLandTimeout(t *testing.T) {
+	log, _ := logger()
+	g := &fakeGit{landing: gitclient.Landing{Commit: "c9", Tries: 1}, onMain: true}
+	e := New(g, "/h", log)
+	m := &slowMirror{dir: "/repos/acme/tools", started: make(chan struct{}), release: make(chan struct{})}
+	e.SetMirror(m)
+	j := landJob(t)
+	j.Timeout = 100 * time.Millisecond
+
+	results := make(chan Result, 1)
+	go func() {
+		res, _ := e.run(context.Background(), j)
+		results <- res
+	}()
+	select {
+	case <-m.started:
+	case <-time.After(time.Second):
+		t.Fatal("mirror was never pulled")
+	}
+	// Let the land's own timeout expire while the pull is still running.
+	time.Sleep(150 * time.Millisecond)
+	close(m.release)
+	res := <-results
+	if res.Outcome != OK || res.Summary != "landed card at c9" {
+		t.Fatalf("result = %+v", res)
+	}
+	if len(g.ancestry) != 1 {
+		t.Errorf("ancestry = %v", g.ancestry)
+	}
+}
+
+// slowMirror blocks Refresh until release is closed, then reports success.
+type slowMirror struct {
+	dir     string
+	started chan struct{}
+	release chan struct{}
+}
+
+func (m *slowMirror) Refresh(ctx context.Context, _ string) (string, error) {
+	close(m.started)
+	select {
+	case <-m.release:
+		return m.dir, nil
+	case <-ctx.Done():
+		return "", ctx.Err()
 	}
 }
 

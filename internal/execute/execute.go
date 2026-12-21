@@ -296,6 +296,10 @@ func (e *Executor) prompt(job Job) (string, error) {
 	return strings.TrimRight(string(data), "\n") + "\n\n" + job.Appendix, nil
 }
 
+// MirrorPullTimeout bounds the land's pull of repos/<project>/, which runs after the push has
+// already succeeded and so must not share the land's remaining budget.
+const MirrorPullTimeout = 2 * time.Minute
+
 // runLand lands the card's branch from the workspace onto origin's main, then pulls the
 // project's `repos/` clone and confirms the landed commit is on main there too. Every step and
 // the evidence go to the run log; any failure makes the run stuck with it as the summary. It
@@ -303,7 +307,7 @@ func (e *Executor) prompt(job Job) (string, error) {
 func (e *Executor) runLand(ctx context.Context, job Job, logf io.Writer, res *Result) bool {
 	tctx, cancel := context.WithTimeout(ctx, job.Timeout)
 	defer cancel()
-	landing, err := e.land(tctx, job, logf)
+	landing, err := e.land(ctx, tctx, job, logf)
 	switch {
 	case ctx.Err() != nil:
 		return false
@@ -324,20 +328,23 @@ func (e *Executor) runLand(ctx context.Context, job Job, logf io.Writer, res *Re
 	return true
 }
 
-// land does runLand's git work and checks its evidence.
-func (e *Executor) land(ctx context.Context, job Job, logf io.Writer) (gitclient.Landing, error) {
-	landing, err := e.git.Land(ctx, job.Dir, job.Branch, logf)
+// land does runLand's git work and checks its evidence. tctx bounds the push; ctx, with its
+// own MirrorPullTimeout, bounds the pull and the ancestry check that follow the push.
+func (e *Executor) land(ctx, tctx context.Context, job Job, logf io.Writer) (gitclient.Landing, error) {
+	landing, err := e.git.Land(tctx, job.Dir, job.Branch, logf)
 	if err != nil {
 		return landing, err
 	}
 	if e.mirror == nil {
 		return landing, errors.New("no project mirror is configured to confirm the land")
 	}
-	dir, err := e.mirror.Refresh(ctx, job.Project)
+	ectx, cancel := context.WithTimeout(ctx, MirrorPullTimeout)
+	defer cancel()
+	dir, err := e.mirror.Refresh(ectx, job.Project)
 	if err != nil {
 		return landing, fmt.Errorf("pull repos/%s: %w", job.Project, err)
 	}
-	on, err := e.git.IsAncestor(ctx, dir, landing.Commit, "HEAD")
+	on, err := e.git.IsAncestor(ectx, dir, landing.Commit, "HEAD")
 	if err != nil {
 		return landing, err
 	}
