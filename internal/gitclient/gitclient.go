@@ -57,7 +57,7 @@ func (e Exec) Freshen(ctx context.Context, dir, branch string) (string, error) {
 		{"fetch", "--prune", "origin"},
 		{"reset", "--hard"},
 		{"clean", "-fdx"},
-		{"checkout", "-B", branch, "origin/" + branch},
+		{"checkout", "-B", branch, "refs/remotes/origin/" + branch},
 	} {
 		if _, err := runGit(ctx, e.Log, dir, args...); err != nil {
 			return "", err
@@ -96,7 +96,7 @@ func (e Exec) Land(ctx context.Context, dir, branch string, out io.Writer) (Land
 	if status != "" {
 		return Landing{}, fmt.Errorf("workspace has uncommitted changes: %s", strings.Join(strings.Split(status, "\n"), ", "))
 	}
-	if _, err := runGit(ctx, e.Log, dir, "rev-parse", "--verify", "refs/heads/"+branch); err != nil {
+	if _, err := runGit(ctx, e.Log, dir, "rev-parse", "--verify", ref(branch)); err != nil {
 		return Landing{}, fmt.Errorf("branch %s is not in the workspace", branch)
 	}
 	var pushErr error
@@ -104,22 +104,22 @@ func (e Exec) Land(ctx context.Context, dir, branch string, out io.Writer) (Land
 		if _, err := runGit(ctx, e.Log, dir, "fetch", "origin"); err != nil {
 			return Landing{}, err
 		}
-		landed, err := e.IsAncestor(ctx, dir, branch, "origin/main")
+		landed, err := e.IsAncestor(ctx, dir, ref(branch), "refs/remotes/origin/main")
 		if err != nil {
 			return Landing{}, err
 		}
 		if landed {
-			tip, err := runGit(ctx, e.Log, dir, "rev-parse", branch)
+			tip, err := runGit(ctx, e.Log, dir, "rev-parse", ref(branch))
 			if err != nil {
 				return Landing{}, err
 			}
 			fmt.Fprintf(out, "harness: %s (%s) is already on origin/main\n", branch, tip)
 			return Landing{Commit: tip, Already: try == 1, Tries: try - 1}, nil
 		}
-		if _, err := runGit(ctx, e.Log, dir, "rebase", "origin/main", branch); err != nil {
+		if _, err := runGit(ctx, e.Log, dir, "rebase", "refs/remotes/origin/main", "--", branch); err != nil {
 			return Landing{}, e.conflict(ctx, dir, branch, err)
 		}
-		tip, err := runGit(ctx, e.Log, dir, "rev-parse", branch)
+		tip, err := runGit(ctx, e.Log, dir, "rev-parse", ref(branch))
 		if err != nil {
 			return Landing{}, err
 		}
@@ -133,6 +133,9 @@ func (e Exec) Land(ctx context.Context, dir, branch string, out io.Writer) (Land
 	}
 	return Landing{}, fmt.Errorf("push to main failed %d times: %w", LandTries, pushErr)
 }
+
+// ref is branch's fully qualified ref, so a branch name can never be read as an option or a tag.
+func ref(branch string) string { return "refs/heads/" + branch }
 
 // conflict aborts a failed rebase of branch and describes it by its conflicted files. A rebase
 // that failed before starting (no identity, say) has nothing to list or abort, so both are best
