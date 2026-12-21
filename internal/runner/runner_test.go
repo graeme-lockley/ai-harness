@@ -162,6 +162,27 @@ func TestRun_OK(t *testing.T) {
 	}
 }
 
+func TestRun_InheritedEnvIsStripped(t *testing.T) {
+	t.Setenv("HARNESS_REQUIREMENTS", "/leaked.json")
+	t.Setenv("PROJECT_HOME", "/leaked")
+	h, _ := newHub(t, fake)
+	s := spec(t, "env")
+	res, ok := h.Run(context.Background(), s)
+	if !ok || res.Outcome != execute.OK {
+		t.Fatalf("result = %+v %v\n%s", res, ok, logOf(t, s))
+	}
+	log := logOf(t, s)
+	for _, want := range []string{
+		"env PROJECT_HOME=" + s.Dir + " set=true\n",
+		"env HARNESS_CARD=" + filepath.Join(s.Dir, ".harness", "card.md") + " set=true\n",
+		"env HARNESS_REQUIREMENTS= set=false\n",
+	} {
+		if !strings.Contains(log, want) {
+			t.Errorf("log lacks %q:\n%s", want, log)
+		}
+	}
+}
+
 func TestRun_Outcomes(t *testing.T) {
 	cases := []struct {
 		script string

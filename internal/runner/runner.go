@@ -185,7 +185,7 @@ func (h *Hub) Run(ctx context.Context, spec execute.AgentSpec) (execute.AgentRes
 
 	cmd := exec.Command(h.binary)
 	cmd.Dir = spec.Dir
-	cmd.Env = append(append(os.Environ(), spec.Env...),
+	cmd.Env = append(execute.ChildEnv(spec.Env),
 		"HARNESS_RUNNER_URL="+url, "HARNESS_RUNNER_TOKEN="+tok, "HARNESS_RUN_ID="+spec.RunID)
 	cmd.Stdout, cmd.Stderr = spec.Log, spec.Log
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

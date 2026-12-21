@@ -13,6 +13,7 @@
 //	odd         result with an unknown outcome
 //	hang        acks the run (and a cancel) but never reports
 //	slow        like ok, after FAKE_RUNNER_DELAY
+//	env         prints PROJECT_HOME, HARNESS_CARD and whether HARNESS_REQUIREMENTS is set, then ok
 //	disconnect  closes the connection after the run is acked
 //	exit        exits 3 without connecting
 //	silent      never connects
@@ -151,6 +152,12 @@ func run() int {
 	case "slow":
 		d, _ := time.ParseDuration(os.Getenv("FAKE_RUNNER_DELAY"))
 		time.Sleep(d)
+		mode = "ok"
+	case "env":
+		for _, k := range []string{"PROJECT_HOME", "HARNESS_CARD", "HARNESS_REQUIREMENTS"} {
+			v, ok := os.LookupEnv(k)
+			fmt.Printf("env %s=%s set=%v\n", k, v, ok)
+		}
 		mode = "ok"
 	}
 
