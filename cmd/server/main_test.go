@@ -831,6 +831,89 @@ func TestRun_Errors(t *testing.T) {
 	}
 }
 
+func TestServerRefusesForeignHost(t *testing.T) {
+	home := t.TempDir()
+	d, addrs := testDeps(map[string]string{})
+	r := start(t, []string{"-home", home, "-log-format", "json"}, d, addrs)
+
+	if code, _ := health(t, r.addr); code != http.StatusOK {
+		t.Fatalf("health = %d, want 200", code)
+	}
+	req, err := http.NewRequest(http.MethodGet, "http://"+r.addr+"/health", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Host = "evil.example"
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var e api.Error
+	if err := json.NewDecoder(resp.Body).Decode(&e); err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden || e.Error.Code != "forbidden_origin" {
+		t.Fatalf("foreign Host = %d %+v, want 403 forbidden_origin", resp.StatusCode, e)
+	}
+	r.stop(t)
+
+	recs := jsonRecords(t, r.stderr.String())
+	refused := byMsg(recs, "request refused")
+	if len(refused) != 1 || refused[0]["level"] != "WARN" || refused[0]["reason"] != "bad_host" ||
+		refused[0]["method"] != "GET" || refused[0]["path"] != "/health" || refused[0]["status"] != float64(403) {
+		t.Errorf("refusal = %v", refused)
+	}
+	if strings.Contains(r.stderr.String(), "evil.example") {
+		t.Errorf("log carries the Host value:\n%s", r.stderr.String())
+	}
+}
+
+func TestUIOriginFlag(t *testing.T) {
+	home := t.TempDir()
+	d, addrs := testDeps(map[string]string{})
+	r := start(t, []string{"-home", home, "-log-format", "json",
+		"-ui-origin", " http://127.0.0.1:9000 , , http://localhost:9000 "}, d, addrs)
+	status := func(origin string) int {
+		req, err := http.NewRequest(http.MethodGet, "http://"+r.addr+"/health", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.StatusCode
+	}
+	for _, origin := range []string{"", "http://127.0.0.1:9000", "http://localhost:9000"} {
+		if got := status(origin); got != http.StatusOK {
+			t.Errorf("Origin %q: status = %d, want 200", origin, got)
+		}
+	}
+	if got := status("http://127.0.0.1:8742"); got != http.StatusForbidden {
+		t.Errorf("default UI origin with --ui-origin set: status = %d, want 403", got)
+	}
+	r.stop(t)
+	recs := jsonRecords(t, r.stderr.String())
+	refused := byMsg(recs, "request refused")
+	if len(refused) != 1 || refused[0]["reason"] != "bad_origin" {
+		t.Errorf("refusal = %v", refused)
+	}
+}
+
+func TestSplitOrigins(t *testing.T) {
+	if got := splitOrigins(""); got != nil {
+		t.Errorf("empty = %v", got)
+	}
+	if got := splitOrigins(" a , ,b "); !reflect.DeepEqual(got, []string{"a", "b"}) {
+		t.Errorf("got %v", got)
+	}
+}
+
 func TestSplitRepos(t *testing.T) {
 	if got := splitRepos(""); got != nil {
 		t.Errorf("empty = %v", got)

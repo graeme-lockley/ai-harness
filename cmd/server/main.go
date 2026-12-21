@@ -87,6 +87,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 	logLevel := fs.String("log-level", "info", "server log level: debug, info, warn or error")
 	logFormat := fs.String("log-format", "text", "server log format: text or json")
 	runnerPath := fs.String("runner", "", "Pi runner binary; default harness-runner beside this executable")
+	uiOrigin := fs.String("ui-origin", "", "comma-separated browser origins allowed besides the default UI origins")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -214,6 +215,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 	snap.SetListen(ln.Addr().String())
 
 	srv := httpserver.New(snap, registrar, boards, cardSvc, log)
+	srv.SetGuard(httpserver.NewGuard(ln.Addr().String(), splitOrigins(*uiOrigin)))
 	srv.SetHub(hub)
 	srv.SetAgents(pool)
 	if runLogs != nil {
@@ -262,6 +264,16 @@ func besideExecutable(executable func() (string, error), name string) string {
 }
 
 func splitRepos(s string) []string {
+	var out []string
+	for _, part := range strings.Split(s, ",") {
+		if p := strings.TrimSpace(part); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func splitOrigins(s string) []string {
 	var out []string
 	for _, part := range strings.Split(s, ",") {
 		if p := strings.TrimSpace(part); p != "" {
