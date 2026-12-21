@@ -138,6 +138,14 @@ func (e Exec) Land(ctx context.Context, dir, branch string, out io.Writer) (Land
 		if err != nil {
 			return Landing{}, err
 		}
+		oldRemote, _ := runGit(ctx, e.Log, dir, "rev-parse", "refs/remotes/origin/"+branch)
+		if _, err := runGit(ctx, e.Log, dir, "push", "--force-with-lease="+ref(branch)+":"+oldRemote, "origin", "--", ref(branch)+":"+ref(branch)); err != nil {
+			return Landing{}, fmt.Errorf("push card branch %s failed: %w", branch, err)
+		}
+		if e.Log != nil {
+			e.Log.InfoContext(ctx, "card branch pushed", "dir", dir, "branch", branch, "commit", tip)
+		}
+		fmt.Fprintf(out, "harness: pushed %s (%s) to origin/%s\n", branch, tip, branch)
 		fmt.Fprintf(out, "harness: push %d of %d: %s (%s) to origin/main\n", try, LandTries, branch, tip)
 		if _, pushErr = runGit(ctx, e.Log, dir, "push", "origin", ref(branch)+":refs/heads/main"); pushErr != nil {
 			fmt.Fprintf(out, "harness: push rejected: %v\n", pushErr)
