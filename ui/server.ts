@@ -3,6 +3,7 @@
 import indexHTML from "./public/index.html" with { type: "text" };
 import appJS from "./public/app.js" with { type: "text" };
 import styleCSS from "./public/style.css" with { type: "text" };
+import markdownCSS from "./public/markdown.css" with { type: "text" };
 import { makeGuard } from "./guard";
 
 const upstream = process.env.HARNESS_ADDR || "127.0.0.1:8741";
@@ -14,6 +15,7 @@ const assets: Record<string, [string, string]> = {
   "/index.html": [indexHTML, "text/html; charset=utf-8"],
   "/app.js": [appJS, "text/javascript; charset=utf-8"],
   "/style.css": [styleCSS, "text/css; charset=utf-8"],
+  "/markdown.css": [markdownCSS, "text/css; charset=utf-8"],
 };
 
 type Link = { target: string; up?: WebSocket; queue: (string | Buffer)[] };

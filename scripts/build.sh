@@ -22,5 +22,5 @@ done
 (cd runner && bun build --compile src/main.ts --outfile "$out/harness-runner" >/dev/null)
 echo "$out/harness-runner"
 
-(cd ui && bun build --compile server.ts --outfile "$out/harness-ui" >/dev/null)
+(cd ui && bun install && bun run bundle && bun build --compile server.ts --outfile "$out/harness-ui" >/dev/null)
 echo "$out/harness-ui"

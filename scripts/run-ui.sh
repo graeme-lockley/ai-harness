@@ -9,4 +9,5 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 if [ -x "$root/bin/harness-ui" ]; then
   exec "$root/bin/harness-ui"
 fi
+(cd "$root/ui" && bun install && bun run bundle)
 exec bun "$root/ui/server.ts"

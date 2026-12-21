@@ -42,5 +42,5 @@ echo "coverage: 100% of statements"
 [ -n "${SKIP_RUNNER:-}" ] && exit 0
 (cd runner && bun test)
 echo "runner coverage: 100%"
-(cd ui && bun test)
+(cd ui && bun run test)
 echo "ui coverage: 100%"

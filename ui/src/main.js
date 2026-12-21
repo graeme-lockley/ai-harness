@@ -5,11 +5,11 @@
 // the DOM, and Mermaid runs with securityLevel "strict". `#tab-card` is the only markdown
 // sink; the raw edit textarea shows `c.file` untouched. There is no UI design document for
 // this rule to live in (docs/README.md says UI presentation is outside the docs spine).
-import { marked } from "https://cdn.jsdelivr.net/npm/marked@12/lib/marked.esm.js";
+import { marked } from "marked";
 // Card bodies are agent-written and agents read steerable repo content, so rendered markdown
 // must be sanitised before it reaches the DOM. Pinned to a major like marked and mermaid.
-import DOMPurify from "https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.es.mjs";
-import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.esm.min.mjs";
+import DOMPurify from "dompurify";
+import mermaid from "mermaid";
 
 // Card bodies are agent-written and agents read steerable repo content, so Mermaid must not
 // wire interactive handlers (click directives) or inject HTML labels.
