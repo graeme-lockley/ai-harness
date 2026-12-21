@@ -11,7 +11,9 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/graeme-lockley/ai-harness/internal/gitclient"
 	"github.com/graeme-lockley/ai-harness/internal/githubrepo"
@@ -562,6 +564,148 @@ func TestList_Errors(t *testing.T) {
 	f2.st.Close()
 	if _, err := f2.reg.List(ctx); err == nil {
 		t.Error("expected error on closed store")
+	}
+}
+
+// stubGit clones with the real git and runs onPull during Pull, or fails with pullErr.
+type stubGit struct {
+	pullErr error
+	onPull  func(dir string) (string, string, error)
+}
+
+func (g *stubGit) Clone(ctx context.Context, remote, dir string) (string, error) {
+	return (gitclient.Exec{}).Clone(ctx, remote, dir)
+}
+
+func (g *stubGit) Pull(ctx context.Context, dir string) (string, string, error) {
+	if g.onPull != nil {
+		return g.onPull(dir)
+	}
+	if g.pullErr != nil {
+		return "", "", g.pullErr
+	}
+	return (gitclient.Exec{}).Pull(ctx, dir)
+}
+
+// within fails the test if fn does not return within d.
+func within(t *testing.T, d time.Duration, what string, fn func()) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		fn()
+	}()
+	select {
+	case <-done:
+	case <-time.After(d):
+		t.Fatalf("%s blocked", what)
+	}
+}
+
+func TestRefresh_PullDoesNotBlockList(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.remote(t, "acme/a")
+	if _, _, err := f.reg.Register(ctx, "https://github.com/acme/a"); err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan struct{})
+	release := make(chan struct{})
+	f.reg.git = &stubGit{onPull: func(string) (string, string, error) {
+		close(started)
+		<-release
+		return "c0", "c0", nil
+	}}
+
+	type result struct {
+		dir string
+		err error
+	}
+	refreshed := make(chan result, 1)
+	go func() {
+		dir, err := f.reg.Refresh(ctx, "acme/a")
+		refreshed <- result{dir, err}
+	}()
+	<-started
+	within(t, time.Second, "List while a pull is in flight", func() {
+		if _, err := f.reg.List(ctx); err != nil {
+			t.Errorf("List: %v", err)
+		}
+	})
+	within(t, time.Second, "Boards while a pull is in flight", func() {
+		if _, err := f.reg.Boards(ctx); err != nil {
+			t.Errorf("Boards: %v", err)
+		}
+	})
+	close(release)
+	if r := <-refreshed; r.err != nil || r.dir != filepath.Join(f.reposDir, "acme", "a") {
+		t.Fatalf("refresh = %+v", r)
+	}
+}
+
+func TestRefresh_SameProjectPullsSerialize(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	for _, n := range []string{"acme/a", "acme/b"} {
+		f.remote(t, n)
+		if _, _, err := f.reg.Register(ctx, "https://github.com/"+n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var mu sync.Mutex
+	inFlight := map[string]int{}
+	maxIn := map[string]int{}
+	total, maxTotal := 0, 0
+	gate := make(chan struct{})
+	started := make(chan struct{}, 4)
+	f.reg.git = &stubGit{onPull: func(dir string) (string, string, error) {
+		mu.Lock()
+		inFlight[dir]++
+		total++
+		if inFlight[dir] > maxIn[dir] {
+			maxIn[dir] = inFlight[dir]
+		}
+		if total > maxTotal {
+			maxTotal = total
+		}
+		mu.Unlock()
+		started <- struct{}{}
+		<-gate
+		mu.Lock()
+		inFlight[dir]--
+		total--
+		mu.Unlock()
+		return "c0", "c0", nil
+	}}
+	a := filepath.Join(f.reposDir, "acme", "a")
+	b := filepath.Join(f.reposDir, "acme", "b")
+	var wg sync.WaitGroup
+	refresh := func(name string) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := f.reg.Refresh(ctx, name); err != nil {
+				t.Errorf("Refresh(%s): %v", name, err)
+			}
+		}()
+	}
+	refresh("acme/a")
+	refresh("acme/a")
+	<-started
+	select {
+	case <-started:
+		t.Error("two pulls of one project overlapped")
+	case <-time.After(100 * time.Millisecond):
+	}
+	refresh("acme/b")
+	within(t, time.Second, "a second project's pull", func() { <-started })
+	close(gate)
+	wg.Wait()
+	if maxIn[a] != 1 || maxIn[b] != 1 {
+		t.Errorf("max concurrent pulls per project = %v, want 1 each", maxIn)
+	}
+	if maxTotal != 2 {
+		t.Errorf("max concurrent pulls across projects = %d, want 2", maxTotal)
 	}
 }
 

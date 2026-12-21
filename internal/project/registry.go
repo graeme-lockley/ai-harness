@@ -56,7 +56,10 @@ type Project struct {
 
 // Registry registers projects and keeps their definition clones current.
 type Registry struct {
-	mu        sync.Mutex
+	mu sync.Mutex
+	// pulls serializes git work per project, so two Refresh calls never pull the same clone at
+	// once, without holding r.mu (which every read of the caches takes).
+	pulls     map[string]*sync.Mutex
 	store     *store.Store
 	git       gitclient.Git
 	reposDir  string
@@ -100,6 +103,7 @@ func New(st *store.Store, git gitclient.Git, reposDir string, remoteFor func(git
 		remoteFor: remoteFor,
 		newID:     uuid.NewString,
 		now:       time.Now,
+		pulls:     map[string]*sync.Mutex{},
 		errs:      map[string]string{},
 		boards:    map[string][]board.Loaded{},
 		templates: map[string]map[string]template.Loaded{},
@@ -182,24 +186,48 @@ func (r *Registry) Start(ctx context.Context, urls []string) error {
 // which is also recorded on the project.
 func (r *Registry) Refresh(ctx context.Context, projectName string) (string, error) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	p, found, err := r.find(ctx, projectName)
+	r.mu.Unlock()
 	if err != nil {
 		return "", err
 	}
 	if !found {
 		return "", fmt.Errorf("%w: %s is not registered", ErrUnknownProject, projectName)
 	}
-	dir, pullErr := r.refresh(ctx, p)
+	repo, _ := githubrepo.Parse(p.URL)
+	pull := r.pullLock(p.ID)
+	pull.Lock()
+	pullErr := r.ensureClone(ctx, repo)
+	pull.Unlock()
+	r.mu.Lock()
+	dir := r.reload(ctx, p, repo, pullErr)
+	r.mu.Unlock()
 	r.notify(p.ID)
 	return dir, pullErr
 }
 
+// pullLock returns the mutex that serializes git work for the project with id. It takes r.mu
+// and must never be called with r.mu held.
+func (r *Registry) pullLock(id string) *sync.Mutex {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.pulls[id] == nil {
+		r.pulls[id] = &sync.Mutex{}
+	}
+	return r.pulls[id]
+}
+
 // refresh pulls a registered project's clone, reloads its definitions and records whether it
-// is in error. It returns the clone's directory and the pull's error.
+// is in error. It assumes r.mu is held. It returns the clone's directory and the pull's error.
 func (r *Registry) refresh(ctx context.Context, p Project) (string, error) {
 	repo, _ := githubrepo.Parse(p.URL)
 	pullErr := r.ensureClone(ctx, repo)
+	return r.reload(ctx, p, repo, pullErr), pullErr
+}
+
+// reload loads the project's boards and templates into the caches and records whether it is in
+// error. It assumes r.mu is held. It returns the clone's directory.
+func (r *Registry) reload(ctx context.Context, p Project, repo githubrepo.Repo, pullErr error) string {
 	if pullErr != nil {
 		r.log.WarnContext(ctx, "pull failed", "project", p.Name, "project_id", p.ID, "err", pullErr)
 	}
@@ -217,7 +245,7 @@ func (r *Registry) refresh(ctx context.Context, p Project) (string, error) {
 	default:
 		delete(r.errs, p.ID)
 	}
-	return r.dir(repo), pullErr
+	return r.dir(repo)
 }
 
 // Boards returns registered projects in serving order, each with its boards in priority order
