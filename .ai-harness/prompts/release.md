@@ -24,5 +24,6 @@ Fail examples (put these in the note):
 
 Pass with a short note of what you are trusting (“plan is tight; ship it”).
 
-Failing here marks the card failed in `release`; it does **not** go back to `plan` yet (rework
-card `9b41c6e2`). Until then, fix small things with `harness card edit` and pass.
+Failing here sends the card back to `plan` with your note. That rework hop is bounded to one:
+if the card returns to `release` and fails again it is marked failed in `release` for a human.
+Fix small things with `harness card edit` and pass, or fail with what is missing or vague.

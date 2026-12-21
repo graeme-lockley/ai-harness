@@ -20,6 +20,9 @@ a later gate pushes the branch.
 2. Walk **Tasks** in order. For each unticked item: implement, add tests in the same change,
    run the **narrow** tests that prove that node (not the whole gate suite), commit, then
    tick that one box on the card.
+   If the card was sent back from `review`, read the Review and the unmet list in
+   `## Sent back from review`, and add commits to `origin/<facts.branch>` to address them.
+   Never force-push, rebase, or rewrite the pushed branch.
 3. Record what you did in **Work log** (commit SHAs, files, anything a gate will not see).
 4. Leave the tree commited and clean except `.harness/`.
 

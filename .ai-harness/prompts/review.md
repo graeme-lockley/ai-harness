@@ -42,5 +42,6 @@ Do not run `./scripts/check-coverage.sh`. Do not land.
 ## Output
 
 `$HARNESS_OUTPUT`: `{"summary":"pass or the Quality box you could not tick"}`.
-If the product is wrong and needs more build, still write the Review; the human can restart.
-Do not use stuck unless you could not read the diff.
+If the product is wrong and needs more build, still write the Review; the failed quality gate
+sends the card back to `build` once with your Review and the unmet list. If it fails again the
+card is marked failed in `review` for a human. Do not use stuck unless you could not read the diff.
