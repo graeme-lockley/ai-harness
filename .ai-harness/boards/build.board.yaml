@@ -10,7 +10,7 @@ columns:
     wip: 1
     action:
       type: agent
-      prompt: prompts/plan.md
+      prompt: .ai-harness/prompts/plan.md
       budget: 60m
       escalation:
         - { attempts: 2, model: reasoning }
@@ -49,7 +49,7 @@ columns:
     wip: 1
     action:
       type: agent
-      prompt: prompts/build.md
+      prompt: .ai-harness/prompts/build.md
       budget: 45m
       escalation:
         - { attempts: 3, model: fast }
@@ -114,7 +114,7 @@ columns:
     wip: 1
     action:
       type: agent
-      prompt: prompts/review.md
+      prompt: .ai-harness/prompts/review.md
       budget: 20m
       escalation:
         - { attempts: 2, model: reasoning }
