@@ -34,6 +34,7 @@ columns:
         Read .ai-harness/prompts/release.md in the project (this column has no
         workspace). Pass only if you would execute the plan as-is. Fail with
         what is missing or vague.
+    rework: { column: plan }
     publish: { type: keep }
 
   - id: branch
@@ -123,6 +124,7 @@ columns:
       # One attempt: review cannot change the branch, so a retry sees the same diff.
       escalation:
         - { attempts: 1, model: reasoning }
+    rework: { column: build }
     gates:
       - id: quality
         type: card

@@ -77,6 +77,15 @@ func TestParseBoard_ThisRepo(t *testing.T) {
 		if !c.Workable() {
 			t.Errorf("column %q is not workable", c.ID)
 		}
+		to, limit, ok := c.ReworkTarget()
+		want := map[string]struct {
+			to    string
+			limit int
+			ok    bool
+		}{"release": {"plan", 1, true}, "review": {"build", 1, true}}[c.ID]
+		if to != want.to || limit != want.limit || ok != want.ok {
+			t.Errorf("column %q rework = %q %d %v, want %+v", c.ID, to, limit, ok, want)
+		}
 	}
 }
 
