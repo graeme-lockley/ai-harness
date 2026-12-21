@@ -26,6 +26,17 @@ only if they would paste this into Cursor as the plan.
 
 ## Task graph rules
 
+- **Quote every node label**: `A["type(scope): summary"]`. Commit subjects contain `(scope)`,
+  and Mermaid reads `(` inside an unquoted `[...]` label as a node shape, so the diagram fails
+  to render. Never put `"` inside a label. Only `["…"]` nodes are accepted.
+- Each label is the exact text of its Tasks line (the `task-graph` gate compares them).
+
+```mermaid
+flowchart TD
+    A["refactor(project): pull outside the registry lock"] --> B["fix(project): keep a land-time pull failure off the error state"]
+    B --> C["docs(technical): describe the pull lock"]
+```
+
 - One node, one conventional commit, tree green after that commit.
 - A node that says “implement X and update docs” is two nodes.
 - More than eight nodes: ship a first slice; say so in Risks.

@@ -23,7 +23,7 @@ sections:
   - heading: Approach
     guidance: "How the work is staged, which tests lock behaviour, and what the human must not have to guess."
   - heading: Task graph
-    guidance: "A mermaid flowchart of small incremental changes. Nodes are commits; edges are dependencies. No node does two things."
+    guidance: "A mermaid flowchart TD of small incremental changes. Nodes are commits; edges are dependencies. No node does two things. Quote every label, A[\"type(scope): summary\"], and use the same text as its Tasks line."
   - heading: Tasks
     kind: checklist
     guidance: "One checkbox per graph node, in an order that respects the edges. Tick each as its commit lands. The plan writes these; the build ticks them; do not tick them during planning."

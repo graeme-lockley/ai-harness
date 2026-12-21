@@ -263,12 +263,37 @@ function renderCard() {
   const fm = Object.entries(c.fields || {}).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(typeof v === "string" ? v : JSON.stringify(v))}</td></tr>`);
   const facts = Object.entries(c.facts || {}).map(([k, v]) => `<tr><td>fact: ${esc(k)}</td><td><code>${esc(typeof v === "string" ? v : JSON.stringify(v))}</code></td></tr>`);
   $("tab-card").innerHTML = `<table class="fm">${fm.join("")}${facts.join("")}</table>${renderMarkdown(c.body)}`;
-  mermaid.run({ querySelector: "#tab-card pre.mermaid" }).catch(() => {});
+  renderDiagrams($("tab-card"));
 
   if (!state.editing) $("d-edit").value = c.file;
   const run = c.last_run;
   $("d-raw").textContent = JSON.stringify({ position: c.position, facts: c.facts, last_run: run, notes: c.notes }, null, 2);
   renderActions();
+}
+
+// A diagram Mermaid cannot parse shows its error and source instead of Mermaid's error image,
+// so the plan stays readable.
+async function renderDiagrams(root) {
+  const ok = [];
+  for (const pre of root.querySelectorAll("pre.mermaid")) {
+    const src = pre.textContent;
+    try {
+      await mermaid.parse(src);
+      ok.push(pre);
+    } catch (e) {
+      const box = document.createElement("div");
+      box.className = "mermaid-error";
+      const msg = document.createElement("strong");
+      msg.textContent = "Diagram does not parse";
+      const why = document.createElement("pre");
+      why.textContent = String(e?.message || e);
+      const code = document.createElement("pre");
+      code.textContent = src;
+      box.append(msg, why, code);
+      pre.replaceWith(box);
+    }
+  }
+  if (ok.length) mermaid.run({ nodes: ok }).catch(() => {});
 }
 
 function renderMarkdown(md) {

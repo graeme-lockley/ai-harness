@@ -66,3 +66,6 @@ dialog label.inline { flex-direction: row; align-items: center; font-weight: nor
 dialog input { padding: 4px 6px; font: inherit; }
 dialog menu { display: flex; justify-content: flex-end; gap: 8px; margin: 0; padding: 0; }
 .markdown-body pre.mermaid { background: #fff; }
+.mermaid-error { border: 1px solid #ff8182; border-radius: 6px; background: #ffebe9; padding: 8px 12px; margin-bottom: 16px; }
+.mermaid-error strong { color: #82071e; font-size: 13px; }
+.mermaid-error pre { margin: 6px 0 0; background: #fff; }

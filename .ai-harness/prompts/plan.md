@@ -44,7 +44,8 @@ Do **not** tick Tasks or Quality — those gates run later.
    proof.
 4. **Stage the work.** **Task graph** is a mermaid `flowchart TD` of **commits**, not a wish
    list. One node = one conventional commit that leaves the tree green. Edges are “must land
-   before”. No node does two things (code+docs of different packages is two nodes). If the
+   before”. Quote every label, `A["type(scope): summary"]` — an unquoted `(scope)` breaks the
+   diagram, and the `task-graph` gate fails it. No node does two things (code+docs of different packages is two nodes). If the
    graph has more than eight nodes, say so in Risks and keep the first slice shippable.
 5. **Tasks** is the graph in checklist form, same names, in an order that respects the edges.
    Leave every box unticked.

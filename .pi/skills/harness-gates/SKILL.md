@@ -19,6 +19,8 @@ description: >-
   or a **human** gate. Do not put `type: llm` on a board you expect to run.
 - `card` gates check template names: sections non-empty, checklists **all ticked**. They do
   not read for quality.
+- Plan's gates are `shape` (card) and `task-graph` (command): one mermaid `flowchart TD`, every
+  node label double-quoted `A["…"]`, labels equal to the Tasks lines.
 - Command gates are the only deterministic product checks. Build's suite is: not-main,
   has-commits, clean-tree, gofmt, govet, generated, coverage, race, runner-test (if
   `runner/` changed), card-commits (`Card: <id>` on every commit), facts-sha, push-branch.
