@@ -511,8 +511,10 @@ paths:
       operationId: restartCard
       summary: Restart a failed card
       description: |
-        Sends a failed card to the bottom of its column's `ready` with its attempts cleared and
-        its workspace released; the coordinator starts it again from the column's action.
+        Restarts a failed card. A card that failed in `done` (its publish failed) stays in `done`
+        with `failed` and its attempts cleared and keeps its workspace and agent slot, so only the
+        publish runs again; any other failed card goes to the bottom of its column's `ready` with
+        its attempts cleared and its workspace and agent slot released.
       responses:
         "403":
           $ref: "#/components/responses/Forbidden"

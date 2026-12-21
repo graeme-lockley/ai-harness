@@ -73,8 +73,9 @@ while a command runs for it),
 `column_full` when that column is at its WIP limit), **`POST /cards/{ref}/answer`** (pass
 or fail the human step a card waits on, with a note and optional facts),
 **`POST /cards/{ref}/reorder`** (top, up or down within its sub-column) and
-**`POST /cards/{ref}/restart`** (send a failed card back to its column's `ready`;
-`not_failed` otherwise), **`GET /agents`** (the agent slot pool, as `agents` in `/health`),
+**`POST /cards/{ref}/restart`** (restart a failed card: one that failed in `done` clears
+`failed` and its attempts in place so only the publish runs again; any other goes back to its
+column's `ready`, releasing workspace and slot; `not_failed` otherwise), **`GET /agents`** (the agent slot pool, as `agents` in `/health`),
 **`PUT /agents`** (resize the pool live and save it to `server.yaml`; lowering it burns down)
 and **`GET /logs?card=|slot=`** (the end of a card's current or latest run log, at most 1 MiB).
 

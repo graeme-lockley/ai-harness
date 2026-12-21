@@ -1001,8 +1001,10 @@ type ClientInterface interface {
 
 	// RestartCard Restart a failed card
 	//
-	// Sends a failed card to the bottom of its column's `ready` with its attempts cleared and
-	// its workspace released; the coordinator starts it again from the column's action.
+	// Restarts a failed card. A card that failed in `done` (its publish failed) stays in `done`
+	// with `failed` and its attempts cleared and keeps its workspace and agent slot, so only the
+	// publish runs again; any other failed card goes to the bottom of its column's `ready` with
+	// its attempts cleared and its workspace and agent slot released.
 	//
 	// Corresponds with POST /cards/{ref}/restart (the `RestartCard` operationId).
 	RestartCard(ctx context.Context, ref CardRefParam, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -1345,8 +1347,10 @@ func (c *Client) ReorderCard(ctx context.Context, ref CardRefParam, body Reorder
 
 // RestartCard Restart a failed card
 //
-// Sends a failed card to the bottom of its column's `ready` with its attempts cleared and
-// its workspace released; the coordinator starts it again from the column's action.
+// Restarts a failed card. A card that failed in `done` (its publish failed) stays in `done`
+// with `failed` and its attempts cleared and keeps its workspace and agent slot, so only the
+// publish runs again; any other failed card goes to the bottom of its column's `ready` with
+// its attempts cleared and its workspace and agent slot released.
 //
 // Corresponds with POST /cards/{ref}/restart (the `RestartCard` operationId).
 func (c *Client) RestartCard(ctx context.Context, ref CardRefParam, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -2221,8 +2225,10 @@ type ClientWithResponsesInterface interface {
 
 	// RestartCardWithResponse Restart a failed card
 	//
-	// Sends a failed card to the bottom of its column's `ready` with its attempts cleared and
-	// its workspace released; the coordinator starts it again from the column's action.
+	// Restarts a failed card. A card that failed in `done` (its publish failed) stays in `done`
+	// with `failed` and its attempts cleared and keeps its workspace and agent slot, so only the
+	// publish runs again; any other failed card goes to the bottom of its column's `ready` with
+	// its attempts cleared and its workspace and agent slot released.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -3543,8 +3549,10 @@ func (c *ClientWithResponses) ReorderCardWithResponse(ctx context.Context, ref C
 
 // RestartCardWithResponse Restart a failed card
 //
-// Sends a failed card to the bottom of its column's `ready` with its attempts cleared and
-// its workspace released; the coordinator starts it again from the column's action.
+// Restarts a failed card. A card that failed in `done` (its publish failed) stays in `done`
+// with `failed` and its attempts cleared and keeps its workspace and agent slot, so only the
+// publish runs again; any other failed card goes to the bottom of its column's `ready` with
+// its attempts cleared and its workspace and agent slot released.
 //
 // Returns a wrapper object for the known response body format(s).
 //
