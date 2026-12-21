@@ -175,6 +175,26 @@ func TestRun_LandMirrorPullOutlivesLandTimeout(t *testing.T) {
 	}
 }
 
+func TestRun_LandTimedOut(t *testing.T) {
+	log, buf := logger()
+	g := &fakeGit{
+		landHook: func(ctx context.Context) { <-ctx.Done() },
+		landErr:  errors.New("git push: signal: killed"),
+	}
+	j := landJob(t)
+	j.Timeout = 100 * time.Millisecond
+	res, ok := New(g, "/h", log).run(context.Background(), j)
+	if !ok || res.Outcome != Stuck || res.ExitCode != -1 || res.Summary != "timed out after 100ms" {
+		t.Fatalf("result = %+v", res)
+	}
+	if out := readLog(t, j); !strings.Contains(out, "harness: timed out after 100ms\n") {
+		t.Errorf("log =\n%s", out)
+	}
+	if !strings.Contains(buf.String(), `"msg":"land failed","project":"acme/tools","card":"card-1","run_id":"r1","branch":"card","err":`) {
+		t.Errorf("server log =\n%s", buf.String())
+	}
+}
+
 // slowMirror blocks Refresh until release is closed, then reports success.
 type slowMirror struct {
 	dir     string

@@ -311,6 +311,12 @@ func (e *Executor) runLand(ctx context.Context, job Job, logf io.Writer, res *Re
 	switch {
 	case ctx.Err() != nil:
 		return false
+	case err != nil && tctx.Err() != nil:
+		res.Summary = fmt.Sprintf("timed out after %s", job.Timeout)
+		fmt.Fprintf(logf, "harness: %s\n", res.Summary)
+		e.log.WarnContext(ctx, "land failed", "project", job.Project, "card", job.Card, "run_id", job.RunID,
+			"branch", job.Branch, "err", err)
+		return true
 	case err != nil:
 		res.Summary = err.Error()
 		fmt.Fprintf(logf, "harness: land failed: %s\n", res.Summary)
