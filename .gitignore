@@ -7,8 +7,9 @@
 coverage.out
 vendor/
 
-# Bun / Node (runner)
+# Bun / Node (runner, ui)
 runner/node_modules/
+ui/node_modules/
 runner/dist/
 **/*.bun-build
 
