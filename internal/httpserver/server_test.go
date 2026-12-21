@@ -428,6 +428,107 @@ func do(t *testing.T, srv *httpserver.Server, method, path, body string) *httpte
 	return rec
 }
 
+func guardedServer(logs *bytes.Buffer) *httpserver.Server {
+	srv := newServer(runtime.New("", 1, "", ""), nil, logs)
+	srv.SetGuard(httpserver.NewGuard("127.0.0.1:8741", nil))
+	return srv
+}
+
+func TestHandlerRefusesBadHost(t *testing.T) {
+	hits := 0
+	srv := guardedServer(nil)
+	srv.SetRunner(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits++
+		w.WriteHeader(http.StatusOK)
+	}))
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/runner", nil)
+	req.Host = "evil.example"
+	srv.Handler().ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", rec.Code)
+	}
+	var e api.Error
+	if err := json.Unmarshal(rec.Body.Bytes(), &e); err != nil || e.Error.Code != "forbidden_origin" {
+		t.Errorf("body = %s (err %v), want forbidden_origin", rec.Body.String(), err)
+	}
+	if hits != 0 {
+		t.Errorf("mux handler ran %d times, want 0", hits)
+	}
+}
+
+func TestHandlerRefusesBadHostOnUpgrade(t *testing.T) {
+	srv := guardedServer(nil)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/ws/board?project=acme/tools&board=build&since=0", nil)
+	req.Host = "evil.example"
+	req.Header.Set("Origin", "http://evil.example")
+	req.Header.Set("Connection", "Upgrade")
+	req.Header.Set("Upgrade", "websocket")
+	srv.Handler().ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", rec.Code)
+	}
+	var e api.Error
+	if err := json.Unmarshal(rec.Body.Bytes(), &e); err != nil || e.Error.Code != "forbidden_origin" {
+		t.Errorf("body = %s (err %v), want forbidden_origin", rec.Body.String(), err)
+	}
+}
+
+func TestHandlerLogsRefusalWarn(t *testing.T) {
+	cases := []struct {
+		name, host, origin, reason string
+	}{
+		{"bad host", "evil.example", "http://evil.example", "bad_host"},
+		{"bad origin", "127.0.0.1:8741", "https://evil.example", "bad_origin"},
+	}
+	for _, tc := range cases {
+		var logs bytes.Buffer
+		srv := guardedServer(&logs)
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/health", nil)
+		req.Host = tc.host
+		req.Header.Set("Origin", tc.origin)
+		srv.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("%s: status = %d, want 403", tc.name, rec.Code)
+		}
+		r := lastRecord(t, &logs)
+		if r["level"] != "WARN" || r["msg"] != "request refused" || r["method"] != "GET" ||
+			r["path"] != "/health" || r["reason"] != tc.reason || r["status"] != float64(403) {
+			t.Errorf("%s: record = %v", tc.name, r)
+		}
+		if _, ok := r["host"]; ok {
+			t.Errorf("%s: record carries a host field: %v", tc.name, r)
+		}
+		if _, ok := r["origin"]; ok {
+			t.Errorf("%s: record carries an origin field: %v", tc.name, r)
+		}
+		if strings.Contains(logs.String(), "evil.example") {
+			t.Errorf("%s: log carries the Host/Origin value: %s", tc.name, logs.String())
+		}
+	}
+}
+
+func TestRunnerRouteStillServed(t *testing.T) {
+	srv := guardedServer(nil)
+	srv.SetRunner(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) }))
+	for _, origin := range []string{"", "http://127.0.0.1:8742"} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/runner", nil)
+		req.Host = "127.0.0.1:8741"
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		srv.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusTeapot {
+			t.Errorf("origin %q: /runner = %d, want 418", origin, rec.Code)
+		}
+	}
+}
+
 var sampleCard = cards.Card{
 	Card: cardfile.Card{
 		Header: cardfile.Header{ID: "74b3edb2-0c70-4ef6-9dfa-c14573065038", Title: "Card new", Board: "build", Template: "story",

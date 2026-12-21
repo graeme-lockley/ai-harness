@@ -53,7 +53,11 @@ type Server struct {
 	logs     RunLogs
 	mux      *http.ServeMux
 	log      *slog.Logger
+	guard    Guard
 }
+
+// SetGuard makes Handler refuse requests the guard does not allow; the zero guard allows all.
+func (s *Server) SetGuard(g Guard) { s.guard = g }
 
 // New builds a server. projects, boards and cards are nil when the store did not open.
 func New(snap *runtime.Snapshot, projects ProjectRegistrar, boards BoardLister, cards CardService, log *slog.Logger) *Server {
@@ -81,6 +85,12 @@ func New(snap *runtime.Snapshot, projects ProjectRegistrar, boards BoardLister, 
 // anything else at INFO.
 func (s *Server) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if ok, reason := s.guard.Allow(r); !ok {
+			s.log.Log(r.Context(), slog.LevelWarn, "request refused", "method", r.Method, "path", r.URL.Path,
+				"reason", reason, "status", http.StatusForbidden)
+			writeError(w, http.StatusForbidden, "forbidden_origin", "the request's Host or Origin is not allowed")
+			return
+		}
 		start := time.Now()
 		sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
 		s.mux.ServeHTTP(sw, r)
