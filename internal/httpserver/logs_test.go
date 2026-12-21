@@ -1,0 +1,191 @@
+package httpserver_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/graeme-lockley/ai-harness/api"
+	"github.com/graeme-lockley/ai-harness/internal/boardstream"
+	"github.com/graeme-lockley/ai-harness/internal/cards"
+	"github.com/graeme-lockley/ai-harness/internal/httpserver"
+)
+
+// stubLogs finds run for every query it is asked, recording them, and ends it when ended is set.
+type stubLogs struct {
+	mu    sync.Mutex
+	run   cards.LogRun
+	err   error
+	asked []string
+	ended bool
+}
+
+func (l *stubLogs) RunLog(_ context.Context, ref string, slot *int) (cards.LogRun, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if slot != nil {
+		ref = fmt.Sprint("slot ", *slot)
+	}
+	l.asked = append(l.asked, ref)
+	return l.run, l.err
+}
+
+func (l *stubLogs) RunEnded(_ context.Context, id string) (string, bool, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return "ok", l.ended, nil
+}
+
+func (l *stubLogs) end() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.ended = true
+}
+
+func logsServer(l httpserver.RunLogs) *httpserver.Server {
+	srv := agentsServer(nil, &stubCards{})
+	if l != nil {
+		srv.SetLogs(l)
+	}
+	return srv
+}
+
+func writeLog(t *testing.T, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "r1.log")
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func readLog(t *testing.T, srv *httpserver.Server, query string) api.RunLogRead {
+	t.Helper()
+	rec := get(t, srv, "/logs?"+query)
+	var out api.RunLogRead
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); rec.Code != http.StatusOK || err != nil {
+		t.Fatalf("GET /logs?%s = %d %s", query, rec.Code, rec.Body.String())
+	}
+	return out
+}
+
+func TestReadLog(t *testing.T) {
+	logs := &stubLogs{run: cards.LogRun{Card: "c1", Run: "r1", Step: "action", Path: writeLog(t, "one\ntwo\nthree\n"), Running: true}}
+	srv := logsServer(logs)
+	got := readLog(t, srv, "card=c1")
+	want := api.RunLogRead{Card: "c1", Run: "r1", Step: "action", Running: true, Size: 14, Content: "one\ntwo\nthree\n"}
+	if got != want {
+		t.Errorf("whole = %+v", got)
+	}
+	if got := readLog(t, srv, "slot=0&limit=8"); !got.Truncated || got.Content != "three\n" || got.Size != 14 {
+		t.Errorf("tail = %+v", got)
+	}
+	if got := readLog(t, srv, "slot=2&limit=3"); !got.Truncated || got.Content != "ee\n" {
+		t.Errorf("a tail inside one line = %+v", got)
+	}
+	if got := readLog(t, srv, "card=c1&limit=99999999"); got.Truncated || got.Content != want.Content {
+		t.Errorf("a limit past the maximum = %+v", got)
+	}
+	if fmt.Sprint(logs.asked) != "[c1 slot 0 slot 2 c1]" {
+		t.Errorf("asked %v", logs.asked)
+	}
+
+	logs.run.Path = filepath.Join(t.TempDir(), "missing.log")
+	if got := readLog(t, srv, "card=c1"); got.Size != 0 || got.Content != "" || got.Run != "r1" {
+		t.Errorf("a log not yet created = %+v", got)
+	}
+	logs.run.Path = t.TempDir()
+	if got := errorCode(get(t, srv, "/logs?card=c1")); got != "500 internal" {
+		t.Errorf("a log that is a directory: %s", got)
+	}
+	locked := writeLog(t, "x")
+	os.Chmod(locked, 0)
+	logs.run.Path = locked
+	if got := errorCode(get(t, srv, "/logs?card=c1")); got != "500 internal" {
+		t.Errorf("an unreadable log: %s", got)
+	}
+}
+
+func TestReadLog_Errors(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		srv   *httpserver.Server
+		query string
+		want  string
+	}{
+		{"no store", logsServer(nil), "card=c1", "503 store_unavailable"},
+		{"neither", logsServer(&stubLogs{}), "", "400 invalid_request"},
+		{"both", logsServer(&stubLogs{}), "card=c1&slot=0", "400 invalid_request"},
+		{"bad slot", logsServer(&stubLogs{}), "slot=x", "400 invalid_request"},
+		{"negative slot", logsServer(&stubLogs{}), "slot=-1", "400 invalid_request"},
+		{"bad limit", logsServer(&stubLogs{}), "card=c1&limit=0", "400 invalid_request"},
+		{"not found", logsServer(&stubLogs{err: fmt.Errorf("%w: c9", cards.ErrCardNotFound)}), "card=c9", "404 card_not_found"},
+		{"slot free", logsServer(&stubLogs{err: fmt.Errorf("%w: 3", cards.ErrSlotFree)}), "slot=3", "404 slot_free"},
+		{"no run log", logsServer(&stubLogs{err: fmt.Errorf("%w: c1", cards.ErrNoRunLog)}), "card=c1", "404 no_run_log"},
+		{"ambiguous", logsServer(&stubLogs{err: fmt.Errorf("%w: c", cards.ErrAmbiguousCard)}), "card=c", "409 ambiguous_card"},
+		{"store fails", logsServer(&stubLogs{err: errors.New("locked")}), "card=c1", "503 store_unavailable"},
+	} {
+		if got := errorCode(get(t, tc.srv, "/logs?"+tc.query)); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestLogStream(t *testing.T) {
+	logs := &stubLogs{run: cards.LogRun{Card: "c1", Run: "r1", Path: writeLog(t, "first\n")}}
+	srv := logsServer(logs)
+	hub := boardstream.New(slog.New(slog.NewJSONHandler(&syncLogs{}, nil)))
+	srv.SetHub(hub)
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(func() {
+		hub.Close()
+		ts.Close()
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws/logs?slot=0", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.CloseNow()
+	_, data, err := c.Read(ctx)
+	var chunk boardstream.LogMessage
+	if err != nil || json.Unmarshal(data, &chunk) != nil || chunk.Type != boardstream.TypeLog || chunk.Data.Text != "first\n" || chunk.Data.Run != "r1" {
+		t.Fatalf("chunk %s %v", data, err)
+	}
+	logs.end()
+	_, data, err = c.Read(ctx)
+	var end boardstream.EndMessage
+	if err != nil || json.Unmarshal(data, &end) != nil || end.Type != boardstream.TypeEnd || end.Data.Outcome != "ok" {
+		t.Fatalf("end %s %v", data, err)
+	}
+	if _, _, err := c.Read(ctx); websocket.CloseStatus(err) != websocket.StatusNormalClosure {
+		t.Errorf("close = %v", err)
+	}
+
+	for name, s := range map[string]*httpserver.Server{"no hub": logsServer(logs), "no store": func() *httpserver.Server {
+		s := logsServer(nil)
+		s.SetHub(hub)
+		return s
+	}()} {
+		if got := errorCode(get(t, s, "/ws/logs?slot=0")); got != "503 store_unavailable" {
+			t.Errorf("%s: %s", name, got)
+		}
+	}
+	if rec := get(t, srv, "/ws/logs?slot=0"); rec.Code == http.StatusOK || rec.Code == http.StatusSwitchingProtocols {
+		t.Errorf("a plain GET was upgraded: %d", rec.Code)
+	}
+}

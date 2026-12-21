@@ -74,9 +74,13 @@ while a command runs for it),
 or fail the human step a card waits on, with a note and optional facts),
 **`POST /cards/{ref}/reorder`** (top, up or down within its sub-column) and
 **`POST /cards/{ref}/restart`** (send a failed card back to its column's `ready`;
-`not_failed` otherwise).
+`not_failed` otherwise), **`GET /agents`** (the agent slot pool, as `agents` in `/health`),
+**`PUT /agents`** (resize the pool live and save it to `server.yaml`; lowering it burns down)
+and **`GET /logs?card=|slot=`** (the end of a card's current or latest run log, at most 1 MiB).
 
 Shipped AsyncAPI channels: **`/ws/board?project=&board=&since=`** (one board: a full snapshot,
 stamped with the store `seq`, whenever it changes after the client's `GET /boards` snapshot at
 `since`; checked before the upgrade with the REST error envelope; pinged every 30s; closed with
-1001, 1008, 1011 or 1013 as `asyncapi.yaml` describes).
+1001, 1008, 1011 or 1013 as `asyncapi.yaml` describes), **`/ws/agents`** (the whole agent slot
+pool on connect and on every change) and **`/ws/logs?card=|slot=`** (one run log from its start
+as it grows, then an `end` message with the outcome and a 1000 close).

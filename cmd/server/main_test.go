@@ -794,7 +794,7 @@ func TestRun_Errors(t *testing.T) {
 			return dd
 		}, 1, "no home"},
 		{"layout fails", []string{"-home", filepath.Join(fileIn(t), "sub")}, nil, 1, "create"},
-		{"bad server config", []string{"-home", homeWith(t, "server.yaml", "agents: 2\n")}, nil, 1, `level=ERROR msg="server config invalid"`},
+		{"bad server config", []string{"-home", homeWith(t, "server.yaml", "agents: -1\n")}, nil, 1, `level=ERROR msg="server config invalid"`},
 		{"bad repos", []string{"-home", t.TempDir(), "-repos", "git@github.com:acme/tools.git"}, nil, 1, `level=ERROR msg="repos failed"`},
 		{"requeue fails", []string{"-home", t.TempDir()}, func() deps {
 			dd := d

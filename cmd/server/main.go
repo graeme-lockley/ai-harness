@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/graeme-lockley/ai-harness/api"
+	agentpool "github.com/graeme-lockley/ai-harness/internal/agents"
 	"github.com/graeme-lockley/ai-harness/internal/boardstream"
 	"github.com/graeme-lockley/ai-harness/internal/cards"
 	"github.com/graeme-lockley/ai-harness/internal/coordinator"
@@ -123,8 +124,15 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 		return 1
 	}
 	log.InfoContext(ctx, "server config loaded", "path", cfgPath, "models", cfg.ModelNames())
+	fromFlag := false
+	fs.Visit(func(f *flag.Flag) { fromFlag = fromFlag || f.Name == "agents" })
+	if !fromFlag && cfg.Agents != nil {
+		*agents = *cfg.Agents
+	}
+	pool := agentpool.New(*agents, cfgPath, fromFlag, log)
 
 	snap := runtime.New(*listenAddr, *agents, layout.RunsDir(), layout.ServerLog())
+	snap.SetAgents(pool)
 	pi := d.probePi()
 	piPath := ""
 	if pi.Available {
@@ -140,6 +148,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 	var registrar httpserver.ProjectRegistrar
 	var boards httpserver.BoardLister
 	var cardSvc httpserver.CardService
+	var runLogs httpserver.RunLogs
 	var agentHub *runner.Hub
 	stopLoop := func() {}
 	hub := boardstream.New(log)
@@ -168,12 +177,14 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 			log.ErrorContext(ctx, "requeue failed", "err", err)
 			return 1
 		}
-		cardSvc = svc
+		cardSvc, runLogs = svc, svc
 		executor := execute.New(g, layout.Root, log)
 		agentHub = runner.New(*runnerPath, log)
 		executor.SetAgents(agentHub)
-		snap.SetSlots(svc, agentHub.Status)
+		pool.SetSlots(svc, agentHub.Status)
 		loop := coordinator.New(svc, reg, executor, log)
+		pool.SetHooks(svc.SetAgents, loop.WakeAll, hub.Changed)
+		agentHub.SetOnStatus(hub.Changed)
 		svc.SetNotifier(loop.Wake)
 		st.SetCommitted(func(int64) { hub.Changed() })
 		reg.SetNotifier(func(projectID string) {
@@ -203,6 +214,10 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 
 	srv := httpserver.New(snap, registrar, boards, cardSvc, log)
 	srv.SetHub(hub)
+	srv.SetAgents(pool)
+	if runLogs != nil {
+		srv.SetLogs(runLogs)
+	}
 	if agentHub != nil {
 		agentHub.SetAddr(ln.Addr().String())
 		srv.SetRunner(agentHub)

@@ -73,17 +73,30 @@ func agentServer(t *testing.T, script string, agents string) (*running, string) 
 // serverYAML as server.yaml.
 func agentServerWith(t *testing.T, script, agents, board, serverYAML string) (*running, string) {
 	t.Helper()
+	r, home, _ := agentHome(t, script, board, serverYAML, "-agents", agents)
+	return r, home
+}
+
+// agentHome serves a repository with board and the fake runner playing script, with
+// serverYAML as server.yaml and extra server arguments. restart starts another server on the
+// same home and repository.
+func agentHome(t *testing.T, script, board, serverYAML string, extra ...string) (r *running, home string, restart func(extra ...string) *running) {
+	t.Helper()
 	t.Setenv("FAKE_RUNNER", script)
 	files := map[string]string{"prompts/implement.md": "Implement the card.\n"}
 	for k, v := range testgit.HarnessFiles {
 		files[k] = v
 	}
 	files[".ai-harness/boards/build.board.yaml"] = board
-	home := homeWith(t, "server.yaml", serverYAML)
-	d, addrs := testDeps(map[string]string{"acme/tools": testgit.Bare(t, "main", files)})
-	r := start(t, []string{"-home", home, "-agents", agents, "-log-format", "json", "-runner", fakeRunner(t),
-		"-repos", "https://github.com/acme/tools"}, d, addrs)
-	return r, home
+	home = homeWith(t, "server.yaml", serverYAML)
+	remote := testgit.Bare(t, "main", files)
+	restart = func(extra ...string) *running {
+		t.Helper()
+		d, addrs := testDeps(map[string]string{"acme/tools": remote})
+		return start(t, append([]string{"-home", home, "-log-format", "json", "-runner", fakeRunner(t),
+			"-repos", "https://github.com/acme/tools"}, extra...), d, addrs)
+	}
+	return restart(extra...), home, restart
 }
 
 // submitAgentCard submits a card with a Scope and passes intake.

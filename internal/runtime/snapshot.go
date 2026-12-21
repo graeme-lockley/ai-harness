@@ -7,7 +7,6 @@ import (
 	"sync"
 
 	"github.com/graeme-lockley/ai-harness/api"
-	"github.com/graeme-lockley/ai-harness/internal/cards"
 	"github.com/graeme-lockley/ai-harness/internal/project"
 )
 
@@ -23,13 +22,10 @@ type ProjectLister interface {
 	List(ctx context.Context) ([]project.Project, error)
 }
 
-// SlotLister lists the held agent slots.
-type SlotLister interface {
-	Slots(ctx context.Context) ([]cards.HeldSlot, error)
+// AgentsView is the agent slot pool as /health reports it.
+type AgentsView interface {
+	Agents(ctx context.Context) (api.HealthAgents, error)
 }
-
-// Pi status of a held slot whose card has no run in flight.
-const Idle = "idle"
 
 // Snapshot is the process-local view served by GET /health.
 type Snapshot struct {
@@ -44,8 +40,7 @@ type Snapshot struct {
 	storePath string
 	storeErr  string
 	projects  ProjectLister
-	slots     SlotLister
-	piStatus  func(card string) string
+	agents    AgentsView
 }
 
 // New returns a snapshot with idle defaults. Until SetStore is called the store is unavailable.
@@ -85,12 +80,12 @@ func (s *Snapshot) SetStore(path string, openErr error, projects ProjectLister) 
 	s.projects = projects
 }
 
-// SetSlots reports held agent slots from slots, each with its card's live Pi status from
-// piStatus while the card has a run in flight.
-func (s *Snapshot) SetSlots(slots SlotLister, piStatus func(card string) string) {
+// SetAgents reports the agent slot pool from agents; until it is called the pool is AgentSlots
+// slots, none held.
+func (s *Snapshot) SetAgents(agents AgentsView) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.slots, s.piStatus = slots, piStatus
+	s.agents = agents
 }
 
 // Health builds the wire Health payload.
@@ -130,7 +125,7 @@ func (s *Snapshot) Health(ctx context.Context) api.Health {
 				Id: api.ID(p.ID), Name: p.Name, Url: p.URL, State: api.HealthProjectState(p.State), Error: p.Error, Boards: p.Boards,
 			})
 		}
-		if err := s.addSlots(ctx, &h); err != nil {
+		if err := s.addAgents(ctx, &h); err != nil {
 			storeErr = err.Error()
 		}
 	}
@@ -142,26 +137,19 @@ func (s *Snapshot) Health(ctx context.Context) api.Health {
 	return h
 }
 
-// addSlots fills in the held agent slots, when a slot lister is set.
-func (s *Snapshot) addSlots(ctx context.Context, h *api.Health) error {
-	if s.slots == nil {
+// addAgents fills in the pool and its held slots, when the pool is set.
+func (s *Snapshot) addAgents(ctx context.Context, h *api.Health) error {
+	if s.agents == nil {
 		return nil
 	}
-	held, err := s.slots.Slots(ctx)
+	a, err := s.agents.Agents(ctx)
 	if err != nil {
 		return err
 	}
-	h.Agents.Held = len(held)
-	for _, slot := range held {
-		status := Idle
-		if st := s.piStatus(slot.Card); slot.Running && st != "" {
-			status = st
-		}
-		h.Agents.Running = append(h.Agents.Running, api.HealthAgentRun{
-			Slot: slot.Slot, CardId: slot.Card, Project: slot.Project, PiStatus: status, LogUrl: slot.Log,
-		})
-		if slot.Log != "" {
-			h.Logs.Slots = append(h.Logs.Slots, api.HealthLogLink{Slot: slot.Slot, Path: slot.Log})
+	h.Agents = a
+	for _, r := range a.Running {
+		if r.LogUrl != "" {
+			h.Logs.Slots = append(h.Logs.Slots, api.HealthLogLink{Slot: r.Slot, Path: r.LogUrl})
 		}
 	}
 	return nil

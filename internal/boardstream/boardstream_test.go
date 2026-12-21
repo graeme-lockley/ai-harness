@@ -19,6 +19,7 @@ import (
 // ends; Ping fails from the pingFailAt'th call on (never when zero).
 type fakeConn struct {
 	msgs       chan Message
+	raw        chan []byte
 	closed     chan string
 	block      bool
 	writeErr   error
@@ -29,7 +30,7 @@ type fakeConn struct {
 }
 
 func newConn() *fakeConn {
-	return &fakeConn{msgs: make(chan Message, 64), closed: make(chan string, 1)}
+	return &fakeConn{msgs: make(chan Message, 64), raw: make(chan []byte, 64), closed: make(chan string, 1)}
 }
 
 func (c *fakeConn) Write(ctx context.Context, data []byte) error {
@@ -45,6 +46,7 @@ func (c *fakeConn) Write(ctx context.Context, data []byte) error {
 		panic(err)
 	}
 	c.msgs <- m
+	c.raw <- data
 	return nil
 }
 
@@ -190,7 +192,12 @@ func TestServe_SendsOnlyChanges(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	a, c := newConn(), newConn()
 	doneA, doneC := serve(h, ctx, a, 5, b.view), serve(h, ctx, c, 5, b.view)
-	settle(t, h, 2)
+	for deadline := time.Now().Add(5 * time.Second); b.count() < 2; {
+		if time.Now().After(deadline) {
+			t.Fatal("the streams never read the board")
+		}
+		time.Sleep(time.Millisecond)
+	}
 
 	b.set("intake", 6)
 	h.Changed()
@@ -215,7 +222,7 @@ func TestServe_SendsOnlyChanges(t *testing.T) {
 	if s := a.waitClosed(t); s != "1000 client" {
 		t.Errorf("closed = %s", s)
 	}
-	if r := logs.records(t, "stream subscribed"); len(r) != 2 || r[0]["project"] != "acme/tools" || r[0]["board"] != "build" || r[0]["since"] != float64(5) {
+	if r := logs.records(t, "stream subscribed"); len(r) != 2 || r[0]["stream"] != "board" || r[0]["project"] != "acme/tools" || r[0]["board"] != "build" || r[0]["since"] != float64(5) {
 		t.Errorf("stream subscribed = %v", r)
 	}
 	if r := logs.records(t, "stream closed"); len(r) != 2 || r[0]["reason"] != "client" || r[0]["seq"] != float64(7) {
@@ -377,5 +384,58 @@ func TestClose(t *testing.T) {
 	h.Serve(context.Background(), late, acme, "build", 0, b.view)
 	if s := late.waitClosed(t); s != "1001 server stopping" {
 		t.Errorf("after close = %s", s)
+	}
+}
+
+func TestServeAgents(t *testing.T) {
+	h, logs := newHub()
+	var mu sync.Mutex
+	pool := api.HealthAgents{Slots: 2, Running: []api.HealthAgentRun{}}
+	var viewErr error
+	view := func(context.Context) (api.HealthAgents, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return pool, viewErr
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	conn := newConn()
+	done := make(chan struct{})
+	go func() {
+		h.ServeAgents(ctx, conn, view)
+		close(done)
+	}()
+	next := func() AgentsMessage {
+		t.Helper()
+		conn.next(t)
+		var m AgentsMessage
+		if err := json.Unmarshal(<-conn.raw, &m); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	if m := next(); m.Type != TypeAgents || m.TS != "2026-12-20T09:00:00Z" || m.Data.Slots != 2 || m.Data.Held != 0 {
+		t.Errorf("first = %+v", m)
+	}
+	mu.Lock()
+	pool = api.HealthAgents{Slots: 2, Held: 1, Running: []api.HealthAgentRun{{Slot: 0, CardId: "c0", PiStatus: "running"}}}
+	mu.Unlock()
+	h.Changed()
+	if m := next(); m.Data.Held != 1 || m.Data.Running[0].PiStatus != "running" {
+		t.Errorf("changed = %+v", m)
+	}
+	cancel()
+	<-done
+	if r := logs.records(t, "stream subscribed"); len(r) != 1 || r[0]["stream"] != "agents" || r[0]["since"] != nil {
+		t.Errorf("stream subscribed = %v", r)
+	}
+	if r := logs.records(t, "stream closed"); len(r) != 1 || r[0]["stream"] != "agents" || r[0]["reason"] != "client" || r[0]["seq"] != nil {
+		t.Errorf("stream closed = %v", r)
+	}
+
+	viewErr = errors.New("locked")
+	conn = newConn()
+	h.ServeAgents(context.Background(), conn, view)
+	if s := conn.waitClosed(t); s != "1011 error" {
+		t.Errorf("view failing closed = %s", s)
 	}
 }

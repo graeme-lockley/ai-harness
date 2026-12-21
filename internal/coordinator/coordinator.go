@@ -84,6 +84,7 @@ type Loop struct {
 
 	mu    sync.Mutex
 	woken map[string]bool
+	all   bool
 	pace  map[string]*pace
 }
 
@@ -106,6 +107,18 @@ func (l *Loop) Wake(projectID string) {
 	l.mu.Lock()
 	l.woken[projectID] = true
 	l.mu.Unlock()
+	l.signal()
+}
+
+// WakeAll asks for every project to be visited now, as when the agent slot pool grows.
+func (l *Loop) WakeAll() {
+	l.mu.Lock()
+	l.all = true
+	l.mu.Unlock()
+	l.signal()
+}
+
+func (l *Loop) signal() {
 	select {
 	case l.wake <- struct{}{}:
 	default:
@@ -137,14 +150,14 @@ func (l *Loop) pass(ctx context.Context) time.Duration {
 	}
 	now := l.now()
 	l.mu.Lock()
-	woken := l.woken
-	l.woken = map[string]bool{}
+	woken, all := l.woken, l.all
+	l.woken, l.all = map[string]bool{}, false
 	l.mu.Unlock()
 
 	next := now.Add(Max)
 	for _, pb := range pbs {
 		p := l.pace[pb.Project.ID]
-		if p == nil || woken[pb.Project.ID] {
+		if p == nil || all || woken[pb.Project.ID] {
 			p = &pace{delay: Base, due: now}
 			l.pace[pb.Project.ID] = p
 		}

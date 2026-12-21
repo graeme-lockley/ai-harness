@@ -1,4 +1,5 @@
-// Package boardstream pushes a board's snapshot to its subscribers whenever the board changes.
+// Package boardstream pushes snapshots to subscribers whenever what they watch changes: a
+// board's cards, or the agent slot pool.
 package boardstream
 
 import (
@@ -63,8 +64,21 @@ type Data struct {
 	Board   api.Board `json:"board"`
 }
 
-// TypeBoard is the type of every message on the board stream.
-const TypeBoard = "board"
+// AgentsView reads the agent slot pool.
+type AgentsView func(ctx context.Context) (api.HealthAgents, error)
+
+// AgentsMessage is one pool snapshot on the agents stream.
+type AgentsMessage struct {
+	Type string           `json:"type"`
+	TS   string           `json:"ts"`
+	Data api.HealthAgents `json:"data"`
+}
+
+// Message types: every message on the board stream, and on the agents stream.
+const (
+	TypeBoard  = "board"
+	TypeAgents = "agents"
+)
 
 // Hub fans store changes out to subscribers. Changed never blocks, so the coordinator and the
 // card resource can call it under their locks.
@@ -72,6 +86,7 @@ type Hub struct {
 	log   *slog.Logger
 	ping  time.Duration
 	queue int
+	poll  time.Duration
 	now   func() time.Time
 
 	mu     sync.Mutex
@@ -87,7 +102,7 @@ type sub struct {
 
 // New builds a hub.
 func New(log *slog.Logger) *Hub {
-	return &Hub{log: log, ping: PingInterval, queue: QueueSize, now: time.Now, subs: map[*sub]struct{}{}}
+	return &Hub{log: log, ping: PingInterval, queue: QueueSize, poll: PollInterval, now: time.Now, subs: map[*sub]struct{}{}}
 }
 
 // Changed tells every subscriber the store changed; each re-reads its board once it is free,
@@ -121,40 +136,97 @@ func (h *Hub) Close() {
 // The current snapshot is sent at once when the store has moved past since; after that, a
 // snapshot is sent whenever the board differs from the last one sent.
 func (h *Hub) Serve(ctx context.Context, conn Conn, p Project, boardID string, since int64, view View) {
+	h.serve(ctx, conn, feed{
+		attrs: []any{"stream", TypeBoard, "project", p.Name, "board", boardID},
+		since: since,
+		seqd:  true,
+		read: func(ctx context.Context) (any, int64, error) {
+			b, seq, err := view(ctx)
+			return b, seq, err
+		},
+		message: func(ts string, seq int64, data any) any {
+			return Message{Type: TypeBoard, TS: ts, Seq: seq, Data: Data{Project: p, Board: data.(api.Board)}}
+		},
+	})
+}
+
+// ServeAgents streams the agent slot pool to conn until ctx ends, the connection fails, the
+// subscriber falls QueueSize messages behind, or the hub closes. The current pool is sent at
+// once; after that, whenever it differs from the last one sent.
+func (h *Hub) ServeAgents(ctx context.Context, conn Conn, view AgentsView) {
+	h.serve(ctx, conn, feed{
+		attrs: []any{"stream", TypeAgents},
+		since: -1,
+		read: func(ctx context.Context) (any, int64, error) {
+			a, err := view(ctx)
+			return a, 0, err
+		},
+		message: func(ts string, _ int64, data any) any {
+			return AgentsMessage{Type: TypeAgents, TS: ts, Data: data.(api.HealthAgents)}
+		},
+	})
+}
+
+// feed is what one stream watches: read returns the snapshot and the store seq it was read at,
+// and message wraps a snapshot for the wire. seqd feeds log their seqs.
+type feed struct {
+	attrs   []any
+	since   int64
+	seqd    bool
+	read    func(ctx context.Context) (any, int64, error)
+	message func(ts string, seq int64, data any) any
+}
+
+// join registers a subscriber, or closes conn and is false once the hub has closed.
+func (h *Hub) join(conn Conn) (*sub, bool) {
 	s := &sub{wake: make(chan struct{}, 1), stop: make(chan struct{})}
 	h.mu.Lock()
+	defer h.mu.Unlock()
 	if h.closed {
-		h.mu.Unlock()
 		conn.Close(StatusGoingAway, "server stopping")
-		return
+		return nil, false
 	}
 	h.subs[s] = struct{}{}
 	h.wg.Add(1)
-	h.mu.Unlock()
-	defer func() {
-		h.mu.Lock()
-		delete(h.subs, s)
-		h.mu.Unlock()
-		h.wg.Done()
-	}()
+	return s, true
+}
 
-	h.log.InfoContext(ctx, "stream subscribed", "project", p.Name, "board", boardID, "since", since)
-	st := &stream{hub: h, conn: conn, project: p, view: view, since: since, seq: since,
-		queue: make(chan []byte, h.queue)}
+func (h *Hub) leave(s *sub) {
+	h.mu.Lock()
+	delete(h.subs, s)
+	h.mu.Unlock()
+	h.wg.Done()
+}
+
+func (h *Hub) serve(ctx context.Context, conn Conn, f feed) {
+	s, ok := h.join(conn)
+	if !ok {
+		return
+	}
+	defer h.leave(s)
+
+	subscribed := append([]any{}, f.attrs...)
+	if f.seqd {
+		subscribed = append(subscribed, "since", f.since)
+	}
+	h.log.InfoContext(ctx, "stream subscribed", subscribed...)
+	st := &stream{hub: h, conn: conn, feed: f, seq: f.since, queue: make(chan []byte, h.queue)}
 	reason := st.run(ctx, s)
-	h.log.InfoContext(ctx, "stream closed", "project", p.Name, "board", boardID, "reason", reason, "seq", st.seq)
+	closed := append(append([]any{}, f.attrs...), "reason", reason)
+	if f.seqd {
+		closed = append(closed, "seq", st.seq)
+	}
+	h.log.InfoContext(ctx, "stream closed", closed...)
 }
 
 // stream is one subscriber's state: the last board sent and its seq.
 type stream struct {
-	hub     *Hub
-	conn    Conn
-	project Project
-	view    View
-	since   int64
-	seq     int64
-	last    []byte
-	queue   chan []byte
+	hub   *Hub
+	conn  Conn
+	feed  feed
+	seq   int64
+	last  []byte
+	queue chan []byte
 }
 
 // end is why a stream stopped and how its connection is closed.
@@ -195,10 +267,10 @@ func (st *stream) run(ctx context.Context, s *sub) string {
 	return e.reason
 }
 
-// check reads the board and queues it when it changed, or on the first read when the store has
-// moved past since.
+// check reads the snapshot and queues it when it changed, or on the first read when the store
+// has moved past since.
 func (st *stream) check(ctx context.Context, first bool) (end, bool) {
-	b, seq, err := st.view(ctx)
+	b, seq, err := st.feed.read(ctx)
 	switch {
 	case errors.Is(err, ErrGone):
 		return endGone, false
@@ -206,15 +278,14 @@ func (st *stream) check(ctx context.Context, first bool) (end, bool) {
 		return endError, false
 	}
 	data, _ := json.Marshal(b)
-	if first && seq <= st.since {
+	if first && seq <= st.feed.since {
 		st.last = data
 		return end{}, true
 	}
 	if bytes.Equal(data, st.last) {
 		return end{}, true
 	}
-	msg, _ := json.Marshal(Message{Type: TypeBoard, TS: st.hub.now().UTC().Format(time.RFC3339Nano), Seq: seq,
-		Data: Data{Project: st.project, Board: b}})
+	msg, _ := json.Marshal(st.feed.message(st.hub.now().UTC().Format(time.RFC3339Nano), seq, b))
 	select {
 	case st.queue <- msg:
 		st.last, st.seq = data, seq

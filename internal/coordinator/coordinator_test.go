@@ -515,6 +515,17 @@ func TestPass_BackoffAndWake(t *testing.T) {
 	if wait := f.loop.pass(ctx); wait != Base || len(f.cards.calls) == calls {
 		t.Errorf("a woken project is visited at once: wait %v", wait)
 	}
+	calls = len(f.cards.calls)
+	f.cards.answer("a")
+	f.cards.answer("a")
+	f.loop.pass(ctx)
+	if len(f.cards.calls) != calls {
+		t.Fatalf("no project is due again yet: calls %v", f.cards.calls[calls:])
+	}
+	f.loop.WakeAll()
+	if f.loop.pass(ctx); len(f.cards.calls) == calls {
+		t.Errorf("every project is visited at once after WakeAll")
+	}
 }
 
 func TestPass_Errors(t *testing.T) {

@@ -1,0 +1,145 @@
+package httpserver
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"io/fs"
+	"net/http"
+	"os"
+	"strconv"
+
+	"github.com/coder/websocket"
+
+	"github.com/graeme-lockley/ai-harness/api"
+	"github.com/graeme-lockley/ai-harness/internal/boardstream"
+	"github.com/graeme-lockley/ai-harness/internal/cards"
+)
+
+// MaxLogRead is the most bytes GET /logs returns, and its default.
+const MaxLogRead = 1 << 20
+
+// Test seam — overridden in tests only.
+var statFile = (*os.File).Stat
+
+// RunLogs finds run logs and how their runs ended.
+type RunLogs interface {
+	RunLog(ctx context.Context, ref string, slot *int) (cards.LogRun, error)
+	RunEnded(ctx context.Context, id string) (outcome string, ended bool, err error)
+}
+
+// SetLogs serves GET /logs and the log stream through l; until it is called they are
+// unavailable.
+func (s *Server) SetLogs(l RunLogs) { s.logs = l }
+
+// findLog resolves the card or slot query to a run log, or writes the error and is false.
+func (s *Server) findLog(w http.ResponseWriter, r *http.Request) (cards.LogRun, bool) {
+	if s.logs == nil {
+		writeError(w, http.StatusServiceUnavailable, "store_unavailable", "the store is not open")
+		return cards.LogRun{}, false
+	}
+	q := r.URL.Query()
+	card, slotArg := q.Get("card"), q.Get("slot")
+	var slot *int
+	if slotArg != "" {
+		if n, err := strconv.Atoi(slotArg); err == nil && n >= 0 {
+			slot = &n
+		}
+	}
+	if (card == "") == (slotArg == "") || (slotArg != "" && slot == nil) {
+		writeError(w, http.StatusBadRequest, "invalid_request", "exactly one of card (a card GUID or prefix) and slot (an index >= 0) is required")
+		return cards.LogRun{}, false
+	}
+	run, err := s.logs.RunLog(r.Context(), card, slot)
+	switch {
+	case errors.Is(err, cards.ErrCardNotFound):
+		writeError(w, http.StatusNotFound, "card_not_found", err.Error())
+	case errors.Is(err, cards.ErrSlotFree):
+		writeError(w, http.StatusNotFound, "slot_free", err.Error())
+	case errors.Is(err, cards.ErrNoRunLog):
+		writeError(w, http.StatusNotFound, "no_run_log", err.Error())
+	case errors.Is(err, cards.ErrAmbiguousCard):
+		writeError(w, http.StatusConflict, "ambiguous_card", err.Error())
+	case err != nil:
+		writeError(w, http.StatusServiceUnavailable, "store_unavailable", err.Error())
+	default:
+		return run, true
+	}
+	return cards.LogRun{}, false
+}
+
+func (s *Server) handleReadLog(w http.ResponseWriter, r *http.Request) {
+	limit := MaxLogRead
+	if arg := r.URL.Query().Get("limit"); arg != "" {
+		n, err := strconv.Atoi(arg)
+		if err != nil || n < 1 {
+			writeError(w, http.StatusBadRequest, "invalid_request", "limit must be an integer >= 1")
+			return
+		}
+		limit = min(n, MaxLogRead)
+	}
+	run, ok := s.findLog(w, r)
+	if !ok {
+		return
+	}
+	out := api.RunLogRead{Card: run.Card, Run: run.Run, Step: run.Step, Running: run.Running}
+	if err := readTail(run.Path, int64(limit), &out); err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// readTail reads at most the last limit bytes of the log at path into out. When that starts part
+// way through a line, the line is dropped unless nothing follows it. A log not yet created is
+// empty.
+func readTail(path string, limit int64, out *api.RunLogRead) error {
+	f, err := os.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	info, err := statFile(f)
+	if err != nil {
+		return err
+	}
+	out.Size = info.Size()
+	start := max(0, out.Size-limit)
+	b, err := io.ReadAll(io.NewSectionReader(f, start, out.Size-start))
+	if err != nil {
+		return err
+	}
+	if start > 0 {
+		out.Truncated = true
+		if i := bytes.IndexByte(b, '\n'); i >= 0 && i+1 < len(b) {
+			b = b[i+1:]
+		}
+	}
+	out.Content = string(b)
+	return nil
+}
+
+// handleLogStream upgrades to a WebSocket that follows a run log from its start until the run
+// ends. The request is checked before the upgrade, so a bad one gets an ordinary error response.
+func (s *Server) handleLogStream(w http.ResponseWriter, r *http.Request) {
+	if s.hub == nil {
+		writeError(w, http.StatusServiceUnavailable, "store_unavailable", "the store is not open")
+		return
+	}
+	run, ok := s.findLog(w, r)
+	if !ok {
+		return
+	}
+	conn, err := websocket.Accept(w, r, nil)
+	if err != nil {
+		return
+	}
+	s.hub.FollowLog(conn.CloseRead(r.Context()), wsConn{conn}, boardstream.LogRun{
+		Card: run.Card, Run: run.Run, Path: run.Path,
+		Ended: func(ctx context.Context) (string, bool, error) { return s.logs.RunEnded(ctx, run.Run) },
+	})
+}

@@ -9,7 +9,9 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -23,6 +25,8 @@ type Config struct {
 	// Models maps a model name boards use (`cheap`, `strong`) to what Pi is run with, a
 	// `provider/id` such as `litellm/deepseek-v4-flash`.
 	Models map[string]string `yaml:"models"`
+	// Agents is the agent pool size N saved by `harness agents set`; nil when never saved.
+	Agents *int `yaml:"agents"`
 }
 
 // Load reads the config at path. A missing file is an empty config.
@@ -55,6 +59,9 @@ func Parse(data []byte) (Config, error) {
 		} else if strings.TrimSpace(cfg.Models[name]) == "" {
 			errs = append(errs, fmt.Sprintf("models: %s needs a provider/id", name))
 		}
+	}
+	if cfg.Agents != nil && *cfg.Agents < 0 {
+		errs = append(errs, "agents must not be negative")
 	}
 	if len(errs) > 0 {
 		return Config{}, fmt.Errorf("%s: %s", FileName, strings.Join(errs, "; "))
@@ -89,4 +96,58 @@ func (c Config) Model(name string) (string, error) {
 		return "", fmt.Errorf("model %q is not defined in %s", name, FileName)
 	}
 	return m, nil
+}
+
+// Test seam — overridden in tests only.
+var rename = os.Rename
+
+// SaveAgents sets `agents: n` in the config at path, keeping its other keys and comments, and
+// creating the file when it is missing. The file is replaced atomically.
+func SaveAgents(path string, n int) error {
+	data, err := os.ReadFile(path)
+	mode := os.FileMode(0o644)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return err
+	default:
+		if info, err := os.Stat(path); err == nil {
+			mode = info.Mode().Perm()
+		}
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return fmt.Errorf("%s: %w", FileName, err)
+	}
+	if doc.Kind == 0 {
+		doc = yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{{Kind: yaml.MappingNode, Tag: "!!map"}}}
+	}
+	root := doc.Content[0]
+	if root.Kind != yaml.MappingNode {
+		return fmt.Errorf("%s: not a mapping", FileName)
+	}
+	value := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!int", Value: strconv.Itoa(n)}
+	set := false
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		if root.Content[i].Value == "agents" {
+			value.HeadComment, value.LineComment = root.Content[i+1].HeadComment, root.Content[i+1].LineComment
+			root.Content[i+1], set = value, true
+		}
+	}
+	if !set {
+		root.Content = append(root.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "agents"}, value)
+	}
+	var out bytes.Buffer
+	enc := yaml.NewEncoder(&out)
+	enc.SetIndent(2)
+	_ = enc.Encode(&doc)
+	tmp := filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".tmp")
+	if err := os.WriteFile(tmp, out.Bytes(), mode); err != nil {
+		return err
+	}
+	if err := rename(tmp, path); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return nil
 }

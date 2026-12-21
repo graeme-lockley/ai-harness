@@ -49,6 +49,8 @@ type Server struct {
 	boards   BoardLister
 	cards    CardService
 	hub      *boardstream.Hub
+	agents   AgentPool
+	logs     RunLogs
 	mux      *http.ServeMux
 	log      *slog.Logger
 }
@@ -67,6 +69,11 @@ func New(snap *runtime.Snapshot, projects ProjectRegistrar, boards BoardLister, 
 	s.mux.HandleFunc("POST /cards/{ref}/answer", s.handleAnswerCard)
 	s.mux.HandleFunc("POST /cards/{ref}/reorder", s.handleReorderCard)
 	s.mux.HandleFunc("POST /cards/{ref}/restart", s.handleRestartCard)
+	s.mux.HandleFunc("GET /agents", s.handleGetAgents)
+	s.mux.HandleFunc("PUT /agents", s.handleSetAgents)
+	s.mux.HandleFunc("GET /ws/agents", s.handleAgentsStream)
+	s.mux.HandleFunc("GET /logs", s.handleReadLog)
+	s.mux.HandleFunc("GET /ws/logs", s.handleLogStream)
 	return s
 }
 

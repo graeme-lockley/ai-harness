@@ -34,7 +34,17 @@ type Workspaces struct {
 }
 
 // SetWorkspaces configures workspaces; until it is called no workspace can be bound.
-func (s *Service) SetWorkspaces(w Workspaces) { s.ws = w }
+func (s *Service) SetWorkspaces(w Workspaces) {
+	s.ws = w
+	s.agents.Store(int64(w.Agents))
+}
+
+// SetAgents changes N, the agent slots and the workspaces per project, while the server runs.
+// Lowering it below what is held kills nothing: new starts are refused until enough are released.
+func (s *Service) SetAgents(n int) { s.agents.Store(int64(n)) }
+
+// pool is the current N.
+func (s *Service) pool() int { return int(s.agents.Load()) }
 
 // FreeWorkspaces is how many more of a project's cards can be bound to a workspace.
 func (s *Service) FreeWorkspaces(ctx context.Context, projectID string) (int, error) {
@@ -43,7 +53,7 @@ func (s *Service) FreeWorkspaces(ctx context.Context, projectID string) (int, er
 		`SELECT COUNT(card_id) FROM workspaces WHERE project_id = ?`, projectID).Scan(&bound); err != nil {
 		return 0, err
 	}
-	return max(0, s.ws.Agents-bound), nil
+	return max(0, s.pool()-bound), nil
 }
 
 // bind gives c an idle workspace of its project, or a new one while the project has fewer
@@ -55,8 +65,8 @@ func (s *Service) bind(ctx context.Context, tx *sql.Tx, c Card) (name, dir strin
 		c.ProjectID).Scan(&bound, &total); err != nil {
 		return "", "", err
 	}
-	if bound >= s.ws.Agents {
-		return "", "", fmt.Errorf("%w: %s has %d of %d workspaces bound", ErrNoWorkspace, c.ProjectName, bound, s.ws.Agents)
+	if bound >= s.pool() {
+		return "", "", fmt.Errorf("%w: %s has %d of %d workspaces bound", ErrNoWorkspace, c.ProjectName, bound, s.pool())
 	}
 	err = tx.QueryRowContext(ctx,
 		`UPDATE workspaces SET card_id = ?, freshen = 1
@@ -79,7 +89,7 @@ func (s *Service) FreeSlots(ctx context.Context) (int, error) {
 	if err := s.store.DB().QueryRowContext(ctx, `SELECT COUNT(slot) FROM cards`).Scan(&held); err != nil {
 		return 0, err
 	}
-	return max(0, s.ws.Agents-held), nil
+	return max(0, s.pool()-held), nil
 }
 
 // HeldSlot is an agent slot a card holds: Running when the card has a run in flight, and Log
@@ -121,9 +131,9 @@ func (s *Service) takeSlot(ctx context.Context, tx *sql.Tx, c Card) (*int, error
 		`UPDATE cards SET slot = (
 		     SELECT MIN(n) FROM (SELECT 0 AS n UNION SELECT slot + 1 FROM cards WHERE slot IS NOT NULL)
 		     WHERE n NOT IN (SELECT slot FROM cards WHERE slot IS NOT NULL))
-		 WHERE id = ? AND (SELECT COUNT(slot) FROM cards) < ? RETURNING slot`, c.ID, s.ws.Agents).Scan(&slot)
+		 WHERE id = ? AND (SELECT COUNT(slot) FROM cards) < ? RETURNING slot`, c.ID, s.pool()).Scan(&slot)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, fmt.Errorf("%w: all %d agent slots are held", ErrNoSlot, s.ws.Agents)
+		return nil, fmt.Errorf("%w: all %d agent slots are held", ErrNoSlot, s.pool())
 	}
 	if err != nil {
 		return nil, err

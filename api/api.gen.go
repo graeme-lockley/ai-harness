@@ -273,6 +273,23 @@ func (e ProjectState) Valid() bool {
 	}
 }
 
+// AgentsSet defines model for AgentsSet.
+type AgentsSet struct {
+	Agents HealthAgents `json:"agents"`
+
+	// Note Empty, or why the saved value will not be used at the next start
+	Note string `json:"note"`
+
+	// Previous N before the change
+	Previous int `json:"previous"`
+}
+
+// AgentsSetRequest defines model for AgentsSetRequest.
+type AgentsSetRequest struct {
+	// Agents The new pool size N
+	Agents int `json:"agents"`
+}
+
 // Board defines model for Board.
 type Board struct {
 	// Closed Cards in the closed holding column
@@ -579,7 +596,7 @@ type HealthAgents struct {
 	// Running Each held slot, lowest first; empty when no slot is held
 	Running []HealthAgentRun `json:"running"`
 
-	// Slots Configured agent slot pool size (N)
+	// Slots The agent slot pool size N, as it is now (`PUT /agents` changes it live)
 	Slots int `json:"slots"`
 }
 
@@ -679,6 +696,28 @@ type ProjectBoards struct {
 	Name string `json:"name"`
 }
 
+// RunLogRead defines model for RunLogRead.
+type RunLogRead struct {
+	// Card Card GUID
+	Card    string `json:"card"`
+	Content string `json:"content"`
+
+	// Run Run id
+	Run string `json:"run"`
+
+	// Running The run is in flight, so the log may still grow
+	Running bool `json:"running"`
+
+	// Size Size of the whole log in bytes
+	Size int64 `json:"size"`
+
+	// Step `action`, a gate id or `publish`
+	Step string `json:"step"`
+
+	// Truncated Content is only the end of the log
+	Truncated bool `json:"truncated"`
+}
+
 // CardRefParam defines model for CardRefParam.
 type CardRefParam = string
 
@@ -690,6 +729,21 @@ type GetBoardsParams struct {
 	// Board Only boards with this id
 	Board string `form:"board,omitempty" json:"board,omitempty"`
 }
+
+// ReadRunLogParams defines parameters for ReadRunLog.
+type ReadRunLogParams struct {
+	// Card A card GUID or any unique prefix of one
+	Card *string `form:"card,omitempty" json:"card,omitempty"`
+
+	// Slot An agent slot index
+	Slot *int `form:"slot,omitempty" json:"slot,omitempty"`
+
+	// Limit Most bytes returned, from the end of the log (default and maximum 1048576)
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// SetAgentsJSONRequestBody defines body for SetAgents for application/json ContentType.
+type SetAgentsJSONRequestBody = AgentsSetRequest
 
 // NewCardJSONRequestBody defines body for NewCard for application/json ContentType.
 type NewCardJSONRequestBody = CardNewRequest
@@ -779,6 +833,40 @@ func WithRequestEditorFn(fn RequestEditorFn) ClientOption {
 
 // The interface specification for the client above.
 type ClientInterface interface {
+
+	// GetAgents The agent slot pool and the card holding each slot
+	//
+	// The same view as `agents` in `GET /health`: the live pool size N, how many slots are
+	// held, and each held slot. The agents stream (`/ws/agents`) pushes it on every change.
+	//
+	// Corresponds with GET /agents (the `GetAgents` operationId).
+	GetAgents(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetAgentsWithBody Resize the agent slot pool
+	//
+	// Sets N at once and saves it as `agents:` in `server.yaml`. Raising N frees slots and
+	// workspaces for the next start; lowering it is a burn-down: nothing running is stopped,
+	// and new starts are refused until enough slots are released. An explicit `--agents` at
+	// server start overrides the saved value; `note` says so when this server was started
+	// with one.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /agents (the `SetAgents` operationId).
+	SetAgentsWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetAgents Resize the agent slot pool
+	//
+	// Sets N at once and saves it as `agents:` in `server.yaml`. Raising N frees slots and
+	// workspaces for the next start; lowering it is a burn-down: nothing running is stopped,
+	// and new starts are refused until enough slots are released. An explicit `--agents` at
+	// server start overrides the saved value; `note` says so when this server was started
+	// with one.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /agents (the `SetAgents` operationId).
+	SetAgents(ctx context.Context, body SetAgentsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetBoards Snapshot of every served board
 	//
@@ -925,6 +1013,18 @@ type ClientInterface interface {
 	// Corresponds with GET /health (the `GetHealth` operationId).
 	GetHealth(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// ReadRunLog Read a run log
+	//
+	// Reads the log of one run: the run in flight of the card (by `card`) or of the card
+	// holding an agent slot (by `slot`), else that card's latest run that has a log (a card
+	// gate's check has none). Exactly one of `card` and `slot` is required. At most the last
+	// `limit` bytes are returned; when they start part way through a line, that line is dropped
+	// unless nothing follows it. A log not yet created reads as empty. `GET /ws/logs` follows a
+	// run as it grows.
+	//
+	// Corresponds with GET /logs (the `ReadRunLog` operationId).
+	ReadRunLog(ctx context.Context, params *ReadRunLogParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// AddProjectWithBody Register a project from its GitHub URL
 	//
 	// Clones (or pulls) the repository's `main` into `repos/<owner>/<repo>/`, checks it
@@ -946,6 +1046,70 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /projects (the `AddProject` operationId).
 	AddProject(ctx context.Context, body AddProjectJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+}
+
+// GetAgents The agent slot pool and the card holding each slot
+//
+// The same view as `agents` in `GET /health`: the live pool size N, how many slots are
+// held, and each held slot. The agents stream (`/ws/agents`) pushes it on every change.
+//
+// Corresponds with GET /agents (the `GetAgents` operationId).
+func (c *Client) GetAgents(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetAgentsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetAgentsWithBody Resize the agent slot pool
+//
+// Sets N at once and saves it as `agents:` in `server.yaml`. Raising N frees slots and
+// workspaces for the next start; lowering it is a burn-down: nothing running is stopped,
+// and new starts are refused until enough slots are released. An explicit `--agents` at
+// server start overrides the saved value; `note` says so when this server was started
+// with one.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /agents (the `SetAgents` operationId).
+func (c *Client) SetAgentsWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetAgentsRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetAgents Resize the agent slot pool
+//
+// Sets N at once and saves it as `agents:` in `server.yaml`. Raising N frees slots and
+// workspaces for the next start; lowering it is a burn-down: nothing running is stopped,
+// and new starts are refused until enough slots are released. An explicit `--agents` at
+// server start overrides the saved value; `note` says so when this server was started
+// with one.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /agents (the `SetAgents` operationId).
+func (c *Client) SetAgents(ctx context.Context, body SetAgentsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetAgentsRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
 }
 
 // GetBoards Snapshot of every served board
@@ -1223,6 +1387,28 @@ func (c *Client) GetHealth(ctx context.Context, reqEditors ...RequestEditorFn) (
 	return c.Client.Do(req)
 }
 
+// ReadRunLog Read a run log
+//
+// Reads the log of one run: the run in flight of the card (by `card`) or of the card
+// holding an agent slot (by `slot`), else that card's latest run that has a log (a card
+// gate's check has none). Exactly one of `card` and `slot` is required. At most the last
+// `limit` bytes are returned; when they start part way through a line, that line is dropped
+// unless nothing follows it. A log not yet created reads as empty. `GET /ws/logs` follows a
+// run as it grows.
+//
+// Corresponds with GET /logs (the `ReadRunLog` operationId).
+func (c *Client) ReadRunLog(ctx context.Context, params *ReadRunLogParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewReadRunLogRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // AddProjectWithBody Register a project from its GitHub URL
 //
 // Clones (or pulls) the repository's `main` into `repos/<owner>/<repo>/`, checks it
@@ -1263,6 +1449,73 @@ func (c *Client) AddProject(ctx context.Context, body AddProjectJSONRequestBody,
 		return nil, err
 	}
 	return c.Client.Do(req)
+}
+
+// NewGetAgentsRequest constructs an http.Request for the GetAgents method
+func NewGetAgentsRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/agents"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewSetAgentsRequest calls the generic SetAgents builder with application/json body
+func NewSetAgentsRequest(server string, body SetAgentsJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetAgentsRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewSetAgentsRequestWithBody constructs an http.Request for the SetAgents method, with any body, and a specified content type
+func NewSetAgentsRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/agents"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
 }
 
 // NewGetBoardsRequest constructs an http.Request for the GetBoards method
@@ -1633,6 +1886,84 @@ func NewGetHealthRequest(server string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewReadRunLogRequest constructs an http.Request for the ReadRunLog method
+func NewReadRunLogRequest(server string, params *ReadRunLogParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/logs"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Card != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "card", *params.Card, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Slot != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "slot", *params.Slot, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewAddProjectRequest calls the generic AddProject builder with application/json body
 func NewAddProjectRequest(server string, body AddProjectJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -1716,6 +2047,42 @@ func WithBaseURL(baseURL string) ClientOption {
 
 // ClientWithResponsesInterface is the interface specification for the client with responses above.
 type ClientWithResponsesInterface interface {
+
+	// GetAgentsWithResponse The agent slot pool and the card holding each slot
+	//
+	// The same view as `agents` in `GET /health`: the live pool size N, how many slots are
+	// held, and each held slot. The agents stream (`/ws/agents`) pushes it on every change.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /agents (the `GetAgents` operationId).
+	GetAgentsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetAgentsResponse, error)
+
+	// SetAgentsWithBodyWithResponse Resize the agent slot pool
+	//
+	// Sets N at once and saves it as `agents:` in `server.yaml`. Raising N frees slots and
+	// workspaces for the next start; lowering it is a burn-down: nothing running is stopped,
+	// and new starts are refused until enough slots are released. An explicit `--agents` at
+	// server start overrides the saved value; `note` says so when this server was started
+	// with one.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /agents (the `SetAgents` operationId).
+	SetAgentsWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetAgentsResponse, error)
+
+	// SetAgentsWithResponse Resize the agent slot pool
+	//
+	// Sets N at once and saves it as `agents:` in `server.yaml`. Raising N frees slots and
+	// workspaces for the next start; lowering it is a burn-down: nothing running is stopped,
+	// and new starts are refused until enough slots are released. An explicit `--agents` at
+	// server start overrides the saved value; `note` says so when this server was started
+	// with one.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /agents (the `SetAgents` operationId).
+	SetAgentsWithResponse(ctx context.Context, body SetAgentsJSONRequestBody, reqEditors ...RequestEditorFn) (*SetAgentsResponse, error)
 
 	// GetBoardsWithResponse Snapshot of every served board
 	//
@@ -1872,6 +2239,20 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /health (the `GetHealth` operationId).
 	GetHealthWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetHealthResponse, error)
 
+	// ReadRunLogWithResponse Read a run log
+	//
+	// Reads the log of one run: the run in flight of the card (by `card`) or of the card
+	// holding an agent slot (by `slot`), else that card's latest run that has a log (a card
+	// gate's check has none). Exactly one of `card` and `slot` is required. At most the last
+	// `limit` bytes are returned; when they start part way through a line, that line is dropped
+	// unless nothing follows it. A log not yet created reads as empty. `GET /ws/logs` follows a
+	// run as it grows.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /logs (the `ReadRunLog` operationId).
+	ReadRunLogWithResponse(ctx context.Context, params *ReadRunLogParams, reqEditors ...RequestEditorFn) (*ReadRunLogResponse, error)
+
 	// AddProjectWithBodyWithResponse Register a project from its GitHub URL
 	//
 	// Clones (or pulls) the repository's `main` into `repos/<owner>/<repo>/`, checks it
@@ -1893,6 +2274,130 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /projects (the `AddProject` operationId).
 	AddProjectWithResponse(ctx context.Context, body AddProjectJSONRequestBody, reqEditors ...RequestEditorFn) (*AddProjectResponse, error)
+}
+
+type GetAgentsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *HealthAgents
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetAgentsResponse) GetJSON200() *HealthAgents {
+	return r.JSON200
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r GetAgentsResponse) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r GetAgentsResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetAgentsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetAgentsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetAgentsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetAgentsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SetAgentsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AgentsSet
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetAgentsResponse) GetJSON200() *AgentsSet {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r SetAgentsResponse) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r SetAgentsResponse) GetJSON500() *Error {
+	return r.JSON500
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r SetAgentsResponse) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r SetAgentsResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r SetAgentsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetAgentsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetAgentsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetAgentsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
 }
 
 type GetBoardsResponse struct {
@@ -2537,6 +3042,82 @@ func (r GetHealthResponse) ContentType() string {
 	return ""
 }
 
+type ReadRunLogResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *RunLogRead
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ReadRunLogResponse) GetJSON200() *RunLogRead {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ReadRunLogResponse) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ReadRunLogResponse) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r ReadRunLogResponse) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r ReadRunLogResponse) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ReadRunLogResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ReadRunLogResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ReadRunLogResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ReadRunLogResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ReadRunLogResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type AddProjectResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -2618,6 +3199,60 @@ func (r AddProjectResponse) ContentType() string {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
 	return ""
+}
+
+// GetAgentsWithResponse The agent slot pool and the card holding each slot
+//
+// The same view as `agents` in `GET /health`: the live pool size N, how many slots are
+// held, and each held slot. The agents stream (`/ws/agents`) pushes it on every change.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /agents (the `GetAgents` operationId).
+func (c *ClientWithResponses) GetAgentsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetAgentsResponse, error) {
+	rsp, err := c.GetAgents(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetAgentsResponse(rsp)
+}
+
+// SetAgentsWithBodyWithResponse Resize the agent slot pool
+//
+// Sets N at once and saves it as `agents:` in `server.yaml`. Raising N frees slots and
+// workspaces for the next start; lowering it is a burn-down: nothing running is stopped,
+// and new starts are refused until enough slots are released. An explicit `--agents` at
+// server start overrides the saved value; `note` says so when this server was started
+// with one.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /agents (the `SetAgents` operationId).
+func (c *ClientWithResponses) SetAgentsWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetAgentsResponse, error) {
+	rsp, err := c.SetAgentsWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetAgentsResponse(rsp)
+}
+
+// SetAgentsWithResponse Resize the agent slot pool
+//
+// Sets N at once and saves it as `agents:` in `server.yaml`. Raising N frees slots and
+// workspaces for the next start; lowering it is a burn-down: nothing running is stopped,
+// and new starts are refused until enough slots are released. An explicit `--agents` at
+// server start overrides the saved value; `note` says so when this server was started
+// with one.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /agents (the `SetAgents` operationId).
+func (c *ClientWithResponses) SetAgentsWithResponse(ctx context.Context, body SetAgentsJSONRequestBody, reqEditors ...RequestEditorFn) (*SetAgentsResponse, error) {
+	rsp, err := c.SetAgents(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetAgentsResponse(rsp)
 }
 
 // GetBoardsWithResponse Snapshot of every served board
@@ -2853,6 +3488,26 @@ func (c *ClientWithResponses) GetHealthWithResponse(ctx context.Context, reqEdit
 	return ParseGetHealthResponse(rsp)
 }
 
+// ReadRunLogWithResponse Read a run log
+//
+// Reads the log of one run: the run in flight of the card (by `card`) or of the card
+// holding an agent slot (by `slot`), else that card's latest run that has a log (a card
+// gate's check has none). Exactly one of `card` and `slot` is required. At most the last
+// `limit` bytes are returned; when they start part way through a line, that line is dropped
+// unless nothing follows it. A log not yet created reads as empty. `GET /ws/logs` follows a
+// run as it grows.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /logs (the `ReadRunLog` operationId).
+func (c *ClientWithResponses) ReadRunLogWithResponse(ctx context.Context, params *ReadRunLogParams, reqEditors ...RequestEditorFn) (*ReadRunLogResponse, error) {
+	rsp, err := c.ReadRunLog(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseReadRunLogResponse(rsp)
+}
+
 // AddProjectWithBodyWithResponse Register a project from its GitHub URL
 //
 // Clones (or pulls) the repository's `main` into `repos/<owner>/<repo>/`, checks it
@@ -2885,6 +3540,100 @@ func (c *ClientWithResponses) AddProjectWithResponse(ctx context.Context, body A
 		return nil, err
 	}
 	return ParseAddProjectResponse(rsp)
+}
+
+// ParseGetAgentsResponse parses an HTTP response from a GetAgentsWithResponse call
+func ParseGetAgentsResponse(rsp *http.Response) (*GetAgentsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetAgentsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest HealthAgents
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSetAgentsResponse parses an HTTP response from a SetAgentsWithResponse call
+func ParseSetAgentsResponse(rsp *http.Response) (*SetAgentsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetAgentsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AgentsSet
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
 }
 
 // ParseGetBoardsResponse parses an HTTP response from a GetBoardsWithResponse call
@@ -3377,6 +4126,67 @@ func ParseGetHealthResponse(rsp *http.Response) (*GetHealthResponse, error) {
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
 		var dest Health
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseReadRunLogResponse parses an HTTP response from a ReadRunLogWithResponse call
+func ParseReadRunLogResponse(rsp *http.Response) (*ReadRunLogResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ReadRunLogResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest RunLogRead
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

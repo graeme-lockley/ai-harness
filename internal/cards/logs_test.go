@@ -1,0 +1,58 @@
+package cards
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/graeme-lockley/ai-harness/internal/execute"
+)
+
+func TestRunLog(t *testing.T) {
+	ctx := context.Background()
+	f := agentFixture(t, 2)
+	a, b := f.at(t, "build"), f.at(t, "build")
+	must(t, f.svc.Start(ctx, a))
+	must(t, f.svc.Start(ctx, b))
+
+	zero, one, nine := 0, 1, 9
+	if _, err := f.svc.RunLog(ctx, "", &zero); !errors.Is(err, ErrNoRunLog) {
+		t.Errorf("a slot whose card has not run: %v", err)
+	}
+	if _, err := f.svc.RunLog(ctx, "", &nine); !errors.Is(err, ErrSlotFree) {
+		t.Errorf("a free slot: %v", err)
+	}
+	if _, err := f.svc.RunLog(ctx, "ffff", nil); !errors.Is(err, ErrCardNotFound) {
+		t.Errorf("no such card: %v", err)
+	}
+
+	job := f.dispatch(t, b)
+	f.exec(t, `INSERT INTO runs (id, card_id, project_id, column_id, step, kind, attempt, started_at, log)
+	           VALUES ('gate', ?, ?, 'build', 'shape', 'gate', 1, '9999', '')`, b, projectID)
+	want := LogRun{Card: b, Run: job.RunID, Step: "action", Path: job.Log, Running: true}
+	if got, err := f.svc.RunLog(ctx, "", &one); err != nil || got != want {
+		t.Errorf("by slot = %+v %v, want %+v", got, err, want)
+	}
+	if got, err := f.svc.RunLog(ctx, b[:8], nil); err != nil || got != want {
+		t.Errorf("by card = %+v %v", got, err)
+	}
+	if outcome, ended, err := f.svc.RunEnded(ctx, job.RunID); err != nil || ended || outcome != "" {
+		t.Errorf("in flight: %q %v %v", outcome, ended, err)
+	}
+
+	f.complete(t, execute.Result{RunID: job.RunID, Outcome: execute.Stuck})
+	if got, err := f.svc.RunLog(ctx, b, nil); err != nil || got.Running || got.Run != job.RunID {
+		t.Errorf("ended = %+v %v", got, err)
+	}
+	if outcome, ended, err := f.svc.RunEnded(ctx, job.RunID); err != nil || !ended || outcome != execute.Stuck {
+		t.Errorf("ended: %q %v %v", outcome, ended, err)
+	}
+	if _, _, err := f.svc.RunEnded(ctx, "nope"); err == nil {
+		t.Error("an unknown run must fail")
+	}
+
+	f.exec(t, `ALTER TABLE cards RENAME COLUMN slot TO held`)
+	if _, err := f.svc.RunLog(ctx, "", &zero); err == nil || errors.Is(err, ErrSlotFree) {
+		t.Errorf("a failed slot lookup: %v", err)
+	}
+}

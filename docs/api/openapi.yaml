@@ -20,6 +20,8 @@ tags:
     description: Board snapshots
   - name: cards
     description: Creating, reading and submitting cards
+  - name: agents
+    description: The agent slot pool and run logs
 
 paths:
   /health:
@@ -521,6 +523,152 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /agents:
+    get:
+      tags: [agents]
+      operationId: getAgents
+      summary: The agent slot pool and the card holding each slot
+      description: |
+        The same view as `agents` in `GET /health`: the live pool size N, how many slots are
+        held, and each held slot. The agents stream (`/ws/agents`) pushes it on every change.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthAgents"
+        "503":
+          description: "`store_unavailable`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+    put:
+      tags: [agents]
+      operationId: setAgents
+      summary: Resize the agent slot pool
+      description: |
+        Sets N at once and saves it as `agents:` in `server.yaml`. Raising N frees slots and
+        workspaces for the next start; lowering it is a burn-down: nothing running is stopped,
+        and new starts are refused until enough slots are released. An explicit `--agents` at
+        server start overrides the saved value; `note` says so when this server was started
+        with one.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AgentsSetRequest"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentsSet"
+        "400":
+          description: "`invalid_request` — agents must be an integer >= 0"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: "`config_write_failed` — server.yaml could not be written; N is unchanged"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "`store_unavailable`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /logs:
+    get:
+      tags: [agents]
+      operationId: readRunLog
+      summary: Read a run log
+      description: |
+        Reads the log of one run: the run in flight of the card (by `card`) or of the card
+        holding an agent slot (by `slot`), else that card's latest run that has a log (a card
+        gate's check has none). Exactly one of `card` and `slot` is required. At most the last
+        `limit` bytes are returned; when they start part way through a line, that line is dropped
+        unless nothing follows it. A log not yet created reads as empty. `GET /ws/logs` follows a
+        run as it grows.
+      parameters:
+        - name: card
+          in: query
+          x-go-type-skip-optional-pointer: false
+          description: A card GUID or any unique prefix of one
+          schema:
+            type: string
+        - name: slot
+          in: query
+          x-go-type-skip-optional-pointer: false
+          description: An agent slot index
+          schema:
+            type: integer
+            minimum: 0
+        - name: limit
+          in: query
+          x-go-type-skip-optional-pointer: false
+          description: Most bytes returned, from the end of the log (default and maximum 1048576)
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RunLogRead"
+        "400":
+          description: "`invalid_request` — neither or both of card and slot, or a bad number"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "`card_not_found`, `slot_free` (no card holds the slot) or `no_run_log` (the card has no run with a log)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "`ambiguous_card`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "`store_unavailable`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
 components:
   parameters:
     CardRefParam:
@@ -957,6 +1105,54 @@ components:
           items:
             type: string
 
+    AgentsSetRequest:
+      type: object
+      required: [agents]
+      properties:
+        agents:
+          type: integer
+          minimum: 0
+          description: The new pool size N
+
+    AgentsSet:
+      type: object
+      required: [agents, previous, note]
+      properties:
+        agents:
+          $ref: "#/components/schemas/HealthAgents"
+        previous:
+          type: integer
+          description: N before the change
+        note:
+          type: string
+          description: Empty, or why the saved value will not be used at the next start
+
+    RunLogRead:
+      type: object
+      required: [card, run, step, running, size, truncated, content]
+      properties:
+        card:
+          type: string
+          description: Card GUID
+        run:
+          type: string
+          description: Run id
+        step:
+          type: string
+          description: "`action`, a gate id or `publish`"
+        running:
+          type: boolean
+          description: The run is in flight, so the log may still grow
+        size:
+          type: integer
+          format: int64
+          description: Size of the whole log in bytes
+        truncated:
+          type: boolean
+          description: Content is only the end of the log
+        content:
+          type: string
+
     HealthAgents:
       type: object
       required: [slots, held, running]
@@ -964,7 +1160,7 @@ components:
         slots:
           type: integer
           minimum: 0
-          description: Configured agent slot pool size (N)
+          description: The agent slot pool size N, as it is now (`PUT /agents` changes it live)
         held:
           type: integer
           minimum: 0

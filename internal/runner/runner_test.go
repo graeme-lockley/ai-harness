@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -115,6 +116,8 @@ func logOf(t *testing.T, s execute.AgentSpec) string {
 
 func TestRun_OK(t *testing.T) {
 	h, logs := newHub(t, fake)
+	var changes atomic.Int32
+	h.SetOnStatus(func() { changes.Add(1) })
 	s := spec(t, "ok")
 	res, ok := h.Run(context.Background(), s)
 	if !ok || res != (execute.AgentResult{Outcome: execute.OK}) {
@@ -142,6 +145,9 @@ func TestRun_OK(t *testing.T) {
 	}
 	if h.Status("c1") != Stopped || h.Status("other") != "" {
 		t.Errorf("status = %q", h.Status("c1"))
+	}
+	if n := changes.Load(); n != 3 {
+		t.Errorf("status changes = %d, want starting, running and stopped", n)
 	}
 	started := logs.records(t, "agent started")
 	if len(started) != 1 || started[0]["card"] != "c1" || started[0]["run_id"] != "r1" || started[0]["slot"] != float64(1) ||

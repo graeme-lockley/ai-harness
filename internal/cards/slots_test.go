@@ -111,7 +111,7 @@ func TestSlots_BurnDown(t *testing.T) {
 	a, b, c := f.at(t, "build"), f.at(t, "build"), f.at(t, "build")
 	must(t, f.svc.Start(ctx, a))
 	must(t, f.svc.Start(ctx, b))
-	f.svc.SetWorkspaces(Workspaces{Agents: 1, Dir: "/ws", RunLogs: "/runs"})
+	f.svc.SetAgents(1)
 	if f.freeSlots(t) != 0 || f.slot(t, b) != 1 {
 		t.Errorf("lowering agents kills nothing: free=%d b=%d", f.freeSlots(t), f.slot(t, b))
 	}
@@ -121,6 +121,11 @@ func TestSlots_BurnDown(t *testing.T) {
 	if err := f.svc.Start(ctx, c); !errors.Is(err, ErrNoSlot) {
 		t.Errorf("one slot is still held over the new limit: %v", err)
 	}
+	f.svc.SetAgents(3)
+	if f.freeSlots(t) != 2 || f.free(t) != 2 {
+		t.Errorf("raising agents frees slots and workspaces at once: slots %d workspaces %d", f.freeSlots(t), f.free(t))
+	}
+	must(t, f.svc.Start(ctx, c))
 }
 
 func TestSlots_ReleasedOnPublish(t *testing.T) {

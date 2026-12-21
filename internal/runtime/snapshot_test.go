@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/graeme-lockley/ai-harness/api"
-	"github.com/graeme-lockley/ai-harness/internal/cards"
 	"github.com/graeme-lockley/ai-harness/internal/project"
 )
 
@@ -129,38 +128,31 @@ func TestHealth_PiUnavailable(t *testing.T) {
 	}
 }
 
-type stubSlots struct {
-	held []cards.HeldSlot
-	err  error
+type stubAgents struct {
+	agents api.HealthAgents
+	err    error
 }
 
-func (s stubSlots) Slots(context.Context) ([]cards.HeldSlot, error) { return s.held, s.err }
+func (s stubAgents) Agents(context.Context) (api.HealthAgents, error) { return s.agents, s.err }
 
-func TestHealth_Slots(t *testing.T) {
+func TestHealth_Agents(t *testing.T) {
 	s := New("127.0.0.1:1", 3, "/runs", "")
 	s.SetStore("/db", nil, stubLister{})
-	status := map[string]string{"c0": "running", "c1": "stopped"}
-	s.SetSlots(stubSlots{held: []cards.HeldSlot{
-		{Slot: 0, Card: "c0", Project: "acme/tools", Running: true, Log: "/runs/c0/r1.log"},
-		{Slot: 1, Card: "c1", Project: "acme/tools", Running: false, Log: "/runs/c1/r2.log"},
-		{Slot: 2, Card: "c2", Project: "acme/web", Running: true},
-	}}, func(card string) string { return status[card] })
-	h := s.Health(context.Background())
-	want := []api.HealthAgentRun{
+	pool := api.HealthAgents{Slots: 4, Held: 2, Running: []api.HealthAgentRun{
 		{Slot: 0, CardId: "c0", Project: "acme/tools", PiStatus: "running", LogUrl: "/runs/c0/r1.log"},
-		{Slot: 1, CardId: "c1", Project: "acme/tools", PiStatus: Idle, LogUrl: "/runs/c1/r2.log"},
-		{Slot: 2, CardId: "c2", Project: "acme/web", PiStatus: Idle},
-	}
-	if h.Agents.Held != 3 || h.Agents.Slots != 3 || !reflect.DeepEqual(h.Agents.Running, want) {
+		{Slot: 2, CardId: "c2", Project: "acme/web", PiStatus: "idle"},
+	}}
+	s.SetAgents(stubAgents{agents: pool})
+	h := s.Health(context.Background())
+	if !reflect.DeepEqual(h.Agents, pool) {
 		t.Errorf("agents = %+v", h.Agents)
 	}
-	links := []api.HealthLogLink{{Slot: 0, Path: "/runs/c0/r1.log"}, {Slot: 1, Path: "/runs/c1/r2.log"}}
-	if !reflect.DeepEqual(h.Logs.Slots, links) {
+	if links := []api.HealthLogLink{{Slot: 0, Path: "/runs/c0/r1.log"}}; !reflect.DeepEqual(h.Logs.Slots, links) {
 		t.Errorf("log links = %+v", h.Logs.Slots)
 	}
 
-	s.SetSlots(stubSlots{err: errors.New("locked")}, nil)
+	s.SetAgents(stubAgents{err: errors.New("locked")})
 	if h := s.Health(context.Background()); h.Status != api.HealthStatusUnavailable || h.Store.Error != "locked" {
-		t.Errorf("slots failing = %+v", h)
+		t.Errorf("agents failing = %+v", h)
 	}
 }

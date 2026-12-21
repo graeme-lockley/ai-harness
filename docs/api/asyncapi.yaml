@@ -44,6 +44,47 @@ channels:
       board:
         $ref: "#/components/messages/board"
 
+  agentsStream:
+    address: /agents
+    title: Agents stream
+    description: |
+      `GET /ws/agents` streams the agent slot pool. The current pool is sent at once, then the
+      whole pool again whenever it changed: a resize (`PUT /agents`), a slot taken or released,
+      or an agent's Pi status. Each message carries the same shape as `agents` in `GET /health`
+      and `GET /agents`.
+
+      The request is checked before the upgrade: 503 `store_unavailable`. Pings, slow
+      subscribers and closes are as on the board stream (1001, 1011, 1013); there is no 1008.
+    messages:
+      agents:
+        $ref: "#/components/messages/agents"
+
+  logStream:
+    address: /logs
+    title: Log stream
+    description: |
+      `GET /ws/logs?slot=<n>` or `GET /ws/logs?card=<ref>` follows one run log: the run in
+      flight of the card holding the slot, or of the card, else its latest run with a log. The
+      log is sent from its start in `log` messages as it grows (polled every 200ms, at most
+      64 KiB a message, a rune cut at the end held back until it is whole). When the run has
+      ended the rest of the log is sent, then one `end` message, and the socket closes with
+      1000.
+
+      The request is checked before the upgrade, as `GET /logs` is: 400 `invalid_request`
+      (neither or both of card and slot, or a bad slot), 404 `card_not_found`, `slot_free` or
+      `no_run_log`, 409 `ambiguous_card`, 503 `store_unavailable`. Other closes: 1001 going
+      away (server stopping), 1011 internal error (the log or the run could not be read).
+    parameters:
+      slot:
+        description: Agent slot index (query parameter); exactly one of slot and card
+      card:
+        description: Card GUID or unique prefix (query parameter)
+    messages:
+      log:
+        $ref: "#/components/messages/log"
+      end:
+        $ref: "#/components/messages/end"
+
 operations:
   receiveBoard:
     action: receive
@@ -52,6 +93,21 @@ operations:
     summary: Receive a board snapshot whenever the board changes
     messages:
       - $ref: "#/channels/boardStream/messages/board"
+  receiveAgents:
+    action: receive
+    channel:
+      $ref: "#/channels/agentsStream"
+    summary: Receive the agent slot pool on connect and whenever it changes
+    messages:
+      - $ref: "#/channels/agentsStream/messages/agents"
+  receiveLog:
+    action: receive
+    channel:
+      $ref: "#/channels/logStream"
+    summary: Receive a run log as it grows, then how the run ended
+    messages:
+      - $ref: "#/channels/logStream/messages/log"
+      - $ref: "#/channels/logStream/messages/end"
 
 components:
   messages:
@@ -67,6 +123,24 @@ components:
       summary: The subscribed board after a change
       payload:
         $ref: "#/components/schemas/BoardMessage"
+    agents:
+      name: agents
+      title: Agent slot pool
+      summary: The pool on connect and after a change
+      payload:
+        $ref: "#/components/schemas/AgentsMessage"
+    log:
+      name: log
+      title: Log chunk
+      summary: The log from offset on
+      payload:
+        $ref: "#/components/schemas/LogMessage"
+    end:
+      name: end
+      title: Run ended
+      summary: The followed run ended; the socket closes with 1000 next
+      payload:
+        $ref: "#/components/schemas/EndMessage"
 
   schemas:
     Envelope:
@@ -116,3 +190,62 @@ components:
             board:
               description: Same shape as a board in GET /boards (Board in openapi.yaml)
               type: object
+
+    AgentsMessage:
+      type: object
+      required: [type, ts, data]
+      properties:
+        type:
+          type: string
+          const: agents
+        ts:
+          type: string
+          format: date-time
+        data:
+          description: Same shape as `agents` in GET /health (HealthAgents in openapi.yaml)
+          type: object
+
+    LogMessage:
+      type: object
+      required: [type, ts, data]
+      properties:
+        type:
+          type: string
+          const: log
+        ts:
+          type: string
+          format: date-time
+        data:
+          type: object
+          required: [run, offset, text]
+          properties:
+            run:
+              type: string
+              description: Run id
+            offset:
+              type: integer
+              format: int64
+              description: Byte offset of text in the log
+            text:
+              type: string
+
+    EndMessage:
+      type: object
+      required: [type, ts, data]
+      properties:
+        type:
+          type: string
+          const: end
+        ts:
+          type: string
+          format: date-time
+        data:
+          type: object
+          required: [run, outcome]
+          properties:
+            run:
+              type: string
+              description: Run id
+            outcome:
+              type: string
+              description: ok, stuck or interrupted

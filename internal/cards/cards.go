@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -164,6 +165,8 @@ type Service struct {
 	newID  func() string
 	now    func() time.Time
 	ws     Workspaces
+	// agents is N, changed live by SetAgents; it shadows ws.Agents.
+	agents atomic.Int64
 	cfg    serverconfig.Config
 }
 

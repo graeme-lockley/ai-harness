@@ -63,6 +63,7 @@ type Hub struct {
 	url      string
 	sessions map[string]*session
 	status   map[string]string
+	onStatus func()
 	closed   bool
 	stop     chan struct{}
 }
@@ -77,7 +78,14 @@ type session struct {
 // New builds a hub that spawns binary.
 func New(binary string, log *slog.Logger) *Hub {
 	return &Hub{binary: binary, log: log, connect: ConnectTimeout, grace: Grace, now: time.Now,
-		sessions: map[string]*session{}, status: map[string]string{}, stop: make(chan struct{})}
+		sessions: map[string]*session{}, status: map[string]string{}, onStatus: func() {}, stop: make(chan struct{})}
+}
+
+// SetOnStatus sets what is told whenever an agent's status changes; it must not block.
+func (h *Hub) SetOnStatus(f func()) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.onStatus = f
 }
 
 // SetAddr tells the hub the server's listening address, which runners dial.
@@ -97,8 +105,10 @@ func (h *Hub) Status(card string) string {
 
 func (h *Hub) setStatus(card, status string) {
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	h.status[card] = status
+	onStatus := h.onStatus
+	h.mu.Unlock()
+	onStatus()
 }
 
 // Close ends every run without a result, as a server stop does, and refuses new ones.
