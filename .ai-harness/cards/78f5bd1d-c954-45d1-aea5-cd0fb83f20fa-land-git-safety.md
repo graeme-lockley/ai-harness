@@ -18,7 +18,7 @@ Builds on: Land onto main (`e89145ba-df73-4b10-b10b-acb26baf4603`).
 Also in this card, because they are the same function:
 
 - `git check-ref-format --branch` (or equivalent) before using the name; put `--` on commands that accept options so a leading `-` cannot become a flag.
-- Push must be explicitly `--ff-only` to `refs/heads/<branch>:refs/heads/main`. `--force-with-lease` is the wrong tool.
+- Push `refs/heads/<branch>:refs/heads/main` with no leading `+` and no `--force` (git push has no `--ff-only`; without force it already refuses a non-fast-forward). `--force-with-lease` is the wrong tool for `main`.
 - Retry a push only when main moved (non-fast-forward), not on auth or protected-branch rejection.
 - `status --porcelain` is trimmed as one blob, so the first line loses its leading space.
 - A land whose rebase is killed by timeout or shutdown can leave `rebase-merge` in place; `conflict()` then aborts on a cancelled context and every later land fails as “uncommitted changes.”
@@ -51,7 +51,7 @@ Out of scope: registry lock during `Refresh` (next card); facts.sha / empty-bran
 ## Acceptance criteria
 
 - A branch named `+x` cannot force-update `main`; land fails as an invalid branch or pushes only `refs/heads/+x` without `+` force semantics.
-- `git push` uses `--ff-only` and `refs/heads/<branch>:refs/heads/main`.
+- The main push is `git push origin refs/heads/<branch>:refs/heads/main` with no force of any kind, proven against a real bare remote.
 - Auth / protected-branch failures are not retried three times; a lost race still is, up to 3.
 - Porcelain in the dirty-workspace error keeps status XY columns on every line.
 - `Land` aborts a leftover rebase at start, and abort during conflict uses a context that is not already cancelled.
