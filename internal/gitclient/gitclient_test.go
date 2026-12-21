@@ -278,7 +278,7 @@ func TestLand_RebaseFailsWithoutConflict(t *testing.T) {
 	bare, dir := landing(t)
 	testgit.Commit(t, bare, "main", "OTHER.md", "other")
 	stubGit(t, func(args []string) (bool, string, error) {
-		return args[0] == "rebase" && args[1] == "origin/main", "", errors.New("no identity")
+		return args[0] == "rebase" && args[1] == "refs/remotes/origin/main", "", errors.New("no identity")
 	})
 	_, err := (Exec{}).Land(context.Background(), dir, "card", io.Discard)
 	if err == nil || err.Error() != "rebase of card onto origin/main failed: no identity" {
@@ -355,8 +355,8 @@ func TestLand_GitErrors(t *testing.T) {
 	}{
 		{"fetch", func(a []string) bool { return a[0] == "fetch" }, false},
 		{"is-ancestor", func(a []string) bool { return a[0] == "merge-base" }, false},
-		{"landed tip", func(a []string) bool { return a[0] == "rev-parse" && a[1] == "card" }, true},
-		{"rebased tip", func(a []string) bool { return a[0] == "rev-parse" && a[1] == "card" }, false},
+		{"landed tip", func(a []string) bool { return a[0] == "rev-parse" && a[1] == "refs/heads/card" }, true},
+		{"rebased tip", func(a []string) bool { return a[0] == "rev-parse" && a[1] == "refs/heads/card" }, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, dir := landing(t)
