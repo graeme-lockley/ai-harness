@@ -23,7 +23,7 @@ columns:
     publish: { type: keep }
 
   - id: release
-    wip: 5
+    wip: 10
     action:
       type: human
       prompt: >-
