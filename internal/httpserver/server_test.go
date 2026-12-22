@@ -263,7 +263,7 @@ func TestGetBoards(t *testing.T) {
 		t.Errorf("implement cards = %+v", impl)
 	}
 	want := api.CardRef{Id: "c1", Title: "One", Priority: api.CardRefPriorityHigh, Attempts: 1, Awaiting: "action", Running: "unit",
-		Facts: map[string]any{"pr": "7"}}
+		Facts: map[string]any{"pr": "7"}, DependsOn: []string{}, WaitingOn: []string{}}
 	if !reflect.DeepEqual(intake.Ready[0], want) || intake.Ready[1].Facts == nil {
 		t.Errorf("card refs = %+v", intake.Ready)
 	}
@@ -290,6 +290,35 @@ func TestGetBoards(t *testing.T) {
 		if !strings.Contains(rec.Body.String(), want) {
 			t.Errorf("body missing %s", want)
 		}
+	}
+}
+
+func TestBoards_DependsOnAndWaitingOn(t *testing.T) {
+	b, errs := board.ParseBoard("b", []byte("id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n"))
+	if len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	const id = "6e492a7c-bb12-46a1-bf88-c96427f02a33"
+	cs := &stubCards{positions: map[string]cards.Positions{
+		"b": {{Column: "a", SubColumn: "doing"}: {{ID: "c1", DependsOn: []string{"dep1", "dep2"}, WaitingOn: []string{"dep2"}}}},
+	}}
+	rec := getBoards(t, stubBoards{pbs: []project.ProjectBoards{{
+		Project: project.Project{ID: id, Name: "acme/tools"},
+		Boards:  []board.Loaded{{Ref: board.BoardRef{ID: "b", Priority: 1}, Board: b}},
+	}}}, cs)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var snap api.BoardsSnapshot
+	if err := json.Unmarshal(rec.Body.Bytes(), &snap); err != nil {
+		t.Fatal(err)
+	}
+	ref := snap.Projects[0].Boards[0].Columns[0].Doing[0]
+	if len(ref.DependsOn) != 2 || ref.DependsOn[1] != "dep2" || len(ref.WaitingOn) != 1 || ref.WaitingOn[0] != "dep2" {
+		t.Errorf("card ref = %+v", ref)
+	}
+	if !strings.Contains(rec.Body.String(), `"depends_on": [`) || !strings.Contains(rec.Body.String(), `"waiting_on": [`) {
+		t.Errorf("body = %s", rec.Body.String())
 	}
 }
 
@@ -651,6 +680,21 @@ func TestCardAwaiting(t *testing.T) {
 	var c api.Card
 	if err := json.Unmarshal(rec.Body.Bytes(), &c); err != nil || c.Awaiting != "review" {
 		t.Errorf("awaiting = %q %v", c.Awaiting, err)
+	}
+}
+
+func TestCardWaitingOn(t *testing.T) {
+	waiting := sampleCard
+	waiting.WaitingOn = []string{"dep1", "dep2"}
+	rec := do(t, cardServer(&stubCards{card: waiting}), "GET", "/cards/74b3", "")
+	var c api.Card
+	if err := json.Unmarshal(rec.Body.Bytes(), &c); err != nil || len(c.WaitingOn) != 2 || c.WaitingOn[1] != "dep2" {
+		t.Errorf("waiting_on = %v %v", c.WaitingOn, err)
+	}
+	rec = do(t, cardServer(&stubCards{card: sampleCard}), "GET", "/cards/74b3", "")
+	c = api.Card{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &c); err != nil || c.WaitingOn == nil || len(c.WaitingOn) != 0 {
+		t.Errorf("empty waiting_on = %v %v", c.WaitingOn, err)
 	}
 }
 

@@ -857,7 +857,7 @@ components:
 
     CardRef:
       type: object
-      required: [id, title, priority, attempts, failed, awaiting, running, facts]
+      required: [id, title, priority, attempts, failed, awaiting, running, facts, depends_on, waiting_on]
       properties:
         id:
           type: string
@@ -883,6 +883,16 @@ components:
           type: object
           additionalProperties: true
           description: Evidence recorded by the coordinator
+        depends_on:
+          type: array
+          items:
+            type: string
+          description: "Card ids or unique prefixes this card builds on, declared in its list field"
+        waiting_on:
+          type: array
+          items:
+            type: string
+          description: "Dependencies not yet `closed`, unresolved, ambiguous or cyclic; empty when none"
 
     CardNewRequest:
       type: object
@@ -950,7 +960,7 @@ components:
 
     Card:
       type: object
-      required: [id, project, board, template, title, priority, created_by, created_at, fields, facts, body, file, position, awaiting, failed, attempts, running, revision, notes]
+      required: [id, project, board, template, title, priority, created_by, created_at, fields, facts, body, file, position, awaiting, failed, attempts, running, revision, notes, waiting_on]
       properties:
         id:
           type: string
@@ -1008,6 +1018,11 @@ components:
           items:
             type: string
           description: Protected changes discarded by this write; empty on reads
+        waiting_on:
+          type: array
+          items:
+            type: string
+          description: "Dependencies not yet `closed`, unresolved, ambiguous or cyclic; empty when none"
 
     CardRun:
       type: object

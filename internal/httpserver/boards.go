@@ -87,9 +87,18 @@ func refs(in []cards.Ref) []api.CardRef {
 		if facts == nil {
 			facts = map[string]any{}
 		}
+		dependsOn := r.DependsOn
+		if dependsOn == nil {
+			dependsOn = []string{}
+		}
+		waitingOn := r.WaitingOn
+		if waitingOn == nil {
+			waitingOn = []string{}
+		}
 		out = append(out, api.CardRef{
 			Id: r.ID, Title: r.Title, Priority: api.CardRefPriority(r.Priority), Attempts: r.Attempts,
 			Failed: r.Failed, Awaiting: r.Awaiting, Running: r.Running, Facts: facts,
+			DependsOn: dependsOn, WaitingOn: waitingOn,
 		})
 	}
 	return out

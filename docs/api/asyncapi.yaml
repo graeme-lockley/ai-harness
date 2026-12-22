@@ -188,7 +188,9 @@ components:
                   type: string
                   description: owner/repo
             board:
-              description: Same shape as a board in GET /boards (Board in openapi.yaml)
+              description: |
+                Same shape as a board in GET /boards (Board in openapi.yaml). Its CardRef
+                entries carry depends_on and waiting_on.
               type: object
 
     AgentsMessage:

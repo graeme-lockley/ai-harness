@@ -305,7 +305,10 @@ func toCard(c cards.Card) api.Card {
 		CreatedBy: c.CreatedBy, CreatedAt: c.CreatedAt,
 		Fields: map[string]any{}, Facts: map[string]any{}, Body: c.Body, File: c.File,
 		Position: api.CardPosition{Column: c.Position.Column}, Awaiting: c.Awaiting, Revision: c.Revision, Notes: []string{},
-		Failed: c.Failed, Attempts: c.Attempts, Running: c.Running,
+		Failed: c.Failed, Attempts: c.Attempts, Running: c.Running, WaitingOn: []string{},
+	}
+	if c.WaitingOn != nil {
+		out.WaitingOn = c.WaitingOn
 	}
 	if r := c.LastRun; r != nil {
 		out.LastRun = &api.CardRun{

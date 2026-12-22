@@ -559,10 +559,35 @@ func renderStatus(snap api.BoardsSnapshot) string {
 				fmt.Fprintln(tw)
 			}
 			fmt.Fprintf(tw, "    draft %d\tclosed %d\tstranded %d\n", len(b.Draft), len(b.Closed), len(b.Stranded))
+			for _, r := range waiting(b) {
+				fmt.Fprintf(tw, "    %s\twaits on %s\n", r.Id, strings.Join(r.WaitingOn, ", "))
+			}
 		}
 	}
 	tw.Flush()
 	return buf.String()
+}
+
+// waiting lists the board's cards that have dependencies not yet closed, in board order.
+func waiting(b api.Board) []api.CardRef {
+	var out []api.CardRef
+	add := func(refs []api.CardRef) {
+		for _, r := range refs {
+			if len(r.WaitingOn) > 0 {
+				out = append(out, r)
+			}
+		}
+	}
+	for _, c := range b.Columns {
+		add(c.Ready)
+		add(c.Doing)
+		add(c.Done)
+		add(c.Published)
+	}
+	add(b.Draft)
+	add(b.Closed)
+	add(b.Stranded)
+	return out
 }
 
 // failed counts a column's failed cards.
@@ -643,7 +668,7 @@ func cmdCardShow(stdout io.Writer, c *api.ClientWithResponses, ref string, jsonO
 	if jsonOut {
 		return printJSON(stdout, card)
 	}
-	_, err = fmt.Fprintf(stdout, "%sposition: %s\n%s", card.File, position(*card), lastRun(card.LastRun))
+	_, err = fmt.Fprintf(stdout, "%sposition: %s\n%s%s", card.File, position(*card), waitingOn(*card), lastRun(card.LastRun))
 	return err
 }
 
@@ -825,12 +850,20 @@ func cardResult(op string, status, want int, body []byte, card *api.Card) (*api.
 
 func printCardSummary(w io.Writer, card *api.Card) error {
 	var buf strings.Builder
-	fmt.Fprintf(&buf, "%s\nposition: %s\n", card.Id, position(*card))
+	fmt.Fprintf(&buf, "%s\nposition: %s\n%s", card.Id, position(*card), waitingOn(*card))
 	for _, n := range card.Notes {
 		fmt.Fprintf(&buf, "note: %s\n", n)
 	}
 	_, err := io.WriteString(w, buf.String())
 	return err
+}
+
+// waitingOn reports the dependencies a card is still waiting for, or "" when none.
+func waitingOn(c api.Card) string {
+	if len(c.WaitingOn) == 0 {
+		return ""
+	}
+	return "waiting on " + strings.Join(c.WaitingOn, ", ") + "\n"
 }
 
 // position writes where a card is, and what it waits on: a restart, its run or an answer.

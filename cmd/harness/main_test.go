@@ -323,6 +323,21 @@ other/empty
 	}
 }
 
+func TestStatus_ShowsWaitingOn(t *testing.T) {
+	body := `{"projects":[{"id":"6e492a7c-bb12-46a1-bf88-c96427f02a33","name":"acme/tools","boards":[{"id":"build","priority":2,"state":"valid","errors":[],"entry":"deps",
+ "columns":[{"id":"deps","wip":null,"action":"agent","gates":[],"ready":[{"id":"c1","waiting_on":["afca27dd","7a5bb174"]}],
+ "doing":[],"done":[],"published":[]}],"draft":[],"closed":[],"stranded":[]}]}]}`
+	ts := boardsServer(t, http.StatusOK, body)
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"status", "--addr", ts.URL}, nil, &stdout, &stderr, getenvEmpty, ts.Client()); code != 0 {
+		t.Fatalf("code = %d stderr=%q", code, stderr.String())
+	}
+	want := "acme/tools\n  build (priority 2)\n    deps     wip unlimited  ready 1  doing 0  done 0  published 0\n    draft 0  closed 0       stranded 0\n    c1       waits on afca27dd, 7a5bb174\n"
+	if stdout.String() != want {
+		t.Errorf("status output:\n%s\nwant:\n%s", stdout.String(), want)
+	}
+}
+
 func TestRun_StatusJSON(t *testing.T) {
 	ts := boardsServer(t, http.StatusOK, boardsBody)
 	var stdout bytes.Buffer

@@ -49,6 +49,16 @@ const failedCard = `{"id":"74b3edb2-0c70-4ef6-9dfa-c14573065038","title":"Card n
  "last_run":{"id":"r1","column":"check","step":"unit","kind":"gate","attempt":2,"started_at":"s","ended_at":"e",
   "outcome":"stuck","exit_code":1,"summary":"3 tests failed","log":"/runs/r1.log"}}`
 
+func TestCardShow_WaitingOn(t *testing.T) {
+	waiting := strings.NewReplacer(`"awaiting":"review"`, `"awaiting":"","waiting_on":["afca27dd","7a5bb174"]`).Replace(awaitingCard)
+	s := newCardServer(t, http.StatusOK, waiting)
+	code, out, errOut := runCard(s, nil, "card", "show", "74b3")
+	want := "---\nid: 74b3edb2\n---\nposition: intake/doing\nwaiting on afca27dd, 7a5bb174\n"
+	if code != 0 || out != want {
+		t.Errorf("show = %d %q %q", code, out, errOut)
+	}
+}
+
 func TestCardShow_Runs(t *testing.T) {
 	s := newCardServer(t, http.StatusOK, failedCard)
 	code, out, _ := runCard(s, nil, "card", "show", "74b3")

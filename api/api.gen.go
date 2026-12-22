@@ -394,6 +394,9 @@ type Card struct {
 	Running  string `json:"running"`
 	Template string `json:"template"`
 	Title    string `json:"title"`
+
+	// WaitingOn Dependencies not yet `closed`, unresolved, ambiguous or cyclic; empty when none
+	WaitingOn []string `json:"waiting_on"`
 }
 
 // CardPriority defines model for Card.Priority.
@@ -459,6 +462,9 @@ type CardRef struct {
 	// Awaiting The human step the card waits on in `doing`: `action` or a gate id; empty otherwise
 	Awaiting string `json:"awaiting"`
 
+	// DependsOn Card ids or unique prefixes this card builds on, declared in its list field
+	DependsOn []string `json:"depends_on"`
+
 	// Facts Evidence recorded by the coordinator
 	Facts map[string]any `json:"facts"`
 
@@ -472,6 +478,9 @@ type CardRef struct {
 	// Running The step of the command or agent run in flight: `action`, a gate id or `publish`; empty otherwise
 	Running string `json:"running"`
 	Title   string `json:"title"`
+
+	// WaitingOn Dependencies not yet `closed`, unresolved, ambiguous or cyclic; empty when none
+	WaitingOn []string `json:"waiting_on"`
 }
 
 // CardRefPriority defines model for CardRef.Priority.
