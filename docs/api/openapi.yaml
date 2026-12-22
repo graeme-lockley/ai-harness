@@ -280,6 +280,43 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+    delete:
+      tags: [cards]
+      operationId: deleteCard
+      summary: Delete a draft card
+      description: |
+        Removes a card in `draft` and its events. A card anywhere in the flow, in `closed`
+        or in `stranded` is refused, as is a draft with run history or one an open card
+        depends on.
+      responses:
+        "204":
+          description: Deleted
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "`card_not_found`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "`ambiguous_card`, `not_draft` or `depended_on`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "`store_unavailable`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
 
   /cards/{ref}/content:
     parameters:
