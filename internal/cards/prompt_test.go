@@ -233,3 +233,96 @@ func TestWriteRequirements_Closed(t *testing.T) {
 		t.Errorf("requirements =\n%s\nwant %q", b.String(), want)
 	}
 }
+
+// planDep creates a card on the prompt fixture with the given title, position and body.
+func (f *fixture) planDep(t *testing.T, title, column, sub, body string) string {
+	t.Helper()
+	c, err := f.svc.New(context.Background(), NewRequest{
+		Board: "build", Template: "story", Submit: true,
+		Content: "---\ntitle: " + title + "\n---\n" + body,
+	})
+	must(t, err)
+	var subCol any
+	if sub != "" {
+		subCol = sub
+	}
+	f.exec(t, `UPDATE cards SET title = ?, body = ?, column_id = ?, sub_column = ? WHERE id = ?`, title, body, column, subCol, c.ID)
+	return c.ID
+}
+
+func TestAppendix_Dependencies(t *testing.T) {
+	ctx := context.Background()
+	f := promptFixture(t)
+	closed := f.planDep(t, "Closed plan", "closed", "",
+		"## Scope\n\nDone.\n\n## Solution\n\nBase solution.\n\n## Task graph\n\n```mermaid\nflowchart TD\n  A --> B\n```\n")
+	open := f.planDep(t, "Open plan", "build", Ready,
+		"## Solution\n\nOpen solution.\n\n## Task graph\n\n```mermaid\nflowchart TD\n  C --> D\n```\n")
+	id := f.doing(t, "build", 0)
+	f.exec(t, `UPDATE cards SET fields = ? WHERE id = ?`, `{"depends_on":["`+closed[:8]+`","`+open+`"]}`, id)
+	appendix := f.dispatch(t, id).Appendix
+	contains(t, "dependencies", appendix,
+		"## Dependencies\n\n",
+		"### Closed plan\n\n`"+closed+"` · closed · closed\n\n",
+		"#### Solution\n\nBase solution.\n\n#### Task graph\n\n```mermaid\nflowchart TD\n  A --> B\n```\n",
+		"### Open plan\n\n`"+open+"` · build/ready · open\n\n",
+		"#### Solution\n\nOpen solution.\n\n#### Task graph\n\n```mermaid\nflowchart TD\n  C --> D\n```\n",
+		"## Harness contract")
+	if strings.Contains(appendix, "Done.") || strings.Contains(appendix, "CLOSED plan") {
+		t.Errorf("dependency body outside plan sections leaked:\n%s", appendix)
+	}
+
+	// A closed dependency may have no Solution or Task graph; the headings stay empty.
+	bare := f.planDep(t, "Bare plan", "closed", "", "## Scope\n\nOnly scope.\n")
+	next := f.doing(t, "build", 0)
+	f.exec(t, `UPDATE cards SET fields = ? WHERE id = ?`, `{"depends_on":["`+bare+`"]}`, next)
+	contains(t, "bare dependency", f.dispatch(t, next).Appendix,
+		"### Bare plan\n\n`"+bare+"` · closed · closed\n\n#### Solution\n\n\n\n#### Task graph\n\n\n\n")
+
+	// A read error on the dependency's body fails the dispatch.
+	nobody := f.doing(t, "build", 0)
+	f.exec(t, `UPDATE cards SET fields = ? WHERE id = ?`, `{"depends_on":["`+bare+`"]}`, nobody)
+	broken := f.doing(t, "build", 0)
+	f.exec(t, `UPDATE cards SET fields = ? WHERE id = ?`, `{"depends_on":["`+bare+`"]}`, broken)
+	brokenCard := f.position(t, broken)
+	f.exec(t, `ALTER TABLE cards RENAME COLUMN body TO body_gone`)
+	if _, err := f.svc.dependencies(ctx, brokenCard); err == nil {
+		t.Error("a missing body column must fail the dependencies appendix")
+	}
+	if _, err := f.svc.cardBody(ctx, bare); err == nil {
+		t.Error("reading a body after the body column is gone must fail")
+	}
+}
+
+func TestAppendix_DependencyUnresolved(t *testing.T) {
+	f := promptFixture(t)
+	dep := f.planDep(t, "Other", "build", Ready, "## Solution\n\nOther.\n")
+	id := f.doing(t, "build", 0)
+	f.exec(t, `UPDATE cards SET fields = ? WHERE id = ?`, `{"depends_on":["nope","0"]}`, id)
+	appendix := f.dispatch(t, id).Appendix
+	contains(t, "unresolved dependencies", appendix,
+		"## Dependencies\n\n",
+		"### `nope` (unknown)\n\nunknown dependency `nope`.\n",
+		"### `0` (ambiguous)\n\nambiguous dependency `0`.\n")
+	if strings.Contains(appendix, dep) || strings.Contains(appendix, "Other.") {
+		t.Errorf("unresolved entries must not include another card's plan:\n%s", appendix)
+	}
+
+	// A depState read error fails the dispatch.
+	f.exec(t, `UPDATE cards SET fields = 'nope' WHERE id = ?`, dep)
+	other := f.doing(t, "build", 0)
+	if _, err := f.svc.Dispatch(context.Background(), other); err == nil || !strings.Contains(err.Error(), "fields") {
+		t.Errorf("corrupt fields error = %v", err)
+	}
+}
+
+func TestAppendix_NoDependencies(t *testing.T) {
+	f := promptFixture(t)
+	id := f.doing(t, "build", 0)
+	appendix := f.dispatch(t, id).Appendix
+	if strings.Contains(appendix, "## Dependencies") {
+		t.Errorf("a card with no depends_on has no Dependencies section:\n%s", appendix)
+	}
+	if !strings.Contains(appendix, "## Harness contract") {
+		t.Errorf("appendix lacks the contract:\n%s", appendix)
+	}
+}

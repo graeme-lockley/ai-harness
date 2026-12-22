@@ -28,10 +28,10 @@ type Requirements struct {
 
 // Gate is one `card` gate's requirements.
 type Gate struct {
-	ID         string    `json:"id"`
-	Fields     []Field   `json:"fields"`
-	Sections   []Section `json:"sections"`
-	Checklists []Section `json:"checklists"`
+	ID         string            `json:"id"`
+	Fields     []Field           `json:"fields"`
+	Sections   []RequiredSection `json:"sections"`
+	Checklists []RequiredSection `json:"checklists"`
 	// Closed names the list fields whose cards must be closed; Check does not evaluate them
 	// because another card's state is not card content.
 	Closed []Field `json:"closed,omitempty"`
@@ -46,8 +46,8 @@ type Field struct {
 	Guidance string   `json:"guidance,omitempty"`
 }
 
-// Section is a required section or checklist and its template declaration.
-type Section struct {
+// RequiredSection is a required section or checklist and its template declaration.
+type RequiredSection struct {
 	Heading   string `json:"heading"`
 	Declared  bool   `json:"declared"`
 	Checklist bool   `json:"checklist,omitempty"`
@@ -65,7 +65,7 @@ func For(col board.Column, id string, tmpl template.Loaded, found bool) Requirem
 		r.Problem = fmt.Sprintf("template %q has errors", id)
 	}
 	for _, g := range col.CardGates() {
-		gate := Gate{ID: g.ID, Fields: []Field{}, Sections: []Section{}, Checklists: []Section{}}
+		gate := Gate{ID: g.ID, Fields: []Field{}, Sections: []RequiredSection{}, Checklists: []RequiredSection{}}
 		for _, name := range g.Require.Fields {
 			gate.Fields = append(gate.Fields, field(tmpl.Template, name))
 		}
@@ -92,13 +92,13 @@ func field(t template.Template, name string) Field {
 	return Field{Name: name}
 }
 
-func section(t template.Template, heading string) Section {
+func section(t template.Template, heading string) RequiredSection {
 	for _, s := range t.Sections {
 		if s.Heading == heading {
-			return Section{Heading: heading, Declared: true, Checklist: s.Kind == template.KindChecklist, Guidance: s.Guidance}
+			return RequiredSection{Heading: heading, Declared: true, Checklist: s.Kind == template.KindChecklist, Guidance: s.Guidance}
 		}
 	}
-	return Section{Heading: heading}
+	return RequiredSection{Heading: heading}
 }
 
 // Gate finds the gate with id.
@@ -204,6 +204,16 @@ func describe(v any) string {
 		s = string([]rune(s)[:40]) + "…"
 	}
 	return fmt.Sprintf("%q", s)
+}
+
+// Section returns the trimmed body of the first `## heading` section of body, or "" when body
+// has no such section.
+func Section(body, heading string) string {
+	lines, ok := sections(body)[heading]
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(strings.Join(lines, "\n"))
 }
 
 // sections splits a body into its `## ` sections, keyed by exact heading text. The first

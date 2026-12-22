@@ -53,8 +53,8 @@ func TestFor(t *testing.T) {
 			{Name: "estimate", Declared: true, Type: "enum", Values: []string{"s", "m", "l"}, Guidance: "Rough size."},
 			{Name: "nope"},
 		},
-		Sections:   []Section{{Heading: "Scope", Declared: true, Guidance: "What changes."}},
-		Checklists: []Section{{Heading: "Tasks", Declared: true, Checklist: true}},
+		Sections:   []RequiredSection{{Heading: "Scope", Declared: true, Guidance: "What changes."}},
+		Checklists: []RequiredSection{{Heading: "Tasks", Declared: true, Checklist: true}},
 	}}}
 	if !reflect.DeepEqual(r, want) {
 		t.Fatalf("requirements =\n%+v\nwant\n%+v", r, want)
@@ -230,5 +230,18 @@ func TestCheck_ClosedNameNotDeclared(t *testing.T) {
 	}
 	if got := r.Check(r.Gates[0], map[string]any{"missing": []any{"x"}}, ""); got != nil {
 		t.Errorf("an undeclared closed name is still not evaluated: %v", got)
+	}
+}
+
+func TestSection(t *testing.T) {
+	body := "intro\n## Solution\n\nDo it.\nLine two.\n\n## Task graph\n\n```mermaid\nA --> B\n```\n## Solution\nignored\n"
+	if got := Section(body, "Solution"); got != "Do it.\nLine two." {
+		t.Errorf("Solution = %q", got)
+	}
+	if got := Section(body, "Task graph"); got != "```mermaid\nA --> B\n```" {
+		t.Errorf("Task graph = %q", got)
+	}
+	if got := Section(body, "Missing"); got != "" {
+		t.Errorf("Missing = %q", got)
 	}
 }

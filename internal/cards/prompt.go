@@ -47,8 +47,56 @@ func (s *Service) appendix(ctx context.Context, col board.Column, c Card, d proj
 			b.WriteString("## Sent back from " + from + "\n\n" + evidence + "\n")
 		}
 	}
+	deps, err := s.dependencies(ctx, c)
+	if err != nil {
+		return "", err
+	}
+	b.WriteString(deps)
 	b.WriteString(contract)
 	return b.String(), nil
+}
+
+// dependencies describes each declared dependency and carries its plan sections, so an agent
+// can build on cards that are not closed yet. Unresolved entries are named, not dropped.
+func (s *Service) dependencies(ctx context.Context, c Card) (string, error) {
+	st, err := s.depState(ctx, c)
+	if err != nil {
+		return "", err
+	}
+	if len(st.Links) == 0 {
+		return "", nil
+	}
+	var b strings.Builder
+	b.WriteString("## Dependencies\n\n")
+	for _, l := range st.Links {
+		if l.ID == "" {
+			kind := "unknown"
+			if strings.Contains(st.Reason, `ambiguous dependency "`+l.Ref+`"`) {
+				kind = "ambiguous"
+			}
+			fmt.Fprintf(&b, "### `%s` (%s)\n\n%s dependency `%s`.\n\n", l.Ref, kind, kind, l.Ref)
+			continue
+		}
+		body, err := s.cardBody(ctx, l.ID)
+		if err != nil {
+			return "", err
+		}
+		state := "open"
+		if l.Closed {
+			state = "closed"
+		}
+		fmt.Fprintf(&b, "### %s\n\n`%s` · %s · %s\n\n#### Solution\n\n%s\n\n#### Task graph\n\n%s\n\n",
+			l.Title, l.ID, label(Position{Column: l.Column, SubColumn: l.Sub}), state,
+			requirements.Section(body, "Solution"), requirements.Section(body, "Task graph"))
+	}
+	return b.String(), nil
+}
+
+// cardBody reads a card's stored markdown body.
+func (s *Service) cardBody(ctx context.Context, id string) (string, error) {
+	var body string
+	err := s.store.DB().QueryRowContext(ctx, `SELECT body FROM cards WHERE id = ?`, id).Scan(&body)
+	return body, err
 }
 
 // contract is how an agent works with the harness.
