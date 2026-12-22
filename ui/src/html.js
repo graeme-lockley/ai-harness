@@ -29,20 +29,21 @@ function depMatch(ref, index) {
 }
 
 // depIndex maps every card on a board, holding columns included, to its title, position and
-// whether it is closed, and remembers the reverse blocks edges for blocksHTML.
+// whether it is closed, and remembers the reverse blocks edges for blocksHTML. Board cards carry
+// no position; their place is the list they sit in.
 export function depIndex(board) {
   const index = new Map();
   const cards = [];
-  const add = (list) => {
+  const add = (list, column, sub_column) => {
     for (const c of list || []) {
       cards.push(c);
-      index.set(c.id, { title: c.title, position: where(c), closed: c.position.column === "closed" });
+      index.set(c.id, { title: c.title, position: where({ position: { column, sub_column } }), closed: column === "closed" });
     }
   };
-  for (const col of board.columns || []) for (const sub of ["ready", "doing", "done", "published"]) add(col[sub]);
-  add(board.draft);
-  add(board.closed);
-  add(board.stranded);
+  for (const col of board.columns || []) for (const sub of ["ready", "doing", "done", "published"]) add(col[sub], col.id, sub);
+  add(board.draft, "draft");
+  add(board.closed, "closed");
+  add(board.stranded, "stranded");
   const blocks = new Map();
   for (const c of cards) {
     for (const ref of c.depends_on || []) {

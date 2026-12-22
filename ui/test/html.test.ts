@@ -28,6 +28,13 @@ const card = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+// ref is a card as the board snapshot lists it (CardRef): its place is the list it sits in, so
+// it carries no position.
+const ref = (over: Record<string, unknown> = {}) => {
+  const { position: _, ...rest } = card(over);
+  return rest;
+};
+
 const ctx = (selected: string | null = null, prev: Record<string, string> = {}) => ({
   selected,
   positions: new Map<string, string>(Object.entries(prev)),
@@ -112,15 +119,15 @@ describe("boardHTML", () => {
 
   test("column headings carry the entry marker, meta line, gates and publish rules", () => {
     const board = {
-      draft: [card({ id: "draft000-0000-0000-0000-000000000000", position: { column: "draft" } })],
+      draft: [ref({ id: "draft000-0000-0000-0000-000000000000" })],
       entry: "build",
       columns: [
-        column({ full: true, gates: ["go", "ui-test"], publish: "keep", published: [card()], ready: [card()], doing: [card()] }),
+        column({ full: true, gates: ["go", "ui-test"], publish: "keep", published: [ref()], ready: [ref()], doing: [ref()] }),
         column({ id: "land", action: "land", wip: null, gates: [], publish: "auto" }),
         column({ id: "review", action: "review", wip: null, gates: [], publish: "keep", published: [] }),
       ],
-      closed: [card({ position: { column: "closed" } })],
-      stranded: [card({ position: { column: "stranded" } })],
+      closed: [ref()],
+      stranded: [ref()],
     };
     const html = boardHTML(board, ctx());
 
@@ -170,10 +177,9 @@ describe("dependency chips, index and drawer lists", () => {
         full: false,
         ready: [],
         doing: [
-          card({
+          ref({
             id: C,
             title: "Child",
-            position: { column: "deps", sub_column: "doing" },
             depends_on: [short(A), B, "ffffffff"],
             waiting_on: [B, "ffffffff"],
           }),
@@ -188,7 +194,7 @@ describe("dependency chips, index and drawer lists", () => {
         gates: [],
         publish: "keep",
         full: false,
-        ready: [card({ id: B, title: "Open dep", position: { column: "build", sub_column: "ready" }, depends_on: [A] })],
+        ready: [ref({ id: B, title: "Open dep", depends_on: [A] })],
         doing: [],
         done: [],
         published: [],
@@ -200,13 +206,13 @@ describe("dependency chips, index and drawer lists", () => {
         gates: [],
         publish: "keep",
         full: false,
-        ready: [card({ id: D, title: "Grandchild", position: { column: "review", sub_column: "ready" }, depends_on: [C, C] })],
+        ready: [ref({ id: D, title: "Grandchild", depends_on: [C, C] })],
         doing: [],
         done: [],
         published: [],
       },
     ],
-    closed: [card({ id: A, title: "Done dep", position: { column: "closed" } })],
+    closed: [ref({ id: A, title: "Done dep" })],
     stranded: [],
   });
 
@@ -262,8 +268,8 @@ describe("dependency chips, index and drawer lists", () => {
       columns: [
         {
           id: "deps",
-          ready: [card({ id: one, title: "One", depends_on: ["abcdef01"] })],
-          doing: [card({ id: two, title: "Two" })],
+          ready: [ref({ id: one, title: "One", depends_on: ["abcdef01"] })],
+          doing: [ref({ id: two, title: "Two" })],
           done: [],
           published: [],
         },
