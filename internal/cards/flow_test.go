@@ -356,12 +356,81 @@ func TestFlowList(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(got, []FlowCard{{ID: id, Priority: "normal", Position: Position{"intake", Ready}}}) {
 		t.Fatalf("flow = %+v %v", got, err)
 	}
-	f.exec(t, `UPDATE cards SET step = 'x' WHERE id = ?`, id)
+	f.exec(t, `UPDATE cards SET fields = 'nope' WHERE id = ?`, id)
+	if _, err := f.svc.Flow(ctx, projectID, "build"); err == nil || !strings.Contains(err.Error(), "fields") {
+		t.Errorf("corrupt fields = %v", err)
+	}
+	f.exec(t, `UPDATE cards SET fields = '{}', step = 'x' WHERE id = ?`, id)
 	if _, err := f.svc.Flow(ctx, projectID, "build"); err == nil {
 		t.Error("a corrupt row must fail")
 	}
 	f.st.Close()
 	if _, err := f.svc.Flow(ctx, projectID, "build"); err == nil {
 		t.Error("a closed store must fail")
+	}
+}
+
+func TestFlow_MarksWaiting(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.useBoard(t, flowBoard)
+	a := f.submitted(t)
+	b, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Submit: true,
+		Content: "---\ndepends_on: [\"" + a[:8] + "\"]\n---\nbody\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.svc.Flow(ctx, projectID, "build")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Waiting || !got[1].Waiting || got[1].ID != b.ID {
+		t.Fatalf("flow = %+v", got)
+	}
+	f.exec(t, `UPDATE cards SET column_id = 'closed', sub_column = NULL WHERE id = ?`, a)
+	got, err = f.svc.Flow(ctx, projectID, "build")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Waiting {
+		t.Fatalf("after close flow = %+v", got)
+	}
+}
+
+func TestFlow_ResolvesAcrossHoldingColumns(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.useBoard(t, flowBoard)
+	closed, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Submit: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.exec(t, `UPDATE cards SET column_id = 'closed', sub_column = NULL WHERE id = ?`, closed.ID)
+	draft, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitsOnClosed, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Submit: true,
+		Content: "---\ndepends_on: [\"" + closed.ID[:8] + "\"]\n---\nbody\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitsOnDraft, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Submit: true,
+		Content: "---\ndepends_on: [\"" + draft.ID[:8] + "\"]\n---\nbody\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.svc.Flow(ctx, projectID, "build")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("flow = %+v", got)
+	}
+	if got[0].ID != waitsOnClosed.ID || got[0].Waiting {
+		t.Errorf("closed dependency = %+v", got[0])
+	}
+	if got[1].ID != waitsOnDraft.ID || !got[1].Waiting {
+		t.Errorf("draft dependency = %+v", got[1])
 	}
 }

@@ -486,3 +486,88 @@ func TestPositions_Errors(t *testing.T) {
 		t.Error("expected error on closed store")
 	}
 }
+
+func TestPositions_DependsOnAndWaitingOn(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	a, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Submit: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Submit: true,
+		Content: "---\ndepends_on: [\"" + a.ID[:8] + "\"]\n---\nbody\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pos, err := f.svc.Positions(ctx, projectID, "build")
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs := pos[Position{"intake", Ready}]
+	if len(refs) != 2 {
+		t.Fatalf("refs = %+v", refs)
+	}
+	if len(refs[0].DependsOn) != 0 || len(refs[0].WaitingOn) != 0 {
+		t.Errorf("a = %+v", refs[0])
+	}
+	if len(refs[1].DependsOn) != 1 || refs[1].DependsOn[0] != a.ID[:8] {
+		t.Errorf("b depends_on = %v", refs[1].DependsOn)
+	}
+	if len(refs[1].WaitingOn) != 1 || refs[1].WaitingOn[0] != a.ID {
+		t.Errorf("b waiting_on = %v", refs[1].WaitingOn)
+	}
+	f.exec(t, `UPDATE cards SET column_id = 'closed', sub_column = NULL WHERE id = ?`, a.ID)
+	pos, err = f.svc.Positions(ctx, projectID, "build")
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs = pos[Position{"intake", Ready}]
+	if len(refs) != 1 || refs[0].ID != b.ID || len(refs[0].WaitingOn) != 0 {
+		t.Errorf("after close = %+v", refs)
+	}
+}
+
+func TestPositions_FieldsError(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.exec(t, `UPDATE cards SET fields = 'nope' WHERE id = ?`, c.ID)
+	if _, err := f.svc.Positions(ctx, projectID, "build"); err == nil || !strings.Contains(err.Error(), "card "+c.ID+" fields") {
+		t.Errorf("bad fields: %v", err)
+	}
+}
+
+func TestWaitingOn_ErrorPaths(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A row whose fields are not JSON cannot be resolved.
+	f.exec(t, `UPDATE cards SET fields = 'nope' WHERE id = ?`, c.ID)
+	if got := f.svc.waitingOn(ctx, c); got != nil {
+		t.Errorf("bad fields = %v, want nil", got)
+	}
+	f.exec(t, `UPDATE cards SET fields = '{}' WHERE id = ?`, c.ID)
+
+	// A row that cannot be scanned cannot be resolved.
+	if _, err := f.st.DB().Exec(`PRAGMA ignore_check_constraints = ON`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.st.DB().Exec(`INSERT INTO cards (id, project_id, board, template, title, priority, created_by, created_at, fields, body, column_id, rank, revision)
+		VALUES (NULL, ?, 'build', 'story', '', 'normal', 'human', 't', '{}', '', 'draft', 0, 1)`, projectID); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.svc.waitingOn(ctx, c); got != nil {
+		t.Errorf("bad scan = %v, want nil", got)
+	}
+
+	f.st.Close()
+	if got := f.svc.waitingOn(ctx, c); got != nil {
+		t.Errorf("closed store = %v, want nil", got)
+	}
+}

@@ -3,12 +3,14 @@ package cards
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
 	"time"
 
 	"github.com/graeme-lockley/ai-harness/internal/board"
+	"github.com/graeme-lockley/ai-harness/internal/depends"
 	"github.com/graeme-lockley/ai-harness/internal/project"
 )
 
@@ -34,9 +36,11 @@ type FlowCard struct {
 	Rank     int
 	Step     int
 	Attempts int
-	// Failed cards wait for a restart; Running cards wait for their run to complete.
+	// Failed cards wait for a restart; Running cards wait for their run to complete; Waiting
+	// cards wait for a dependency to close.
 	Failed  bool
 	Running bool
+	Waiting bool
 	// Bound cards hold a workspace; Slotted cards hold an agent slot.
 	Bound   bool
 	Slotted bool
@@ -50,24 +54,48 @@ type AnswerRequest struct {
 	Facts map[string]string
 }
 
-// Flow lists a board's cards in its columns, leaving out draft, closed and stranded.
+// Flow lists a board's cards in its columns, leaving out draft, closed and stranded. It reads
+// every card on the board, holding cards included, so dependency prefixes resolve.
 func (s *Service) Flow(ctx context.Context, projectID, boardID string) ([]FlowCard, error) {
 	rows, err := s.store.DB().QueryContext(ctx,
-		`SELECT id, priority, column_id, sub_column, rank, step, attempts, failed, run_id IS NOT NULL,
-		        EXISTS (SELECT 1 FROM workspaces w WHERE w.card_id = cards.id), slot IS NOT NULL
-		 FROM cards WHERE project_id = ? AND board = ? AND sub_column IS NOT NULL ORDER BY rank, id`, projectID, boardID)
+		`SELECT id, title, priority, column_id, COALESCE(sub_column, ''), rank, step, attempts, failed,
+		        run_id IS NOT NULL, EXISTS (SELECT 1 FROM workspaces w WHERE w.card_id = cards.id),
+		        slot IS NOT NULL, fields
+		 FROM cards WHERE project_id = ? AND board = ? ORDER BY rank, id`, projectID, boardID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []FlowCard
+	type row struct {
+		card   FlowCard
+		inFlow bool
+	}
+	var rowsOut []row
+	var all []depends.Card
 	for rows.Next() {
 		var c FlowCard
-		if err := rows.Scan(&c.ID, &c.Priority, &c.Position.Column, &c.Position.SubColumn, &c.Rank, &c.Step,
-			&c.Attempts, &c.Failed, &c.Running, &c.Bound, &c.Slotted); err != nil {
+		var title, column, sub, fields string
+		if err := rows.Scan(&c.ID, &title, &c.Priority, &column, &sub, &c.Rank, &c.Step,
+			&c.Attempts, &c.Failed, &c.Running, &c.Bound, &c.Slotted, &fields); err != nil {
 			return nil, err
 		}
-		out = append(out, c)
+		var f map[string]any
+		if err := json.Unmarshal([]byte(fields), &f); err != nil {
+			return nil, fmt.Errorf("card %s fields: %w", c.ID, err)
+		}
+		c.Position = Position{Column: column, SubColumn: sub}
+		all = append(all, depends.Card{ID: c.ID, Title: title, Column: column, SubColumn: sub,
+			DependsOn: depends.Declared(f)})
+		rowsOut = append(rowsOut, row{card: c, inFlow: sub != ""})
+	}
+	states := depends.Resolve(all)
+	out := make([]FlowCard, 0, len(rowsOut))
+	for _, r := range rowsOut {
+		if !r.inFlow {
+			continue
+		}
+		r.card.Waiting = len(states[r.card.ID].WaitingOn) > 0
+		out = append(out, r.card)
 	}
 	return out, rows.Err()
 }
