@@ -32,6 +32,9 @@ type Gate struct {
 	Fields     []Field   `json:"fields"`
 	Sections   []Section `json:"sections"`
 	Checklists []Section `json:"checklists"`
+	// Closed names the list fields whose cards must be closed; Check does not evaluate them
+	// because another card's state is not card content.
+	Closed []Field `json:"closed,omitempty"`
 }
 
 // Field is a required field and its template declaration.
@@ -71,6 +74,9 @@ func For(col board.Column, id string, tmpl template.Loaded, found bool) Requirem
 		}
 		for _, heading := range g.Require.Checklists {
 			gate.Checklists = append(gate.Checklists, section(tmpl.Template, heading))
+		}
+		for _, name := range g.Require.Closed {
+			gate.Closed = append(gate.Closed, field(tmpl.Template, name))
 		}
 		r.Gates = append(r.Gates, gate)
 	}

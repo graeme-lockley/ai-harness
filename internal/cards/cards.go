@@ -53,6 +53,8 @@ var (
 	ErrNotFailed = errors.New("not failed")
 	// ErrRunning: a command is running for the card.
 	ErrRunning = errors.New("running")
+	// ErrWaiting: the card is waiting at a dependency gate; nothing was recorded.
+	ErrWaiting = errors.New("card waiting")
 )
 
 // Holding columns.
@@ -515,11 +517,21 @@ func (s *Service) decorate(ctx context.Context, c *Card) {
 // waitingOn resolves c's dependencies against every card on its board, including holding
 // cards, so prefixes resolve. A read failure leaves the list empty.
 func (s *Service) waitingOn(ctx context.Context, c Card) []string {
+	st, err := s.depState(ctx, c)
+	if err != nil {
+		return nil
+	}
+	return st.WaitingOn
+}
+
+// depState resolves c's dependency state against every card on its board, holding cards
+// included, so prefixes resolve.
+func (s *Service) depState(ctx context.Context, c Card) (depends.State, error) {
 	rows, err := s.store.DB().QueryContext(ctx,
 		`SELECT id, title, column_id, COALESCE(sub_column, ''), fields FROM cards
 		 WHERE project_id = ? AND board = ?`, c.ProjectID, c.Board)
 	if err != nil {
-		return nil
+		return depends.State{}, err
 	}
 	defer rows.Close()
 	var all []depends.Card
@@ -527,16 +539,17 @@ func (s *Service) waitingOn(ctx context.Context, c Card) []string {
 		var d depends.Card
 		var fields string
 		if err := rows.Scan(&d.ID, &d.Title, &d.Column, &d.SubColumn, &fields); err != nil {
-			return nil
+			return depends.State{}, err
 		}
 		var f map[string]any
 		if err := json.Unmarshal([]byte(fields), &f); err != nil {
-			return nil
+			return depends.State{}, fmt.Errorf("card %s fields: %w", d.ID, err)
 		}
 		d.DependsOn = depends.Declared(f)
 		all = append(all, d)
 	}
-	return depends.Resolve(all)[c.ID].WaitingOn
+	states := depends.Resolve(all)
+	return states[c.ID], rows.Err()
 }
 
 // awaiting is the human step c waits on, or "" when it is not in doing of a workable column

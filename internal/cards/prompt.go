@@ -79,6 +79,10 @@ func writeRequirements(b *strings.Builder, col board.Column, req requirements.Re
 		for _, sec := range g.Checklists {
 			fmt.Fprintf(b, "- Checklist `## %s`, every item ticked%s\n", sec.Heading, declared(sec.Declared, "", sec.Guidance, req.Template))
 		}
+		for _, f := range g.Closed {
+			fmt.Fprintf(b, "- Field `%s`%s: every card it names must be closed before the card leaves %s\n",
+				f.Name, declared(f.Declared, kindOf(f), f.Guidance, req.Template), col.ID)
+		}
 	}
 	b.WriteString("\n")
 }

@@ -31,6 +31,17 @@ func (s *Service) Check(ctx context.Context, id string) error {
 	}
 	req := columnRequirements(col, c, d)
 	g, _ := req.Gate(st.Name)
+	if len(g.Closed) > 0 {
+		ds, err := s.depState(ctx, c)
+		if err != nil {
+			return err
+		}
+		if len(ds.WaitingOn) > 0 {
+			s.log.InfoContext(ctx, "card waiting", "card", c.ID, "column", col.ID, "step", st.Name,
+				"waiting", len(ds.WaitingOn), "reason", ds.Reason)
+			return ErrWaiting
+		}
+	}
 	unmet := req.Check(g, c.Fields, c.Body)
 
 	from, attempt := c.Step, c.Attempts+1

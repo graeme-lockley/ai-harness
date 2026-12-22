@@ -8,7 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/graeme-lockley/ai-harness/internal/board"
 	"github.com/graeme-lockley/ai-harness/internal/execute"
+	"github.com/graeme-lockley/ai-harness/internal/requirements"
 	"github.com/graeme-lockley/ai-harness/internal/serverconfig"
 )
 
@@ -215,5 +217,19 @@ func TestDeclared_Guidance(t *testing.T) {
 	}
 	if got := declared(true, "string", "", "story"); got != " (string)" {
 		t.Errorf("kind = %q", got)
+	}
+}
+
+func TestWriteRequirements_Closed(t *testing.T) {
+	var b strings.Builder
+	col := board.Column{ID: "deps"}
+	req := requirements.Requirements{Template: "story", Gates: []requirements.Gate{{
+		ID:     "dependencies",
+		Closed: []requirements.Field{{Name: "depends_on", Declared: true, Type: "list"}},
+	}}}
+	writeRequirements(&b, col, req)
+	want := "- Field `depends_on` (list): every card it names must be closed before the card leaves deps\n"
+	if !strings.Contains(b.String(), want) {
+		t.Errorf("requirements =\n%s\nwant %q", b.String(), want)
 	}
 }

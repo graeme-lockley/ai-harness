@@ -19,6 +19,7 @@ fields:
   - { name: owner, type: string }
   - { name: labels, type: list }
   - { name: risky, type: bool }
+  - { name: depends_on, type: list, guidance: "Cards this builds on." }
 sections:
   - { heading: Scope, guidance: "What changes." }
   - { heading: Tasks, kind: checklist }
@@ -189,5 +190,45 @@ func TestCheckAll(t *testing.T) {
 	}
 	if got := r.CheckAll(nil, "## Scope\nx\n## Tasks\n- [x] done\n"); got != nil {
 		t.Errorf("all met = %v", got)
+	}
+}
+
+func TestFor_ClosedNames(t *testing.T) {
+	r := For(column(gate("deps", board.Require{Closed: []string{"depends_on", "nope"}})), "story", story(t), true)
+	want := []Field{
+		{Name: "depends_on", Declared: true, Type: "list", Guidance: "Cards this builds on."},
+		{Name: "nope"},
+	}
+	if got := r.Gates[0].Closed; !reflect.DeepEqual(got, want) {
+		t.Errorf("closed = %+v, want %+v", got, want)
+	}
+	b, _ := json.Marshal(r)
+	if !strings.Contains(string(b), `"closed":[{"name":"depends_on","declared":true,"type":"list","guidance":"Cards this builds on."},{"name":"nope","declared":false}]`) {
+		t.Errorf("json = %s", b)
+	}
+}
+
+func TestCheck_IgnoresClosedNames(t *testing.T) {
+	r := For(column(gate("deps", board.Require{Closed: []string{"depends_on"}})), "story", story(t), true)
+	g := r.Gates[0]
+	// Whether the named card is closed is not card content: Check passes whatever the value.
+	for _, fields := range []map[string]any{
+		{"depends_on": []any{"afca27dd"}},
+		{"depends_on": "not a list"},
+		nil,
+	} {
+		if got := r.Check(g, fields, ""); got != nil {
+			t.Errorf("fields %v: unmet = %v", fields, got)
+		}
+	}
+}
+
+func TestCheck_ClosedNameNotDeclared(t *testing.T) {
+	r := For(column(gate("deps", board.Require{Closed: []string{"missing"}})), "story", story(t), true)
+	if got := r.Gates[0].Closed; len(got) != 1 || got[0].Name != "missing" || got[0].Declared {
+		t.Errorf("closed = %+v", got)
+	}
+	if got := r.Check(r.Gates[0], map[string]any{"missing": []any{"x"}}, ""); got != nil {
+		t.Errorf("an undeclared closed name is still not evaluated: %v", got)
 	}
 }

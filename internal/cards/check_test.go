@@ -188,3 +188,143 @@ func TestCheck_Errors(t *testing.T) {
 		t.Errorf("runs = %d after failures", n)
 	}
 }
+
+// depsBoard has a deps column whose only step is a dependency card gate.
+const depsBoard = `id: build
+version: 1
+entry: intake
+columns:
+  - id: intake
+    wip: unlimited
+    action: { type: human }
+  - id: deps
+    wip: unlimited
+    gates:
+      - { id: dependencies, type: card, require: { closed: [depends_on] } }
+`
+
+func depsFixture(t *testing.T) *fixture {
+	t.Helper()
+	f := newFixture(t)
+	f.useBoard(t, depsBoard)
+	return f
+}
+
+// inDeps creates a card at deps/doing with the given body content.
+func (f *fixture) inDeps(t *testing.T, content string) string {
+	t.Helper()
+	c, err := f.svc.New(context.Background(), NewRequest{Board: "build", Template: "story", Submit: true, Content: content})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.exec(t, `UPDATE cards SET column_id = 'deps' WHERE id = ?`, c.ID)
+	must(t, f.svc.Start(context.Background(), c.ID))
+	return c.ID
+}
+
+func TestCheck_WaitsOnOpenDependency(t *testing.T) {
+	ctx := context.Background()
+	f := depsFixture(t)
+	dep, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Submit: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := f.inDeps(t, "---\ndepends_on: [\""+dep.ID[:8]+"\"]\n---\nbody\n")
+	before := f.position(t, id)
+	runsBefore := f.count(t, `SELECT COUNT(*) FROM runs`)
+	eventsBefore := f.events(t, id)
+
+	if err := f.svc.Check(ctx, id); !errors.Is(err, ErrWaiting) {
+		t.Fatalf("check = %v, want ErrWaiting", err)
+	}
+	after := f.position(t, id)
+	if after.Step != before.Step || after.Attempts != before.Attempts || after.Failed || after.Position != before.Position ||
+		after.LastRun != nil || after.Running != "" {
+		t.Errorf("waiting changed the card: before %+v after %+v", before, after)
+	}
+	if n := f.count(t, `SELECT COUNT(*) FROM runs`); n != runsBefore {
+		t.Errorf("runs = %d, want %d", n, runsBefore)
+	}
+	if got := f.events(t, id); !reflect.DeepEqual(got, eventsBefore) {
+		t.Errorf("events changed: %v -> %v", eventsBefore, got)
+	}
+	recs := f.records(t, "card waiting")
+	if len(recs) != 1 || recs[0]["card"] != id || recs[0]["column"] != "deps" || recs[0]["step"] != "dependencies" ||
+		recs[0]["waiting"] != float64(1) || recs[0]["reason"] != "waiting on "+dep.ID || recs[0]["level"] != "INFO" {
+		t.Errorf("card waiting = %v", recs)
+	}
+	if r := f.records(t, "card checked"); len(r) != 0 {
+		t.Errorf("card checked = %v", r)
+	}
+}
+
+func TestCheck_PassesWhenDepsClosed(t *testing.T) {
+	ctx := context.Background()
+	f := depsFixture(t)
+	dep, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Submit: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.exec(t, `UPDATE cards SET column_id = 'closed', sub_column = NULL WHERE id = ?`, dep.ID)
+	id := f.inDeps(t, "---\ndepends_on: [\""+dep.ID[:8]+"\"]\n---\nbody\n")
+	must(t, f.svc.Check(ctx, id))
+	c := f.position(t, id)
+	if c.Step != 1 || c.LastRun == nil || c.LastRun.Outcome != execute.OK || c.LastRun.Summary != "" {
+		t.Errorf("after pass: %+v %+v", c, c.LastRun)
+	}
+	if r := f.records(t, "card waiting"); len(r) != 0 {
+		t.Errorf("card waiting = %v", r)
+	}
+}
+
+func TestCheck_WaitsOnUnknownDependency(t *testing.T) {
+	ctx := context.Background()
+	f := depsFixture(t)
+	id := f.inDeps(t, "---\ndepends_on: [\"nope\"]\n---\nbody\n")
+	if err := f.svc.Check(ctx, id); !errors.Is(err, ErrWaiting) {
+		t.Fatalf("check = %v, want ErrWaiting", err)
+	}
+	recs := f.records(t, "card waiting")
+	if len(recs) != 1 || recs[0]["reason"] != `unknown dependency "nope"` || recs[0]["waiting"] != float64(1) {
+		t.Errorf("card waiting = %v", recs)
+	}
+	if n := f.count(t, `SELECT COUNT(*) FROM runs`); n != 0 {
+		t.Errorf("runs = %d", n)
+	}
+}
+
+func TestCheck_WaitsOnCycle(t *testing.T) {
+	ctx := context.Background()
+	f := depsFixture(t)
+	a := f.inDeps(t, "body\n")
+	b := f.inDeps(t, "---\ndepends_on: [\""+a+"\"]\n---\nbody\n")
+	f.exec(t, `UPDATE cards SET fields = ? WHERE id = ?`, `{"depends_on":["`+b+`"]}`, a)
+	if err := f.svc.Check(ctx, a); !errors.Is(err, ErrWaiting) {
+		t.Fatalf("check = %v, want ErrWaiting", err)
+	}
+	recs := f.records(t, "card waiting")
+	if len(recs) != 1 || !strings.Contains(recs[0]["reason"].(string), "dependency cycle:") || recs[0]["waiting"] != float64(1) {
+		t.Errorf("card waiting = %v", recs)
+	}
+}
+
+func TestCheck_NoDependsOnPasses(t *testing.T) {
+	ctx := context.Background()
+	f := depsFixture(t)
+	id := f.inDeps(t, "body\n")
+	must(t, f.svc.Check(ctx, id))
+	if c := f.position(t, id); c.Step != 1 || c.LastRun == nil || c.LastRun.Outcome != execute.OK {
+		t.Errorf("after pass: %+v", c)
+	}
+}
+
+func TestCheck_DepStateError(t *testing.T) {
+	ctx := context.Background()
+	f := depsFixture(t)
+	other := f.inDeps(t, "body\n")
+	f.exec(t, `UPDATE cards SET fields = 'nope' WHERE id = ?`, other)
+	id := f.inDeps(t, "body\n")
+	if err := f.svc.Check(ctx, id); err == nil || !strings.Contains(err.Error(), "fields") {
+		t.Errorf("check with corrupt fields = %v", err)
+	}
+}
