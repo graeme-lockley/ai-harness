@@ -44,8 +44,20 @@ flowchart TD
 ## Fields
 
 Set `estimate` (`s`/`m`/`l`), keep `kind` (`defect`/`refactor`/`gap`/`improvement`) accurate,
-and write `pr_title`: a Conventional Commits title ≤80 chars, type from `kind`
+write `pr_title`: a Conventional Commits title ≤80 chars, type from `kind`
 (`fix`/`refactor`/`feat`/`docs`/…), scope the main package. The `pr` column opens the PR with it.
+
+## Dependencies
+
+Fill `depends_on` as a frontmatter list of card ids or unique prefixes this card builds on:
+
+- every card named in Scope's `Builds on:`;
+- any card whose files or spec sections this card must build on, even when Scope did not name it.
+
+Never name a card that is already `closed` (it is already in `main`). Leave `depends_on` empty
+when there are none. The agent prompt appendix carries each dependency's id, title, position,
+**Solution** and **Task graph**: read them before designing, so the plan builds on the declared
+plan rather than a stale `main`.
 
 ## Not your job
 

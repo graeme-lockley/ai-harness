@@ -19,6 +19,12 @@ description: >-
   or a **human** gate. Do not put `type: llm` on a board you expect to run.
 - `card` gates check template names: sections non-empty, checklists **all ticked**. They do
   not read for quality.
+- A `card` gate may also **wait** on dependencies with `require: { closed: [depends_on] }`. The
+  build board's `deps` column (between `release` and `branch`) uses this: a card stays there,
+  with no attempt, no failure, no workspace and no agent slot, until every card named in its
+  frontmatter `depends_on` list is `closed`. Unknown, ambiguous, cyclic or failed/stranded
+  dependencies keep it waiting; the reason is shown on the card and in `harness status`.
+  Re-checking happens on later coordinator passes, including when a dependency reaches `closed`.
 - Plan's gates are `shape` (card) and `task-graph` (command): one mermaid `flowchart TD`, every
   node label double-quoted `A["…"]`, labels equal to the Tasks lines.
 - Command gates are the only deterministic product checks. Build's suite is: not-main,

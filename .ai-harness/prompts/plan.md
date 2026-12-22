@@ -47,14 +47,20 @@ Do **not** tick Tasks or Quality — those gates run later.
    before”. Quote every label, `A["type(scope): summary"]` — an unquoted `(scope)` breaks the
    diagram, and the `task-graph` gate fails it. No node does two things (code+docs of different packages is two nodes). If the
    graph has more than eight nodes, say so in Risks and keep the first slice shippable.
-5. **Tasks** is the graph in checklist form, same names, in an order that respects the edges.
+5. **Declare dependencies.** Fill the frontmatter `depends_on` list with card ids or unique
+   prefixes this card builds on: every card named in Scope's `Builds on:`, plus any card whose
+   files or spec sections this one must build on. Leave it empty when none; never name a card
+   that is already `closed` (it is already in `main`). The appendix carries each dependency's
+   id, title, position, **Solution** and **Task graph**: read those plans before designing, so
+   you build on the declared dependency rather than a stale `main`.
+6. **Tasks** is the graph in checklist form, same names, in an order that respects the edges.
    Leave every box unticked.
-6. **Acceptance** is what a reviewer can observe without reading your mind. Always include
+7. **Acceptance** is what a reviewer can observe without reading your mind. Always include
    `./scripts/check-coverage.sh` at 100% when Go or the runner changes. Name the failing case
    (e.g. branch `+x` must not force-update `main`).
-7. **Risks** name restart/land/docs hazards this change could introduce. If Conceptual would
+8. **Risks** name restart/land/docs hazards this change could introduce. If Conceptual would
    then lie, this card must update it (or say it is a later card).
-8. **`pr_title`** (frontmatter field) is the PR's Conventional Commits title, ≤80 chars:
+9. **`pr_title`** (frontmatter field) is the PR's Conventional Commits title, ≤80 chars:
    `<type>(<scope>): <imperative summary of the whole card>`. Type follows `kind` (defect→`fix`,
    refactor→`refactor`, gap→`feat` or `docs`, improvement→`feat`/`perf`/`test`); scope is the
    main package or area (`gitclient`, `cards`, `docs`). A later column opens the PR with it.
@@ -70,6 +76,6 @@ If you cannot plan without implementing, write `{"outcome":"stuck","summary":"�
 
 ## Output
 
-Write `$HARNESS_OUTPUT` as JSON: `{"summary":"one line"}`. `estimate`, `kind` and `pr_title`
-are frontmatter fields on the card file, not facts — edit them there. Keep `kind` as the card
-already has it unless it is wrong.
+Write `$HARNESS_OUTPUT` as JSON: `{"summary":"one line"}`. `estimate`, `kind`, `pr_title` and
+`depends_on` are frontmatter fields on the card file, not facts — edit them there. Keep `kind`
+as the card already has it unless it is wrong.
