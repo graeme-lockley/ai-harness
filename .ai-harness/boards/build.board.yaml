@@ -130,6 +130,10 @@ columns:
         - { attempts: 1, model: reasoning }
     rework: { column: build }
     gates:
+      - id: conflict-free
+        type: command
+        run: bash .ai-harness/gates/conflict-free.sh
+        timeout: 2m
       - id: quality
         type: card
         require:
@@ -146,6 +150,10 @@ columns:
       run: bash .ai-harness/gates/open-pr.sh
       timeout: 2m
     gates:
+      - id: conflict-free
+        type: command
+        run: bash .ai-harness/gates/conflict-free.sh
+        timeout: 2m
       - id: pr-open
         type: command
         run: bash .ai-harness/gates/pr-open.sh
