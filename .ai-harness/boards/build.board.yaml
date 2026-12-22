@@ -1,4 +1,4 @@
-# Delivery board: plan → human release → branch → build+QC → review → pr → land.
+# Delivery board: plan → human release → deps → branch → build+QC → review → pr → land.
 # Models: `reasoning` (design/review) and `fast` (build). Map them in $SYSTEM_HOME/server.yaml,
 # e.g. reasoning: litellm/reasoning  and  fast: litellm/fast.
 id: build
@@ -35,6 +35,14 @@ columns:
         workspace). Pass only if you would execute the plan as-is. Fail with
         what is missing or vague.
     rework: { column: plan }
+    publish: { type: keep }
+
+  - id: deps
+    wip: unlimited
+    gates:
+      - id: dependencies
+        type: card
+        require: { closed: [depends_on] }
     publish: { type: keep }
 
   - id: branch

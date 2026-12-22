@@ -67,11 +67,16 @@ func TestParseBoard_ThisRepo(t *testing.T) {
 	for _, c := range b.Columns {
 		ids = append(ids, c.ID)
 	}
-	if !reflect.DeepEqual(ids, []string{"plan", "release", "branch", "build", "review", "pr", "land"}) {
+	if !reflect.DeepEqual(ids, []string{"plan", "release", "deps", "branch", "build", "review", "pr", "land"}) {
 		t.Errorf("columns = %v", ids)
 	}
 	if b.Entry != "plan" {
 		t.Errorf("entry = %q", b.Entry)
+	}
+	deps := b.Columns[2]
+	if deps.Action != nil || len(deps.Gates) != 1 || deps.Gates[0].ID != "dependencies" || deps.Gates[0].Require == nil ||
+		!reflect.DeepEqual(deps.Gates[0].Require.Closed, []string{"depends_on"}) || deps.Publish == nil || deps.Publish.Type != "keep" {
+		t.Errorf("deps column = %+v", deps)
 	}
 	for _, c := range b.Columns {
 		if !c.Workable() {

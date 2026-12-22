@@ -13,6 +13,9 @@ fields:
   - name: pr_title
     type: string
     guidance: "Conventional Commits title for the PR, <=80 chars, e.g. `fix(gitclient): stop land from force-pushing main`. Type follows kind (defect→fix, refactor→refactor, gap→feat or docs, improvement→feat/perf/test). Written by the plan column."
+  - name: depends_on
+    type: list
+    guidance: "Card ids or unique prefixes this card builds on; leave empty when none."
 sections:
   - heading: Scope
     guidance: "What changes, what stays out, and which card this follows (`Builds on:`). Enough that planning does not have to invent the problem."

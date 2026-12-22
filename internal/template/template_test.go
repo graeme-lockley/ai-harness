@@ -45,8 +45,18 @@ func TestParse_ThisRepo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, errs := Parse("story", data); len(errs) != 0 {
+	tp, errs := Parse("story", data)
+	if len(errs) != 0 {
 		t.Fatalf("this repo's story template: %v", errs)
+	}
+	var dependsOn bool
+	for _, f := range tp.Fields {
+		if f.Name == "depends_on" {
+			dependsOn = f.Type == "list" && strings.Contains(f.Guidance, "unique prefixes") && strings.Contains(f.Guidance, "leave empty")
+		}
+	}
+	if !dependsOn {
+		t.Error("this repo's story template must declare depends_on as an optional list")
 	}
 }
 
