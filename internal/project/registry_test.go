@@ -797,3 +797,86 @@ func TestRefresh_InvalidConfigStillRecorded(t *testing.T) {
 		t.Errorf("config invalid = %v", w)
 	}
 }
+
+func TestPull_ReloadsBoardsWithoutNotify(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.remote(t, "acme/a")
+	p, _, err := f.reg.Register(ctx, "https://github.com/acme/a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var notified []string
+	f.reg.SetNotifier(func(id string) { notified = append(notified, id) })
+
+	testgit.Commit(t, f.remotes["acme/a"], "main", ".ai-harness/boards/build.board.yaml", `id: build
+version: 1
+entry: intake
+columns:
+  - id: intake
+    wip: unlimited
+    action: { type: human }
+  - id: review
+    wip: 1
+    action: { type: human }
+`)
+	boards, err := f.reg.Pull(ctx, p.ID)
+	if err != nil {
+		t.Fatalf("Pull: %v", err)
+	}
+	if len(boards) != 1 || !boards[0].Valid() || len(boards[0].Board.Columns) != 2 ||
+		boards[0].Board.Columns[0].ID != "intake" || boards[0].Board.Columns[1].ID != "review" {
+		t.Fatalf("boards = %+v", boards)
+	}
+	if len(notified) != 0 {
+		t.Errorf("Pull notified %v", notified)
+	}
+}
+
+func TestPull_FailureKeepsProjectServing(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.remote(t, "acme/a")
+	p, _, err := f.reg.Register(ctx, "https://github.com/acme/a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.reg.git = &stubGit{pullErr: errors.New("offline")}
+
+	if _, err := f.reg.Pull(ctx, p.ID); !errors.Is(err, ErrGit) {
+		t.Fatalf("Pull err = %v", err)
+	}
+	ps, err := f.reg.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ps[0].State != StateServing || ps[0].Error != "" {
+		t.Errorf("project = %+v, want serving", ps[0])
+	}
+	failed := f.only(t, "pull failed")
+	if failed["level"] != "WARN" || failed["project"] != "acme/a" || failed["project_id"] != p.ID || failed["err"] != "git failed: acme/a: offline" {
+		t.Errorf("pull failed record = %v", failed)
+	}
+}
+
+func TestPull_UnknownProject(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	if _, err := f.reg.Pull(ctx, "no-such-id"); !errors.Is(err, ErrUnknownProject) {
+		t.Errorf("Pull unknown project: %v", err)
+	}
+}
+
+func TestPull_ClosedStore(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.remote(t, "acme/a")
+	p, _, err := f.reg.Register(ctx, "https://github.com/acme/a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.st.Close()
+	if _, err := f.reg.Pull(ctx, p.ID); err == nil || errors.Is(err, ErrUnknownProject) {
+		t.Errorf("Pull on closed store: %v", err)
+	}
+}
