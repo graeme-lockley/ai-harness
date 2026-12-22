@@ -290,7 +290,8 @@ project's integration — a card branch the coordinator `land`s **in the card wo
 agent that pushes `main` from that workspace. The coordinator does not commit cards or state to
 the project repo, and it does not mutate `repos/<project>/` except by pull. After product or
 definitions move on the remote, it pulls `repos/<project>/`. It pulls (or fetches) before each
-pass so board edits and on-`main` evidence are visible.
+pass that has work to dispatch — not on a pass whose cached boards offer no move — so board edits
+and on-`main` evidence are visible to the move it is about to apply.
 
 Board **shape** (columns, WIP, `next`, gates, publish) is what the coordinator reads from
 `repos/<project>/` on every pass — not from the card workspace. Prompt files and product code
