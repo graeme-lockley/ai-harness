@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -722,6 +723,87 @@ func TestLand_GitErrors(t *testing.T) {
 				t.Errorf("err = %v", err)
 			}
 		})
+	}
+}
+
+func TestConflicts_Clean(t *testing.T) {
+	bare, dir := landing(t)
+	testgit.Commit(t, bare, "main", "OTHER.md", "other\n")
+	files, err := (Exec{}).Conflicts(context.Background(), dir, "card")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 0 {
+		t.Errorf("conflicts = %v, want none", files)
+	}
+}
+
+func TestConflicts_ReportsFiles(t *testing.T) {
+	bare, dir := landing(t)
+	testgit.Write(t, filepath.Join(dir, "README.md"), "card side\n")
+	testgit.Run(t, dir, "-c", "commit.gpgsign=false", "commit", "-am", "card readme")
+	testgit.Commit(t, bare, "main", "README.md", "main side\n")
+	before := rev(t, dir, "HEAD")
+	files, err := (Exec{}).Conflicts(context.Background(), dir, "card")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 1 || files[0] != "README.md" {
+		t.Fatalf("conflicts = %v, want [README.md]", files)
+	}
+	if rev(t, dir, "HEAD") != before {
+		t.Error("conflicts moved HEAD")
+	}
+	if status := strings.TrimSpace(testgit.Run(t, dir, "status", "--porcelain")); status != "" {
+		t.Errorf("conflicts dirtied the work tree: %q", status)
+	}
+	if body, _ := os.ReadFile(filepath.Join(dir, "README.md")); string(body) != "card side\n" {
+		t.Errorf("README.md = %q, want the card's side untouched", body)
+	}
+}
+
+func TestConflicts_UnknownBranch(t *testing.T) {
+	_, dir := landing(t)
+	if _, err := (Exec{}).Conflicts(context.Background(), dir, "nope"); err == nil || err.Error() != "branch nope is not in the workspace" {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestConflicts_RemoteGone(t *testing.T) {
+	bare, dir := landing(t)
+	if err := os.RemoveAll(bare); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (Exec{}).Conflicts(context.Background(), dir, "card"); err == nil {
+		t.Fatal("expected a missing remote to fail")
+	}
+}
+
+func TestConflicts_MergeTreeErrors(t *testing.T) {
+	_, dir := landing(t)
+	stubGit(t, func(args []string) (bool, string, error) {
+		if args[0] == "merge-tree" {
+			return true, "", errors.New("boom")
+		}
+		return false, "", nil
+	})
+	if _, err := (Exec{}).Conflicts(context.Background(), dir, "card"); err == nil || err.Error() != "boom" {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestConflicts_MergeTreeNoPaths(t *testing.T) {
+	_, dir := landing(t)
+	exitErr := exec.Command("sh", "-c", "exit 1").Run()
+	stubGit(t, func(args []string) (bool, string, error) {
+		if args[0] == "merge-tree" {
+			return true, "", exitErr
+		}
+		return false, "", nil
+	})
+	_, err := (Exec{}).Conflicts(context.Background(), dir, "card")
+	if err == nil || err.Error() != "merge-tree of card onto origin/main reported no conflicted paths" {
+		t.Fatalf("err = %v", err)
 	}
 }
 

@@ -170,6 +170,43 @@ func (e Exec) Land(ctx context.Context, dir, branch string, out io.Writer) (Land
 	return Landing{}, fmt.Errorf("push to main failed %d times: %w", LandTries, pushErr)
 }
 
+// Conflicts fetches origin and reports the paths that conflict when branch is rebased onto
+// origin/main, without touching the work tree. Empty means the branch rebases cleanly.
+func (e Exec) Conflicts(ctx context.Context, dir, branch string) ([]string, error) {
+	if _, err := runGit(ctx, e.Log, dir, "rev-parse", "--verify", ref(branch)); err != nil {
+		return nil, fmt.Errorf("branch %s is not in the workspace", branch)
+	}
+	if _, err := runGit(ctx, e.Log, dir, "fetch", "origin"); err != nil {
+		return nil, err
+	}
+	out, err := runGit(ctx, e.Log, dir, "merge-tree", "--write-tree", "--name-only", "refs/remotes/origin/main", ref(branch))
+	if err == nil {
+		return nil, nil
+	}
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+		return nil, err
+	}
+	files := mergeTreePaths(out)
+	if len(files) == 0 {
+		return nil, fmt.Errorf("merge-tree of %s onto origin/main reported no conflicted paths", branch)
+	}
+	return files, nil
+}
+
+// mergeTreePaths reads the conflicted paths git merge-tree prints after its tree oid line,
+// stopping at the blank line before git's own Auto-merging and CONFLICT messages.
+func mergeTreePaths(out string) []string {
+	var paths []string
+	for _, line := range strings.Split(out, "\n")[1:] {
+		if line == "" {
+			break
+		}
+		paths = append(paths, line)
+	}
+	return paths
+}
+
 // nonFastForward reports whether err is git refusing a push because main moved under it,
 // the one rejection a fetch, rebase and retry can fix. Auth, protected-branch and hook
 // rejections are not retried.
@@ -263,7 +300,7 @@ func run(ctx context.Context, log *slog.Logger, dir string, args ...string) (str
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+		return strings.TrimRight(string(out), "\r\n"), fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}
 	return strings.TrimRight(string(out), "\r\n"), nil
 }
