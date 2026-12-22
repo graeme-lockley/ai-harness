@@ -293,6 +293,7 @@ describe("actionsHTML", () => {
   test("draft cards get submit and reorder, open cards get restart, closed get refresh only", () => {
     const draft = actionsHTML(card({ position: { column: "draft" } }));
     expect(draft).toContain(`data-act="submit" class="primary"`);
+    expect(draft).toContain(`data-act="delete" class="danger"`);
     expect(draft).toContain(`data-act="top"`);
     expect(draft).not.toContain(`data-act="restart"`);
 
@@ -303,12 +304,14 @@ describe("actionsHTML", () => {
     expect(open).toContain(`data-act="up"`);
     expect(open).toContain(`data-act="down"`);
     expect(open).toContain(`data-act="refresh" class="ghost"`);
+    expect(open).not.toContain(`data-act="delete"`);
 
     const failed = actionsHTML(card({ failed: true }));
     expect(failed).toContain(`data-act="restart" class="primary"`);
 
     const closed = actionsHTML(card({ position: { column: "closed" } }));
     expect(closed).toBe(`<button data-act="refresh" class="ghost">⟳</button>`);
+    expect(closed).not.toContain(`data-act="delete"`);
   });
 });
 

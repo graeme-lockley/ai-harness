@@ -140,7 +140,10 @@ export function actionsHTML(c) {
   const closed = c.position.column === "closed";
   const btn = (act, label, cls = "") => `<button data-act="${act}" class="${cls}">${label}</button>`;
   const html = [];
-  if (inDraft) html.push(btn("submit", "Submit", "primary"));
+  if (inDraft) {
+    html.push(btn("submit", "Submit", "primary"));
+    html.push(btn("delete", "Delete", "danger"));
+  }
   if (c.awaiting) {
     html.push(btn("pass", `Pass (${esc(c.awaiting)})`, "primary"));
     html.push(btn("fail", `Fail (${esc(c.awaiting)})`, "danger"));

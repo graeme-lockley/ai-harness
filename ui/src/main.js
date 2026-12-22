@@ -295,6 +295,12 @@ $("d-actions").addEventListener("click", async (e) => {
   try {
     switch (act) {
       case "submit": await api("POST", `/cards/${id}/submit`); showMessage("Submitted."); break;
+      case "delete":
+        if (!confirm("Delete this draft? This cannot be undone.")) return;
+        await api("DELETE", `/cards/${id}`);
+        closeCard();
+        showMessage("Deleted.");
+        return;
       case "pass": case "fail": return answer(act);
       case "restart":
         if (!confirm("Restart this card in its column?")) return;
