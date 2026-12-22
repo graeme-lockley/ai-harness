@@ -1,0 +1,183 @@
+// Package depends owns the question "what is this card waiting on?".
+//
+// It is pure: it reads cards already loaded by the caller and never touches the store, the
+// board or HTTP. A dependency is closed only when the resolved card sits in `closed`;
+// failed, stranded, draft and every flow column keep the dependent waiting.
+package depends
+
+import (
+	"sort"
+	"strings"
+)
+
+// Card is one card of a project as the resolver sees it.
+type Card struct {
+	ID, Title, Column, SubColumn string
+	DependsOn                    []string // as declared, ids or unique prefixes
+}
+
+// Link is one resolved dependency.
+type Link struct {
+	Ref    string // as declared
+	ID     string // resolved card id, "" when unresolved
+	Title  string
+	Column string
+	Sub    string
+	Closed bool
+}
+
+// State is one card's dependency state.
+type State struct {
+	Links     []Link   // one per declared entry, in order
+	WaitingOn []string // ids (or the raw ref when unresolved) not yet closed
+	Reason    string   // why it waits, incl. unknown/ambiguous/cycle; "" when it does not
+}
+
+// Declared reads the declared dependency refs from a card's fields. A value of the wrong
+// shape is ignored here; the card gate's list check reports it separately.
+func Declared(fields map[string]any) []string {
+	v, ok := fields["depends_on"].([]any)
+	if !ok {
+		return nil
+	}
+	out := make([]string, 0, len(v))
+	for _, e := range v {
+		if s, ok := e.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// Resolve maps every card id to its dependency state.
+func Resolve(all []Card) map[string]State {
+	byID := make(map[string]Card, len(all))
+	ids := make([]string, 0, len(all))
+	for _, c := range all {
+		byID[c.ID] = c
+		ids = append(ids, c.ID)
+	}
+	sort.Strings(ids)
+
+	states := make(map[string]State, len(all))
+	for _, id := range ids {
+		c := byID[id]
+		var st State
+		var problems []string
+		var open []string
+		for _, ref := range c.DependsOn {
+			matches := match(all, ref)
+			switch len(matches) {
+			case 0:
+				st.Links = append(st.Links, Link{Ref: ref})
+				st.WaitingOn = append(st.WaitingOn, ref)
+				problems = append(problems, `unknown dependency "`+ref+`"`)
+			case 1:
+				m := matches[0]
+				closed := m.Column == "closed"
+				st.Links = append(st.Links, Link{
+					Ref: ref, ID: m.ID, Title: m.Title, Column: m.Column, Sub: m.SubColumn, Closed: closed,
+				})
+				if !closed {
+					st.WaitingOn = append(st.WaitingOn, m.ID)
+					open = append(open, m.ID)
+				}
+			default:
+				st.Links = append(st.Links, Link{Ref: ref})
+				st.WaitingOn = append(st.WaitingOn, ref)
+				problems = append(problems, `ambiguous dependency "`+ref+`"`)
+			}
+		}
+		switch {
+		case len(problems) > 0:
+			st.Reason = strings.Join(problems, "; ")
+		case len(open) > 0:
+			st.Reason = "waiting on " + strings.Join(open, ", ")
+		}
+		states[id] = st
+	}
+
+	for _, id := range ids {
+		path := findCycle(id, states)
+		if path == nil {
+			continue
+		}
+		reason := "dependency cycle: " + strings.Join(path, " → ")
+		st := states[id]
+		if st.Reason == "" {
+			st.Reason = reason
+		} else {
+			st.Reason = reason + "; " + st.Reason
+		}
+		states[id] = st
+	}
+	return states
+}
+
+// Blocks maps a card id to the ids that name it, in deterministic id order.
+func Blocks(states map[string]State) map[string][]string {
+	ids := make([]string, 0, len(states))
+	for id := range states {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+
+	out := map[string][]string{}
+	for _, id := range ids {
+		seen := map[string]bool{}
+		for _, l := range states[id].Links {
+			if l.ID == "" || seen[l.ID] {
+				continue
+			}
+			seen[l.ID] = true
+			out[l.ID] = append(out[l.ID], id)
+		}
+	}
+	return out
+}
+
+// match returns every card whose id has ref as a prefix. An empty ref matches nothing.
+func match(all []Card, ref string) []Card {
+	if ref == "" {
+		return nil
+	}
+	var out []Card
+	for _, c := range all {
+		if strings.HasPrefix(c.ID, ref) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// findCycle returns start → … → start when start is on a dependency cycle, else nil.
+func findCycle(start string, states map[string]State) []string {
+	var walk func(cur string, path []string) []string
+	walk = func(cur string, path []string) []string {
+		for _, l := range states[cur].Links {
+			if l.ID == "" {
+				continue
+			}
+			if l.ID == start {
+				return append(append([]string{}, path...), start)
+			}
+			if inPath(path, l.ID) {
+				continue
+			}
+			if p := walk(l.ID, append(append([]string{}, path...), l.ID)); p != nil {
+				return p
+			}
+		}
+		return nil
+	}
+	return walk(start, []string{start})
+}
+
+func inPath(path []string, id string) bool {
+	for _, p := range path {
+		if p == id {
+			return true
+		}
+	}
+	return false
+}

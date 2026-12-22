@@ -1,0 +1,202 @@
+package depends
+
+import (
+	"testing"
+)
+
+func TestResolve_ClosedAndOpen(t *testing.T) {
+	all := []Card{
+		{ID: "aaaa1111", Title: "Closed one", Column: "closed"},
+		{ID: "bbbb2222", Title: "Open one", Column: "review", SubColumn: "doing"},
+		{ID: "cccc3333", Column: "deps", DependsOn: []string{"aaaa", "bbbb"}},
+		{ID: "dddd4444", Column: "deps", DependsOn: []string{"cccc3333"}},
+	}
+	states := Resolve(all)
+
+	st := states["cccc3333"]
+	if len(st.Links) != 2 {
+		t.Fatalf("links = %d, want 2", len(st.Links))
+	}
+	if !st.Links[0].Closed || st.Links[0].ID != "aaaa1111" || st.Links[0].Ref != "aaaa" || st.Links[0].Title != "Closed one" {
+		t.Errorf("link 0 = %+v", st.Links[0])
+	}
+	if st.Links[1].Closed || st.Links[1].ID != "bbbb2222" || st.Links[1].Sub != "doing" {
+		t.Errorf("link 1 = %+v", st.Links[1])
+	}
+	if len(st.WaitingOn) != 1 || st.WaitingOn[0] != "bbbb2222" {
+		t.Errorf("waiting = %v, want [bbbb2222]", st.WaitingOn)
+	}
+	if st.Reason != "waiting on bbbb2222" {
+		t.Errorf("reason = %q", st.Reason)
+	}
+
+	// A card whose only dependency is closed does not wait.
+	if got, ok := states["aaaa1111"]; !ok || got.Reason != "" || len(got.WaitingOn) != 0 || len(got.Links) != 0 {
+		t.Errorf("closed card state = %+v, ok=%v", got, ok)
+	}
+	if got := states["dddd4444"]; len(got.WaitingOn) != 1 || got.WaitingOn[0] != "cccc3333" {
+		t.Errorf("dependent waiting = %v", got.WaitingOn)
+	}
+}
+
+func TestResolve_PrefixUnknown(t *testing.T) {
+	all := []Card{
+		{ID: "aaaa1111", Column: "closed"},
+		{ID: "bbbb2222", Column: "deps", DependsOn: []string{"zzzz", ""}},
+	}
+	st := Resolve(all)["bbbb2222"]
+	if len(st.WaitingOn) != 2 || st.WaitingOn[0] != "zzzz" || st.WaitingOn[1] != "" {
+		t.Errorf("waiting = %v", st.WaitingOn)
+	}
+	want := `unknown dependency "zzzz"; unknown dependency ""`
+	if st.Reason != want {
+		t.Errorf("reason = %q, want %q", st.Reason, want)
+	}
+	if st.Links[0].ID != "" || st.Links[0].Closed {
+		t.Errorf("unresolved link = %+v", st.Links[0])
+	}
+}
+
+func TestResolve_PrefixAmbiguous(t *testing.T) {
+	all := []Card{
+		{ID: "aa111111", Column: "closed"},
+		{ID: "aa222222", Column: "closed"},
+		{ID: "bbbb3333", Column: "deps", DependsOn: []string{"aa"}},
+	}
+	st := Resolve(all)["bbbb3333"]
+	if len(st.WaitingOn) != 1 || st.WaitingOn[0] != "aa" {
+		t.Errorf("waiting = %v", st.WaitingOn)
+	}
+	want := `ambiguous dependency "aa"`
+	if st.Reason != want {
+		t.Errorf("reason = %q, want %q", st.Reason, want)
+	}
+	if len(st.Links) != 1 || st.Links[0].Ref != "aa" || st.Links[0].ID != "" {
+		t.Errorf("links = %+v", st.Links)
+	}
+}
+
+func TestResolve_FailedDependencyStillWaits(t *testing.T) {
+	all := []Card{
+		{ID: "aaaa1111", Column: "build"},
+		{ID: "bbbb2222", Column: "deps", DependsOn: []string{"aaaa"}},
+	}
+	st := Resolve(all)["bbbb2222"]
+	if len(st.WaitingOn) != 1 || st.WaitingOn[0] != "aaaa1111" {
+		t.Errorf("waiting = %v", st.WaitingOn)
+	}
+	if st.Links[0].Closed {
+		t.Error("failed dependency marked closed")
+	}
+}
+
+func TestResolve_StrandedDependencyStillWaits(t *testing.T) {
+	all := []Card{
+		{ID: "aaaa1111", Column: "stranded"},
+		{ID: "bbbb2222", Column: "deps", DependsOn: []string{"aaaa"}},
+	}
+	st := Resolve(all)["bbbb2222"]
+	if len(st.WaitingOn) != 1 || st.WaitingOn[0] != "aaaa1111" {
+		t.Errorf("waiting = %v", st.WaitingOn)
+	}
+	if st.Links[0].Closed {
+		t.Error("stranded dependency marked closed")
+	}
+}
+
+func TestResolve_Cycle(t *testing.T) {
+	all := []Card{
+		{ID: "aaaa1111", Column: "deps", DependsOn: []string{"bbbb2222", "zzzz"}},
+		{ID: "bbbb2222", Column: "deps", DependsOn: []string{"aaaa1111"}},
+		{ID: "cccc3333", Column: "deps", DependsOn: []string{"aaaa1111"}},
+	}
+	states := Resolve(all)
+
+	a := states["aaaa1111"]
+	if a.Reason != `dependency cycle: aaaa1111 → bbbb2222 → aaaa1111; unknown dependency "zzzz"` {
+		t.Errorf("a reason = %q", a.Reason)
+	}
+	b := states["bbbb2222"]
+	if b.Reason != "dependency cycle: bbbb2222 → aaaa1111 → bbbb2222; waiting on aaaa1111" {
+		t.Errorf("b reason = %q", b.Reason)
+	}
+	// c leads into the cycle but is not on it.
+	c := states["cccc3333"]
+	if c.Reason != "waiting on aaaa1111" {
+		t.Errorf("c reason = %q", c.Reason)
+	}
+}
+
+func TestResolve_SelfCycle(t *testing.T) {
+	all := []Card{
+		{ID: "aaaa1111", Column: "deps", DependsOn: []string{"aaaa1111"}},
+	}
+	st := Resolve(all)["aaaa1111"]
+	want := "dependency cycle: aaaa1111 → aaaa1111; waiting on aaaa1111"
+	if st.Reason != want {
+		t.Errorf("reason = %q, want %q", st.Reason, want)
+	}
+	if len(st.WaitingOn) != 1 || st.WaitingOn[0] != "aaaa1111" {
+		t.Errorf("waiting = %v", st.WaitingOn)
+	}
+}
+
+func TestResolve_NoDependsOnIsNotWaiting(t *testing.T) {
+	all := []Card{
+		{ID: "aaaa1111", Column: "deps"},
+		{ID: "bbbb2222", Column: "closed", DependsOn: nil},
+	}
+	states := Resolve(all)
+	for _, id := range []string{"aaaa1111", "bbbb2222"} {
+		st := states[id]
+		if st.Reason != "" || len(st.WaitingOn) != 0 || len(st.Links) != 0 {
+			t.Errorf("%s state = %+v, want zero", id, st)
+		}
+	}
+}
+
+func TestDeclared_IgnoresNonList(t *testing.T) {
+	if got := Declared(map[string]any{"depends_on": "afca"}); got != nil {
+		t.Errorf("string value = %v, want nil", got)
+	}
+	if got := Declared(map[string]any{}); got != nil {
+		t.Errorf("absent = %v, want nil", got)
+	}
+	got := Declared(map[string]any{"depends_on": []any{"afca27dd", 42, "7a5bb174"}})
+	if len(got) != 2 || got[0] != "afca27dd" || got[1] != "7a5bb174" {
+		t.Errorf("declared = %v", got)
+	}
+}
+
+func TestBlocks(t *testing.T) {
+	all := []Card{
+		{ID: "aaaa1111", Column: "deps", DependsOn: []string{"cccc3333", "cccc3333", "nope"}},
+		{ID: "bbbb2222", Column: "deps", DependsOn: []string{"cccc3333"}},
+		{ID: "cccc3333", Column: "closed"},
+		{ID: "dddd4444", Column: "deps"},
+	}
+	states := Resolve(all)
+	blocks := Blocks(states)
+	got := blocks["cccc3333"]
+	if len(got) != 2 || got[0] != "aaaa1111" || got[1] != "bbbb2222" {
+		t.Errorf("blocks[cccc3333] = %v", got)
+	}
+	if _, ok := blocks["dddd4444"]; ok {
+		t.Errorf("blocks[dddd4444] should be absent")
+	}
+	// Unresolved links have no block target.
+	if _, ok := blocks["nope"]; ok {
+		t.Errorf("blocks[nope] should be absent")
+	}
+}
+
+func TestResolve_CycleWithClosedLinkStillReportsCycle(t *testing.T) {
+	all := []Card{
+		{ID: "aaaa1111", Column: "deps", DependsOn: []string{"bbbb2222"}},
+		{ID: "bbbb2222", Column: "closed", DependsOn: []string{"aaaa1111"}},
+	}
+	states := Resolve(all)
+	if got := states["aaaa1111"].Reason; got != "dependency cycle: aaaa1111 → bbbb2222 → aaaa1111" {
+		t.Errorf("a reason = %q", got)
+	}
+}
