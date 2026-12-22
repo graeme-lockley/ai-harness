@@ -239,7 +239,7 @@ file is gitignored. `land` merges **product** code only.
 | Actor | Responsibility |
 |---|---|
 | Agent (workspace clone) | Prepares product work on the card branch, and/or opens a PR, and/or pushes — according to the project’s `integration` mode and the column’s actions. Always in the workspace. |
-| Coordinator | Runs `land` in the **card workspace** when integration is `branch`; pulls `repos/<project>/` after product arrives on the remote; decides completion from **on-`main` evidence** read from that mirror (and forge metadata when a fact points there). |
+| Coordinator | Runs `land` in the **card workspace** when integration is `branch`; pulls `repos/<project>/` after product arrives on the remote and before each pass that has work to dispatch; decides completion from **on-`main` evidence** read from that mirror (and forge metadata when a fact points there). |
 | Harness | Does **not** serialize agents behind a global lock on `main`. Does **not** use `repos/<project>/` as a land working tree. |
 
 ### Agents collide like people
