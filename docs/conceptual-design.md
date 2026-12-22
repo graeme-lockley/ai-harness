@@ -407,7 +407,8 @@ These are the load-bearing rules. Everything else is negotiable.
 12. **The coordinator loop never waits.** It delegates Pi runs, command runs, and gates, then
     continues. Completions are observed on a later pass. Cards wait; the loop does not.
 13. **Gates, then publish.** A card leaves `doing` only when every gate passes, and leaves `done`
-    only when its publish action succeeds.
+    only when its publish action succeeds. A gate may also **wait**: waiting leaves the card where
+    it is, counts no attempt and never marks it `failed`, and never bypasses WIP.
 14. **Pi only, behind the runner wrapper.** The coordinator never shells to `pi` itself and never
     embeds a second agent product. Every agent action, agent publish, and `llm` gate goes through
     one wrapper the server owns: spawn Pi in the card workspace, stream events, collect structured
@@ -602,6 +603,15 @@ Rules:
   accumulate by placing gates: a later column requires more because its gate lists more, not
   because the template knows about columns. A failing `card` gate reports every unmet
   requirement at once, and that list is what the retry prompt receives.
+- A `card` gate may require that the cards named by a list field — `require: { closed: [<field>] }` —
+  are `closed`, so a card waits in its column until every card it depends on is closed. Unlike
+  every other result, this gate has a third outcome: **waiting**. A waiting card stays where it
+  is, counts no attempt, is not `failed`, binds no workspace and holds no agent slot; the
+  coordinator re-checks it on later passes, so it moves on as usual once every dependency is
+  `closed`. `closed` is the only column that satisfies the dependency; `failed`, `stranded`,
+  `draft` and every flow column keep it waiting. An entry that matches no card or more than one,
+  and a dependency cycle, keep the card waiting with that reason visible on the card. Waiting
+  never bypasses WIP.
 - An `llm` gate is a Pi run with a verdict-only contract, so it uses the same runner wrapper. The
   prompt carries the criteria: what counts as `pass`, and what each `fail` reason must point at.
   Without that, the gate invents a different standard on every run and stops being a gate.
@@ -1172,6 +1182,7 @@ space cannot take every child, the emit is held until it can. It is not applied 
 |---|---|
 | Action returns `stuck` | The action stopped short of `ok`. Count a failed attempt, harvest, retry the action with the summary appended, same allocation |
 | `card` gate fails | Retry the action, with the list of unmet requirements appended |
+| `card` gate waits on `closed` dependencies | The card stays in place: no attempt is counted, it is not `failed`, and it binds no workspace or agent slot. The coordinator re-checks it on later passes and it moves on once every dependency is `closed`; an unknown, ambiguous or cyclic dependency is shown as the waiting reason |
 | `command` gate fails | Retry the action, with the gate output appended to the prompt |
 | Branch no longer rebases onto `main` | Build's first step rebases the card branch onto `origin/main` and pushes it with a lease, so the agent resolves the conflict with the card's context. `review` and `pr` check it as a deterministic gate, so a later conflict fails there and goes back to `build` through `rework` naming the conflicted files instead of failing the card in `done` |
 | `llm` gate returns `fail` | Retry the action, with the verdict and reasons appended |
