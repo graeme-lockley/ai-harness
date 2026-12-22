@@ -11,20 +11,27 @@ Read these skills first, then follow them:
 The card is `$HARNESS_CARD` (a file path). `$HARNESS_FACTS` holds the facts JSON itself, not
 a path: `echo "$HARNESS_FACTS"`, never `cat` it. You are already on
 `facts.branch`. Do not checkout `main`. Do not push `main`. Do not `git push` at all —
-a later gate pushes the branch.
+`branch rebase` pushes the branch with a lease and a later gate pushes it too.
 
 ## How to build
 
 1. Read **Solution**, **Task graph**, **Tasks**, **Acceptance**. That is the spec. Do not
    enlarge it. If the plan is wrong, write stuck with why; do not silently redesign.
-2. Walk **Tasks** in order. For each unticked item: implement, add tests in the same change,
+2. Before walking Tasks, run `bash .ai-harness/gates/rebase-onto-main.sh`. It rebases your
+   branch onto `origin/main` and pushes it with a lease. If it reports conflicts, resolve them
+   keeping both the card's intent and what `main` already has, `git add` the files, run
+   `git rebase --continue`, then run the command again to push the resolved branch. If the
+   lease fails, a human pushed to the branch meanwhile: stop and write stuck — never reach for
+   a bare `--force`.
+3. Walk **Tasks** in order. For each unticked item: implement, add tests in the same change,
    run the **narrow** tests that prove that node (not the whole gate suite), commit, then
    tick that one box on the card.
    If the card was sent back from `review`, read the Review and the unmet list in
    `## Sent back from review`, and add commits to `origin/<facts.branch>` to address them.
-   Never force-push, rebase, or rewrite the pushed branch.
-3. Record what you did in **Work log** (commit SHAs, files, anything a gate will not see).
-4. Leave the tree commited and clean except `.harness/`.
+   Only `branch rebase` may rewrite the pushed branch; never run `git rebase` or
+   `git push --force` yourself.
+4. Record what you did in **Work log** (commit SHAs, files, anything a gate will not see).
+5. Leave the tree commited and clean except `.harness/`.
 
 ## Gates (do not do their job)
 
