@@ -189,6 +189,8 @@ func TestSlots_DispatchTakesOneWhenNoneIsHeld(t *testing.T) {
 func TestSlots_RequeueReleases(t *testing.T) {
 	ctx := context.Background()
 	f := agentFixture(t, 1)
+	var all int
+	f.svc.SetSlotNotifier(func() { all++ })
 	id := f.at(t, "build")
 	must(t, f.svc.Start(ctx, id))
 	f.dispatch(t, id)
@@ -197,6 +199,69 @@ func TestSlots_RequeueReleases(t *testing.T) {
 		t.Error("requeue kept the slot")
 	}
 	if r := f.records(t, "slot released"); len(r) != 1 || r[0]["card"] != id {
+		t.Errorf("slot released = %v", r)
+	}
+	if all != 1 {
+		t.Errorf("requeue woke every project %d times, want 1", all)
+	}
+}
+
+func TestSlots_ReleaseWakesEveryProject(t *testing.T) {
+	ctx := context.Background()
+	f := agentFixture(t, 2)
+	var all, notified int
+	f.svc.SetSlotNotifier(func() { all++ })
+	f.svc.SetNotifier(func(string) { notified++ })
+	id := f.at(t, "polish")
+	must(t, f.svc.Start(ctx, id))
+	job := f.dispatch(t, id)
+	f.complete(t, execute.Result{RunID: job.RunID, Outcome: execute.OK})
+	must(t, f.svc.Finish(ctx, id))
+	if r := f.records(t, "slot released"); len(r) != 1 || r[0]["card"] != id || all != 1 {
+		t.Errorf("finish: slot released = %v wakeAll = %d", r, all)
+	}
+	if notified == 0 {
+		t.Error("finish must still notify the card's project")
+	}
+
+	kept := f.at(t, "polish")
+	must(t, f.svc.Start(ctx, kept))
+	f.exec(t, `UPDATE cards SET sub_column = 'done' WHERE id = ?`, kept)
+	must(t, f.svc.Publish(ctx, kept))
+	if r := f.records(t, "slot released"); len(r) != 2 || r[1]["card"] != kept || all != 2 {
+		t.Errorf("publish: slot released = %v wakeAll = %d", r, all)
+	}
+}
+
+func TestSlots_ReleaseWithoutASlotDoesNotWakeEveryProject(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.useBoard(t, flowBoard)
+	var all, notified int
+	f.svc.SetSlotNotifier(func() { all++ })
+	f.svc.SetNotifier(func(string) { notified++ })
+
+	id := f.submitted(t)
+	must(t, f.svc.Start(ctx, id))
+	_, err := f.svc.Answer(ctx, id, AnswerRequest{Pass: true})
+	must(t, err)
+	_, err = f.svc.Answer(ctx, id, AnswerRequest{Pass: true})
+	must(t, err)
+	must(t, f.svc.Finish(ctx, id))
+	if all != 0 {
+		t.Errorf("human-column finish woke every project %d times", all)
+	}
+	must(t, f.svc.Publish(ctx, id))
+	must(t, f.svc.Pull(ctx, id))
+	must(t, f.svc.Start(ctx, id))
+	must(t, f.svc.Finish(ctx, id))
+	must(t, f.svc.Publish(ctx, id))
+	before := notified
+	must(t, f.svc.Pull(ctx, id))
+	if all != 0 || notified == before {
+		t.Errorf("pull into closed: wakeAll = %d notify %d -> %d", all, before, notified)
+	}
+	if r := f.records(t, "slot released"); len(r) != 0 {
 		t.Errorf("slot released = %v", r)
 	}
 }
@@ -279,6 +344,8 @@ func TestSlots_ReleasedWhenACardReachesDone(t *testing.T) {
 func TestSlots_FailedPublishHoldsNoSlot(t *testing.T) {
 	ctx := context.Background()
 	f := agentFixture(t, 1)
+	var all int
+	f.svc.SetSlotNotifier(func() { all++ })
 	id := f.at(t, "build")
 	must(t, f.svc.Start(ctx, id))
 	job := f.dispatch(t, id)
@@ -301,7 +368,7 @@ func TestSlots_FailedPublishHoldsNoSlot(t *testing.T) {
 	if f.free(t) != 0 {
 		t.Errorf("a failed publish in done must keep its workspace bound: free workspaces = %d", f.free(t))
 	}
-	if r := f.records(t, "slot released"); len(r) != 1 {
-		t.Errorf("slot released = %v", r)
+	if r := f.records(t, "slot released"); len(r) != 1 || all != len(r) {
+		t.Errorf("slot released = %v wakeAll = %d", r, all)
 	}
 }

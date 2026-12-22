@@ -166,14 +166,15 @@ type NewRequest struct {
 // Service is the card resource.
 // State changes run one at a time under mu; reads do not take it.
 type Service struct {
-	mu     sync.Mutex
-	notify func(projectID string)
-	store  *store.Store
-	defs   Definitions
-	log    *slog.Logger
-	newID  func() string
-	now    func() time.Time
-	ws     Workspaces
+	mu      sync.Mutex
+	notify  func(projectID string)
+	wakeAll func()
+	store   *store.Store
+	defs    Definitions
+	log     *slog.Logger
+	newID   func() string
+	now     func() time.Time
+	ws      Workspaces
 	// agents is N, changed live by SetAgents; it shadows ws.Agents.
 	agents atomic.Int64
 	cfg    serverconfig.Config
@@ -181,12 +182,17 @@ type Service struct {
 
 // New builds the card resource.
 func New(st *store.Store, defs Definitions, log *slog.Logger) *Service {
-	return &Service{store: st, defs: defs, log: log, newID: uuid.NewString, now: time.Now, notify: func(string) {}}
+	return &Service{store: st, defs: defs, log: log, newID: uuid.NewString, now: time.Now,
+		notify: func(string) {}, wakeAll: func() {}}
 }
 
 // SetNotifier registers fn to be told, after commit, which project a client change touched:
 // a submit, an answer or a reorder.
 func (s *Service) SetNotifier(fn func(projectID string)) { s.notify = fn }
+
+// SetSlotNotifier registers fn to be told, after commit, that an agent slot was released so
+// every project may now be able to move.
+func (s *Service) SetSlotNotifier(fn func()) { s.wakeAll = fn }
 
 // New creates a card in draft, or at the entry column's ready when Submit is set.
 func (s *Service) New(ctx context.Context, req NewRequest) (Card, error) {

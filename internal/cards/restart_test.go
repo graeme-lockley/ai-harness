@@ -13,6 +13,8 @@ import (
 func TestRestart_ToActionFromDone(t *testing.T) {
 	ctx := context.Background()
 	f, id := landing(t)
+	var all int
+	f.svc.SetSlotNotifier(func() { all++ })
 	job := f.dispatch(t, id)
 	f.complete(t, execute.Result{RunID: job.RunID, Outcome: execute.Stuck, ExitCode: -1, Summary: "no card branch to land: facts.branch is not set"})
 	if c := f.position(t, id); c.Position != (Position{"ship", Done}) || !c.Failed {
@@ -27,6 +29,9 @@ func TestRestart_ToActionFromDone(t *testing.T) {
 		len(r[0]["fact_keys"].([]any)) != 0 {
 		t.Errorf("card restarted = %v", r)
 	}
+	if all != 0 {
+		t.Errorf("restart of a card holding no slot woke every project %d times", all)
+	}
 	if r := f.records(t, "workspace released"); len(r) == 0 {
 		t.Error("restart to action must release the workspace")
 	}
@@ -35,29 +40,36 @@ func TestRestart_ToActionFromDone(t *testing.T) {
 		t.Errorf("events = %v", ev)
 	}
 
-	// ToAction outside done is the same move as a plain restart.
-	f2 := runFixture(t, 1)
-	id2 := f2.at(t, "check")
+	// ToAction outside done is the same move as a plain restart, and frees the agent slot.
+	f2 := agentFixture(t, 1)
+	var woken int
+	f2.svc.SetSlotNotifier(func() { woken++ })
+	id2 := f2.at(t, "build")
 	must(t, f2.svc.Start(ctx, id2))
 	f2.exec(t, `UPDATE cards SET attempts = 1 WHERE id = ?`, id2)
 	job = f2.dispatch(t, id2)
 	f2.complete(t, execute.Result{RunID: job.RunID, Outcome: execute.Stuck, ExitCode: 1})
-	if c := f2.position(t, id2); !c.Failed || c.Position != (Position{"check", Doing}) {
+	if c := f2.position(t, id2); !c.Failed || c.Position != (Position{"build", Doing}) {
 		t.Fatalf("failed action = %+v", c)
 	}
 	got, err = f2.svc.Restart(ctx, id2, RestartRequest{ToAction: true})
 	must(t, err)
-	if got.Position != (Position{"check", Ready}) || got.Failed || got.Attempts != 0 || f2.free(t) != 1 {
+	if got.Position != (Position{"build", Ready}) || got.Failed || got.Attempts != 0 || f2.free(t) != 1 {
 		t.Errorf("restart outside done = %+v free %d", got, f2.free(t))
 	}
 	if ev := f2.events(t, id2); !strings.Contains(ev[len(ev)-1], `"from_sub_column":"doing"`) || !strings.Contains(ev[len(ev)-1], `"to":"action"`) {
 		t.Errorf("events = %v", ev)
+	}
+	if r := f2.records(t, "slot released"); len(r) != 1 || woken != 1 {
+		t.Errorf("restart to action: slot released = %v wakeAll = %d", r, woken)
 	}
 }
 
 func TestRestart_PublishRetryKeepsWorkspace(t *testing.T) {
 	ctx := context.Background()
 	f := runFixture(t, 1)
+	var all int
+	f.svc.SetSlotNotifier(func() { all++ })
 	id := f.at(t, "check")
 	must(t, f.svc.Start(ctx, id))
 	f.exec(t, `UPDATE cards SET sub_column = 'done' WHERE id = ?`, id)
@@ -76,6 +88,9 @@ func TestRestart_PublishRetryKeepsWorkspace(t *testing.T) {
 	}
 	if len(f.records(t, "workspace released")) != 0 {
 		t.Error("a publish retry keeps the workspace")
+	}
+	if all != 0 {
+		t.Errorf("a publish retry held no slot but woke every project %d times", all)
 	}
 	if r := f.records(t, "card restarted"); len(r) != 1 || r[0]["to"] != "publish" || r[0]["sub_column"] != Done {
 		t.Errorf("card restarted = %v", r)
