@@ -807,6 +807,115 @@ func TestConflicts_MergeTreeNoPaths(t *testing.T) {
 	}
 }
 
+func TestRebase_FastForwardsAndPushes(t *testing.T) {
+	bare, dir := landing(t)
+	testgit.Commit(t, bare, "main", "OTHER.md", "other\n")
+	before := rev(t, dir, "refs/heads/card")
+	var logBuf bytes.Buffer
+	got, err := (Exec{Log: slog.New(slog.NewJSONHandler(&logBuf, nil))}).Rebase(context.Background(), dir, "card")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got == before {
+		t.Fatal("card branch was not rebased")
+	}
+	if local := rev(t, dir, "refs/heads/card"); local != got {
+		t.Errorf("local card = %s, want %s", local, got)
+	}
+	if remote := rev(t, bare, "refs/heads/card"); remote != got {
+		t.Errorf("remote card = %s, want rebased tip %s", remote, got)
+	}
+	if ok, err := (Exec{}).IsAncestor(context.Background(), dir, "refs/remotes/origin/main", "refs/heads/card"); !ok || err != nil {
+		t.Errorf("rebased card is not a descendant of origin/main: %v, %v", ok, err)
+	}
+	logs := logBuf.String()
+	if !strings.Contains(logs, `"msg":"card branch rebased"`) || !strings.Contains(logs, `"branch":"card"`) || !strings.Contains(logs, `"commit":"`+got+`"`) || !strings.Contains(logs, `"dir":`) {
+		t.Errorf("INFO log missing card branch rebased:\n%s", logs)
+	}
+}
+
+func TestRebase_LeavesConflictForTheAgent(t *testing.T) {
+	bare, dir := landing(t)
+	testgit.Write(t, filepath.Join(dir, "README.md"), "card side\n")
+	testgit.Run(t, dir, "-c", "commit.gpgsign=false", "commit", "-am", "card readme")
+	testgit.Commit(t, bare, "main", "README.md", "main side\n")
+	_, err := (Exec{}).Rebase(context.Background(), dir, "card")
+	if err == nil || err.Error() != "rebase of card onto origin/main conflicts in: README.md" {
+		t.Fatalf("err = %v", err)
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, ".git", "rebase-merge")); statErr != nil {
+		t.Fatalf("rebase was aborted, not left for the agent: %v", statErr)
+	}
+	_, err = (Exec{}).Rebase(context.Background(), dir, "card")
+	if err == nil || !strings.Contains(err.Error(), "a rebase is already in progress") {
+		t.Fatalf("second rebase = %v, want the interrupted rebase reported", err)
+	}
+}
+
+func TestRebase_AlreadyUpToDate(t *testing.T) {
+	_, dir := landing(t)
+	before := rev(t, dir, "refs/heads/card")
+	for i := 0; i < 2; i++ {
+		got, err := (Exec{}).Rebase(context.Background(), dir, "card")
+		if err != nil || got != before {
+			t.Fatalf("rebase %d = %q, %v; want %q", i, got, err, before)
+		}
+	}
+}
+
+func TestRebase_RemoteGone(t *testing.T) {
+	bare, dir := landing(t)
+	if err := os.RemoveAll(bare); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (Exec{}).Rebase(context.Background(), dir, "card"); err == nil {
+		t.Fatal("expected a missing remote to fail")
+	}
+}
+
+func TestRebase_FailsWithoutConflict(t *testing.T) {
+	_, dir := landing(t)
+	stubGit(t, func(args []string) (bool, string, error) {
+		if args[0] == "rebase" || args[0] == "diff" {
+			return true, "", errors.New("no identity")
+		}
+		return false, "", nil
+	})
+	_, err := (Exec{}).Rebase(context.Background(), dir, "card")
+	if err == nil || err.Error() != "rebase of card onto origin/main failed: no identity" {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestRebase_TipError(t *testing.T) {
+	_, dir := landing(t)
+	stubGit(t, func(args []string) (bool, string, error) {
+		if args[0] == "rev-parse" && len(args) == 2 && args[1] == "refs/heads/card" {
+			return true, "", errors.New("boom")
+		}
+		return false, "", nil
+	})
+	if _, err := (Exec{}).Rebase(context.Background(), dir, "card"); err == nil || err.Error() != "boom" {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestRebase_LeaseLosesToAHumanPush(t *testing.T) {
+	bare, dir := landing(t)
+	if _, err := (Exec{}).Rebase(context.Background(), dir, "card"); err != nil {
+		t.Fatal(err)
+	}
+	testgit.Commit(t, bare, "card", "HUMAN.md", "human\n")
+	human := rev(t, bare, "refs/heads/card")
+	_, err := (Exec{}).Rebase(context.Background(), dir, "card")
+	if err == nil || !strings.HasPrefix(err.Error(), "push card branch card failed:") {
+		t.Fatalf("err = %v, want a rejected lease", err)
+	}
+	if got := rev(t, bare, "refs/heads/card"); got != human {
+		t.Errorf("remote card = %s, want the human's commit %s kept", got, human)
+	}
+}
+
 func TestIsAncestor(t *testing.T) {
 	_, dir := landing(t)
 	ctx := context.Background()

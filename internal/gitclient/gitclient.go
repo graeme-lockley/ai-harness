@@ -147,7 +147,10 @@ func (e Exec) Land(ctx context.Context, dir, branch string, out io.Writer) (Land
 		if err != nil {
 			return Landing{}, err
 		}
-		oldRemote, _ := runGit(ctx, e.Log, dir, "rev-parse", "refs/remotes/origin/"+branch)
+		oldRemote, err := runGit(ctx, e.Log, dir, "rev-parse", "refs/remotes/origin/"+branch)
+		if err != nil {
+			oldRemote = ""
+		}
 		if _, err := runGit(ctx, e.Log, dir, "push", "--force-with-lease="+ref(branch)+":"+oldRemote, "origin", "--", ref(branch)+":"+ref(branch)); err != nil {
 			return Landing{}, fmt.Errorf("push card branch %s failed: %w", branch, err)
 		}
@@ -207,6 +210,44 @@ func mergeTreePaths(out string) []string {
 	return paths
 }
 
+// Rebase fetches origin, rebases branch onto refs/remotes/origin/main in the clone at dir and
+// pushes the result to origin/<branch> with a lease, returning the new tip. A rebase that
+// conflicts is left in place for a human or agent to resolve, and the conflicted paths are
+// returned in the error; an interrupted rebase already in the clone is reported, not continued.
+func (e Exec) Rebase(ctx context.Context, dir, branch string) (string, error) {
+	if path := e.rebasePath(ctx, dir); path != "" {
+		return "", fmt.Errorf("a rebase is already in progress in %s (%s): resolve it or run git rebase --abort", dir, path)
+	}
+	// Pin the lease to the remote tip this clone last knew, before the fetch: a commit pushed to
+	// the branch meanwhile moves origin/<branch> under the fetch, and the lease then fails
+	// instead of overwriting it.
+	oldRemote, err := runGit(ctx, e.Log, dir, "rev-parse", "refs/remotes/origin/"+branch)
+	if err != nil {
+		oldRemote = ""
+	}
+	if _, err := runGit(ctx, e.Log, dir, "fetch", "origin"); err != nil {
+		return "", err
+	}
+	if _, err := runGit(ctx, e.Log, dir, "rebase", "refs/remotes/origin/main", "--", branch); err != nil {
+		files := e.unmerged(ctx, dir)
+		if files == "" {
+			return "", fmt.Errorf("rebase of %s onto origin/main failed: %w", branch, err)
+		}
+		return "", fmt.Errorf("rebase of %s onto origin/main conflicts in: %s", branch, strings.Join(strings.Split(files, "\n"), ", "))
+	}
+	tip, err := runGit(ctx, e.Log, dir, "rev-parse", ref(branch))
+	if err != nil {
+		return "", err
+	}
+	if _, err := runGit(ctx, e.Log, dir, "push", "--force-with-lease="+ref(branch)+":"+oldRemote, "origin", "--", ref(branch)+":"+ref(branch)); err != nil {
+		return "", fmt.Errorf("push card branch %s failed: %w", branch, err)
+	}
+	if e.Log != nil {
+		e.Log.InfoContext(ctx, "card branch rebased", "dir", dir, "branch", branch, "commit", tip)
+	}
+	return tip, nil
+}
+
 // nonFastForward reports whether err is git refusing a push because main moved under it,
 // the one rejection a fetch, rebase and retry can fix. Auth, protected-branch and hook
 // rejections are not retried.
@@ -242,37 +283,55 @@ func (e Exec) landedMarker(ctx context.Context, dir, branch string) (string, err
 	return fields[0], nil
 }
 
-// clearRebase aborts a rebase a killed land left behind, which would otherwise make every
-// later land see uncommitted changes. Both rebase backends are checked; a failure to ask git
-// where they live is treated as no rebase in progress.
-func (e Exec) clearRebase(ctx context.Context, dir, branch string, out io.Writer) {
+// rebasePath returns the path of a rebase git left in the clone at dir, or "" when none is in
+// progress or git cannot say where it would live.
+func (e Exec) rebasePath(ctx context.Context, dir string) string {
 	for _, name := range []string{"rebase-merge", "rebase-apply"} {
 		path, err := runGit(ctx, e.Log, dir, "rev-parse", "--git-path", name)
 		if err != nil {
-			return
+			return ""
 		}
 		if !filepath.IsAbs(path) {
 			path = filepath.Join(dir, path)
 		}
-		if _, err := os.Stat(path); err != nil {
-			continue
+		if _, err := os.Stat(path); err == nil {
+			return path
 		}
-		abortCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), abortTimeout)
-		_, _ = runGit(abortCtx, e.Log, dir, "rebase", "--abort")
-		cancel()
-		if e.Log != nil {
-			e.Log.InfoContext(ctx, "cleared interrupted rebase", "dir", dir, "branch", branch)
-		}
-		fmt.Fprintf(out, "harness: cleared interrupted rebase in %s\n", dir)
+	}
+	return ""
+}
+
+// clearRebase aborts a rebase a killed land left behind, which would otherwise make every
+// later land see uncommitted changes. Both rebase backends are checked; a failure to ask git
+// where they live is treated as no rebase in progress.
+func (e Exec) clearRebase(ctx context.Context, dir, branch string, out io.Writer) {
+	if e.rebasePath(ctx, dir) == "" {
 		return
 	}
+	abortCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), abortTimeout)
+	_, _ = runGit(abortCtx, e.Log, dir, "rebase", "--abort")
+	cancel()
+	if e.Log != nil {
+		e.Log.InfoContext(ctx, "cleared interrupted rebase", "dir", dir, "branch", branch)
+	}
+	fmt.Fprintf(out, "harness: cleared interrupted rebase in %s\n", dir)
+}
+
+// unmerged lists the paths a failed rebase left unmerged, one per line; a failed diff leaves
+// none.
+func (e Exec) unmerged(ctx context.Context, dir string) string {
+	files, err := runGit(ctx, e.Log, dir, "diff", "--name-only", "--diff-filter=U")
+	if err != nil {
+		return ""
+	}
+	return files
 }
 
 // conflict aborts a failed rebase of branch and describes it by its conflicted files. A rebase
 // that failed before starting (no identity, say) has nothing to list or abort, so both are best
 // effort and the rebase's own error is the description.
 func (e Exec) conflict(ctx context.Context, dir, branch string, rebaseErr error) error {
-	files, _ := runGit(ctx, e.Log, dir, "diff", "--name-only", "--diff-filter=U")
+	files := e.unmerged(ctx, dir)
 	abortCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), abortTimeout)
 	defer cancel()
 	_, _ = runGit(abortCtx, e.Log, dir, "rebase", "--abort")
