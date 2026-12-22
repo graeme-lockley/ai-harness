@@ -342,7 +342,6 @@ func (e *Executor) runLand(ctx context.Context, job Job, logf io.Writer, res *Re
 type pushError struct{ err error }
 
 func (e pushError) Error() string { return e.err.Error() }
-func (e pushError) Unwrap() error { return e.err }
 
 // land does runLand's git work and checks its evidence. tctx bounds the push; ctx, with its
 // own MirrorPullTimeout, bounds the pull and the ancestry check that follow the push.
