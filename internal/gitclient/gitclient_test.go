@@ -726,6 +726,17 @@ func TestLand_GitErrors(t *testing.T) {
 	}
 }
 
+func TestCurrentBranch(t *testing.T) {
+	_, dir := landing(t)
+	got, err := (Exec{}).CurrentBranch(context.Background(), dir)
+	if err != nil || got != "card" {
+		t.Errorf("CurrentBranch = %q, %v; want card", got, err)
+	}
+	if _, err := (Exec{}).CurrentBranch(context.Background(), t.TempDir()); err == nil {
+		t.Error("expected CurrentBranch outside a repo to fail")
+	}
+}
+
 func TestConflicts_Clean(t *testing.T) {
 	bare, dir := landing(t)
 	testgit.Commit(t, bare, "main", "OTHER.md", "other\n")

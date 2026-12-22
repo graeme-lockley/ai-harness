@@ -173,6 +173,11 @@ func (e Exec) Land(ctx context.Context, dir, branch string, out io.Writer) (Land
 	return Landing{}, fmt.Errorf("push to main failed %d times: %w", LandTries, pushErr)
 }
 
+// CurrentBranch reports the branch checked out in the clone at dir.
+func (e Exec) CurrentBranch(ctx context.Context, dir string) (string, error) {
+	return runGit(ctx, e.Log, dir, "symbolic-ref", "--short", "HEAD")
+}
+
 // Conflicts fetches origin and reports the paths that conflict when branch is rebased onto
 // origin/main, without touching the work tree. Empty means the branch rebases cleanly.
 func (e Exec) Conflicts(ctx context.Context, dir, branch string) ([]string, error) {

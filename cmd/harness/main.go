@@ -21,6 +21,7 @@ import (
 	"github.com/graeme-lockley/ai-harness/api"
 	"github.com/graeme-lockley/ai-harness/internal/boardstream"
 	"github.com/graeme-lockley/ai-harness/internal/cardfile"
+	"github.com/graeme-lockley/ai-harness/internal/gitclient"
 	"github.com/graeme-lockley/ai-harness/internal/requirements"
 	"github.com/graeme-lockley/ai-harness/internal/runtime"
 )
@@ -50,7 +51,13 @@ sends it back to its column's ready and discards its workspace; --fact merges fa
 check runs inside a command step without the server: it reads $HARNESS_REQUIREMENTS and the
 card at $HARNESS_CARD or --file, prints ok or what the column's card gates find unmet, and
 exits 0 when all are met, else 1)`,
-	"health":  "Usage: harness health [--addr host:port]",
+	"health": "Usage: harness health [--addr host:port]",
+	"branch": `Usage: harness branch check [--branch <name>] [--dir <path>]
+       harness branch rebase [--branch <name>] [--dir <path>]
+(check exits 0 when the branch rebases cleanly onto origin/main, 1 with the conflicted paths on
+stdout, 2 when it cannot check; rebase rebases onto origin/main and pushes the branch with a
+lease; --branch defaults to facts.branch from $HARNESS_FACTS, else the current branch, and main
+is refused)`,
 	"project": "Usage: harness project add <github-url> [--addr host:port]",
 	"status": `Usage: harness status [--project owner/repo] [--board <id>] [--json | --watch] [--addr host:port]
 (--watch needs --project and --board: it redraws the board on every change, reconnecting when the
@@ -60,16 +67,18 @@ stream closes, until Ctrl-C)`,
 // commandFlags lists the flags each command or card subcommand accepts besides --addr, marking
 // those that take a value.
 var commandFlags = map[string]map[string]bool{
-	"agents":     {"--json": false},
-	"logs":       {"-f": false, "--follow": false, "--card": false},
-	"status":     {"--json": false, "--project": true, "--board": true, "--watch": false},
-	"card new":   {"--board": true, "--template": true, "--project": true, "--from": true, "--submit": false},
-	"card edit":  {"--from": true},
-	"card show":  {"--json": false},
-	"card check": {"--file": true},
-	"answer":     {"--pass": false, "--fail": false, "--note": true, "--fact": true},
-	"reorder":    {"--top": false, "--up": false, "--down": false},
-	"restart":    {"--to-action": false, "--fact": true},
+	"agents":        {"--json": false},
+	"logs":          {"-f": false, "--follow": false, "--card": false},
+	"status":        {"--json": false, "--project": true, "--board": true, "--watch": false},
+	"card new":      {"--board": true, "--template": true, "--project": true, "--from": true, "--submit": false},
+	"card edit":     {"--from": true},
+	"card show":     {"--json": false},
+	"card check":    {"--file": true},
+	"branch check":  {"--branch": true, "--dir": true},
+	"branch rebase": {"--branch": true, "--dir": true},
+	"answer":        {"--pass": false, "--fail": false, "--note": true, "--fact": true},
+	"reorder":       {"--top": false, "--up": false, "--down": false},
+	"restart":       {"--to-action": false, "--fact": true},
 }
 
 func main() {
@@ -105,7 +114,7 @@ func run(
 	}
 	rest := args[1:]
 	key := cmd
-	if cmd == "card" && len(rest) > 0 {
+	if (cmd == "card" || cmd == "branch") && len(rest) > 0 {
 		key = cmd + " " + rest[0]
 	}
 	var pos, facts []string
@@ -188,6 +197,16 @@ func run(
 			fmt.Fprintln(stderr, commandUsage[cmd])
 			return 2
 		}
+	case "branch":
+		switch {
+		case key == "branch check" && len(pos) == 1:
+			return cmdBranch(stdout, stderr, getenv, gitclient.Exec{}, "check", flags)
+		case key == "branch rebase" && len(pos) == 1:
+			return cmdBranch(stdout, stderr, getenv, gitclient.Exec{}, "rebase", flags)
+		default:
+			fmt.Fprintln(stderr, commandUsage[cmd])
+			return 2
+		}
 	case "answer":
 		req, ok := answerRequest(flags, facts)
 		if len(pos) != 1 || !ok {
@@ -263,6 +282,8 @@ Commands:
   card edit <card> [--from <file|->]           replace a draft's content (default stdin)
   card show <card> [--json]                    print a card file and its position
   card check [--file <card.md>]                in a command step, check the card against its column's card gates
+  branch check [--branch <name>] [--dir <path>]  check the branch still rebases onto origin/main (0 clean, 1 conflicts, 2 cannot check)
+  branch rebase [--branch <name>] [--dir <path>] rebase the branch onto origin/main and push it with a lease
   answer <card> --pass|--fail --note <text>    answer the human step a card waits on ([--fact k=v]...)
   reorder <card> --top|--up|--down             move a card within its sub-column
   restart <card> [--to-action] [--fact k=v]...  clear failed: retry the publish in done, or --to-action back to ready (discards workspace)
@@ -274,7 +295,63 @@ Environment:
   HARNESS_ADDR          default server address (default %s)
   HARNESS_REQUIREMENTS  the card requirements card check reads (set by the harness in a command step)
   HARNESS_CARD          the card file card check reads without --file (set by the harness)
+  HARNESS_FACTS         the card's facts JSON, for facts.branch in branch check and branch rebase
 `, runtime.DefaultListen)
+}
+
+// cmdBranch runs `branch check` or `branch rebase` in dir without the server: check exits 0
+// when the branch rebases cleanly onto origin/main, 1 with the conflicted paths on stdout, 2
+// when it cannot check; rebase rebases onto origin/main and pushes with a lease.
+func cmdBranch(stdout, stderr io.Writer, getenv func(string) string, git gitclient.Exec, sub string, flags map[string]string) int {
+	ctx := context.Background()
+	dir := flags["--dir"]
+	branch := flags["--branch"]
+	if branch == "" {
+		branch = factsBranch(getenv("HARNESS_FACTS"))
+	}
+	if branch == "" {
+		current, err := git.CurrentBranch(ctx, dir)
+		if err != nil {
+			fmt.Fprintf(stderr, "no --branch or facts.branch, and the current branch cannot be read: %v\n", err)
+			return 2
+		}
+		branch = current
+	}
+	if branch == "main" {
+		fmt.Fprintln(stderr, "refusing to run branch "+sub+" on main: product work is on a card branch")
+		return 2
+	}
+	if sub == "check" {
+		files, err := git.Conflicts(ctx, dir, branch)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+		if len(files) == 0 {
+			return 0
+		}
+		fmt.Fprintf(stdout, "conflicts with origin/main in: %s\n", strings.Join(files, ", "))
+		return 1
+	}
+	commit, err := git.Rebase(ctx, dir, branch)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "rebased %s onto origin/main at %s\n", branch, commit)
+	return 0
+}
+
+// factsBranch reads facts.branch from the HARNESS_FACTS JSON, or "" when it is absent or
+// unreadable.
+func factsBranch(raw string) string {
+	var facts struct {
+		Branch string `json:"branch"`
+	}
+	if json.Unmarshal([]byte(raw), &facts) != nil {
+		return ""
+	}
+	return facts.Branch
 }
 
 func cmdHealth(stdout io.Writer, client *http.Client, addr string) error {
