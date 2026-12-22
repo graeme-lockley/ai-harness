@@ -18,7 +18,74 @@ export function metaBits(card) {
   return bits.join(" · ");
 }
 
-export function cardHTML(c, where, { selected, positions }) {
+const blocksIndex = new WeakMap();
+
+// depMatch resolves a declared dependency (a full id or unique prefix) against index.
+function depMatch(ref, index) {
+  if (index.has(ref)) return [ref, index.get(ref)];
+  const hits = [];
+  for (const [id, entry] of index) if (id.startsWith(ref)) hits.push([id, entry]);
+  return hits.length === 1 ? hits[0] : [null, null];
+}
+
+// depIndex maps every card on a board, holding columns included, to its title, position and
+// whether it is closed, and remembers the reverse blocks edges for blocksHTML.
+export function depIndex(board) {
+  const index = new Map();
+  const cards = [];
+  const add = (list) => {
+    for (const c of list || []) {
+      cards.push(c);
+      index.set(c.id, { title: c.title, position: where(c), closed: c.position.column === "closed" });
+    }
+  };
+  for (const col of board.columns || []) for (const sub of ["ready", "doing", "done", "published"]) add(col[sub]);
+  add(board.draft);
+  add(board.closed);
+  add(board.stranded);
+  const blocks = new Map();
+  for (const c of cards) {
+    for (const ref of c.depends_on || []) {
+      const [id] = depMatch(ref, index);
+      if (!id) continue;
+      const list = blocks.get(id) || [];
+      if (!list.includes(c.id)) list.push(c.id);
+      blocks.set(id, list);
+    }
+  }
+  blocksIndex.set(index, blocks);
+  return index;
+}
+
+function depChip(ref, index) {
+  const [, d] = depMatch(ref, index);
+  const cls = d?.closed ? "dep ok" : "dep wait";
+  const title = d ? `${d.title} · ${d.position}` : `unknown ${ref}`;
+  return `<span class="${cls}" data-dep="${esc(ref)}" title="${esc(title)}">${esc(short(ref))}</span>`;
+}
+
+function depItem(ref, index) {
+  const [id, d] = depMatch(ref, index);
+  if (!d) return `<li class="dep wait" data-id="${esc(ref)}"><span class="unresolved">unknown</span> ${esc(short(ref))}</li>`;
+  const cls = d.closed ? "dep ok" : "dep wait";
+  return `<li class="${cls}" data-id="${esc(id)}" title="${esc(d.title)} · ${esc(d.position)}">${esc(short(ref))} ${esc(d.title)} <small>${esc(d.position)}</small></li>`;
+}
+
+function depList(title, ids, index) {
+  if (!ids?.length) return "";
+  return `<div class="deps"><strong>${title}</strong><ul>${ids.map((ref) => depItem(ref, index)).join("")}</ul></div>`;
+}
+
+export function dependsHTML(card, index) {
+  return depList("Depends on", card?.depends_on || [], index);
+}
+
+export function blocksHTML(card, index) {
+  const blocks = blocksIndex.get(index);
+  return depList("Blocks", blocks?.get(card.id) || [], index);
+}
+
+export function cardHTML(c, where, { selected, positions, index = new Map() }) {
   const prev = positions.get(c.id);
   const moved = prev !== undefined && prev !== where;
   positions.set(c.id, where);
@@ -33,6 +100,8 @@ export function cardHTML(c, where, { selected, positions }) {
   if (c.failed) tags.push(`<span class="tag fail">failed</span>`);
   if (c.running) tags.push(`<span class="tag run">▶ ${esc(c.running)}</span>`);
   if (c.awaiting) tags.push(`<span class="tag wait">awaits ${esc(c.awaiting)}</span>`);
+  if (c.waiting_on?.length) tags.push(`<span class="tag wait">wait ${c.waiting_on.length}</span>`);
+  for (const ref of c.depends_on || []) tags.push(depChip(ref, index));
   if (c.attempts) tags.push(`<span class="tag">tries ${c.attempts}</span>`);
   return `<div class="${cls.join(" ")}" data-id="${c.id}"><div class="t">${esc(c.title)}</div><div class="m">${tags.join("")}</div></div>`;
 }
@@ -46,7 +115,8 @@ export function holdingHTML(name, cards, ctx) {
 }
 
 export function boardHTML(b, ctx) {
-  const parts = [holdingHTML("draft", b.draft, ctx)];
+  const indexed = { ...ctx, index: ctx.index || depIndex(b) };
+  const parts = [holdingHTML("draft", b.draft, indexed)];
   for (const col of b.columns) {
     const subs = ["ready", "doing", "done"];
     if (col.publish !== "keep" || col.published?.length) subs.push("published");
@@ -56,11 +126,11 @@ export function boardHTML(b, ctx) {
     parts.push(`<div class="column${col.full ? " full" : ""}">
       <h2><span>${esc(col.id)}${col.id === b.entry ? " ⤵" : ""}</span><span>${count}</span></h2>
       <div class="cmeta">${esc(meta)}</div>
-      ${subs.map((s) => `<div class="sub"><div class="sub-name">${s}</div>${listHTML(col[s], `${col.id}/${s}`, ctx)}</div>`).join("")}
+      ${subs.map((s) => `<div class="sub"><div class="sub-name">${s}</div>${listHTML(col[s], `${col.id}/${s}`, indexed)}</div>`).join("")}
     </div>`);
   }
-  parts.push(holdingHTML("closed", b.closed, ctx));
-  if (b.stranded?.length) parts.push(holdingHTML("stranded", b.stranded, ctx));
+  parts.push(holdingHTML("closed", b.closed, indexed));
+  if (b.stranded?.length) parts.push(holdingHTML("stranded", b.stranded, indexed));
   return parts.join("");
 }
 

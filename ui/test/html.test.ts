@@ -1,5 +1,19 @@
 import { describe, expect, test } from "bun:test";
-import { actionsHTML, agentsHTML, boardHTML, cardHTML, esc, holdingHTML, listHTML, metaBits, short, where } from "../src/html";
+import {
+  actionsHTML,
+  agentsHTML,
+  blocksHTML,
+  boardHTML,
+  cardHTML,
+  dependsHTML,
+  depIndex,
+  esc,
+  holdingHTML,
+  listHTML,
+  metaBits,
+  short,
+  where,
+} from "../src/html";
 
 const ID = "386573dd-aaaa-bbbb-cccc-000000000001";
 
@@ -134,6 +148,138 @@ describe("boardHTML", () => {
     expect(html).not.toContain("stranded");
     expect(html).toContain("build · wip ∞");
     expect(html).not.toContain("publish:");
+  });
+});
+
+describe("dependency chips, index and drawer lists", () => {
+  const A = "aaaaaaaa-1111-2222-3333-444444444444";
+  const B = "bbbbbbbb-1111-2222-3333-444444444444";
+  const C = "cccccccc-1111-2222-3333-444444444444";
+  const D = "dddddddd-1111-2222-3333-444444444444";
+
+  const depBoard = () => ({
+    draft: [],
+    entry: "deps",
+    columns: [
+      {
+        id: "deps",
+        action: "agent",
+        wip: null,
+        gates: ["dependencies"],
+        publish: "keep",
+        full: false,
+        ready: [],
+        doing: [
+          card({
+            id: C,
+            title: "Child",
+            position: { column: "deps", sub_column: "doing" },
+            depends_on: [short(A), B, "ffffffff"],
+            waiting_on: [B, "ffffffff"],
+          }),
+        ],
+        done: [],
+        published: [],
+      },
+      {
+        id: "build",
+        action: "agent",
+        wip: null,
+        gates: [],
+        publish: "keep",
+        full: false,
+        ready: [card({ id: B, title: "Open dep", position: { column: "build", sub_column: "ready" }, depends_on: [A] })],
+        doing: [],
+        done: [],
+        published: [],
+      },
+      {
+        id: "review",
+        action: "human",
+        wip: null,
+        gates: [],
+        publish: "keep",
+        full: false,
+        ready: [card({ id: D, title: "Grandchild", position: { column: "review", sub_column: "ready" }, depends_on: [C, C] })],
+        doing: [],
+        done: [],
+        published: [],
+      },
+    ],
+    closed: [card({ id: A, title: "Done dep", position: { column: "closed" } })],
+    stranded: [],
+  });
+
+  test("depIndex records title, position and closed for every card, holding columns included", () => {
+    const index = depIndex(depBoard());
+    expect(index.get(A)).toEqual({ title: "Done dep", position: "closed", closed: true });
+    expect(index.get(B)).toEqual({ title: "Open dep", position: "build / ready", closed: false });
+    expect(index.get(C)).toEqual({ title: "Child", position: "deps / doing", closed: false });
+    expect(index.get("ffffffff")).toBeUndefined();
+    expect(depIndex({}).size).toBe(0);
+  });
+
+  test("cardHTML draws a closed or open dep chip and a wait badge, and boardHTML passes the index", () => {
+    const index = depIndex(depBoard());
+    const html = cardHTML(depBoard().columns[0].doing[0], "deps/doing", {
+      selected: null,
+      positions: new Map<string, string>(),
+      index,
+    });
+    expect(html).toContain(`<span class="dep ok" data-dep="${short(A)}" title="Done dep · closed">aaaaaaaa</span>`);
+    expect(html).toContain(`<span class="dep wait" data-dep="${B}" title="Open dep · build / ready">bbbbbbbb</span>`);
+    expect(html).toContain(`<span class="dep wait" data-dep="ffffffff" title="unknown ffffffff">ffffffff</span>`);
+    expect(html).toContain(`<span class="tag wait">wait 2</span>`);
+    const board = boardHTML(depBoard(), ctx());
+    expect(board).toContain(`title="Open dep · build / ready"`);
+    expect(board).toContain(`<span class="tag wait">wait 2</span>`);
+  });
+
+  test("dependsHTML lists resolved and unresolved dependencies, and blocksHTML lists dependents", () => {
+    const board = depBoard();
+    const index = depIndex(board);
+    const depends = dependsHTML(board.columns[0].doing[0], index);
+    expect(depends).toContain("<strong>Depends on</strong>");
+    expect(depends).toContain(`<li class="dep ok" data-id="${A}" title="Done dep · closed">aaaaaaaa Done dep <small>closed</small></li>`);
+    expect(depends).toContain(`<li class="dep wait" data-id="${B}" title="Open dep · build / ready">bbbbbbbb Open dep <small>build / ready</small></li>`);
+    expect(depends).toContain(`<li class="dep wait" data-id="ffffffff"><span class="unresolved">unknown</span> ffffffff</li>`);
+    expect(dependsHTML(card({ id: C }), index)).toBe("");
+    expect(dependsHTML(card({ id: C }), new Map())).toBe("");
+
+    expect(blocksHTML(board.columns[0].doing[0], index)).toContain("<strong>Blocks</strong>");
+    expect(blocksHTML(board.columns[0].doing[0], index)).toContain("dddddddd Grandchild <small>review / ready</small>");
+    const blocks = blocksHTML(board.closed[0], index);
+    expect(blocks).toContain("bbbbbbbb Open dep");
+    expect(blocks).toContain("cccccccc Child");
+    expect(blocksHTML(card({ id: "zzzzzzzz" }), index)).toBe("");
+    expect(blocksHTML(card({ id: C }), new Map())).toBe("");
+  });
+
+  test("an ambiguous prefix stays unresolved", () => {
+    const one = "abcdef01-0000-0000-0000-000000000001";
+    const two = "abcdef01-0000-0000-0000-000000000002";
+    const board = {
+      columns: [
+        {
+          id: "deps",
+          ready: [card({ id: one, title: "One", depends_on: ["abcdef01"] })],
+          doing: [card({ id: two, title: "Two" })],
+          done: [],
+          published: [],
+        },
+      ],
+      closed: [],
+    };
+    const index = depIndex(board);
+    const html = dependsHTML(board.columns[0].ready[0], index);
+    expect(html).toContain(`<li class="dep wait" data-id="abcdef01"><span class="unresolved">unknown</span> abcdef01</li>`);
+    expect(blocksHTML(board.columns[0].doing[0], index)).toBe("");
+    const chip = cardHTML(board.columns[0].ready[0], "deps/ready", {
+      selected: null,
+      positions: new Map<string, string>(),
+      index,
+    });
+    expect(chip).toContain(`<span class="dep wait" data-dep="abcdef01" title="unknown abcdef01">abcdef01</span>`);
   });
 });
 

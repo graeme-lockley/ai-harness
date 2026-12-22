@@ -7,7 +7,7 @@
 // this rule to live in (docs/README.md says UI presentation is outside the docs spine).
 import mermaid from "mermaid";
 import { renderMarkdown } from "./markdown";
-import { actionsHTML, agentsHTML, boardHTML, esc, metaBits, short } from "./html";
+import { actionsHTML, agentsHTML, blocksHTML, boardHTML, dependsHTML, depIndex, esc, metaBits, short } from "./html";
 import { api, wsURL } from "./api";
 
 // Card bodies are agent-written and agents read steerable repo content, so Mermaid must not
@@ -104,11 +104,51 @@ function applyBoard(board) {
 
 function renderBoard() {
   $("board").innerHTML = boardHTML(state.data, { selected: state.selected, positions: state.positions });
+  paintDependencyHighlight(state.selected);
+}
+
+function boardCards(board) {
+  const cards = [];
+  for (const col of board?.columns || []) {
+    for (const sub of ["ready", "doing", "done", "published"]) cards.push(...(col[sub] || []));
+  }
+  cards.push(...(board?.draft || []), ...(board?.closed || []), ...(board?.stranded || []));
+  return cards;
+}
+
+// paintDependencyHighlight marks the focused card's dependencies (dep-of) and the cards that
+// depend on it (blocks) on the board.
+function paintDependencyHighlight(id) {
+  for (const el of document.querySelectorAll("#board .card")) el.classList.remove("dep-of", "blocks");
+  if (!id || !state.data) return;
+  const cards = boardCards(state.data);
+  const focus = state.card?.id === id ? state.card : cards.find((c) => c.id === id);
+  const mark = (cardId, cls) => {
+    const el = document.querySelector(`#board .card[data-id="${cardId}"]`);
+    if (el) el.classList.add(cls);
+  };
+  for (const ref of focus?.depends_on || []) {
+    const hits = cards.filter((c) => c.id === ref || c.id.startsWith(ref));
+    if (hits.length === 1) mark(hits[0].id, "dep-of");
+  }
+  for (const c of cards) {
+    if (c.id !== id && (c.depends_on || []).some((ref) => id === ref || id.startsWith(ref))) mark(c.id, "blocks");
+  }
 }
 
 $("board").addEventListener("click", (e) => {
   const el = e.target.closest(".card");
   if (el) openCard(el.dataset.id);
+});
+
+$("board").addEventListener("mouseover", (e) => {
+  const el = e.target.closest(".card");
+  if (el && !el.contains(e.relatedTarget)) paintDependencyHighlight(el.dataset.id);
+});
+
+$("board").addEventListener("mouseout", (e) => {
+  const el = e.target.closest(".card");
+  if (el && !el.contains(e.relatedTarget)) paintDependencyHighlight(state.selected);
 });
 
 // ---------- agents ----------
@@ -205,6 +245,8 @@ function renderCard() {
   const c = state.card;
   $("d-title").textContent = c.title;
   $("d-meta").textContent = metaBits(c);
+  const index = depIndex(state.data || {});
+  $("d-deps").innerHTML = dependsHTML(c, index) + blocksHTML(c, index);
 
   const fm = Object.entries(c.fields || {}).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(typeof v === "string" ? v : JSON.stringify(v))}</td></tr>`);
   const facts = Object.entries(c.facts || {}).map(([k, v]) => `<tr><td>fact: ${esc(k)}</td><td><code>${esc(typeof v === "string" ? v : JSON.stringify(v))}</code></td></tr>`);
