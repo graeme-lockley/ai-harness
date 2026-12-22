@@ -306,9 +306,10 @@ is **`project purge`** (later); see **Project add and soft remove**.
 `land` runs in the execution plane, in the **card workspace**, delegated like other long work.
 It never uses `repos/<project>/` as its working tree. Conflict and retry loops stay Technical
 design; Architecture requires that a land conflict surfaces in the run summary by naming the
-conflicted files, fails the card in `done` with its workspace, branch and slot, and is retried
-only by `restart` after a human fixes the branch (Conceptual failure table), not as a silent
-coordinator guess.
+conflicted files, fails the card in `done` with its workspace and branch (its agent slot was
+released when it reached `done`), and is retried only by `restart` after a human fixes the
+branch, or sent back to the column's action with `restart --to-action` (Conceptual failure
+table), not as a silent coordinator guess.
 
 ## Card history (event kinds)
 
