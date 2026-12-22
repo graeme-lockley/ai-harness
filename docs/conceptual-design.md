@@ -624,8 +624,12 @@ Rules:
   coordinator integrating that work onto `main` in the **same workspace**, then pulling
   `repos/<project>/`. `land` merges product code only; the card file is gitignored and already
   harvested into the store. Agents collide like people: concurrent integration is ordinary git
-  contention. A conflicted rebase is surfaced in the run summary by naming the conflicted files,
-  the card fails in `done`, and a human fixes the branch and runs `restart`. On-`main` evidence
+  contention. A branch that no longer rebases onto `main` is caught before land: build's first
+  step rebases the card branch onto `origin/main` and pushes it with a lease, so the agent
+  resolves the conflict with the card's context, and a deterministic gate in `review` and `pr`
+  sends a later conflict back to `build` through `rework` naming the conflicted files. Only if
+  a conflict appears after that check does `land` surface it in the run summary: the card fails
+  in `done`, and a human fixes the branch and runs `restart`. On-`main` evidence
   is the card branch tip that a land pushed — proved by its landed marker ref and recorded as
   `facts.sha` — reachable from `main` in the pulled `repos/<project>/` mirror. Binding:
   [ADR-0002](adr/0002-land-in-workspace-repos-pull-only.md).
@@ -1169,9 +1173,10 @@ space cannot take every child, the emit is held until it can. It is not applied 
 | Action returns `stuck` | The action stopped short of `ok`. Count a failed attempt, harvest, retry the action with the summary appended, same allocation |
 | `card` gate fails | Retry the action, with the list of unmet requirements appended |
 | `command` gate fails | Retry the action, with the gate output appended to the prompt |
+| Branch no longer rebases onto `main` | Build's first step rebases the card branch onto `origin/main` and pushes it with a lease, so the agent resolves the conflict with the card's context. `review` and `pr` check it as a deterministic gate, so a later conflict fails there and goes back to `build` through `rework` naming the conflicted files instead of failing the card in `done` |
 | `llm` gate returns `fail` | Retry the action, with the verdict and reasons appended |
 | `human` gate returns `fail` | Retry the action, with the human's note appended |
-| Publish fails | Mark the card `failed` in `done`, keeping its workspace and branch (its agent slot was released on entering `done`). `restart` retries only the publish, or `--to-action` sends the card back to the column's action; `land` surfaces a git conflict by naming the conflicted files in the run summary |
+| Publish fails | Mark the card `failed` in `done`, keeping its workspace and branch (its agent slot was released on entering `done`). `restart` retries only the publish, or `--to-action` sends the card back to the column's action; `land` surfaces a git conflict by naming the conflicted files in the run summary — rare, since review and pr already refused a branch that conflicts |
 | Interrupted command publish or land | Leave the card in `done` with its workspace and mark the run `interrupted`; the coordinator dispatches the publish again (a publish command must be replayable; `land` already is) |
 | Emit does not currently fit | Hold the emit. The action is not retried |
 | Emit larger than the target `wip` | Mark the card `failed`. It can never be applied |
