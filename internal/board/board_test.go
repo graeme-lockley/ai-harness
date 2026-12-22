@@ -232,7 +232,7 @@ func TestParseBoard_Invalid(t *testing.T) {
 		{"gate type", "b", "id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    gates:\n      - { id: g, type: vibes }\n",
 			`gate "g" type must be command, human, llm or card, not "vibes"`},
 		{"card gate without require", "b", "id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    gates:\n      - { id: g, type: card }\n",
-			`gate "g": a card gate needs require with at least one field, section or checklist`},
+			`gate "g": a card gate needs require with at least one field, section, checklist or closed name`},
 		{"card gate with an empty require", "b", "id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    gates:\n      - { id: g, type: card, require: {} }\n",
 			`a card gate needs require`},
 		{"require on a command gate", "b", "id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    gates:\n      - { id: g, type: command, run: x, require: { sections: [S] } }\n",
@@ -360,5 +360,38 @@ func TestLoadProject_ConfigErrors(t *testing.T) {
 func TestRootCause(t *testing.T) {
 	if got := rootCause(os.ErrNotExist); got != os.ErrNotExist.Error() {
 		t.Errorf("rootCause = %q", got)
+	}
+}
+
+func TestParseBoard_RequireClosed(t *testing.T) {
+	b, errs := ParseBoard("b", []byte("id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    gates:\n      - { id: g, type: card, require: { closed: [depends_on] } }\n"))
+	if len(errs) != 0 {
+		t.Fatalf("errors = %v", errs)
+	}
+	if got := b.Columns[0].Gates[0].Require.Closed; len(got) != 1 || got[0] != "depends_on" {
+		t.Errorf("closed = %v", got)
+	}
+}
+
+func TestParseBoard_RequireClosedOnlyIsEnough(t *testing.T) {
+	_, errs := ParseBoard("b", []byte("id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    gates:\n      - { id: g, type: card, require: { closed: [depends_on] } }\n"))
+	if len(errs) != 0 {
+		t.Errorf("errors = %v", errs)
+	}
+}
+
+func TestParseBoard_RequireClosedEmptyName(t *testing.T) {
+	_, errs := ParseBoard("b", []byte("id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    gates:\n      - { id: g, type: card, require: { closed: [\" \"] } }\n"))
+	want := `gate "g": require closed: a name is empty`
+	if !strings.Contains(strings.Join(errs, "\n"), want) {
+		t.Errorf("errors = %v, want %q", errs, want)
+	}
+}
+
+func TestParseBoard_RequireClosedDuplicate(t *testing.T) {
+	_, errs := ParseBoard("b", []byte("id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    gates:\n      - { id: g, type: card, require: { closed: [depends_on, depends_on] } }\n"))
+	want := `gate "g": require closed: "depends_on" is listed twice`
+	if !strings.Contains(strings.Join(errs, "\n"), want) {
+		t.Errorf("errors = %v, want %q", errs, want)
 	}
 }
