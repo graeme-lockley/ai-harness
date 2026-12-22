@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -17,6 +18,8 @@ import (
 	"github.com/graeme-lockley/ai-harness/internal/cards"
 	"github.com/graeme-lockley/ai-harness/internal/execute"
 	"github.com/graeme-lockley/ai-harness/internal/project"
+	"github.com/graeme-lockley/ai-harness/internal/store"
+	"github.com/graeme-lockley/ai-harness/internal/template"
 )
 
 func parse(t *testing.T, yaml string) board.Board {
@@ -674,5 +677,148 @@ func waitFor(t *testing.T, ok func() bool) {
 			t.Fatal("timed out")
 		}
 		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestNextMove_SkipsWaitingCard(t *testing.T) {
+	b := parse(t, withCardGate)
+	waiting := fc("w", "high", "intake", "doing", 0, 1)
+	waiting.Waiting = true
+	if got, found := NextMove(b, []cards.FlowCard{waiting}, 0, 0); found {
+		t.Errorf("waiting card chosen: %+v", got)
+	}
+	// A waiting card still counts against WIP: the next column is full.
+	full := parse(t, twoHuman)
+	held := fc("x", "normal", "review", "doing", 0, 0)
+	held.Waiting = true
+	published := fc("p", "normal", "intake", "published", 1, 0)
+	if got, found := NextMove(full, []cards.FlowCard{held, published}, 0, 0); found {
+		t.Errorf("waiting card did not hold WIP: %+v", got)
+	}
+}
+
+func TestNextMove_ChecksOnceDependencyClosed(t *testing.T) {
+	b := parse(t, withCardGate)
+	c := fc("a", "normal", "intake", "doing", 0, 1)
+	if got, found := NextMove(b, []cards.FlowCard{c}, 0, 0); !found || got != (Move{Check, "a"}) {
+		t.Errorf("not waiting: got %+v %v, want check", got, found)
+	}
+}
+
+func TestProject_WaitingEndsTheTurn(t *testing.T) {
+	ctx := context.Background()
+	f := boardFixture(t, withCardGate, "p1")
+	f.cards.flow["p1"] = []cards.FlowCard{fc("a", "normal", "intake", "doing", 0, 1)}
+	f.cards.fail[Check] = fmt.Errorf("%w: waits", cards.ErrWaiting)
+	f.loop.pass(ctx)
+	if len(f.records(t, "coordinator pass failed")) != 0 || !reflect.DeepEqual(f.cards.calls, []string{"check a"}) {
+		t.Errorf("waiting ended the turn: logs %s calls %v", f.logs.String(), f.cards.calls)
+	}
+	if f.loop.pace["p1"].delay != 2*Base {
+		t.Errorf("waiting is not a move: pace %v", f.loop.pace["p1"].delay)
+	}
+	f.loop.Wake("p1")
+	f.loop.pass(ctx)
+	if len(f.cards.calls) < 2 || f.cards.calls[0] != "check a" {
+		t.Errorf("the next pass retries: %v", f.cards.calls)
+	}
+}
+
+// defsStub serves one fixed project definition to the card service.
+type defsStub struct{ d project.Definitions }
+
+func (s defsStub) Definitions(context.Context, string, string) (project.Definitions, error) {
+	return s.d, nil
+}
+
+func (s defsStub) Lookup(context.Context, string, string) (project.Definitions, error) {
+	return s.d, nil
+}
+
+// TestLoop_CardLeavesDepsWhenDependencyCloses runs the loop with the real card service on a
+// board with a deps column: the dependent waits while its dependency is open, then the same
+// board turn closes the dependency and moves the dependent on.
+func TestLoop_CardLeavesDepsWhenDependencyCloses(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "harness.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	const projectID = "p1"
+	if _, err := st.DB().Exec(`INSERT INTO projects (id, name, url, position, state, created_at)
+		VALUES (?, 'acme/p1', 'https://github.com/acme/p1', 0, 'serving', 't')`, projectID); err != nil {
+		t.Fatal(err)
+	}
+	const boardYAML = `id: build
+version: 1
+entry: release
+columns:
+  - id: release
+    wip: unlimited
+    action: { type: human }
+  - id: deps
+    wip: unlimited
+    gates:
+      - { id: dependencies, type: card, require: { closed: [depends_on] } }
+    publish: { type: keep }
+  - id: branch
+    wip: unlimited
+    action: { type: human }
+`
+	b := parse(t, boardYAML)
+	tp, errs := template.Parse("story", []byte("---\nid: story\nversion: 1\nfields:\n  - { name: depends_on, type: list }\nsections:\n  - { heading: Scope }\n---\n## Scope\n\n"))
+	if len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	defs := project.Definitions{
+		Project:   project.Project{ID: projectID, Name: "acme/p1"},
+		Board:     board.Loaded{Ref: board.BoardRef{ID: "build"}, Board: b},
+		Templates: map[string]template.Loaded{"story": {Template: tp}},
+	}
+	var logs bytes.Buffer
+	svc := cards.New(st, defsStub{d: defs}, slog.New(slog.NewJSONHandler(&logs, nil)))
+	svc.SetAgents(1)
+	svc.SetWorkspaces(cards.Workspaces{Agents: 1, Dir: t.TempDir(), RunLogs: t.TempDir()})
+
+	dep, err := svc.New(ctx, cards.NewRequest{Board: "build", Template: "story", Submit: true, Content: "---\n---\n## Scope\n\nDependency.\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := fmt.Sprintf("---\ndepends_on: [\"%s\"]\n---\n## Scope\n\nDependent.\n", dep.ID)
+	waiting, err := svc.New(ctx, cards.NewRequest{Board: "build", Template: "story", Submit: true, Content: body})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB().Exec(`UPDATE cards SET column_id = 'branch', sub_column = 'published' WHERE id = ?`, dep.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.DB().Exec(`UPDATE cards SET column_id = 'deps', sub_column = 'doing', step = 0 WHERE id = ?`, waiting.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	pbs := []project.ProjectBoards{{
+		Project: project.Project{ID: projectID, Name: "acme/p1"},
+		Boards:  []board.Loaded{{Ref: board.BoardRef{ID: "build"}, Board: b}},
+	}}
+	loop := New(svc, stubBoards{pbs: pbs}, &fakeExec{}, slog.New(slog.NewJSONHandler(&logs, nil)))
+	svc.SetNotifier(loop.Wake)
+	loop.pass(ctx)
+
+	got, err := svc.Get(ctx, waiting.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Position != (cards.Position{Column: "branch", SubColumn: cards.Doing}) || got.Failed || got.Attempts != 0 {
+		t.Errorf("dependent after dependency closed = %+v failed %v attempts %d", got.Position, got.Failed, got.Attempts)
+	}
+	if got.LastRun == nil || got.LastRun.Column != "deps" || got.LastRun.Step != "dependencies" || got.LastRun.Outcome != execute.OK {
+		t.Errorf("dependent gate run = %+v", got.LastRun)
+	}
+	if loop.pace[projectID] == nil || loop.pace[projectID].delay != Base {
+		t.Errorf("pace = %+v", loop.pace[projectID])
+	}
+	if recs := strings.Count(logs.String(), `"msg":"coordinator pass failed"`); recs != 0 {
+		t.Errorf("pass failed: %s", logs.String())
 	}
 }

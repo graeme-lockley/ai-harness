@@ -209,7 +209,7 @@ func (l *Loop) project(ctx context.Context, pb project.ProjectBoards) (int, erro
 			}
 			if err := l.apply(ctx, m); err != nil && !errors.Is(err, cards.ErrLadderExhausted) {
 				if errors.Is(err, cards.ErrColumnFull) || errors.Is(err, cards.ErrWrongPosition) || errors.Is(err, cards.ErrNoWorkspace) ||
-					errors.Is(err, cards.ErrNoSlot) {
+					errors.Is(err, cards.ErrNoSlot) || errors.Is(err, cards.ErrWaiting) {
 					break
 				}
 				return moved, err
@@ -253,9 +253,10 @@ func (l *Loop) apply(ctx context.Context, m Move) error {
 // start a ready card — in a column that runs commands or an agent only while one of the
 // project's free workspaces is left, and in an agent column only while an agent slot is free. A
 // command or agent is dispatched for a card without a workspace only while one is free, and an
-// agent for a card without a slot only while one is free. Failed cards and cards with a run in flight are never chosen, though they count
-// against WIP. Within each phase, cards are taken by priority (high first), then further
-// right, then nearer the top.
+// agent for a card without a slot only while one is free. Failed cards, cards with a run in
+// flight and cards waiting on a dependency gate are never chosen, though they count against
+// WIP. Within each phase, cards are taken by priority (high first), then further right, then
+// nearer the top.
 func NextMove(b board.Board, flow []cards.FlowCard, freeWorkspaces, freeSlots int) (Move, bool) {
 	totals := map[string]int{}
 	index := map[string]int{}
@@ -266,7 +267,7 @@ func NextMove(b board.Board, flow []cards.FlowCard, freeWorkspaces, freeSlots in
 	for _, c := range flow {
 		if _, ok := index[c.Position.Column]; ok {
 			totals[c.Position.Column]++
-			if !c.Failed && !c.Running {
+			if !c.Failed && !c.Running && !c.Waiting {
 				inBoard = append(inBoard, c)
 			}
 		}

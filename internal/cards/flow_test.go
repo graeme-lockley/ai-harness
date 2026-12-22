@@ -127,8 +127,8 @@ func TestFlow_HumanColumnsToClosed(t *testing.T) {
 	if strings.Contains(f.logs.String(), "reviewed") {
 		t.Error("answer notes must not be logged")
 	}
-	if !reflect.DeepEqual(woken, []string{projectID, projectID, projectID}) {
-		t.Errorf("notified = %v (submit and two answers)", woken)
+	if !reflect.DeepEqual(woken, []string{projectID, projectID, projectID, projectID}) {
+		t.Errorf("notified = %v (submit, two answers and closing)", woken)
 	}
 }
 
@@ -432,5 +432,24 @@ func TestFlow_ResolvesAcrossHoldingColumns(t *testing.T) {
 	}
 	if got[1].ID != waitsOnDraft.ID || !got[1].Waiting {
 		t.Errorf("draft dependency = %+v", got[1])
+	}
+}
+
+func TestPull_NotifiesOnClose(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.useBoard(t, flowBoard)
+	id := f.submitted(t)
+	var woken []string
+	f.svc.SetNotifier(func(p string) { woken = append(woken, p) })
+	f.exec(t, `UPDATE cards SET sub_column = 'published' WHERE id = ?`, id)
+	must(t, f.svc.Pull(ctx, id))
+	if len(woken) != 0 {
+		t.Errorf("pull into an open column notified %v", woken)
+	}
+	f.exec(t, `UPDATE cards SET sub_column = 'published' WHERE id = ?`, id)
+	must(t, f.svc.Pull(ctx, id))
+	if !reflect.DeepEqual(woken, []string{projectID}) {
+		t.Errorf("pull into closed notified %v", woken)
 	}
 }

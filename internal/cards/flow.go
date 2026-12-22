@@ -177,11 +177,15 @@ func (s *Service) Publish(ctx context.Context, id string) error {
 // Pull moves a published card to the bottom of its selected next column's ready, or to closed
 // after the last column. A full next column refuses it with ErrColumnFull.
 func (s *Service) Pull(ctx context.Context, id string) error {
-	return s.advance(ctx, id, Published, func(c Card, col board.Column, b board.Board) (Position, error) {
+	var projectID string
+	closed := false
+	err := s.advance(ctx, id, Published, func(c Card, col board.Column, b board.Board) (Position, error) {
+		projectID = c.ProjectID
 		switch next := b.Next(col.ID); next {
 		case "":
 			return Position{}, fmt.Errorf("%w: column %q has no selected next", ErrWrongPosition, col.ID)
 		case board.Closed:
+			closed = true
 			return Position{Column: Closed}, nil
 		default:
 			return Position{Column: next, SubColumn: Ready}, nil
@@ -200,6 +204,10 @@ func (s *Service) Pull(ctx context.Context, id string) error {
 		}
 		return nil
 	})
+	if err == nil && closed {
+		s.notify(projectID)
+	}
+	return err
 }
 
 // advance runs one coordinator transition under the lock: the card must be in sub-column from
