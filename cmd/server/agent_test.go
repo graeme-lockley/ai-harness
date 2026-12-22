@@ -248,8 +248,14 @@ func TestRun_AgentLadderExhausted(t *testing.T) {
 	}
 	r.stop(t)
 	recs := jsonRecords(t, r.stderr.String())
-	if w := byMsg(recs, "board model undefined"); len(w) != 1 || w[0]["level"] != "WARN" || w[0]["column"] != "build" || w[0]["model"] != "cheap" {
-		t.Errorf("board model undefined = %v", w)
+	w, loads := byMsg(recs, "board model undefined"), byMsg(recs, "board loaded")
+	if len(w) == 0 || len(w) != len(loads) {
+		t.Errorf("board model undefined = %v (board loads = %v)", w, loads)
+	}
+	for _, rec := range w {
+		if rec["level"] != "WARN" || rec["column"] != "build" || rec["model"] != "cheap" {
+			t.Errorf("board model undefined = %v", rec)
+		}
 	}
 	if started := byMsg(recs, "agent started"); len(started) != 1 || started[0]["model"] != "litellm/smart" {
 		t.Errorf("only the defined rung starts an agent: %v", started)
