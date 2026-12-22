@@ -14,9 +14,9 @@ matching `SKILL.md` (RPC runs pass `--approve` so Pi can also auto-discover them
 | `incremental-commits` | Walking the Task graph in the build column |
 
 The delivery board is `.ai-harness/boards/build.board.yaml`: plan (reasoning) → human
-release → branch → build+QC (fast) → review (reasoning) → pr → land. Agents must not do a
-later column's job. Gates after build are exhaustive; do not treat a local `go test` as
-the gate.
+release → deps (wait for `depends_on` cards to be `closed`) → branch → build+QC (fast) →
+review (reasoning) → pr → land. Agents must not do a later column's job. Gates after build
+are exhaustive; do not treat a local `go test` as the gate.
 
 ## Test coverage (mandatory)
 
