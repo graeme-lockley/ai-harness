@@ -126,7 +126,7 @@ red danger, and the issue-page drawer.
   coloured rail. Empty bands dominate the viewport when the board is flowing
   elsewhere.
 - **Cards.** White, 1px `#d0d7de`, 6px radius. Title + a wrap of chips: 8-char
-  id, `high`, `failed`, `▶ build`, `awaits review`, `wait N`, dependency
+  id, `high`, `failed`, `▶ build`, `awaits review`, `wait N · reason`, dependency
   prefixes, `tries N`. Selected = 2px GitHub-blue outline. Hover = a grey
   shadow. Move = yellow flash.
 - **Drawer.** Up to 62vw / 900px, GitHub-issue layout: title, `id · column ·
