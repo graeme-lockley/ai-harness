@@ -233,4 +233,3 @@ func TestHealth_Models(t *testing.T) {
 		t.Errorf("nil models = %v, want empty non-nil slice", h.Models)
 	}
 }
-
