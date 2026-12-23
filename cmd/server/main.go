@@ -29,6 +29,8 @@ import (
 	"github.com/graeme-lockley/ai-harness/internal/runner"
 	"github.com/graeme-lockley/ai-harness/internal/runtime"
 	"github.com/graeme-lockley/ai-harness/internal/serverconfig"
+	"github.com/graeme-lockley/ai-harness/internal/sessionfiles"
+	"github.com/graeme-lockley/ai-harness/internal/sessionws"
 	"github.com/graeme-lockley/ai-harness/internal/store"
 	"github.com/graeme-lockley/ai-harness/internal/syshome"
 )
@@ -151,6 +153,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 	var boards httpserver.BoardLister
 	var cardSvc httpserver.CardService
 	var runLogs httpserver.RunLogs
+	var sessionFiles *sessionfiles.Service
 	var agentHub *runner.Hub
 	stopLoop := func() {}
 	hub := boardstream.New(log)
@@ -180,6 +183,9 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 			return 1
 		}
 		cardSvc, runLogs = svc, svc
+		sessionManager := sessionws.New(sessionws.Exec{Exec: gitclient.Exec{Log: log}},
+			newSessionProjects(reg, d.remoteFor), layout.WorkspacesDir(), log)
+		sessionFiles = sessionfiles.New(newSessionWorkspaces(sessionManager), log)
 		executor := execute.New(g, layout.Root, log)
 		agentHub = runner.New(*runnerPath, log)
 		executor.SetAgents(agentHub)
@@ -223,6 +229,9 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 	srv.SetAgents(pool)
 	if runLogs != nil {
 		srv.SetLogs(runLogs)
+	}
+	if sessionFiles != nil {
+		srv.SetSessionFiles(sessionFiles)
 	}
 	if agentHub != nil {
 		agentHub.SetAddr(ln.Addr().String())
