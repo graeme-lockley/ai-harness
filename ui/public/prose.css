@@ -1,0 +1,25 @@
+/* Card body prose in the linen-and-pine tokens (replaces github-markdown-css). */
+.prose { color: var(--ink); font-size: 13px; line-height: 1.55; }
+.prose > :first-child { margin-top: 0; }
+.prose h1, .prose h2, .prose h3, .prose h4 { margin: 1.2em 0 .5em; font-weight: 600; line-height: 1.25; }
+.prose h1 { font-size: 20px; }
+.prose h2 { font-size: 16px; padding-bottom: var(--space-1); border-bottom: 1px solid var(--hairline); }
+.prose h3 { font-size: 14px; }
+.prose h4 { font-size: 13px; color: var(--muted); }
+.prose p, .prose ul, .prose ol, .prose pre, .prose table, .prose blockquote { margin: 0 0 var(--space-3); }
+.prose ul, .prose ol { padding-left: 22px; }
+.prose li + li { margin-top: 2px; }
+.prose .task-list-item { list-style: none; }
+.prose .task-list-item input { margin: 0 var(--space-2) 0 -18px; vertical-align: middle; }
+.prose a { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
+.prose a:hover { color: var(--pine); }
+.prose code { font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--well); padding: 1px 4px; border-radius: 4px; }
+.prose pre { background: var(--well); border: 1px solid var(--hairline); border-radius: var(--r-ctl); padding: var(--space-3); overflow: auto; }
+.prose pre code { background: none; padding: 0; }
+.prose blockquote { margin-left: 0; padding-left: var(--space-3); border-left: 3px solid var(--hairline); color: var(--muted); }
+.prose table { border-collapse: collapse; width: 100%; }
+.prose th, .prose td { border: 1px solid var(--hairline); padding: 4px 8px; text-align: left; vertical-align: top; }
+.prose th { background: var(--well); font-weight: 600; }
+.prose hr { border: 0; border-top: 1px solid var(--hairline); margin: var(--space-4) 0; }
+.prose img { max-width: 100%; }
+.prose pre.mermaid { background: var(--card); border-color: var(--hairline); text-align: center; }

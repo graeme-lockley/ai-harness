@@ -110,7 +110,7 @@ dialog label { display: flex; flex-direction: column; gap: 4px; font-weight: 600
 dialog label.inline { flex-direction: row; align-items: center; font-weight: normal; }
 dialog input { padding: 4px 6px; font: inherit; }
 dialog menu { display: flex; justify-content: flex-end; gap: 8px; margin: 0; padding: 0; }
-.markdown-body pre.mermaid { background: var(--card); }
+.prose pre.mermaid { background: var(--card); }
 .mermaid-error { border: 1px solid var(--rust); border-radius: var(--r-ctl); background: var(--card); padding: 8px 12px; margin-bottom: 16px; }
 .mermaid-error strong { color: var(--rust); font-size: 13px; }
 .mermaid-error pre { margin: 6px 0 0; background: var(--card); }

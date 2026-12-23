@@ -5,7 +5,7 @@ import appJS from "./public/app.js" with { type: "text" };
 import mermaidJS from "./public/mermaid.js" with { type: "text" };
 import styleCSS from "./public/style.css" with { type: "text" };
 import fontFile from "./public/font.woff2" with { type: "file" };
-import markdownCSS from "./public/markdown.css" with { type: "text" };
+import proseCSS from "./public/prose.css" with { type: "text" };
 import { makeGuard } from "./guard";
 import { makeHandler, type Assets, type Link } from "./handler";
 
@@ -20,7 +20,7 @@ const assets: Assets = {
   "/mermaid.js": [mermaidJS, "text/javascript; charset=utf-8"],
   "/style.css": [styleCSS, "text/css; charset=utf-8"],
   "/font.woff2": [await Bun.file(fontFile).bytes(), "font/woff2"],
-  "/markdown.css": [markdownCSS, "text/css; charset=utf-8"],
+  "/prose.css": [proseCSS, "text/css; charset=utf-8"],
 };
 
 Bun.serve<Link>({

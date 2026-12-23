@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 const publicDir = join(import.meta.dir, "..", "public");
@@ -12,5 +12,15 @@ describe("browser bundles", () => {
     expect(app).not.toContain("securityLevel");
     expect(statSync(appPath).size).toBeLessThan(1.5 * 1024 * 1024);
     expect(statSync(mermaidPath).size).toBeGreaterThan(1024 * 1024);
+  });
+
+  test("the bundle ships the self-hosted font and our prose sheet, not github-markdown-css", () => {
+    const fontPath = join(publicDir, "font.woff2");
+    expect(existsSync(fontPath)).toBe(true);
+    expect(statSync(fontPath).size).toBeGreaterThan(10 * 1024);
+    expect(existsSync(join(publicDir, "prose.css"))).toBe(true);
+    expect(existsSync(join(publicDir, "markdown.css"))).toBe(false);
+    const pkg = JSON.parse(readFileSync(join(import.meta.dir, "..", "package.json"), "utf8"));
+    expect(pkg.dependencies["github-markdown-css"]).toBeUndefined();
   });
 });
