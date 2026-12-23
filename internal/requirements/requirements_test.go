@@ -233,6 +233,44 @@ func TestCheck_ClosedNameNotDeclared(t *testing.T) {
 	}
 }
 
+func TestFor_ResolvedNames(t *testing.T) {
+	r := For(column(gate("shape", board.Require{Resolved: []string{"depends_on", "nope"}})), "story", story(t), true)
+	want := []Field{
+		{Name: "depends_on", Declared: true, Type: "list", Guidance: "Cards this builds on."},
+		{Name: "nope"},
+	}
+	if got := r.Gates[0].Resolved; !reflect.DeepEqual(got, want) {
+		t.Errorf("resolved = %+v, want %+v", got, want)
+	}
+	b, _ := json.Marshal(r)
+	if !strings.Contains(string(b), `"resolved":[{"name":"depends_on","declared":true,"type":"list","guidance":"Cards this builds on."},{"name":"nope","declared":false}]`) {
+		t.Errorf("json = %s", b)
+	}
+}
+
+func TestCheck_IgnoresResolvedValues(t *testing.T) {
+	r := For(column(gate("shape", board.Require{Resolved: []string{"depends_on"}})), "story", story(t), true)
+	g := r.Gates[0]
+	for _, fields := range []map[string]any{
+		{"depends_on": []any{"afca27dd"}},
+		{"depends_on": []any{"zzzz"}},
+		{"depends_on": "not a list"},
+		nil,
+	} {
+		if got := r.Check(g, fields, ""); got != nil {
+			t.Errorf("fields %v: unmet = %v", fields, got)
+		}
+	}
+}
+
+func TestCheck_ResolvedNameNotDeclared(t *testing.T) {
+	r := For(column(gate("shape", board.Require{Resolved: []string{"missing"}})), "story", story(t), true)
+	want := `field "missing" is not declared by template "story"`
+	if got := r.Check(r.Gates[0], map[string]any{"missing": []any{"x"}}, ""); len(got) != 1 || got[0] != want {
+		t.Errorf("unmet = %v, want %q", got, want)
+	}
+}
+
 func TestSection(t *testing.T) {
 	body := "intro\n## Solution\n\nDo it.\nLine two.\n\n## Task graph\n\n```mermaid\nA --> B\n```\n## Solution\nignored\n"
 	if got := Section(body, "Solution"); got != "Do it.\nLine two." {

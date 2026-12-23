@@ -35,6 +35,9 @@ type Gate struct {
 	// Closed names the list fields whose cards must be closed; Check does not evaluate them
 	// because another card's state is not card content.
 	Closed []Field `json:"closed,omitempty"`
+	// Resolved names the list fields whose entries must resolve to exactly one existing card;
+	// Check cannot resolve them without the board, so it only reports an undeclared name.
+	Resolved []Field `json:"resolved,omitempty"`
 }
 
 // Field is a required field and its template declaration.
@@ -77,6 +80,9 @@ func For(col board.Column, id string, tmpl template.Loaded, found bool) Requirem
 		}
 		for _, name := range g.Require.Closed {
 			gate.Closed = append(gate.Closed, field(tmpl.Template, name))
+		}
+		for _, name := range g.Require.Resolved {
+			gate.Resolved = append(gate.Resolved, field(tmpl.Template, name))
 		}
 		r.Gates = append(r.Gates, gate)
 	}
@@ -147,6 +153,11 @@ func (r Requirements) Check(g Gate, fields map[string]any, body string) []string
 			if u := checklist(s.Heading, lines); u != "" {
 				unmet = append(unmet, u)
 			}
+		}
+	}
+	for _, f := range g.Resolved {
+		if !f.Declared {
+			unmet = append(unmet, fmt.Sprintf("field %q is not declared by template %q", f.Name, r.Template))
 		}
 	}
 	return unmet
