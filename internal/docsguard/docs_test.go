@@ -266,3 +266,42 @@ func TestADR0002UsesPooledWorkspacePath(t *testing.T) {
 	assertContains(t, rel, "workspaces/<owner>/<repo>/ws<n>", "ADR-0003")
 	assertAbsent(t, rel, "workspaces/<project>/<card>/")
 }
+
+func TestPlanPromptScopesDependsOnToCardIds(t *testing.T) {
+	const rel = ".ai-harness/prompts/plan.md"
+	assertContains(t, rel,
+		"card ids or unique id prefixes only",
+		"never commit shas, branch names, PR numbers",
+		"Dependencies: added",
+	)
+	assertAbsent(t, rel, "every card named in Scope's `Builds on:`, plus")
+}
+
+func TestPlanningSkillScopesDependsOnToCardIds(t *testing.T) {
+	const rel = ".pi/skills/harness-planning/SKILL.md"
+	assertContains(t, rel,
+		"card ids or unique id prefixes only",
+		"never commit shas, branch names, PR numbers",
+		"Dependencies: added",
+	)
+}
+
+func TestReleasePromptChecksDependencyChanges(t *testing.T) {
+	const rel = ".ai-harness/prompts/release.md"
+	assertContains(t, rel,
+		"`Dependencies:` line",
+		"**Approach**",
+		"commit sha or branch in `depends_on` is a fail",
+	)
+}
+
+func TestStoryTemplateSeparatesBuildsOnFromDependsOn(t *testing.T) {
+	const rel = ".ai-harness/templates/story.md"
+	assertContains(t, rel,
+		"`Builds on:` names a card or `no card (current main)`",
+		"context, not a dependency",
+		"Card ids only, never commits or branches",
+		"unique prefixes",
+		"leave empty",
+	)
+}

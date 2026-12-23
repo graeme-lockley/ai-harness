@@ -49,8 +49,8 @@ write `pr_title`: a Conventional Commits title ≤80 chars, type from `kind`
 
 ## Dependencies
 
-Fill `depends_on` as a frontmatter list of **card ids or unique id prefixes only** — never
-commit shas, branch names, PR numbers or issue numbers. A `Builds on:` line that names a commit
+Fill `depends_on` as a frontmatter list of **card ids or unique id prefixes only** —
+never commit shas, branch names, PR numbers or issue numbers. A `Builds on:` line that names a commit
 or branch stays in Scope's context and contributes nothing to `depends_on`. Include:
 
 - every card named in Scope's `Builds on:`;
