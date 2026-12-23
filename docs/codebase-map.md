@@ -49,6 +49,7 @@ two-word command name (hyphenate it as `harness-server`) — a docs guard reject
 | `ui/src/ansi.js` | ANSI SGR to token classes for log rendering | `ansiHTML` | `bun test` pure | chunk-safe open state |
 | `ui/src/api.js` | Browser API client | `api` | injectable `fetch`/`origin` against `Bun.serve` | defaults to globals so tests can stub |
 | `ui/src/card.js` | Pure card-face vocabulary and fact gems | `subOf`, `face`, `factEntries`, `shortBranch`, `truncate` | `bun test` pure | no DOM/markup |
+| `ui/src/chat.js` | Chat composer, draft persistence, slash command parsing, completion and history model | `draftKey`, `loadDraft`, `saveDraft`, `parseSlash`, `slashCompletions`, `composerMode`, `messageBody`, `historyPush`, `historyRecall`, `unreadCue` | `bun test` pure | 100% coverage, no DOM |
 | `ui/src/column.js` | Pure column vocabulary for the board header | `displayName`, `actionMark`, `fill`, `gateSummary`, `wipText`, `SUB_ICON` | `bun test` pure | no per-board table |
 | `ui/src/confirm.js` | In-app confirmation vocabulary | `confirmSpec` | `bun test` pure | `main.js` owns the dialog loop |
 | `ui/src/covers.js` | Extraction for the doing-card cover and live log ribbon | cover/status helpers | `bun test` pure | no DOM |

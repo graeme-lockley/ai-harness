@@ -1,0 +1,183 @@
+import { describe, expect, test } from "bun:test";
+import {
+  composerMode,
+  draftKey,
+  historyPush,
+  historyRecall,
+  loadDraft,
+  messageBody,
+  parseSlash,
+  saveDraft,
+  slashCompletions,
+  unreadCue,
+} from "../src/chat";
+
+describe("draftKey, loadDraft, saveDraft", () => {
+  test("generates draftKey per project", () => {
+    expect(draftKey("acme/tools")).toBe("harness:draft:acme/tools");
+    expect(draftKey("")).toBe("harness:draft:");
+  });
+
+  test("loadDraft and saveDraft work with injected storage", () => {
+    const store: Record<string, string> = {};
+    const fakeStorage = {
+      getItem: (k: string) => store[k] ?? null,
+      setItem: (k: string, v: string) => {
+        store[k] = v;
+      },
+      removeItem: (k: string) => {
+        delete store[k];
+      },
+    };
+
+    expect(loadDraft("acme/tools", fakeStorage as any)).toBe("");
+    saveDraft("acme/tools", "my draft text", fakeStorage as any);
+    expect(loadDraft("acme/tools", fakeStorage as any)).toBe("my draft text");
+
+    saveDraft("acme/tools", "", fakeStorage as any);
+    expect(loadDraft("acme/tools", fakeStorage as any)).toBe("");
+  });
+
+  test("loadDraft and saveDraft handle storage errors and empty project safely", () => {
+    const throwStorage = {
+      getItem: () => {
+        throw new Error("storage failed");
+      },
+      setItem: () => {
+        throw new Error("quota exceeded");
+      },
+      removeItem: () => {
+        throw new Error("failed");
+      },
+    };
+    expect(loadDraft("p", throwStorage as any)).toBe("");
+    expect(() => saveDraft("p", "text", throwStorage as any)).not.toThrow();
+
+    expect(loadDraft("", null as any)).toBe("");
+    expect(() => saveDraft("", "text", null as any)).not.toThrow();
+  });
+});
+
+describe("parseSlash", () => {
+  test("returns null for non-slash or non-string inputs", () => {
+    expect(parseSlash("")).toBeNull();
+    expect(parseSlash(null as any)).toBeNull();
+    expect(parseSlash("hello world")).toBeNull();
+  });
+
+  test("parses /new, /compact, /reset, /model with and without arguments", () => {
+    expect(parseSlash("/new")).toEqual({ command: "new", arg: null });
+    expect(parseSlash("/compact")).toEqual({ command: "compact", arg: null });
+    expect(parseSlash("/reset main")).toEqual({ command: "reset", arg: "main" });
+    expect(parseSlash("/model reasoning")).toEqual({ command: "model", arg: "reasoning" });
+  });
+
+  test("returns unknown for unrecognised slash commands", () => {
+    expect(parseSlash("/foo bar")).toEqual({ unknown: "foo" });
+  });
+});
+
+describe("slashCompletions", () => {
+  test("returns empty list for non-slash inputs", () => {
+    expect(slashCompletions("hello")).toEqual([]);
+    expect(slashCompletions(null as any)).toEqual([]);
+  });
+
+  test("returns all top-level commands when query is just /", () => {
+    const res = slashCompletions("/");
+    expect(res.map((c) => c.name)).toEqual(["/new", "/reset", "/model", "/compact"]);
+  });
+
+  test("filters top-level commands by prefix", () => {
+    const res = slashCompletions("/re");
+    expect(res.map((c) => c.name)).toEqual(["/reset"]);
+  });
+
+  test("suggests models when completing /model", () => {
+    const models = ["fast", "reasoning", "flash"];
+    const res = slashCompletions("/model ", models);
+    expect(res.map((c) => c.name)).toEqual(["/model fast", "/model reasoning", "/model flash"]);
+
+    const filtered = slashCompletions("/model f", models);
+    expect(filtered.map((c) => c.name)).toEqual(["/model fast", "/model flash"]);
+  });
+});
+
+describe("composerMode", () => {
+  test("returns send mode when idle", () => {
+    expect(composerMode(false)).toEqual({ primary: "send", secondary: null });
+  });
+
+  test("returns stop and steer when busy", () => {
+    expect(composerMode(true)).toEqual({ primary: "stop", secondary: "steer" });
+  });
+});
+
+describe("messageBody", () => {
+  test("constructs basic prompt message body", () => {
+    expect(messageBody("hello")).toEqual({ text: "hello" });
+  });
+
+  test("adds mode when supplied", () => {
+    expect(messageBody("hello", { mode: "steer" })).toEqual({ text: "hello", mode: "steer" });
+  });
+
+  test("adds context when card or file is supplied", () => {
+    expect(messageBody("hello", { context: { card: "81b3" } })).toEqual({
+      text: "hello",
+      context: { card: "81b3" },
+    });
+    expect(messageBody("hello", { context: { file: "src/main.js" } })).toEqual({
+      text: "hello",
+      context: { file: "src/main.js" },
+    });
+    expect(messageBody("hello", { context: { card: "81b3", file: "src/main.js" } })).toEqual({
+      text: "hello",
+      context: { card: "81b3", file: "src/main.js" },
+    });
+    expect(messageBody("hello", { context: {} })).toEqual({ text: "hello" });
+  });
+});
+
+describe("historyPush and historyRecall", () => {
+  test("historyPush appends non-empty text, avoids immediate duplicates, and honours limit", () => {
+    let list: string[] = [];
+    list = historyPush(list, "");
+    expect(list).toEqual([]);
+    list = historyPush(list, "   ");
+    expect(list).toEqual([]);
+    list = historyPush(list, null as any);
+    expect(list).toEqual([]);
+
+    list = historyPush(list, "one");
+    expect(list).toEqual(["one"]);
+    list = historyPush(list, "one");
+    expect(list).toEqual(["one"]);
+
+    list = historyPush(list, "two");
+    expect(list).toEqual(["one", "two"]);
+
+    list = historyPush(list, "three", 2);
+    expect(list).toEqual(["two", "three"]);
+  });
+
+  test("historyRecall recalls text at clamped cursor position", () => {
+    expect(historyRecall([], 0)).toEqual({ text: "", cursor: -1 });
+
+    const list = ["first", "second", "third"];
+    expect(historyRecall(list, 0)).toEqual({ text: "first", cursor: 0 });
+    expect(historyRecall(list, 2)).toEqual({ text: "third", cursor: 2 });
+    expect(historyRecall(list, -5)).toEqual({ text: "first", cursor: 0 });
+    expect(historyRecall(list, 10)).toEqual({ text: "third", cursor: 2 });
+  });
+});
+
+describe("unreadCue", () => {
+  test("returns working, replied, or null according to flags", () => {
+    expect(unreadCue({ working: true, replied: false })).toBe("working");
+    expect(unreadCue({ working: true, replied: true })).toBe("working");
+    expect(unreadCue({ working: false, replied: true })).toBe("replied");
+    expect(unreadCue({ working: false, replied: false })).toBeNull();
+    expect(unreadCue()).toBeNull();
+  });
+});
