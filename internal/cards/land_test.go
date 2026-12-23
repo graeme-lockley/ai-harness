@@ -41,7 +41,7 @@ func TestLand_DispatchAndLand(t *testing.T) {
 	if job.Kind != execute.KindLand || job.Step != "publish" || job.Branch != "card-1" || job.Timeout.Minutes() != 2 || job.Dir != "/ws/acme/tools/ws1" {
 		t.Errorf("job = %+v", job)
 	}
-	if c := f.position(t, id); c.Running != "publish" || c.LastRun.Kind != KindLand {
+	if c := f.position(t, id); c.Running != "publish" || c.LastRun.Kind != execute.KindLand {
 		t.Errorf("running = %+v %+v", c.Running, c.LastRun)
 	}
 	f.complete(t, execute.Result{RunID: job.RunID, Outcome: execute.OK, ExitCode: 0, Summary: "landed card-1 at abc"})
@@ -143,7 +143,7 @@ func TestLand_InterruptedLandStaysInDone(t *testing.T) {
 	if f.free(t) != 0 {
 		t.Error("an interrupted land keeps its workspace")
 	}
-	if r := f.records(t, "run interrupted"); len(r) != 1 || r[0]["kind"] != KindLand || r[0]["run_id"] != job.RunID {
+	if r := f.records(t, "run interrupted"); len(r) != 1 || r[0]["kind"] != execute.KindLand || r[0]["run_id"] != job.RunID {
 		t.Errorf("run interrupted = %v", r)
 	}
 	if len(f.records(t, "card moved")) != moved || len(f.records(t, "workspace released")) != 0 {

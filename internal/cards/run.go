@@ -20,7 +20,6 @@ const (
 	KindAction  = board.ActionStep
 	KindGate    = "gate"
 	KindPublish = "publish"
-	KindLand    = board.Land
 )
 
 // Interrupted is the outcome of a run the server stopped before it reported.
@@ -190,7 +189,7 @@ func commandStep(b board.Board, col board.Column, c Card) (board.Step, string, b
 		}
 		kind := KindPublish
 		if st.Kind == board.Land {
-			kind = KindLand
+			kind = execute.KindLand
 		}
 		return st, kind, col.Workable()
 	}
@@ -200,6 +199,19 @@ func commandStep(b board.Board, col board.Column, c Card) (board.Step, string, b
 		kind = KindAction
 	}
 	return st, kind, ok && (st.Kind == board.Command || st.Kind == board.Agent)
+}
+
+// jobKind is the executor's kind for a board step: the one place board vocabulary becomes
+// execute vocabulary.
+func jobKind(k string) string {
+	switch k {
+	case board.Agent:
+		return execute.KindAgent
+	case board.Land:
+		return execute.KindLand
+	default:
+		return execute.KindCommand
+	}
 }
 
 // Dispatch records a run of the command a card is waiting on and returns the job to run it in
@@ -217,19 +229,16 @@ func (s *Service) Dispatch(ctx context.Context, id string) (execute.Job, error) 
 		return execute.Job{}, fmt.Errorf("%w: card %s is not waiting on a command in %s", ErrWrongPosition, c.ID, label(c.Position))
 	}
 	job := execute.Job{
-		RunID: s.newID(), Project: c.ProjectName, Card: c.ID, Step: st.Name, Kind: execute.KindCommand, Run: st.Run,
+		RunID: s.newID(), Project: c.ProjectName, Card: c.ID, Step: st.Name, Kind: jobKind(st.Kind), Run: st.Run,
 		Timeout: st.Timeout, Remote: d.Remote, Branch: branch(c.Facts), Content: c.File, Facts: c.Facts,
 		Requirements: jobRequirements(col, c, d), Slot: -1,
-	}
-	if st.Kind == board.Land {
-		job.Kind = execute.KindLand
 	}
 	if st.Kind == board.Agent {
 		name, ok := col.Model(c.Attempts + 1)
 		if !ok {
 			return execute.Job{}, s.exhaust(ctx, c)
 		}
-		job.Kind, job.PromptPath = execute.KindAgent, st.Prompt
+		job.PromptPath = st.Prompt
 		if job.Appendix, err = s.appendix(ctx, col, c, d); err != nil {
 			return execute.Job{}, err
 		}
@@ -368,11 +377,11 @@ func (s *Service) Complete(ctx context.Context, res execute.Result) error {
 	}
 	rework := ""
 	switch {
-	case res.Outcome == execute.OK && (kind == KindPublish || kind == KindLand):
+	case res.Outcome == execute.OK && (kind == KindPublish || kind == execute.KindLand):
 		c.Position, c.Step = Position{Column: col.ID, SubColumn: Published}, 0
 	case res.Outcome == execute.OK:
 		c.Step++
-	case kind == KindLand:
+	case kind == execute.KindLand:
 		c.Attempts, c.Failed = c.Attempts+1, true
 	default:
 		c.Step, c.Attempts, c.Failed, rework = failAttempt(c, col)
@@ -620,7 +629,7 @@ func (s *Service) Requeue(ctx context.Context) error {
 	for _, f := range found {
 		now := s.now().UTC()
 		var ws string
-		stay := f.kind == KindLand || f.kind == KindPublish
+		stay := f.kind == execute.KindLand || f.kind == KindPublish
 		if _, err := s.store.Mutate(ctx, func(tx *sql.Tx, seq int64) (err error) {
 			res := execute.Result{RunID: f.run, Outcome: Interrupted, ExitCode: -1}
 			if err := endRun(ctx, tx, now, res); err != nil {

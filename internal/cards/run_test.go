@@ -8,8 +8,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/graeme-lockley/ai-harness/api"
+	"github.com/graeme-lockley/ai-harness/internal/board"
 	"github.com/graeme-lockley/ai-harness/internal/execute"
 )
+
+func TestKinds_LandIsOneString(t *testing.T) {
+	if board.Land != execute.KindLand || execute.KindLand != string(api.CardRunKindLand) {
+		t.Errorf("land spellings drifted: board=%q execute=%q api=%q", board.Land, execute.KindLand, api.CardRunKindLand)
+	}
+}
 
 // runBoard has a human entry, a column of command steps with a human gate and a command
 // publish, and a command column that keeps its output.
