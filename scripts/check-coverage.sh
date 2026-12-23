@@ -38,7 +38,7 @@ bad="$(go tool cover -func="$profile" | awk '
 echo "coverage: 100% of statements"
 
 # runner/bunfig.toml and ui/bunfig.toml hold those trees to 100% of lines and functions; bun
-# test fails below it. CI's go job sets SKIP_RUNNER, its runner job runs these.
+# test fails below it. CI's go job sets SKIP_RUNNER, and its runner and ui jobs run these.
 [ -n "${SKIP_RUNNER:-}" ] && exit 0
 (cd runner && bun test)
 echo "runner coverage: 100%"
