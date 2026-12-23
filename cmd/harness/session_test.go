@@ -2,9 +2,15 @@ package main
 
 import (
 	"bytes"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/graeme-lockley/ai-harness/api"
 )
 
 const sessionFileJSON = `{"path":"dir/a.txt","size":6,"version":"v1","binary":false,"truncated":false,"content":"hello\n"}`
@@ -214,5 +220,332 @@ func TestSessionUsage(t *testing.T) {
 	var stdout bytes.Buffer
 	if code := run([]string{"session", "-h"}, nil, &stdout, &bytes.Buffer{}, getenvEmpty, nil); code != 0 || !strings.Contains(stdout.String(), "Usage: harness session") {
 		t.Errorf("help: %d %q", code, stdout.String())
+	}
+}
+
+const sessionFullStatusJSON = `{"project":"acme/tools","live":true,"busy":true,"model":"reasoning","branch":"main","commit":"abc123","ahead":2,"behind":1,"dirty":2,"files":[{"path":"a.go","xy":"M."},{"path":"b.go","renamed_from":"old.go","xy":"R."}],"context":{"tokens":1200,"limit":200000,"percent":0.6},"started_at":"2026-12-23T10:00:00Z","last_activity":"2026-12-23T10:01:00Z"}`
+
+const sessionMinimalStatusJSON = `{"project":"acme/tools","live":false,"busy":false,"model":"reasoning","branch":"","commit":"","ahead":0,"behind":0,"dirty":0,"files":[]}`
+
+const sessionMinimalRender = "project: acme/tools\nlive: false\nbusy: false\nmodel: reasoning\nbranch: \ncommit: \nahead: 0\nbehind: 0\ndirty: 0\n"
+
+const sessionFullRender = `project: acme/tools
+live: true
+busy: true
+model: reasoning
+branch: main
+commit: abc123
+ahead: 2
+behind: 1
+dirty: 2
+started_at: 2026-12-23T10:00:00Z
+last_activity: 2026-12-23T10:01:00Z
+context: 1200/200000 (0.6%)
+  M. a.go
+  R. b.go <- old.go
+`
+
+// withSessionAddr appends --addr before any -- separator, since everything after -- is
+// message text.
+func withSessionAddr(args []string, addr string) []string {
+	out := append([]string(nil), args...)
+	for i, a := range out {
+		if a == "--" {
+			out = append(out[:i], append([]string{"--addr", addr}, out[i:]...)...)
+			return out
+		}
+	}
+	return append(out, "--addr", addr)
+}
+
+func TestRun_SessionStatus(t *testing.T) {
+	bodies := []string{sessionFullStatusJSON, sessionMinimalStatusJSON}
+	next := 0
+	ts, got := apiServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/session" || r.URL.Query().Get("project") != "acme/tools" {
+			t.Errorf("unexpected request %s %s?%s", r.Method, r.URL.Path, r.URL.RawQuery)
+		}
+		writeJSON(w, http.StatusOK, bodies[next])
+		next++
+	})
+	for _, want := range []string{sessionFullRender, sessionMinimalRender} {
+		code, out, errOut := harness("session", "--project", "acme/tools", "--addr", ts.URL)
+		if code != 0 || out != want || errOut != "" {
+			t.Errorf("status = %d %q %q, want %q", code, out, errOut, want)
+		}
+	}
+	if len(*got) != 2 {
+		t.Errorf("requests = %v", *got)
+	}
+}
+
+func TestRun_SessionActions(t *testing.T) {
+	ts, got := apiServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("project") != "acme/tools" {
+			t.Errorf("project = %q", r.URL.Query().Get("project"))
+		}
+		switch r.URL.Path {
+		case "/session/messages":
+			if r.Method != http.MethodPost {
+				t.Errorf("method = %s", r.Method)
+			}
+			w.WriteHeader(http.StatusAccepted)
+		case "/session/abort", "/session/new", "/session/compact", "/session/reset":
+			if r.Method != http.MethodPost {
+				t.Errorf("method = %s", r.Method)
+			}
+			w.WriteHeader(http.StatusAccepted)
+		case "/session/model":
+			if r.Method != http.MethodPut {
+				t.Errorf("method = %s", r.Method)
+			}
+			writeJSON(w, http.StatusOK, sessionMinimalStatusJSON)
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+	})
+	cases := []struct {
+		name string
+		args []string
+		req  string
+		out  string
+	}{
+		{"send plain", []string{"session", "send", "--project", "acme/tools", "--", "plain", "text"},
+			`POST /session/messages?project=acme%2Ftools {"text":"plain text"}`, ""},
+		{"send steer", []string{"session", "send", "--project", "acme/tools", "--steer", "--", "hello", "world"},
+			`POST /session/messages?project=acme%2Ftools {"mode":"steer","text":"hello world"}`, ""},
+		{"send follow up", []string{"session", "send", "--project", "acme/tools", "--follow-up", "--", "later"},
+			`POST /session/messages?project=acme%2Ftools {"mode":"follow_up","text":"later"}`, ""},
+		{"abort", []string{"session", "abort", "--project", "acme/tools"},
+			`POST /session/abort?project=acme%2Ftools`, ""},
+		{"new", []string{"session", "new", "--project", "acme/tools"},
+			`POST /session/new?project=acme%2Ftools`, ""},
+		{"compact", []string{"session", "compact", "--project", "acme/tools"},
+			`POST /session/compact?project=acme%2Ftools`, ""},
+		{"reset default", []string{"session", "reset", "--project", "acme/tools"},
+			`POST /session/reset?project=acme%2Ftools {}`, ""},
+		{"reset branch", []string{"session", "reset", "--project", "acme/tools", "--branch", "dev"},
+			`POST /session/reset?project=acme%2Ftools {"branch":"dev"}`, ""},
+		{"model", []string{"session", "model", "fast", "--project", "acme/tools"},
+			`PUT /session/model?project=acme%2Ftools {"model":"fast"}`, sessionMinimalRender},
+	}
+	for i, tc := range cases {
+		code, out, errOut := harness(withSessionAddr(tc.args, ts.URL)...)
+		if code != 0 || out != tc.out || errOut != "" {
+			t.Errorf("%s: code=%d out=%q err=%q", tc.name, code, out, errOut)
+		}
+		if len(*got) != i+1 {
+			t.Fatalf("%s: requests = %v", tc.name, *got)
+		}
+		if want := tc.req; (*got)[i] != want {
+			t.Errorf("%s: request = %q, want %q", tc.name, (*got)[i], want)
+		}
+	}
+}
+
+func TestRun_SessionUsage(t *testing.T) {
+	cases := [][]string{
+		{"session"},
+		{"session", "-f"},
+		{"session", "send", "--", "hi"},
+		{"session", "--project", "acme/tools", "bogus"},
+		{"session", "send", "--project", "acme/tools"},
+		{"session", "send", "--project", "acme/tools", "--"},
+		{"session", "send", "--project", "acme/tools", "hi"},
+		{"session", "send", "--project", "acme/tools", "--steer", "--follow-up", "--", "hi"},
+		{"session", "send", "--project", "acme/tools", "-f", "--", "hi"},
+		{"session", "send", "--project", "acme/tools", "--branch", "x", "--", "hi"},
+		{"session", "abort", "--project", "acme/tools", "extra"},
+		{"session", "abort", "--project", "acme/tools", "--branch", "x"},
+		{"session", "new", "--project", "acme/tools", "-f"},
+		{"session", "compact", "--project", "acme/tools", "--branch", "x"},
+		{"session", "reset", "--project", "acme/tools", "--steer"},
+		{"session", "reset", "--project", "acme/tools", "extra"},
+		{"session", "model", "--project", "acme/tools"},
+		{"session", "model", "--project", "acme/tools", " "},
+		{"session", "model", "--project", "acme/tools", "fast", "extra"},
+		{"session", "model", "--project", "acme/tools", "fast", "--branch", "x"},
+		{"session", "-f", "--project", "acme/tools", "--branch", "x"},
+		{"session", "--project", "acme/tools", "--"},
+	}
+	for _, args := range cases {
+		var stderr bytes.Buffer
+		if code := run(args, nil, io.Discard, &stderr, getenvEmpty, nil); code != 2 || !strings.Contains(stderr.String(), "Usage: harness session") {
+			t.Errorf("%v: code=%d stderr=%q", args, code, stderr.String())
+		}
+	}
+	var stdout bytes.Buffer
+	if code := run([]string{"session", "-h"}, nil, &stdout, io.Discard, getenvEmpty, nil); code != 0 || !strings.Contains(stdout.String(), "Usage: harness session") {
+		t.Errorf("help: code=%d stdout=%q", code, stdout.String())
+	}
+	var stderr bytes.Buffer
+	if code := run([]string{"health", "--"}, nil, io.Discard, &stderr, getenvEmpty, nil); code != 2 || !strings.Contains(stderr.String(), "unknown argument: --") {
+		t.Errorf("dash on health: code=%d stderr=%q", code, stderr.String())
+	}
+}
+
+func TestRun_SessionErrors(t *testing.T) {
+	cases := []struct {
+		name    string
+		args    []string
+		status  int
+		body    string
+		message string
+	}{
+		{"status unknown project", []string{"session", "--project", "acme/tools"}, http.StatusNotFound,
+			`{"error":{"code":"unknown_project","message":"no project"}}`, "unknown_project: no project"},
+		{"status not JSON", []string{"session", "--project", "acme/tools"}, http.StatusOK, "nope", "decode session"},
+		{"status bad JSON", []string{"session", "--project", "acme/tools"}, http.StatusOK, `{"project":`, "GET /session: "},
+		{"send invalid", []string{"session", "send", "--project", "acme/tools", "--", "hi"}, http.StatusBadRequest,
+			`{"error":{"code":"invalid_request","message":"text is empty"}}`, "invalid_request: text is empty"},
+		{"abort unknown project", []string{"session", "abort", "--project", "acme/tools"}, http.StatusNotFound,
+			`{"error":{"code":"unknown_project","message":"no project"}}`, "unknown_project: no project"},
+		{"new removed", []string{"session", "new", "--project", "acme/tools"}, http.StatusConflict,
+			`{"error":{"code":"project_removed","message":"removed"}}`, "project_removed: removed"},
+		{"compact unavailable", []string{"session", "compact", "--project", "acme/tools"}, http.StatusServiceUnavailable,
+			`{"error":{"code":"store_unavailable","message":"closed"}}`, "store_unavailable: closed"},
+		{"reset unknown branch", []string{"session", "reset", "--project", "acme/tools", "--branch", "nope"}, http.StatusNotFound,
+			`{"error":{"code":"unknown_branch","message":"no branch"}}`, "unknown_branch: no branch"},
+		{"model unknown", []string{"session", "model", "nope", "--project", "acme/tools"}, http.StatusBadRequest,
+			`{"error":{"code":"unknown_model","message":"no model"}}`, "unknown_model: no model"},
+		{"model not JSON", []string{"session", "model", "fast", "--project", "acme/tools"}, http.StatusOK, "nope", "decode session"},
+		{"model bad JSON", []string{"session", "model", "fast", "--project", "acme/tools"}, http.StatusOK, `{"project":`, "PUT /session/model: "},
+	}
+	for _, tc := range cases {
+		ts, _ := apiServer(t, func(w http.ResponseWriter, _ *http.Request) {
+			if strings.HasPrefix(tc.body, "{") {
+				w.Header().Set("Content-Type", "application/json")
+			}
+			w.WriteHeader(tc.status)
+			_, _ = io.WriteString(w, tc.body)
+		})
+		code, _, errOut := harness(withSessionAddr(tc.args, ts.URL)...)
+		if code != 1 || !strings.Contains(errOut, tc.message) {
+			t.Errorf("%s: code=%d stderr=%q", tc.name, code, errOut)
+		}
+	}
+
+	for _, tc := range []struct {
+		name string
+		args []string
+		op   string
+	}{
+		{"status", []string{"session", "--project", "acme/tools"}, "GET /session: "},
+		{"send", []string{"session", "send", "--project", "acme/tools", "--", "hi"}, "POST /session/messages: "},
+		{"abort", []string{"session", "abort", "--project", "acme/tools"}, "POST /session/abort: "},
+		{"new", []string{"session", "new", "--project", "acme/tools"}, "POST /session/new: "},
+		{"compact", []string{"session", "compact", "--project", "acme/tools"}, "POST /session/compact: "},
+		{"reset", []string{"session", "reset", "--project", "acme/tools"}, "POST /session/reset: "},
+		{"model", []string{"session", "model", "fast", "--project", "acme/tools"}, "PUT /session/model: "},
+	} {
+		code, _, errOut := harness(withSessionAddr(tc.args, "127.0.0.1:1")...)
+		if code != 1 || !strings.Contains(errOut, tc.op) {
+			t.Errorf("%s unreachable: code=%d stderr=%q", tc.name, code, errOut)
+		}
+	}
+
+	ok, _ := apiServer(t, reply(http.StatusOK, sessionFullStatusJSON))
+	var stderr bytes.Buffer
+	if code := run([]string{"session", "--project", "acme/tools", "--addr", ok.URL}, nil, errWriter{}, &stderr, getenvEmpty, nil); code != 1 || !strings.Contains(stderr.String(), "write fail") {
+		t.Errorf("status write fail: code=%d stderr=%q", code, stderr.String())
+	}
+	ts, _ := apiServer(t, reply(http.StatusOK, sessionMinimalStatusJSON))
+	if code := run([]string{"session", "model", "fast", "--project", "acme/tools", "--addr", ts.URL}, nil, errWriter{}, &stderr, getenvEmpty, nil); code != 1 || !strings.Contains(stderr.String(), "write fail") {
+		t.Errorf("model write fail: code=%d stderr=%q", code, stderr.String())
+	}
+}
+
+func TestRun_SessionFollowInterrupted(t *testing.T) {
+	cancel, _ := stubWatch(t, 0)
+	ts, _ := apiServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/ws/session" || r.URL.Query().Get("project") != "acme/tools" {
+			t.Errorf("unexpected request %s?%s", r.URL.Path, r.URL.RawQuery)
+		}
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		ctx := r.Context()
+		for _, m := range []string{
+			`{"type":"status","ts":"t","data":{}}`,
+			`{"type":"entry","ts":"t","data":{"entry":{"at":"t","kind":"text","text":"one"}}}`,
+			`{"type":"entry","ts":"t","data":{"entry":{"at":"t","kind":"tool","name":"bash"}}}`,
+			`{"type":"entry","ts":"t","data":{"entry":{"at":"t","kind":"settled"}}}`,
+		} {
+			if c.Write(ctx, websocket.MessageText, []byte(m)) != nil {
+				return
+			}
+		}
+		<-ctx.Done()
+	})
+	out := &syncBuffer{}
+	done := make(chan int)
+	go func() {
+		done <- run([]string{"session", "--project", "acme/tools", "-f", "--addr", ts.URL}, nil, out, io.Discard, getenvEmpty, nil)
+	}()
+	want := "assistant: one\ntool bash\npi: settled\n"
+	deadline := time.Now().Add(5 * time.Second)
+	for out.String() != want {
+		if time.Now().After(deadline) {
+			t.Fatalf("followed %q, want %q", out.String(), want)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	if code := <-done; code != 0 {
+		t.Errorf("Ctrl-C = %d", code)
+	}
+}
+
+func TestRun_SessionFollowErrors(t *testing.T) {
+	refused, _ := apiServer(t, reply(http.StatusNotFound, `{"error":{"code":"unknown_project","message":"no project"}}`))
+	closed, _ := logStream(t, websocket.StatusGoingAway,
+		`{"type":"entry","ts":"t","data":{"entry":{"at":"t","kind":"text","text":"one"}}}`)
+	dropped, _ := logStream(t, 0)
+	garbled, _ := logStream(t, websocket.StatusNormalClosure, `nope`)
+	for _, tc := range []struct {
+		name, addr, message string
+	}{
+		{"refused", refused.URL, "unknown_project: no project"},
+		{"closed", closed.URL, "session stream closed: server stopping (1001)"},
+		{"dropped", dropped.URL, "session stream: "},
+		{"garbled", garbled.URL, "decode session message"},
+		{"unreachable", "127.0.0.1:1", "GET /ws/session: "},
+	} {
+		if code, _, errOut := harness("session", "--project", "acme/tools", "-f", "--addr", tc.addr); code != 1 || !strings.Contains(errOut, tc.message) {
+			t.Errorf("%s: code=%d stderr=%q", tc.name, code, errOut)
+		}
+	}
+	if code, _, errOut := harness("session", "--project", "acme/tools", "--follow", "--addr", dropped.URL); code != 1 || !strings.Contains(errOut, "session stream: ") {
+		t.Errorf("--follow alias: code=%d stderr=%q", code, errOut)
+	}
+
+	ts, _ := logStream(t, websocket.StatusNormalClosure,
+		`{"type":"entry","ts":"t","data":{"entry":{"at":"t","kind":"text","text":"one"}}}`)
+	var stderr bytes.Buffer
+	if code := run([]string{"session", "--project", "acme/tools", "-f", "--addr", ts.URL}, nil, errWriter{}, &stderr, getenvEmpty, nil); code != 1 || !strings.Contains(stderr.String(), "write fail") {
+		t.Errorf("stdout fails: code=%d stderr=%q", code, stderr.String())
+	}
+}
+
+func TestSessionEntryText(t *testing.T) {
+	cases := []struct {
+		entry api.TranscriptEntry
+		want  string
+	}{
+		{api.TranscriptEntry{Kind: api.TranscriptEntryKindText, Text: "hi"}, "assistant: hi\n"},
+		{api.TranscriptEntry{Kind: api.TranscriptEntryKindTool, Name: "bash"}, "tool bash\n"},
+		{api.TranscriptEntry{Kind: api.TranscriptEntryKindTool, Error: true, Result: "boom"}, "tool failed: boom\n"},
+		{api.TranscriptEntry{Kind: api.TranscriptEntryKindTool}, ""},
+		{api.TranscriptEntry{Kind: api.TranscriptEntryKindSettled, Aborted: true}, "pi: settled (aborted)\n"},
+		{api.TranscriptEntry{Kind: api.TranscriptEntryKindSettled}, "pi: settled\n"},
+		{api.TranscriptEntry{Kind: api.TranscriptEntryKindThinking, Text: "deep"}, "deep\n"},
+		{api.TranscriptEntry{Kind: api.TranscriptEntryKindError, Message: "boom"}, "boom\n"},
+		{api.TranscriptEntry{Kind: api.TranscriptEntryKindNote}, ""},
+	}
+	for _, tc := range cases {
+		if got := sessionEntryText(tc.entry); got != tc.want {
+			t.Errorf("sessionEntryText(%+v) = %q, want %q", tc.entry, got, tc.want)
+		}
 	}
 }

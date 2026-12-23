@@ -41,9 +41,6 @@ card. Prints the current or latest run's log; --run reads that run by id. -f fol
 from its start until it ends)`,
 	"runs": `Usage: harness runs <card> [--addr host:port]
 (list every run of the card, newest first)`,
-	"session": `Usage: harness session cat|ls|diff [--project owner/repo] [path] [--addr host:port]
-(cat needs a path; ls lists a directory and diff shows changes against HEAD; an omitted path is
-the session root or the whole tree. Without --project it resolves the single served project)`,
 	"answer":  "Usage: harness answer <card> --pass|--fail --note <text> [--fact k=v]... [--addr host:port]",
 	"reorder": "Usage: harness reorder <card> --top|--up|--down [--addr host:port]",
 	"move":    "Usage: harness move <card> --column <id> [--addr host:port]",
@@ -68,6 +65,16 @@ stdout, 2 when it cannot check; rebase rebases onto origin/main and pushes the b
 lease; --branch defaults to facts.branch from $HARNESS_FACTS, else the current branch, and main
 is refused)`,
 	"project": "Usage: harness project add <github-url> [--addr host:port]",
+	"session": `Usage: harness session --project owner/repo [-f] [--addr host:port]
+       harness session send --project owner/repo [--steer|--follow-up] -- <text>
+       harness session abort|new|compact --project owner/repo
+       harness session reset --project owner/repo [--branch <name>]
+       harness session model <name> --project owner/repo
+       harness session cat|ls|diff [--project owner/repo] [path] [--addr host:port]
+(status prints the session; -f follows the session stream and prints transcript text until
+Ctrl-C. send joins the text after -- with spaces. cat needs a path; ls lists a directory and
+diff shows changes against HEAD; an omitted path is the session root or the whole tree. Without
+--project cat/ls/diff resolve the single served project)`,
 	"status": `Usage: harness status [--project owner/repo] [--board <id>] [--json | --watch] [--addr host:port]
 (--watch needs --project and --board: it redraws the board on every change, reconnecting when the
 stream closes, until Ctrl-C)`,
@@ -79,7 +86,6 @@ var commandFlags = map[string]map[string]bool{
 	"agents":        {"--json": false},
 	"logs":          {"-f": false, "--follow": false, "--card": false, "--run": true},
 	"runs":          {},
-	"session":       {"--project": true},
 	"status":        {"--json": false, "--project": true, "--board": true, "--watch": false},
 	"card new":      {"--board": true, "--template": true, "--project": true, "--from": true, "--submit": false},
 	"card delete":   {},
@@ -92,6 +98,7 @@ var commandFlags = map[string]map[string]bool{
 	"reorder":       {"--top": false, "--up": false, "--down": false},
 	"move":          {"--column": true},
 	"restart":       {"--to-action": false, "--fact": true},
+	"session":       {"--project": true, "-f": false, "--follow": false, "--steer": false, "--follow-up": false, "--branch": true},
 }
 
 func main() {
@@ -134,6 +141,14 @@ func run(
 	flags := map[string]string{}
 	for i := 0; i < len(rest); i++ {
 		a := rest[i]
+		if a == "--" {
+			if cmd != "session" {
+				fmt.Fprintf(stderr, "unknown argument: %s\n", a)
+				return 2
+			}
+			flags["--"] = strings.Join(rest[i+1:], " ")
+			break
+		}
 		takesValue, ok := commandFlags[key][a]
 		if a == "--addr" {
 			takesValue, ok = true, true
@@ -276,20 +291,59 @@ func run(
 		}
 		err = cmdRuns(stdout, newClient(client, addr), pos[0])
 	case "session":
-		if len(pos) == 0 || len(pos) > 2 {
+		project := flags["--project"]
+		c := newClient(client, addr)
+		fileSub := len(pos) > 0 && (pos[0] == "cat" || pos[0] == "ls" || pos[0] == "diff")
+		switch {
+		case fileSub:
+			if len(pos) > 2 || (pos[0] == "cat" && len(pos) != 2) {
+				fmt.Fprintln(stderr, commandUsage[cmd])
+				return 2
+			}
+			path := ""
+			if len(pos) == 2 {
+				path = pos[1]
+			}
+			err = cmdSession(stdout, stderr, c, project, pos[0], path)
+		case project == "":
+			fmt.Fprintln(stderr, commandUsage[cmd])
+			return 2
+		case len(pos) == 0 && onlySessionFlags(flags, "-f", "--follow"):
+			if flags["-f"] != "" || flags["--follow"] != "" {
+				ctx, stop := watchContext()
+				defer stop()
+				err = cmdSessionFollow(ctx, stdout, addr, project)
+			} else {
+				err = cmdSessionStatus(stdout, c, project)
+			}
+		case len(pos) == 1 && pos[0] == "send" && flags["--"] != "" &&
+			flags["--steer"] != "" && flags["--follow-up"] != "":
+			fmt.Fprintln(stderr, commandUsage[cmd])
+			return 2
+		case len(pos) == 1 && pos[0] == "send" && flags["--"] != "" &&
+			onlySessionFlags(flags, "--steer", "--follow-up", "--"):
+			mode := ""
+			if flags["--steer"] != "" {
+				mode = "steer"
+			}
+			if flags["--follow-up"] != "" {
+				mode = "follow_up"
+			}
+			err = cmdSessionSend(c, project, flags["--"], mode)
+		case len(pos) == 1 && pos[0] == "abort" && onlySessionFlags(flags):
+			err = cmdSessionAbort(c, project)
+		case len(pos) == 1 && pos[0] == "new" && onlySessionFlags(flags):
+			err = cmdSessionNew(c, project)
+		case len(pos) == 1 && pos[0] == "compact" && onlySessionFlags(flags):
+			err = cmdSessionCompact(c, project)
+		case len(pos) == 1 && pos[0] == "reset" && onlySessionFlags(flags, "--branch"):
+			err = cmdSessionReset(c, project, flags["--branch"])
+		case len(pos) == 2 && pos[0] == "model" && strings.TrimSpace(pos[1]) != "" && onlySessionFlags(flags):
+			err = cmdSessionModel(stdout, c, project, pos[1])
+		default:
 			fmt.Fprintln(stderr, commandUsage[cmd])
 			return 2
 		}
-		sub := pos[0]
-		if (sub == "cat" && len(pos) != 2) || (sub != "cat" && sub != "ls" && sub != "diff") {
-			fmt.Fprintln(stderr, commandUsage[cmd])
-			return 2
-		}
-		path := ""
-		if len(pos) == 2 {
-			path = pos[1]
-		}
-		err = cmdSession(stdout, stderr, newClient(client, addr), flags["--project"], sub, path)
 	case "logs":
 		var target api.ReadRunLogParams
 		switch {
@@ -345,6 +399,12 @@ Commands:
   logs <slot|card> [-f] [--card]               print a run log (-f follows the run until it ends)
   logs --run <id> [-f]                         print or follow one run's log by id
   runs <card>                                  list a card's runs, newest first
+  session --project <owner/repo> [-f]          session status (-f follows the stream)
+  session send --project <owner/repo> [--steer|--follow-up] -- <text>
+                                               send a message to the project session
+  session abort|new|compact --project ...      stop the turn, discard the conversation, compact
+  session reset --project ... [--branch <name>]  fetch, discard the tree, checkout origin/<branch>
+  session model <name> --project ...           switch the session model
   session cat|ls|diff [--project p] [path]     read the session workspace (cat needs a path)
 
 Environment:
