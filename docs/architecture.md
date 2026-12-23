@@ -253,9 +253,13 @@ does not invent a project-wide mutex so only one agent can integrate at a time.
 ### How product reaches `main`
 
 - **`integration: branch`** — the agent prepares a card branch (and may open a PR) in the
-  workspace. The coordinator’s **`land`** integrates that work onto `main` **in the same
-  workspace** (then pushes as required). It then pulls `repos/<project>/` so the definition
-  mirror matches the remote.
+  workspace. The coordinator’s **`land`** first loads the branch head’s `.ai-harness/` with the
+  running server’s own loaders and refuses, leaving `main` untouched, when any served board or
+  template would be invalid: `main` may only carry definitions the server that landed it can
+  serve. It then integrates that work onto `main` **in the same workspace** (then pushes as
+  required) and pulls `repos/<project>/` so the definition mirror matches the remote. Once
+  `main` has moved the land is complete: a post-land reload that finds the board invalid or
+  missing the card’s column never fails the landed card — it closes, keeping its `facts.sha`.
 - **`integration: main`** — the agent may commit and push `main` from the workspace. There is no
   `land`. The coordinator pulls `repos/<project>/` and observes arrival via evidence.
 
@@ -311,6 +315,11 @@ conflicted files, fails the card in `done` with its workspace and branch (its ag
 released when it reached `done`), and is retried only by `restart` after a human fixes the
 branch, or sent back to the column's action with `restart --to-action` (Conceptual failure
 table), not as a silent coordinator guess.
+
+Before touching `main`, `land` refuses a branch head whose `.ai-harness/` the running server
+cannot load, naming the file, the error, and that the server must be rebuilt and restarted with
+the new code from that branch first (Conceptual failure table). A land that did move `main` is
+never failed by the post-land reload.
 
 ## Card history (event kinds)
 

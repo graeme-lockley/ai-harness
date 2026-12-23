@@ -165,7 +165,7 @@ deliberately rejects; using one of them is a defect in the document, not a style
 | **`$SYSTEM_HOME`** | env: harness root (e.g. `~/.ai-harness`) | |
 | **action** | the work performed at a column | step, task |
 | **publish** | the action that turns `done` into `published`, or moves an emitting card to `closed` | post-step, handoff |
-| **land** | the coordinator integrating a card's product commits onto `main` for a `branch` project, run in that card's **workspace**, then pulling `repos/<project>/` | agent merge; land on the definition clone |
+| **land** | the coordinator integrating a card's product commits onto `main` for a `branch` project, run in that card's **workspace** after refusing a branch head whose `.ai-harness/` this server cannot load, then pulling `repos/<project>/` | agent merge; land on the definition clone |
 | **held emit** | a validated emit recorded on the card until every target has room | retry, partial fill |
 | **materialize** | copy the card from the store into its bound workspace when the card starts, and whenever the store copy changes while bound | checkout |
 | **harvest** | copy that file back into the store at the end of the action, the gates, and publish | commit, sync, push |
@@ -649,7 +649,13 @@ Rules:
   resolves the conflict with the card's context, and a deterministic gate in `review` and `pr`
   sends a later conflict back to `build` through `rework` naming the conflicted files. Only if
   a conflict appears after that check does `land` surface it in the run summary: the card fails
-  in `done`, and a human fixes the branch and runs `restart`. On-`main` evidence
+  in `done`, and a human fixes the branch and runs `restart`. Before moving `main`, `land` loads
+  the branch head's `.ai-harness/` (boards and templates) with the running server's own loaders:
+  if any served board or template there would be invalid, `land` refuses — `main` is untouched,
+  the card fails in `land`, and the reason names the file, the error, and that the server must be
+  rebuilt and restarted with the new code from that branch before retrying. Once `main` has moved,
+  the land has happened: a post-land board reload that turns invalid or loses the card's column
+  never fails the landed card — it closes, keeping its `facts.sha`. On-`main` evidence
   is the card branch tip that a land pushed — proved by its landed marker ref and recorded as
   `facts.sha` — reachable from `main` in the pulled `repos/<project>/` mirror. Binding:
   [ADR-0002](adr/0002-land-in-workspace-repos-pull-only.md).
@@ -1002,7 +1008,7 @@ All four count toward `wip`. Six transitions:
 | `published(here) → ready(selected next)` | The first matching `next` must be open (`closed` always is). The pull. No agent. |
 | `ready → doing` | A free agent when the column runs one; allocation is fused with this move. A column made of human and command steps needs no agent: it starts the card at once, binding a free workspace of the project when it runs a command. `doing` then works through the steps in order — the action, then each gate — running each command and waiting on `harness answer` for each human step. A failed step (`--fail`, or a command that exits non-zero) counts an attempt and goes back to the action. |
 | `doing → done` | Every gate passes. Content has been harvested at the end of the action and again at the end of the gates. |
-| `done → published` | The publish action succeeds. Free when `publish` is `keep` (typical after a `main` push). `land` integrates onto `main` in the card workspace on a `branch` project, then the coordinator pulls `repos/<project>/`; the card is `published` in the store. An emit moves the parent to `closed` and writes its children into the target's `ready`, in one store write, once every target has room. |
+| `done → published` | The publish action succeeds. Free when `publish` is `keep` (typical after a `main` push). `land` integrates onto `main` in the card workspace on a `branch` project, then the coordinator pulls `repos/<project>/`; the card is `published` in the store (or `closed` if its board became invalid or lost the column after `main` moved). An emit moves the parent to `closed` and writes its children into the target's `ready`, in one store write, once every target has room. |
 
 Default `next` after the last declared column is `closed`, which is always open, so the board can
 always drain. There is no separate last-column transition.
@@ -1204,6 +1210,8 @@ space cannot take every child, the emit is held until it can. It is not applied 
 | `llm` gate returns `fail` | Retry the action, with the verdict and reasons appended |
 | `human` gate returns `fail` | Retry the action, with the human's note appended |
 | Publish fails | Mark the card `failed` in `done`, keeping its workspace and branch (its agent slot was released on entering `done`). `restart` retries only the publish, or `--to-action` sends the card back to the column's action; `land` surfaces a git conflict by naming the conflicted files in the run summary — rare, since review and pr already refused a branch that conflicts |
+| `land` cannot load the branch head's harness config | Refuse before moving `main`: `main` is untouched, the card fails in `land`, and the reason names the file, the error, and that the server must be rebuilt and restarted with the new code from that branch (`harness restart <card>`) before retrying |
+| Board reload invalid after a land moved `main` | The land stands: the card closes, keeping its `facts.sha` and releasing its workspace; the invalid board is logged, never used to fail a landed card |
 | Interrupted command publish or land | Leave the card in `done` with its workspace and mark the run `interrupted`; the coordinator dispatches the publish again (a publish command must be replayable; `land` already is) |
 | Emit does not currently fit | Hold the emit. The action is not retried |
 | Emit larger than the target `wip` | Mark the card `failed`. It can never be applied |
