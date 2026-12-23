@@ -257,12 +257,12 @@ $("agents").addEventListener("click", async (e) => {
 // ---------- card drawer ----------
 
 // mayLeave asks before a navigation that would drop unsaved editor text.
-function mayLeave() {
-  return guard({ editing: state.editing, text: $("d-edit").value, saved: state.card?.file });
+async function mayLeave() {
+  return await guard({ editing: state.editing, text: $("d-edit").value, saved: state.card?.file });
 }
 
 async function openCard(id, tab) {
-  if (state.selected && id !== state.selected && !mayLeave()) return;
+  if (state.selected && id !== state.selected && !(await mayLeave())) return;
   state.selected = id;
   state.editing = false;
   $("d-reload").hidden = true;
@@ -435,15 +435,15 @@ function switchTab(tab) {
   else stopLog();
 }
 
-$("d-close").addEventListener("click", () => {
-  if (!mayLeave()) return;
+$("d-close").addEventListener("click", async () => {
+  if (!(await mayLeave())) return;
   closeCard();
 });
-$("scrim").addEventListener("click", () => {
-  if (mayLeave()) closeCard();
+$("scrim").addEventListener("click", async () => {
+  if (await mayLeave()) closeCard();
 });
-document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !document.querySelector("dialog[open]") && mayLeave()) closeCard();
+document.addEventListener("keydown", async (e) => {
+  if (e.key === "Escape" && !document.querySelector("dialog[open]") && (await mayLeave())) closeCard();
 });
 
 // ---------- log follow ----------
@@ -518,13 +518,13 @@ $("new-card").addEventListener("click", () => {
   dlg.showModal();
 });
 
-$("board-select").addEventListener("change", (e) => {
-  if (!mayLeave()) {
+$("board-select").addEventListener("change", async (e) => {
+  if (!(await mayLeave())) {
     const idx = state.boards.findIndex((b) => b.project === state.project && b.board === state.board);
     e.target.value = String(Math.max(0, idx));
     return;
   }
-  selectBoard(state.boards[Number(e.target.value)]);
+  await selectBoard(state.boards[Number(e.target.value)]);
 });
 
 state.tickTimer = setInterval(() => { paintAgents(); paintCardElapsed(); }, 1000);

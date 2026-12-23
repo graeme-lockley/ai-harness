@@ -4,14 +4,23 @@
 
 export const DISCARD = "Discard unsaved edits to this card?";
 
+const defaultAsk = (m) => confirm(m);
+let askFn = defaultAsk;
+
+// setAsk swaps the default confirmation, letting production plug the in-app dialog in and
+// tests inject a stub. A falsy value restores the window.confirm fallback.
+export function setAsk(fn) {
+  askFn = fn || defaultAsk;
+}
+
 // dirty reports whether the editor holds text the server has not been told about.
 export function dirty(state) {
   return !!state.editing && state.text !== state.saved;
 }
 
-// guard asks before a navigation that would drop unsaved text. ask defaults to window.confirm
-// so tests can inject a stub and the module needs no DOM.
-export function guard(state, { ask = (m) => confirm(m), message = DISCARD } = {}) {
+// guard asks before a navigation that would drop unsaved text. It is async because the
+// in-app confirmation is a dialog, not a blocking browser prompt.
+export async function guard(state, { ask = askFn, message = DISCARD } = {}) {
   if (!dirty(state)) return true;
-  return ask(message);
+  return await ask(message);
 }
