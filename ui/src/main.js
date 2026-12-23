@@ -19,6 +19,7 @@ import { showNotice } from "./notice";
 import { actionTarget, paletteHTML, paletteItems } from "./palette";
 import { boardCards, moveColumn, moveFocus } from "./focus";
 import { keyAction, shortcutHTML } from "./keys";
+import { pickRun, runHeaderHTML, runPickerHTML, runState } from "./runs";
 
 // Card bodies are agent-written and agents read steerable repo content, so Mermaid is loaded
 // only when a card has a diagram, from the fixed /mermaid.js chunk configured with strict
@@ -45,6 +46,9 @@ const state = {
   editedRevision: null, // revision the edit box was loaded from
   logWS: null,
   logText: "",
+  logRunId: null, // run whose log is loaded
+  runs: [], // the open card's runs, newest first
+  runId: null, // selected run in the picker
   positions: new Map(), // card id -> "column/sub" for flash on move
   agents: null, // latest agents snapshot
   index: new Map(), // card id -> { title, column, sub_column, last_run }
@@ -444,9 +448,14 @@ async function openCard(id, tab) {
 function closeCard() {
   state.selected = null;
   state.card = null;
+  state.runs = [];
+  state.runId = null;
+  state.logRunId = null;
   hoverCard = null;
   stopLog();
   state.logText = "";
+  $("run-picker").innerHTML = "";
+  $("run-head").innerHTML = "";
   $("drawer").hidden = true;
   $("scrim").hidden = true;
   renderBoard();
@@ -457,11 +466,18 @@ async function refreshCard() {
   try {
     const card = await api("GET", `/cards/${id}`);
     if (id !== state.selected) return;
+    const runs = await api("GET", `/cards/${id}/runs`);
+    if (id !== state.selected) return;
     const runChanged = state.card?.last_run?.id !== card.last_run?.id;
     state.card = card;
+    const prevRunId = state.runId;
+    state.runs = runs.runs || [];
+    renderRuns();
     renderCard();
+    const selectionChanged = prevRunId !== state.runId;
     if (state.tab === "log" || timedRun(card)) {
-      if (runChanged || !state.logWS) startLog();
+      if (runChanged || selectionChanged || state.logRunId !== state.runId) startLog();
+      else if (!state.logWS && runState(selectedRun()) === "live") startLog();
     } else {
       stopLog();
     }
@@ -643,21 +659,79 @@ $("scrim").addEventListener("click", async () => {
 
 // ---------- log follow ----------
 
+function selectedRun() {
+  return state.runs.find((r) => r.id === state.runId) || null;
+}
+
+function paintRunHead() {
+  $("run-head").innerHTML = runHeaderHTML(selectedRun(), Date.now());
+}
+
+function renderRuns() {
+  state.runId = pickRun(state.runs, state.runId);
+  $("run-picker").innerHTML = runPickerHTML(state.runs, state.runId);
+  paintRunHead();
+}
+
+// refreshRuns re-reads the list after a followed run ends so the picker and header flip state.
+async function refreshRuns() {
+  const id = state.selected;
+  if (!id) return;
+  try {
+    const runs = await api("GET", `/cards/${encodeURIComponent(id)}/runs`);
+    if (id !== state.selected) return;
+    state.runs = runs.runs || [];
+    renderRuns();
+  } catch {
+    /* keep the last snapshot; the log status already names the run */
+  }
+}
+
+function paintRunElapsed() {
+  const el = $("run-head").querySelector(".elapsed[data-started-at]");
+  if (el) el.textContent = elapsedText({ started_at: el.dataset.startedAt }, Date.now());
+}
+
 function stopLog() {
   if (state.logWS) { state.logWS.onclose = null; state.logWS.close(); state.logWS = null; }
 }
 
+async function loadRunLog(run) {
+  const pre = $("d-log");
+  try {
+    const r = await api("GET", `/logs?run=${encodeURIComponent(run.id)}`);
+    if (state.runId !== run.id) return;
+    state.logText = r.content;
+    pre.textContent = r.content;
+    paintLogTail();
+    $("log-status").textContent = `run ${short(r.run)} (${r.step})${r.truncated ? " · truncated" : ""}`;
+  } catch (err) {
+    if (state.runId !== run.id) return;
+    $("log-status").textContent = err.message;
+  }
+}
+
 function startLog() {
   stopLog();
-  const id = state.selected;
   const pre = $("d-log");
   pre.textContent = "";
   state.logText = "";
   paintLogTail();
+  paintRunHead();
+  const run = selectedRun();
+  state.logRunId = run?.id ?? null;
+  if (!run) {
+    $("log-status").textContent = "";
+    return;
+  }
   $("log-status").textContent = "connecting…";
+  if (runState(run) !== "live") {
+    loadRunLog(run);
+    return;
+  }
   let got = false;
   let ended = false;
-  const ws = new WebSocket(wsURL(`/ws/logs?card=${encodeURIComponent(id)}`));
+  const ws = new WebSocket(wsURL(`/ws/logs?run=${encodeURIComponent(run.id)}`));
   state.logWS = ws;
   ws.onmessage = (ev) => {
     const msg = JSON.parse(ev.data);
@@ -672,23 +746,24 @@ function startLog() {
     } else if (msg.type === "end") {
       ended = true;
       $("log-status").textContent = `run ${short(msg.data.run)} ended: ${msg.data.outcome}`;
+      refreshRuns();
     }
     if (atBottom) tab.scrollTop = tab.scrollHeight;
   };
-  ws.onclose = async () => {
+  ws.onclose = () => {
     state.logWS = null;
     if (got || ended) return;
-    try {
-      const r = await api("GET", `/logs?card=${encodeURIComponent(id)}`);
-      state.logText = r.content;
-      pre.textContent = r.content;
-      paintLogTail();
-      $("log-status").textContent = `run ${short(r.run)} (${r.step})${r.truncated ? " · truncated" : ""}`;
-    } catch (err) {
-      $("log-status").textContent = err.message;
-    }
+    loadRunLog(run);
   };
 }
+
+$("run-picker").addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-run]");
+  if (!btn) return;
+  state.runId = btn.dataset.run;
+  renderRuns();
+  startLog();
+});
 
 $("log-refresh").addEventListener("click", startLog);
 
@@ -929,6 +1004,6 @@ document.addEventListener("keydown", async (e) => {
   }
 });
 
-state.tickTimer = setInterval(() => { paintAgents(); paintCardElapsed(); }, 1000);
+state.tickTimer = setInterval(() => { paintAgents(); paintCardElapsed(); paintRunElapsed(); }, 1000);
 loadBoards().catch((e) => { setConn(false, e.message); $("board").innerHTML = `<p class="message err">${esc(e.message)}</p>`; });
 connectAgents();

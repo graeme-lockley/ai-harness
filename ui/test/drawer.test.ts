@@ -280,4 +280,12 @@ describe("index.html studio sheet", () => {
       expect(indexHTML).toContain(`id="tab-${tab}"`);
     }
   });
+
+  test("the log tab carries the run picker and timed header between the head and the log", () => {
+    const logTab = indexHTML.slice(indexHTML.indexOf(`id="tab-log"`), indexHTML.indexOf("</section>", indexHTML.indexOf(`id="tab-log"`)));
+    expect(logTab).toContain(`<div id="run-picker" class="run-picker"></div>`);
+    expect(logTab).toContain(`<div id="run-head" class="run-head"></div>`);
+    expect(logTab.indexOf("log-head")).toBeLessThan(logTab.indexOf("run-picker"));
+    expect(logTab.indexOf("run-head")).toBeLessThan(logTab.indexOf(`id="d-log"`));
+  });
 });
