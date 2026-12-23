@@ -34,8 +34,8 @@ func TestOpen_MigratesAndIsIdempotent(t *testing.T) {
 	if s.Path() != path {
 		t.Errorf("Path = %q", s.Path())
 	}
-	if from, to := s.Migrated(); from != 0 || to != 9 {
-		t.Errorf("first open Migrated = %d, %d; want 0, 9", from, to)
+	if from, to := s.Migrated(); from != 0 || to != 10 {
+		t.Errorf("first open Migrated = %d, %d; want 0, 10", from, to)
 	}
 	if _, err := s.DB().ExecContext(ctx,
 		`INSERT INTO projects (id, name, url, position, state, created_at) VALUES ('u1','a/b','https://github.com/a/b',0,'serving','t')`); err != nil {
@@ -57,8 +57,8 @@ func TestOpen_MigratesAndIsIdempotent(t *testing.T) {
 		t.Fatalf("reopen: %v", err)
 	}
 	defer s2.Close()
-	if from, to := s2.Migrated(); from != 9 || to != 9 {
-		t.Errorf("reopen Migrated = %d, %d; want 9, 9", from, to)
+	if from, to := s2.Migrated(); from != 10 || to != 10 {
+		t.Errorf("reopen Migrated = %d, %d; want 10, 10", from, to)
 	}
 	var n int
 	if err := s2.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM projects`).Scan(&n); err != nil || n != 1 {
@@ -235,6 +235,42 @@ func TestMigration09_TranscriptColumn(t *testing.T) {
 	}
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestMigration10_UnavailableOutcome(t *testing.T) {
+	ctx := context.Background()
+	s := openTemp(t)
+	insertProjectAndCard(t, s)
+	if _, err := s.DB().ExecContext(ctx,
+		`INSERT INTO runs (id, card_id, project_id, column_id, step, kind, attempt, started_at, ended_at, outcome, summary, log, transcript)
+		 VALUES ('r1','c1','u1','build','action','action',1,'t','t','ok','done','l','old')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB().ExecContext(ctx,
+		`INSERT INTO runs (id, card_id, project_id, column_id, step, kind, attempt, started_at, ended_at, outcome, summary, log)
+		 VALUES ('r2','c1','u1','build','action','action',2,'t','t','unavailable','gateway down','l')`); err != nil {
+		t.Fatalf("unavailable outcome refused: %v", err)
+	}
+	var summary, transcript string
+	if err := s.DB().QueryRowContext(ctx, `SELECT summary, transcript FROM runs WHERE id = 'r1'`).Scan(&summary, &transcript); err != nil || summary != "done" || transcript != "old" {
+		t.Fatalf("existing row = %q, %q, %v", summary, transcript, err)
+	}
+	if _, err := s.DB().ExecContext(ctx, `DELETE FROM runs WHERE id = 'r2'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB().ExecContext(ctx,
+		`INSERT INTO runs (id, card_id, project_id, column_id, step, kind, attempt, started_at, ended_at, outcome, summary, log)
+		 VALUES ('r3','c1','u1','build','action','action',3,'t','t','unavailable','gateway down','l')`); err != nil {
+		t.Fatal(err)
+	}
+	p := downProvider(t, s)
+	_, err := p.DownTo(ctx, 9)
+	if err == nil || !strings.Contains(err.Error(), "goose down from 10 would discard unavailable runs: export or delete them, then retry") {
+		t.Fatalf("DownTo(9) = %v; want the unavailable refusal", err)
+	}
+	if v, err := p.GetDBVersion(ctx); err != nil || v != 10 {
+		t.Fatalf("version = %d, %v; want 10 after a refused downgrade", v, err)
 	}
 }
 
