@@ -34,12 +34,21 @@ func TestOpen_MigratesAndIsIdempotent(t *testing.T) {
 	if s.Path() != path {
 		t.Errorf("Path = %q", s.Path())
 	}
-	if from, to := s.Migrated(); from != 0 || to != 7 {
-		t.Errorf("first open Migrated = %d, %d; want 0, 7", from, to)
+	if from, to := s.Migrated(); from != 0 || to != 8 {
+		t.Errorf("first open Migrated = %d, %d; want 0, 8", from, to)
 	}
 	if _, err := s.DB().ExecContext(ctx,
 		`INSERT INTO projects (id, name, url, position, state, created_at) VALUES ('u1','a/b','https://github.com/a/b',0,'serving','t')`); err != nil {
 		t.Fatal(err)
+	}
+	insertCard(t, s)
+	if _, err := s.DB().ExecContext(ctx,
+		`INSERT INTO card_events (card_id, seq, kind, at, detail) VALUES ('c1', 1, 'facts', 't', '{}')`); err != nil {
+		t.Fatalf("facts event refused: %v", err)
+	}
+	if _, err := s.DB().ExecContext(ctx,
+		`INSERT INTO card_events (card_id, seq, kind, at, detail) VALUES ('c1', 2, 'bogus', 't', '{}')`); err == nil {
+		t.Fatal("unknown event kind accepted")
 	}
 	s.Close()
 
@@ -48,8 +57,8 @@ func TestOpen_MigratesAndIsIdempotent(t *testing.T) {
 		t.Fatalf("reopen: %v", err)
 	}
 	defer s2.Close()
-	if from, to := s2.Migrated(); from != 7 || to != 7 {
-		t.Errorf("reopen Migrated = %d, %d; want 7, 7", from, to)
+	if from, to := s2.Migrated(); from != 8 || to != 8 {
+		t.Errorf("reopen Migrated = %d, %d; want 8, 8", from, to)
 	}
 	var n int
 	if err := s2.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM projects`).Scan(&n); err != nil || n != 1 {
@@ -99,7 +108,12 @@ func insertProjectAndCard(t *testing.T, s *Store) {
 		`INSERT INTO projects (id, name, url, position, state, created_at) VALUES ('u1','a/b','u',0,'serving','t')`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.DB().ExecContext(ctx,
+	insertCard(t, s)
+}
+
+func insertCard(t *testing.T, s *Store) {
+	t.Helper()
+	if _, err := s.DB().ExecContext(context.Background(),
 		`INSERT INTO cards (id, project_id, board, template, title, priority, created_by, created_at, fields, body, column_id, sub_column, rank, revision)
 		 VALUES ('c1','u1','build','story','t','normal','human','t','{}','','plan','ready',0,1)`); err != nil {
 		t.Fatal(err)
@@ -152,6 +166,36 @@ func TestMigrationDown_RefusedWithLandRuns(t *testing.T) {
 	}
 	if v, err := p.GetDBVersion(ctx); err != nil || v != 6 {
 		t.Fatalf("version = %d, %v; want 6 after the 7 down succeeded and 6 was refused", v, err)
+	}
+}
+
+func TestMigrationDown_RefusedWithFactsEvents(t *testing.T) {
+	ctx := context.Background()
+	s := openTemp(t)
+	insertProjectAndCard(t, s)
+	if _, err := s.DB().ExecContext(ctx,
+		`INSERT INTO card_events (card_id, seq, kind, at, detail) VALUES ('c1', 1, 'facts', 't', '{}')`); err != nil {
+		t.Fatal(err)
+	}
+	p := downProvider(t, s)
+	_, err := p.DownTo(ctx, 7)
+	if err == nil || !strings.Contains(err.Error(), "goose down from 8 would delete facts card_events rows: export or delete them, then retry") {
+		t.Fatalf("DownTo(7) = %v; want the facts refusal", err)
+	}
+	if v, err := p.GetDBVersion(ctx); err != nil || v != 8 {
+		t.Fatalf("version = %d, %v; want 8 after a refused downgrade", v, err)
+	}
+}
+
+func TestMigrationDown_FactsCleanRuns(t *testing.T) {
+	ctx := context.Background()
+	s := openTemp(t)
+	p := downProvider(t, s)
+	if _, err := p.DownTo(ctx, 7); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := p.GetDBVersion(ctx); err != nil || v != 7 {
+		t.Fatalf("version = %d, %v; want 7", v, err)
 	}
 }
 
