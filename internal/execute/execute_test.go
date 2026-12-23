@@ -16,7 +16,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/graeme-lockley/ai-harness/internal/gitclient"
 	"github.com/graeme-lockley/ai-harness/internal/testgit"
 )
 
@@ -32,7 +31,7 @@ type fakeGit struct {
 	freshErr error
 	freshens []string
 
-	landing     gitclient.Landing
+	landing     Landing
 	landErr     error
 	landHook    func(ctx context.Context)
 	onMain      bool
@@ -58,7 +57,7 @@ func (f *fakeGit) Freshen(_ context.Context, _, branch string) (string, error) {
 	return "c1", f.freshErr
 }
 
-func (f *fakeGit) Land(ctx context.Context, _, _ string, out io.Writer) (gitclient.Landing, error) {
+func (f *fakeGit) Land(ctx context.Context, _, _ string, out io.Writer) (Landing, error) {
 	if f.landHook != nil {
 		f.landHook(ctx)
 	}
@@ -93,7 +92,7 @@ func readLog(t *testing.T, j Job) string {
 func TestRun_RealWorkspace(t *testing.T) {
 	bare := testgit.Bare(t, "main", testgit.HarnessFiles)
 	log, buf := logger()
-	e := New(gitclient.Exec{}, "/sys/home", log)
+	e := New(ExecGit{}, "/sys/home", log)
 	j := job(t, `printf '%s|%s|%s|%s\n' "$PROJECT_HOME" "$SYSTEM_HOME" "$HARNESS_FACTS" "$(pwd -P)"
 cat "$HARNESS_CARD"
 echo "edited" >> "$HARNESS_CARD"

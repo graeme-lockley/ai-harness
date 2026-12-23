@@ -48,7 +48,7 @@ func TestRun_LandReal(t *testing.T) {
 		t.Fatal(err)
 	}
 	log, buf := logger()
-	e := New(gitclient.Exec{}, "/h", log)
+	e := New(ExecGit{}, "/h", log)
 	m := &mirror{dir: repos}
 	e.SetMirror(m)
 
@@ -91,7 +91,7 @@ func TestRun_LandReal(t *testing.T) {
 
 func TestRun_LandRecordsShaFact(t *testing.T) {
 	log, _ := logger()
-	g := &fakeGit{landing: gitclient.Landing{Commit: "c9", Tries: 1}, onMain: true}
+	g := &fakeGit{landing: Landing{Commit: "c9", Tries: 1}, onMain: true}
 	e := New(g, "/h", log)
 	e.SetMirror(stubMirror{&mirror{}})
 	res, _ := e.run(context.Background(), landJob(t))
@@ -117,13 +117,13 @@ func TestRun_LandFailures(t *testing.T) {
 	}{
 		{"land", &fakeGit{landErr: errors.New("rebase of card onto origin/main conflicts in: a.go")}, &mirror{},
 			"rebase of card onto origin/main conflicts in: a.go"},
-		{"no mirror", &fakeGit{landing: gitclient.Landing{Commit: "c9"}}, nil,
+		{"no mirror", &fakeGit{landing: Landing{Commit: "c9"}}, nil,
 			"no project mirror is configured to confirm the land"},
-		{"pull", &fakeGit{landing: gitclient.Landing{Commit: "c9"}}, &mirror{err: errors.New("offline")},
+		{"pull", &fakeGit{landing: Landing{Commit: "c9"}}, &mirror{err: errors.New("offline")},
 			"pull repos/acme/tools: offline"},
-		{"ancestry", &fakeGit{landing: gitclient.Landing{Commit: "c9"}, ancestorErr: errors.New("bad object")}, &mirror{},
+		{"ancestry", &fakeGit{landing: Landing{Commit: "c9"}, ancestorErr: errors.New("bad object")}, &mirror{},
 			"bad object"},
-		{"not on main", &fakeGit{landing: gitclient.Landing{Commit: "c9"}}, &mirror{},
+		{"not on main", &fakeGit{landing: Landing{Commit: "c9"}}, &mirror{},
 			"c9 is not on main in /repos/acme/tools after the pull"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -148,7 +148,7 @@ func TestRun_LandFailures(t *testing.T) {
 }
 
 func TestRun_LandOnMainChecksTheMirror(t *testing.T) {
-	g := &fakeGit{landing: gitclient.Landing{Commit: "c9", Tries: 2}, onMain: true}
+	g := &fakeGit{landing: Landing{Commit: "c9", Tries: 2}, onMain: true}
 	log, _ := logger()
 	e := New(g, "/h", log)
 	e.SetMirror(stubMirror{&mirror{}})
@@ -168,7 +168,7 @@ func TestRun_LandShutdown(t *testing.T) {
 
 func TestRun_LandMirrorPullOutlivesLandTimeout(t *testing.T) {
 	log, _ := logger()
-	g := &fakeGit{landing: gitclient.Landing{Commit: "c9", Tries: 1}, onMain: true}
+	g := &fakeGit{landing: Landing{Commit: "c9", Tries: 1}, onMain: true}
 	e := New(g, "/h", log)
 	m := &slowMirror{dir: "/repos/acme/tools", started: make(chan struct{}), release: make(chan struct{})}
 	e.SetMirror(m)
@@ -249,7 +249,7 @@ func (m lateMirror) Refresh(context.Context, string) (string, error) {
 
 func TestRun_LandPullFailsAfterLandTimeout(t *testing.T) {
 	log, buf := logger()
-	g := &fakeGit{landing: gitclient.Landing{Commit: "c9"}, onMain: true}
+	g := &fakeGit{landing: Landing{Commit: "c9"}, onMain: true}
 	e := New(g, "/h", log)
 	e.SetMirror(lateMirror{delay: 150 * time.Millisecond, err: errors.New("offline")})
 	j := landJob(t)
@@ -268,7 +268,7 @@ func TestRun_LandPullFailsAfterLandTimeout(t *testing.T) {
 
 func TestRun_LandAncestryFailsAfterLandTimeout(t *testing.T) {
 	log, _ := logger()
-	g := &fakeGit{landing: gitclient.Landing{Commit: "c9"}, ancestorErr: errors.New("bad object")}
+	g := &fakeGit{landing: Landing{Commit: "c9"}, ancestorErr: errors.New("bad object")}
 	e := New(g, "/h", log)
 	e.SetMirror(lateMirror{dir: "/repos/acme/tools", delay: 150 * time.Millisecond})
 	j := landJob(t)

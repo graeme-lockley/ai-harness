@@ -19,8 +19,6 @@ import (
 	"sync"
 	"syscall"
 	"time"
-
-	"github.com/graeme-lockley/ai-harness/internal/gitclient"
 )
 
 // Outcomes of a run.
@@ -38,11 +36,19 @@ const (
 	RequirementsFile = "requirements.json"
 )
 
+// Landing is what a land did: the branch tip now on main, whether it was already there, and
+// how many pushes it took.
+type Landing struct {
+	Commit  string
+	Already bool
+	Tries   int
+}
+
 // Git is what a workspace needs from git.
 type Git interface {
 	Clone(ctx context.Context, remote, dir string) (commit string, err error)
 	Freshen(ctx context.Context, dir, branch string) (commit string, err error)
-	Land(ctx context.Context, dir, branch string, out io.Writer) (gitclient.Landing, error)
+	Land(ctx context.Context, dir, branch string, out io.Writer) (Landing, error)
 	IsAncestor(ctx context.Context, dir, commit, of string) (bool, error)
 }
 
@@ -345,7 +351,7 @@ func (e pushError) Error() string { return e.err.Error() }
 
 // land does runLand's git work and checks its evidence. tctx bounds the push; ctx, with its
 // own MirrorPullTimeout, bounds the pull and the ancestry check that follow the push.
-func (e *Executor) land(ctx, tctx context.Context, job Job, logf io.Writer) (gitclient.Landing, error) {
+func (e *Executor) land(ctx, tctx context.Context, job Job, logf io.Writer) (Landing, error) {
 	landing, err := e.git.Land(tctx, job.Dir, job.Branch, logf)
 	if err != nil {
 		return landing, pushError{err}

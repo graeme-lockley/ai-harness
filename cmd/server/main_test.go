@@ -19,6 +19,7 @@ import (
 
 	"github.com/graeme-lockley/ai-harness/api"
 	"github.com/graeme-lockley/ai-harness/internal/cardfile"
+	"github.com/graeme-lockley/ai-harness/internal/execute"
 	"github.com/graeme-lockley/ai-harness/internal/gitclient"
 	"github.com/graeme-lockley/ai-harness/internal/githubrepo"
 	"github.com/graeme-lockley/ai-harness/internal/logging"
@@ -61,7 +62,7 @@ func testDeps(remotes map[string]string) (deps, chan string) {
 		resolveHome: syshome.Resolve,
 		openStore:   store.Open,
 		openLog:     logging.OpenFile,
-		newGit:      func(log *slog.Logger) git { return gitclient.Exec{Log: log} },
+		newGit:      func(log *slog.Logger) git { return execute.ExecGit{Exec: gitclient.Exec{Log: log}} },
 		remoteFor: func(r githubrepo.Repo) string {
 			if p, ok := remotes[r.Name()]; ok {
 				return p
@@ -930,7 +931,7 @@ func TestDefaultDeps(t *testing.T) {
 		t.Fatalf("deps = %+v", d)
 	}
 	log := logging.Discard()
-	if g, ok := d.newGit(log).(gitclient.Exec); !ok || g.Log != log {
+	if g, ok := d.newGit(log).(execute.ExecGit); !ok || g.Exec.Log != log {
 		t.Fatalf("newGit = %#v", d.newGit(log))
 	}
 }

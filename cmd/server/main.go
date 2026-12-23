@@ -35,11 +35,12 @@ import (
 
 var osExit = os.Exit
 
-// git is what the server needs from git: definition clones for the registry and workspaces
-// for the executor.
+// git is what the server needs from git: the executor's workspace operations plus the pull the
+// registry does on definition clones. It does not embed gitclient.Git, which would declare
+// Clone a second time.
 type git interface {
-	gitclient.Git
 	execute.Git
+	Pull(ctx context.Context, dir string) (from, to string, err error)
 }
 
 // deps are the host seams run needs; tests replace them.
@@ -63,7 +64,7 @@ func defaultDeps() deps {
 		resolveHome: syshome.Resolve,
 		openStore:   store.Open,
 		openLog:     logging.OpenFile,
-		newGit:      func(log *slog.Logger) git { return gitclient.Exec{Log: log} },
+		newGit:      func(log *slog.Logger) git { return execute.ExecGit{Exec: gitclient.Exec{Log: log}} },
 		probePi:     runtime.ProbePi,
 		shutdown:    (*http.Server).Shutdown,
 		executable:  os.Executable,
