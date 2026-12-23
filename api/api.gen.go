@@ -656,7 +656,7 @@ type CardRefRun struct {
 	// in; empty for a command, a card gate, or Pi's default model
 	Model string `json:"model"`
 
-	// Outcome `ok`, `stuck` or `interrupted`; empty while the run is in flight
+	// Outcome `ok`, `stuck`, `interrupted` or `unavailable`; empty while the run is in flight
 	Outcome string `json:"outcome"`
 
 	// StartedAt RFC 3339
@@ -713,7 +713,7 @@ type CardRun struct {
 	// in; empty for a command, a card gate, or Pi's default model
 	Model string `json:"model"`
 
-	// Outcome `ok`, `stuck` or `interrupted`; empty while the run is in flight
+	// Outcome `ok`, `stuck`, `interrupted` or `unavailable`; empty while the run is in flight
 	Outcome string `json:"outcome"`
 
 	// StartedAt RFC 3339
@@ -749,7 +749,7 @@ type CardRunItem struct {
 	// in; empty for a command, a card gate, or Pi's default model
 	Model string `json:"model"`
 
-	// Outcome `ok`, `stuck` or `interrupted`; empty while the run is in flight
+	// Outcome `ok`, `stuck`, `interrupted` or `unavailable`; empty while the run is in flight
 	Outcome string `json:"outcome"`
 
 	// StartedAt RFC 3339

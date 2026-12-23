@@ -1084,7 +1084,7 @@ components:
           description: RFC 3339; empty while the run is in flight
         outcome:
           type: string
-          description: "`ok`, `stuck` or `interrupted`; empty while the run is in flight"
+          description: "`ok`, `stuck`, `interrupted` or `unavailable`; empty while the run is in flight"
         model:
           type: string
           description: |
@@ -1262,7 +1262,7 @@ components:
           description: RFC 3339; empty while the run is in flight
         outcome:
           type: string
-          description: "`ok`, `stuck` or `interrupted`; empty while the run is in flight"
+          description: "`ok`, `stuck`, `interrupted` or `unavailable`; empty while the run is in flight"
         exit_code:
           type: integer
           nullable: true
@@ -1316,7 +1316,7 @@ components:
           description: RFC 3339; empty while the run is in flight
         outcome:
           type: string
-          description: "`ok`, `stuck` or `interrupted`; empty while the run is in flight"
+          description: "`ok`, `stuck`, `interrupted` or `unavailable`; empty while the run is in flight"
         exit_code:
           type: integer
           nullable: true
