@@ -39,6 +39,7 @@ two-word command name (hyphenate it as `harness-server`) — a docs guard reject
 | `internal/template` | Parses and validates card templates under `.ai-harness/templates` | `Parse`, `LoadDir`, `Template.FieldOrder` | YAML/markdown text tests, this repo's templates | templates declare sections, fields and checklists |
 | `internal/testgit` | Builds local bare git repos and commits for tests | `Bare`, `Commit`, `Write`, `Run` | self-tests with failing `testing.TB` fake | test-only; production code never imports it |
 | `runner/src/main.ts` | Runner process entry: reads env, exits with the session result | `main` | not directly (exercised via build/bundle) | thin entry; logic belongs in `session.ts` |
+| `runner/src/outcome.ts` | Classifies a Pi assistant error as unavailable (gateway/transport) or stuck | `classifyOutcome` | `runner/test/outcome.test.ts` pure | single match list for transport tokens and HTTP 502/503/504/529 |
 | `runner/src/pi.ts` | Spawns Pi in RPC mode and frames its JSONL stdout | `Lines`, `startPi`, `Pi` | `runner/test/fake-pi.ts` | splits on LF only, never U+2028/2029 |
 | `runner/src/protocol.ts` | Runner wire messages from `docs/runner/protocol.yaml` | `envelope`, `parse`, payload types | pure round-trip tests in `runner/test/session.test.ts` | keep in step with the protocol README/AsyncAPI |
 | `runner/src/session.ts` | One run: dial the server, start Pi, forward output, report the outcome | `optionsFromEnv`, `runSession` | `runner/test/session.test.ts` against `Bun.serve` | token is single-use; grace period before SIGKILL |
