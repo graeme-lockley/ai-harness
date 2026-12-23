@@ -16,6 +16,7 @@ matching `SKILL.md` (RPC runs pass `--approve` so Pi can also auto-discover them
 | `go-coverage` | Any Go or runner change |
 | `conventional-commits` | Creating a commit |
 | `incremental-commits` | Walking the Task graph in the build column |
+| `harness-session` | Session agent work: board commands, card writing, maintenance, session etiquette |
 
 The delivery board is `.ai-harness/boards/build.board.yaml`: plan (reasoning) → human
 release → deps (wait for `depends_on` cards to be `closed`) → branch → build+QC (fast) →
