@@ -2,20 +2,20 @@
 //
 // Card markdown rule: card bodies are agent-written and agents read steerable repo content,
 // so any HTML derived from markdown is sanitised with DOMPurify (see src/markdown.js) before it reaches
-// the DOM, and Mermaid runs with securityLevel "strict". `#tab-card` is the only markdown
-// sink; the raw edit textarea shows `c.file` untouched. There is no UI design document for
-// this rule to live in (docs/README.md says UI presentation is outside the docs spine).
-import mermaid from "mermaid";
+// the DOM, and the on-demand Mermaid chunk runs with securityLevel "strict". `#tab-card` is
+// the only markdown sink; the raw edit textarea shows `c.file` untouched. There is no UI design
+// document for this rule to live in (docs/README.md says UI presentation is outside the docs spine).
 import { renderMarkdown } from "./markdown";
 import { makeDiagrams } from "./diagrams";
 import { actionsHTML, agentsHTML, blocksHTML, boardHTML, dependsHTML, depIndex, esc, metaBits, short } from "./html";
 import { api, isStale, saveCard, wsURL } from "./api";
 
-// Card bodies are agent-written and agents read steerable repo content, so Mermaid must not
-// wire interactive handlers (click directives) or inject HTML labels.
-mermaid.initialize({ startOnLoad: false, securityLevel: "strict" });
-
-const renderDiagrams = makeDiagrams(async () => mermaid);
+// Card bodies are agent-written and agents read steerable repo content, so Mermaid is loaded
+// only when a card has a diagram, from the fixed /mermaid.js chunk configured with strict
+// security.
+const renderDiagrams = makeDiagrams(() =>
+  import(new URL("/mermaid.js", location.href).href).then((m) => m.default),
+);
 
 const $ = (id) => document.getElementById(id);
 
