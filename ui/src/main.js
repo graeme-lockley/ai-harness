@@ -9,7 +9,7 @@ import { makeDiagrams } from "./diagrams";
 import { actionsHTML, blocksHTML, boardHTML, coverHTML, dependsHTML, depIndex, esc, seatsHTML, short, waitingHTML } from "./html";
 import { appendTail, lastLogLine, taskGraph, taskProgress } from "./covers";
 import { drawerMeta, drawerTitle, evidenceHTML, nowStrip, planHTML, tailLines } from "./drawer";
-import { threadEdges, threadsSVG } from "./threads";
+import { overlayRect, threadEdges, threadsSVG } from "./threads";
 import { cardIndex, poolStep } from "./seats";
 import { elapsedText, timedRun } from "./elapsed";
 import { api, isStale, saveCard, wsURL } from "./api";
@@ -313,12 +313,8 @@ function paintThreads() {
     board.appendChild(svg);
   }
   const mainRect = board.getBoundingClientRect();
-  const toOverlay = (r) => ({
-    left: r.left - mainRect.left,
-    top: r.top - mainRect.top,
-    width: r.width,
-    height: r.height,
-  });
+  const scroll = { left: board.scrollLeft, top: board.scrollTop };
+  const toOverlay = (r) => overlayRect(r, mainRect, scroll);
   const focusRect = toOverlay(focusEl.getBoundingClientRect());
   const rects = new Map();
   for (const e of edges) {
@@ -329,6 +325,8 @@ function paintThreads() {
     if (r.right <= mainRect.left || r.left >= mainRect.right || r.bottom <= mainRect.top || r.top >= mainRect.bottom) continue;
     rects.set(e.id, toOverlay(r));
   }
+  svg.style.width = `${board.scrollWidth}px`;
+  svg.style.height = `${board.scrollHeight}px`;
   svg.innerHTML = threadsSVG(edges, focusRect, rects);
 }
 
