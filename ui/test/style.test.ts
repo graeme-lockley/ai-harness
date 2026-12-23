@@ -123,6 +123,13 @@ describe("header", () => {
     // the height is named once; the drawer never repeats the literal
     expect(css.match(/44px/g)).toEqual(["44px"]);
   });
+
+  test("the header sits on the canvas", () => {
+    expect(decl("header", "background")).toBe("var(--canvas)");
+    expect(decl("header", "color")).toBe("var(--ink)");
+    expect(decl("header", "border-bottom")).toBe("1px solid var(--hairline)");
+    expect(css.toLowerCase()).not.toContain("#24292f");
+  });
 });
 
 describe("rails and spacing", () => {

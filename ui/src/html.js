@@ -186,5 +186,5 @@ export function agentsHTML(a, { runs = new Map(), now = Date.now() } = {}) {
     const timer = elapsed ? ` <span class="elapsed">${esc(elapsed)}</span>` : "";
     slots.push(`<span class="slot ${esc(r.piStatus)}" data-id="${esc(r.cardId)}" title="${esc(title)}">#${i} ${short(r.cardId || "")} ${esc(r.piStatus)}${timer}</span>`);
   }
-  return `agents ${a.held}/${a.slots} <button class="ghost" id="resize" title="Resize pool" style="color:#fff;padding:0 4px">⚙</button> ${slots.join("")}`;
+  return `agents ${a.held}/${a.slots} <button class="ghost" id="resize" title="Resize pool" style="padding:0 4px">⚙</button> ${slots.join("")}`;
 }

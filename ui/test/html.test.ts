@@ -368,6 +368,12 @@ describe("agentsHTML", () => {
     expect(html).toContain(`<span class="slot" title="free">#1 free</span>`);
   });
 
+  test("the resize button takes its colour from the sheet, not an inline white", () => {
+    const html = agentsHTML({ held: 0, slots: 1 });
+    expect(html).toContain(`<button class="ghost" id="resize" title="Resize pool" style="padding:0 4px">⚙</button>`);
+    expect(html).not.toContain("color:#fff");
+  });
+
   test("a pool with no running entries shows every slot free", () => {
     const html = agentsHTML({ held: 0, slots: 1 });
     expect(html).toContain(`<span class="slot" title="free">#0 free</span>`);
