@@ -94,6 +94,7 @@ func New(snap *runtime.Snapshot, projects ProjectRegistrar, boards BoardLister, 
 	s.mux.HandleFunc("POST /session/reset", s.handleSessionReset)
 	s.mux.HandleFunc("PUT /session/model", s.handleSessionModel)
 	s.mux.HandleFunc("POST /session/compact", s.handleSessionCompact)
+	s.mux.HandleFunc("GET /ws/session", s.handleSessionStream)
 	s.mux.HandleFunc("GET /session/tree", s.handleSessionTree)
 	s.mux.HandleFunc("GET /session/file", s.handleSessionFile)
 	s.mux.HandleFunc("PUT /session/file", s.handleSessionFileWrite)

@@ -28,6 +28,11 @@ type stubSessions struct {
 	gotBranch  string
 	gotModel   string
 	calls      []string
+
+	watchSnap    session.Snapshot
+	watchCh      chan session.Update
+	watchUnwatch func()
+	watchErr     error
 }
 
 func (s *stubSessions) Status(_ context.Context, project string) (api.ProjectSessionStatus, error) {
@@ -73,6 +78,19 @@ func (s *stubSessions) Compact(_ context.Context, project string) error {
 	s.calls = append(s.calls, "compact")
 	s.gotProject = project
 	return s.err
+}
+
+func (s *stubSessions) Watch(_ context.Context, project string) (session.Snapshot, <-chan session.Update, func(), error) {
+	s.calls = append(s.calls, "watch")
+	s.gotProject = project
+	if s.watchErr != nil {
+		return session.Snapshot{}, nil, nil, s.watchErr
+	}
+	unwatch := s.watchUnwatch
+	if unwatch == nil {
+		unwatch = func() {}
+	}
+	return s.watchSnap, s.watchCh, unwatch, nil
 }
 
 func sessionResourceServer(sessions httpserver.SessionService) *httpserver.Server {

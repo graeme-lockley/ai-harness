@@ -22,6 +22,7 @@ type SessionService interface {
 	Reset(ctx context.Context, project string, branch string) error
 	SetModel(ctx context.Context, project string, model string) (api.ProjectSessionStatus, error)
 	Compact(ctx context.Context, project string) error
+	Watch(ctx context.Context, project string) (session.Snapshot, <-chan session.Update, func(), error)
 }
 
 // SetSessions attaches the project session resource.

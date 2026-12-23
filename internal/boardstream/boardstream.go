@@ -167,6 +167,32 @@ func (h *Hub) ServeAgents(ctx context.Context, conn Conn, view AgentsView) {
 	})
 }
 
+// PushFeed is a pushed stream: initial messages are sent on connect in order, then every
+// message from updates. A closed updates channel means the source dropped the subscriber as
+// slow.
+type PushFeed struct {
+	Attrs   []any
+	Initial [][]byte
+	Updates <-chan []byte
+}
+
+// ServePush streams pushed messages to conn until ctx ends (the client went), the connection
+// fails, the source drops the subscriber or closes (slow), the subscriber falls QueueSize
+// messages behind, or the hub closes. It shares the board stream's ping, queue, logging and
+// close rules.
+func (h *Hub) ServePush(ctx context.Context, conn Conn, f PushFeed) {
+	s, ok := h.join(conn)
+	if !ok {
+		return
+	}
+	defer h.leave(s)
+	h.log.InfoContext(ctx, "stream subscribed", f.Attrs...)
+	st := &stream{hub: h, conn: conn, queue: make(chan []byte, h.queue), initial: f.Initial}
+	reason := st.runPush(ctx, s, f.Updates)
+	closed := append(append([]any{}, f.Attrs...), "reason", reason)
+	h.log.InfoContext(ctx, "stream closed", closed...)
+}
+
 // feed is what one stream watches: read returns the snapshot and the store seq it was read at,
 // and message wraps a snapshot for the wire. seqd feeds log their seqs.
 type feed struct {
@@ -221,12 +247,13 @@ func (h *Hub) serve(ctx context.Context, conn Conn, f feed) {
 
 // stream is one subscriber's state: the last board sent and its seq.
 type stream struct {
-	hub   *Hub
-	conn  Conn
-	feed  feed
-	seq   int64
-	last  []byte
-	queue chan []byte
+	hub     *Hub
+	conn    Conn
+	feed    feed
+	seq     int64
+	last    []byte
+	queue   chan []byte
+	initial [][]byte
 }
 
 // end is why a stream stopped and how its connection is closed.
@@ -267,6 +294,40 @@ func (st *stream) run(ctx context.Context, s *sub) string {
 	return e.reason
 }
 
+// runPush runs a pushed stream: the shared writer sends initial messages then queued updates,
+// while this loop forwards source updates into the queue and ends the stream on any close rule.
+func (st *stream) runPush(ctx context.Context, s *sub, updates <-chan []byte) string {
+	ctx, cancel := context.WithCancel(ctx)
+	writerDone := make(chan end, 1)
+	go func() { writerDone <- st.write(ctx) }()
+
+	var e end
+	ok := true
+	for ok {
+		select {
+		case <-ctx.Done():
+			e, ok = endClient, false
+		case <-s.stop:
+			e, ok = endShutdown, false
+		case e = <-writerDone:
+			ok = false
+		case msg, open := <-updates:
+			if !open {
+				e, ok = endSlow, false
+				break
+			}
+			select {
+			case st.queue <- msg:
+			default:
+				e, ok = endSlow, false
+			}
+		}
+	}
+	cancel()
+	st.conn.Close(e.status, e.reason)
+	return e.reason
+}
+
 // check reads the snapshot and queues it when it changed, or on the first read when the store
 // has moved past since.
 func (st *stream) check(ctx context.Context, first bool) (end, bool) {
@@ -298,14 +359,19 @@ func (st *stream) check(ctx context.Context, first bool) (end, bool) {
 // write sends queued messages and pings until ctx ends or the connection fails. A failure
 // because the client went is reported as the client going.
 func (st *stream) write(ctx context.Context) end {
-	t := time.NewTicker(st.hub.ping)
-	defer t.Stop()
 	failed := func(e end) end {
 		if ctx.Err() != nil {
 			return endClient
 		}
 		return e
 	}
+	for _, msg := range st.initial {
+		if err := st.conn.Write(ctx, msg); err != nil {
+			return failed(endError)
+		}
+	}
+	t := time.NewTicker(st.hub.ping)
+	defer t.Stop()
 	for {
 		select {
 		case <-ctx.Done():
