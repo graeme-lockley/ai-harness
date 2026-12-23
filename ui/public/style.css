@@ -9,10 +9,10 @@ button.primary { background: #1f883d; color: #fff; border-color: #1a7f37; }
 button.danger { background: #cf222e; color: #fff; border-color: #a40e26; }
 button.ghost { background: transparent; border-color: transparent; }
 button:disabled { opacity: .5; cursor: default; }
-.pill { font-size: 12px; padding: 1px 8px; border-radius: 10px; background: #6e7781; }
+.pill { display: inline-flex; align-items: center; line-height: 18px; font-size: 12px; padding: 1px 8px; border-radius: 10px; background: #6e7781; }
 .pill.ok { background: #1f883d; } .pill.bad { background: #cf222e; }
 .agents { display: flex; gap: 6px; font-size: 12px; }
-.slot { padding: 1px 6px; border-radius: 4px; background: #57606a; cursor: pointer; }
+.slot { display: inline-flex; align-items: center; line-height: 18px; padding: 1px 6px; border-radius: 4px; background: #57606a; cursor: pointer; }
 .slot.running { background: #0969da; } .slot.starting { background: #9a6700; } .slot.idle { background: #6e7781; }
 .slot .elapsed { font-variant-numeric: tabular-nums; opacity: .85; margin-left: 4px; }
 
@@ -34,10 +34,11 @@ main { flex: 1; overflow: auto; display: flex; gap: 10px; padding: 12px; align-i
 @keyframes flash { from { background: #fff8c5; } to { background: #fff; } }
 .card .t { font-weight: 600; font-size: 13px; }
 .card .m { font-size: 11px; color: #57606a; display: flex; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
-.tag { padding: 0 5px; border-radius: 4px; background: #eaeef2; }
+.tag { display: inline-flex; align-items: center; line-height: 18px; padding: 0 5px; border-radius: 4px; background: #eaeef2; }
 .tag.high { background: #ffebe9; color: #a40e26; } .tag.fail { background: #cf222e; color: #fff; }
 .tag.wait { background: #fff8c5; color: #7d4e00; } .tag.run { background: #ddf4ff; color: #0550ae; }
-.dep { padding: 0 5px; border-radius: 4px; border: 1px solid #d0d7de; background: #f6f8fa; color: #57606a; }
+.dep { display: inline-flex; align-items: center; line-height: 18px; padding: 0 5px; border-radius: 4px; border: 1px solid #d0d7de; background: #f6f8fa; color: #57606a; }
+.sub-count { display: inline-flex; align-items: center; line-height: 18px; }
 .dep.ok { background: #dafbe1; border-color: #4ac26b; color: #116329; }
 .dep.wait { background: #fff8c5; border-color: #d4a72c; color: #7d4e00; }
 .card.dep-of, .card.blocks { box-shadow: 0 0 0 2px #8250df; }
