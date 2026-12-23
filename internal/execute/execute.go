@@ -4,6 +4,7 @@
 package execute
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/graeme-lockley/ai-harness/api"
 )
 
 // Outcomes of a run.
@@ -100,14 +103,23 @@ type Job struct {
 	// "" when the column has no card gates.
 	Requirements string
 	// Log receives the command's stdout and stderr, or the agent's rendered events, and the
-	// harness's notes. An agent's raw events go beside it, in EventsFile(Log).
+	// harness's notes. An agent's raw events go beside it, in EventsFile(Log), and its
+	// transcript in TranscriptFile(Log) (or Transcript when set).
 	Log string
+	// Transcript is the agent run's transcript path; empty for a command or land.
+	Transcript string
 	// Slot is the agent slot the card holds; -1 for a command.
 	Slot int
 }
 
 // EventsFile is where an agent run whose log is log keeps its raw events.
 func EventsFile(log string) string { return strings.TrimSuffix(log, ".log") + ".events.jsonl" }
+
+// TranscriptFile is where an agent run whose log is log keeps its transcript.
+func TranscriptFile(log string) string { return strings.TrimSuffix(log, ".log") + ".transcript.jsonl" }
+
+// WriteEntry writes one transcript entry as a JSON line.
+func WriteEntry(w io.Writer, e api.TranscriptEntry) { _ = json.NewEncoder(w).Encode(e) }
 
 // AgentSpec is one agent run: Prompt goes to Pi, running with Model in Dir, with Env (the
 // workspace's PROJECT_HOME, SYSTEM_HOME and HARNESS_* variables) and at most Budget.
@@ -121,9 +133,11 @@ type AgentSpec struct {
 	Dir     string
 	Env     []string
 	Budget  time.Duration
-	// Log receives the rendered events and the harness's notes; Events is the raw events file.
-	Log    io.Writer
-	Events string
+	// Log receives the rendered events and the harness's notes; Events is the raw events file
+	// and Transcript the structured transcript writer.
+	Log        io.Writer
+	Events     string
+	Transcript io.Writer
 }
 
 // AgentResult is how an agent run ended: OK or Stuck, with why it is stuck.
@@ -280,6 +294,17 @@ func (e *Executor) env(job Job) []string {
 // runAgent runs an agent job through the agent runner, reporting false when ctx ended first.
 // A model that could not be resolved or a prompt that cannot be read makes the run stuck.
 func (e *Executor) runAgent(ctx context.Context, job Job, logf io.Writer, env []string, res *Result) bool {
+	tf, err := openLog(cmp.Or(job.Transcript, TranscriptFile(job.Log)))
+	if err != nil {
+		fmt.Fprintf(logf, "harness: transcript: %v\n", err)
+		res.Summary = err.Error()
+		return true
+	}
+	defer tf.Close()
+	note := func(s string) {
+		fmt.Fprintf(logf, "harness: %s\n", s)
+		WriteEntry(tf, api.TranscriptEntry{At: time.Now().UTC().Format(time.RFC3339Nano), Kind: api.TranscriptEntryKindNote, Text: s})
+	}
 	prompt, err := e.prompt(job)
 	switch {
 	case job.ModelError != "":
@@ -291,12 +316,12 @@ func (e *Executor) runAgent(ctx context.Context, job Job, logf io.Writer, env []
 	default:
 		out, ok := e.agents.Run(ctx, AgentSpec{
 			RunID: job.RunID, Project: job.Project, Card: job.Card, Slot: job.Slot, Model: job.Model, Prompt: prompt,
-			Dir: job.Dir, Env: env, Budget: job.Timeout, Log: logf, Events: EventsFile(job.Log),
+			Dir: job.Dir, Env: env, Budget: job.Timeout, Log: logf, Events: EventsFile(job.Log), Transcript: tf,
 		})
 		res.Outcome, res.Summary = out.Outcome, out.Summary
 		return ok
 	}
-	fmt.Fprintf(logf, "harness: %s\n", res.Summary)
+	note(res.Summary)
 	return true
 }
 

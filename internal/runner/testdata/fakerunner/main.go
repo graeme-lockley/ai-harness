@@ -166,11 +166,11 @@ func run() int {
 	event(map[string]any{"type": "agent_start"})
 	event(map[string]any{"type": "message_update", "assistantMessageEvent": map[string]any{"type": "text_delta", "delta": "Working on "}})
 	event(map[string]any{"type": "message_update", "assistantMessageEvent": map[string]any{"type": "text_delta", "delta": "it.\n"}})
-	event(map[string]any{"type": "tool_execution_start", "toolName": "bash", "args": map[string]any{"command": "go test ./..."}})
-	event(map[string]any{"type": "tool_execution_end", "toolName": "bash", "isError": true,
+	event(map[string]any{"type": "message_end", "message": map[string]any{"role": "assistant", "stopReason": "stop"}})
+	event(map[string]any{"type": "tool_execution_start", "toolName": "bash", "toolCallId": "call-1", "args": map[string]any{"command": "go test ./..."}})
+	event(map[string]any{"type": "tool_execution_end", "toolName": "bash", "toolCallId": "call-1", "isError": true,
 		"result": map[string]any{"content": []map[string]any{{"type": "text", "text": "FAIL\nexit 1"}}}})
 	send("pi_stderr", "", map[string]string{"line": "model: " + p.Model})
-	event(map[string]any{"type": "message_end", "message": map[string]any{"role": "assistant", "stopReason": "stop"}})
 
 	outcome, summary := "ok", ""
 	switch mode {

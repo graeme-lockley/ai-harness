@@ -1,13 +1,17 @@
 package execute
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/graeme-lockley/ai-harness/api"
 )
 
 // fakeAgents records the spec it is given and plays act in the workspace before answering.
@@ -30,6 +34,7 @@ func agentJob(t *testing.T) Job {
 	j := job(t, "")
 	j.Kind, j.PromptPath, j.Appendix, j.Model, j.Slot, j.Timeout = KindAgent, "prompts/implement.md", "## Harness contract\n",
 		"litellm/deepseek-v4-flash", 2, 45*time.Minute
+	j.Transcript = TranscriptFile(j.Log)
 	return j
 }
 
@@ -68,6 +73,7 @@ func TestRun_Agent(t *testing.T) {
 		os.WriteFile(card, append(b, "done\n"...), 0o644)
 		os.WriteFile(env(spec, "HARNESS_OUTPUT"), []byte(`{"summary":"made it","facts":{"pr":"7"}}`), 0o644)
 		fmt.Fprintln(spec.Log, "assistant: hello")
+		WriteEntry(spec.Transcript, api.TranscriptEntry{At: "t", Kind: api.TranscriptEntryKindText, Text: "transcripted"})
 	}}
 	e.SetAgents(agents)
 	j := agentJob(t)
@@ -79,8 +85,16 @@ func TestRun_Agent(t *testing.T) {
 	}
 	s := agents.spec
 	if s.RunID != "r1" || s.Project != "acme/tools" || s.Card != "card-1" || s.Slot != 2 || s.Model != "litellm/deepseek-v4-flash" ||
-		s.Dir != j.Dir || s.Budget != 45*time.Minute || s.Events != strings.TrimSuffix(j.Log, ".log")+".events.jsonl" {
+		s.Dir != j.Dir || s.Budget != 45*time.Minute || s.Events != EventsFile(j.Log) {
 		t.Errorf("spec = %+v", s)
+	}
+	if s.Transcript == nil || j.Transcript != TranscriptFile(j.Log) {
+		t.Errorf("transcript writer = %v, path = %q", s.Transcript, j.Transcript)
+	}
+	b, err := os.ReadFile(j.Transcript)
+	var entry api.TranscriptEntry
+	if err != nil || json.Unmarshal(bytes.TrimSpace(b), &entry) != nil || entry.Kind != api.TranscriptEntryKindText || entry.Text != "transcripted" {
+		t.Errorf("transcript file = %q, %v", b, err)
 	}
 	if s.Prompt != "Implement the card.\n\n## Harness contract\n" {
 		t.Errorf("prompt = %q", s.Prompt)
@@ -171,6 +185,49 @@ func TestRun_AgentStuckBeforeRunning(t *testing.T) {
 		if !strings.Contains(readLog(t, j), "harness: "+got.Summary) {
 			t.Errorf("%s: log = %q", tc.name, readLog(t, j))
 		}
+		b, err := os.ReadFile(j.Transcript)
+		var entry api.TranscriptEntry
+		if err != nil || json.Unmarshal(bytes.TrimSpace(b), &entry) != nil ||
+			entry.Kind != api.TranscriptEntryKindNote || entry.Text != got.Summary || entry.At == "" {
+			t.Errorf("%s: transcript = %q, %v", tc.name, b, err)
+		}
+	}
+}
+
+func TestRun_AgentDefaultTranscriptPath(t *testing.T) {
+	log, _ := logger()
+	e := New(withPrompt("p"), "/h", log)
+	agents := &fakeAgents{res: AgentResult{Outcome: OK}, ok: true}
+	e.SetAgents(agents)
+	j := agentJob(t)
+	j.Transcript = ""
+	runAgent(t, e, j)
+	if agents.spec.Transcript == nil {
+		t.Error("the default transcript writer was not passed")
+	}
+	if _, err := os.Stat(TranscriptFile(j.Log)); err != nil {
+		t.Errorf("default transcript file: %v", err)
+	}
+}
+
+func TestRun_AgentTranscriptUnavailable(t *testing.T) {
+	log, _ := logger()
+	e := New(withPrompt("p"), "/h", log)
+	agents := &fakeAgents{ok: true}
+	e.SetAgents(agents)
+	j := agentJob(t)
+	if err := os.MkdirAll(j.Transcript, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got := runAgent(t, e, j)
+	if got.Outcome != Stuck || !strings.Contains(got.Summary, "is a directory") {
+		t.Errorf("result = %+v", got)
+	}
+	if agents.spec.RunID != "" {
+		t.Errorf("the runner was called with %+v", agents.spec)
+	}
+	if !strings.Contains(readLog(t, j), "harness: transcript: ") {
+		t.Errorf("log = %q", readLog(t, j))
 	}
 }
 

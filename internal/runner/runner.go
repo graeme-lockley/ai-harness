@@ -155,9 +155,14 @@ func token() string {
 
 // Run runs one agent and returns its result, or false when ctx ends or the hub closes first.
 func (h *Hub) Run(ctx context.Context, spec execute.AgentSpec) (execute.AgentResult, bool) {
+	tr := newTranscript(spec.Transcript, h.now)
+	note := func(s string) {
+		fmt.Fprintf(spec.Log, "harness: %s\n", s)
+		tr.note(s)
+	}
 	stuck := func(format string, args ...any) (execute.AgentResult, bool) {
 		summary := fmt.Sprintf(format, args...)
-		fmt.Fprintf(spec.Log, "harness: %s\n", summary)
+		note(summary)
 		h.finished(ctx, spec, execute.Stuck)
 		return execute.AgentResult{Outcome: execute.Stuck, Summary: summary}, true
 	}
@@ -223,10 +228,10 @@ func (h *Hub) Run(ctx context.Context, spec execute.AgentSpec) (execute.AgentRes
 	}
 	defer conn.CloseNow()
 
-	c := &conversation{hub: h, spec: spec, conn: conn, events: events, render: newRenderer(spec.Log)}
+	c := &conversation{hub: h, spec: spec, conn: conn, events: events, render: newRenderer(spec.Log), transcript: tr}
 	res, ok := c.run(ctx, exited)
 	if ok {
-		fmt.Fprintf(spec.Log, "harness: agent finished: %s%s\n", res.Outcome, suffix(res.Summary))
+		note(fmt.Sprintf("agent finished: %s%s", res.Outcome, suffix(res.Summary)))
 		h.finished(ctx, spec, res.Outcome)
 	}
 	return res, ok
@@ -245,11 +250,12 @@ func suffix(summary string) string {
 
 // conversation is the protocol with one connected runner.
 type conversation struct {
-	hub    *Hub
-	spec   execute.AgentSpec
-	conn   *websocket.Conn
-	events io.Writer
-	render *renderer
+	hub        *Hub
+	spec       execute.AgentSpec
+	conn       *websocket.Conn
+	events     io.Writer
+	render     *renderer
+	transcript *transcript
 }
 
 type runPayload struct {
@@ -315,10 +321,12 @@ func (c *conversation) run(ctx context.Context, exited <-chan struct{}) (execute
 			case "pi_event":
 				c.events.Write(append(append([]byte(nil), m.Payload...), '\n'))
 				c.render.event(m.Payload)
+				c.transcript.event(m.Payload)
 			case "pi_stderr":
 				var p struct{ Line string }
 				json.Unmarshal(m.Payload, &p)
 				c.render.line("pi: " + p.Line)
+				c.transcript.stderr(p.Line)
 			case "result":
 				var p resultPayload
 				json.Unmarshal(m.Payload, &p)

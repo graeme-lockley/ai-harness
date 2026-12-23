@@ -20,7 +20,14 @@ type renderer struct {
 
 func newRenderer(w io.Writer) *renderer { return &renderer{w: w} }
 
-// piEvent is the part of a Pi RPC record the log shows.
+// piContent is one content block of a Pi message or tool result.
+type piContent struct {
+	Type     string `json:"type"`
+	Text     string `json:"text"`
+	Thinking string `json:"thinking"`
+}
+
+// piEvent is the part of a Pi RPC record the log and transcript show.
 type piEvent struct {
 	Type                  string `json:"type"`
 	AssistantMessageEvent struct {
@@ -28,17 +35,17 @@ type piEvent struct {
 		Delta string `json:"delta"`
 	} `json:"assistantMessageEvent"`
 	Message struct {
-		Role         string `json:"role"`
-		StopReason   string `json:"stopReason"`
-		ErrorMessage string `json:"errorMessage"`
+		Role         string      `json:"role"`
+		StopReason   string      `json:"stopReason"`
+		ErrorMessage string      `json:"errorMessage"`
+		Content      []piContent `json:"content"`
 	} `json:"message"`
-	ToolName string         `json:"toolName"`
-	Args     map[string]any `json:"args"`
-	IsError  bool           `json:"isError"`
-	Result   struct {
-		Content []struct {
-			Text string `json:"text"`
-		} `json:"content"`
+	ToolName   string         `json:"toolName"`
+	ToolCallID string         `json:"toolCallId"`
+	Args       map[string]any `json:"args"`
+	IsError    bool           `json:"isError"`
+	Result     struct {
+		Content []piContent `json:"content"`
 	} `json:"result"`
 	Attempt      int    `json:"attempt"`
 	MaxAttempts  int    `json:"maxAttempts"`

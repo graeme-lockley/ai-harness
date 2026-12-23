@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/graeme-lockley/ai-harness/api"
 	"github.com/graeme-lockley/ai-harness/internal/execute"
 )
 
@@ -101,9 +102,14 @@ func spec(t *testing.T, script string) execute.AgentSpec {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { logf.Close() })
+	transcriptf, err := os.Create(filepath.Join(dir, "r1.transcript.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { transcriptf.Close() })
 	return execute.AgentSpec{
 		RunID: "r1", Project: "acme/tools", Card: "c1", Slot: 1, Model: "litellm/deepseek-v4-flash", Prompt: "Do the thing.",
-		Dir: dir, Budget: time.Minute, Log: logf, Events: filepath.Join(dir, "r1.events.jsonl"),
+		Dir: dir, Budget: time.Minute, Log: logf, Events: filepath.Join(dir, "r1.events.jsonl"), Transcript: transcriptf,
 		Env: []string{"PROJECT_HOME=" + dir, "HARNESS_CARD=" + card, "HARNESS_OUTPUT=" + filepath.Join(harness, "output.json")},
 	}
 }
@@ -111,6 +117,12 @@ func spec(t *testing.T, script string) execute.AgentSpec {
 func logOf(t *testing.T, s execute.AgentSpec) string {
 	t.Helper()
 	b, _ := os.ReadFile(filepath.Join(s.Dir, "r1.log"))
+	return string(b)
+}
+
+func transcriptOf(t *testing.T, s execute.AgentSpec) string {
+	t.Helper()
+	b, _ := os.ReadFile(filepath.Join(s.Dir, "r1.transcript.jsonl"))
 	return string(b)
 }
 
@@ -136,6 +148,28 @@ func TestRun_OK(t *testing.T) {
 	lines := strings.Split(strings.TrimSpace(string(events)), "\n")
 	if len(lines) != 7 || !strings.Contains(lines[0], `"agent_start"`) || !strings.Contains(lines[6], `"agent_settled"`) {
 		t.Errorf("events =\n%s", events)
+	}
+	entries := decodeEntries(t, transcriptOf(t, s))
+	wantEntries := []api.TranscriptEntry{
+		{At: entries[0].At, Kind: api.TranscriptEntryKindText, Text: "Working on it."},
+		{At: entries[1].At, Kind: api.TranscriptEntryKindTool, CallId: "call-1", Name: "bash", Args: map[string]any{"command": "go test ./..."}, StartedAt: entries[1].StartedAt},
+		{At: entries[2].At, Kind: api.TranscriptEntryKindTool, CallId: "call-1", EndedAt: entries[2].EndedAt, Result: "FAIL\nexit 1", Error: true},
+		{At: entries[3].At, Kind: api.TranscriptEntryKindStderr, Text: "model: litellm/deepseek-v4-flash"},
+		{At: entries[4].At, Kind: api.TranscriptEntryKindSettled},
+		{At: entries[5].At, Kind: api.TranscriptEntryKindNote, Text: "agent finished: ok"},
+	}
+	if len(entries) != len(wantEntries) {
+		t.Fatalf("transcript entries = %d, want %d:\n%s", len(entries), len(wantEntries), transcriptOf(t, s))
+	}
+	for i := range wantEntries {
+		gj, _ := json.Marshal(entries[i])
+		wj, _ := json.Marshal(wantEntries[i])
+		if string(gj) != string(wj) {
+			t.Errorf("transcript entry %d = %s, want %s", i, gj, wj)
+		}
+	}
+	if entries[1].StartedAt == "" || entries[1].EndedAt != "" || entries[2].StartedAt != "" || entries[2].EndedAt == "" {
+		t.Errorf("tool entries did not record start and end: %+v", entries[1:3])
 	}
 	if prompt, _ := os.ReadFile(filepath.Join(s.Dir, ".harness", "prompt.md")); string(prompt) != "Do the thing." {
 		t.Errorf("prompt = %q", prompt)
@@ -209,6 +243,15 @@ func TestRun_Outcomes(t *testing.T) {
 		if fin := logs.records(t, "agent finished"); len(fin) != 1 || fin[0]["outcome"] != "stuck" {
 			t.Errorf("%s: agent finished = %v", tc.script, fin)
 		}
+		entries := decodeEntries(t, transcriptOf(t, s))
+		if len(entries) == 0 || entries[len(entries)-1].Kind != api.TranscriptEntryKindNote {
+			t.Errorf("%s: transcript does not end in a note:\n%s", tc.script, transcriptOf(t, s))
+			continue
+		}
+		last := entries[len(entries)-1].Text
+		if !strings.HasPrefix(last, "agent finished: stuck") && last != res.Summary {
+			t.Errorf("%s: transcript ends in note %q, summary %q", tc.script, last, res.Summary)
+		}
 	}
 }
 
@@ -247,12 +290,16 @@ func TestRun_SetupFailures(t *testing.T) {
 	s := spec(t, "ok")
 	if res, _ := h.Run(context.Background(), s); !strings.HasPrefix(res.Summary, "runner did not start: ") {
 		t.Errorf("missing binary: %+v", res)
+	} else if entries := decodeEntries(t, transcriptOf(t, s)); len(entries) != 1 || entries[0].Kind != api.TranscriptEntryKindNote || entries[0].Text != res.Summary {
+		t.Errorf("missing binary transcript = %+v", entries)
 	}
 	h, _ = newHub(t, fake)
 	s = spec(t, "ok")
 	s.Events = filepath.Join(s.Dir, "no", "such", "dir", "e.jsonl")
 	if res, _ := h.Run(context.Background(), s); !strings.HasPrefix(res.Summary, "events file: ") {
 		t.Errorf("events file: %+v", res)
+	} else if entries := decodeEntries(t, transcriptOf(t, s)); len(entries) != 1 || entries[0].Kind != api.TranscriptEntryKindNote || entries[0].Text != res.Summary {
+		t.Errorf("events file transcript = %+v", entries)
 	}
 }
 
