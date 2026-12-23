@@ -59,8 +59,10 @@ Shipped paths: **`GET /health`** (liveness and runtime detail — agent slots, P
 store, registered projects; 503 when the store is unavailable), **`POST /projects`**
 (register a project from its GitHub URL), **`GET /boards`** (every project's boards in
 priority order, with columns, WIP limits, a `full` flag, sub-columns and the cards in each —
-title, priority, attempts, failed flag, the human step it awaits, the step it runs and its
-facts — plus the `draft`, `closed` and `stranded` holding columns; invalid boards carry their
+`CardRef`: title, priority, attempts, failed flag, the human step it awaits, the step it runs,
+its facts, `depends_on` (as declared) and `waiting_on` (dependencies not yet `closed`, or
+unresolved, ambiguous or cyclic) — plus the `draft`, `closed` and `stranded` holding columns;
+invalid boards carry their
 errors; optional `project` and `board` filters, 404 when one matches nothing; `seq` is the
 store seq the snapshot was read at),
 **`POST /cards`** (create a draft card, or submit it straight away), **`GET /cards/{ref}`**
@@ -73,9 +75,12 @@ while a command runs for it),
 `column_full` when that column is at its WIP limit), **`POST /cards/{ref}/answer`** (pass
 or fail the human step a card waits on, with a note and optional facts),
 **`POST /cards/{ref}/reorder`** (top, up or down within its sub-column) and
-**`POST /cards/{ref}/restart`** (restart a failed card: one that failed in `done` clears
-`failed` and its attempts in place so only the publish runs again; any other goes back to its
-column's `ready`, releasing workspace and slot; `not_failed` otherwise), **`GET /agents`** (the agent slot pool, as `agents` in `/health`),
+**`POST /cards/{ref}/restart`** (restart a failed card; optional body `CardRestartRequest`:
+`to` is `action` or `publish`, default `publish` — a card that failed in `done` clears `failed`
+and its attempts in place so only the publish runs again, while `action` sends it back to its
+column's `ready`, releasing workspace and slot — and `facts` are merged into the card; any
+other failed card goes back to its column's `ready`, releasing workspace and slot; `not_failed`
+otherwise), **`GET /agents`** (the agent slot pool, as `agents` in `/health`),
 **`PUT /agents`** (resize the pool live and save it to `server.yaml`; lowering it burns down)
 and **`GET /logs?card=|slot=`** (the end of a card's current or latest run log, at most 1 MiB).
 

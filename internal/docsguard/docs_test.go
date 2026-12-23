@@ -80,3 +80,23 @@ func TestBoardReadmeListsEveryGateAndRework(t *testing.T) {
 		assertContains(t, rel, "`"+id+"`")
 	}
 }
+
+func TestAPIReadmeMatchesRestartContract(t *testing.T) {
+	rel := "docs/api/README.md"
+	text := read(t, rel)
+	start := strings.Index(text, "**`POST /cards/{ref}/restart`**")
+	if start < 0 {
+		t.Fatalf("%s: missing restart endpoint", rel)
+	}
+	restart := text[start:]
+	if end := strings.Index(restart, "\n\n"); end >= 0 {
+		restart = restart[:end]
+	}
+	for _, needle := range []string{"`to`", "`action`", "`publish`", "`facts`", "CardRestartRequest"} {
+		if !strings.Contains(restart, needle) {
+			t.Errorf("%s restart section: missing %q", rel, needle)
+		}
+	}
+	assertContains(t, rel, "`CardRef`", "`depends_on`", "`waiting_on`")
+	assertContains(t, "docs/api/openapi.yaml", "CardRestartRequest:", "enum: [action, publish]", "default: publish", "depends_on:", "waiting_on:")
+}
