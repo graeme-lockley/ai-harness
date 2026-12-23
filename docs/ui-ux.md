@@ -134,7 +134,14 @@ red danger, and the issue-page drawer.
   doing hero (pine edge, model · step · live elapsed, `×n` past attempt 1);
   done/published evidence (state icon + fact gems); failed (rust edge,
   `outcome · step`, `×n` past attempts 1, facts); awaiting (ochre edge, hand
-  icon + step display name). The short UUID and tag pile are gone; id stays in
+  icon + step display name). A doing card carries one `.cover` shell under
+  its meta line (`ui/src/covers.js`): the body's `## Task graph` mermaid
+  thumbnail and `n / m` ticked Tasks, fetched with `GET /cards/{id}` once
+  while doing and rendered quietly (an unparseable diagram leaves no cover),
+  plus while running a muted mono ribbon of the latest log line followed
+  over `WS /ws/logs` and updated in place from a bounded buffer. Leaving
+  doing closes the stream and drops the body cache; ready/done cards fetch
+  and subscribe to nothing. The short UUID and tag pile are gone; id stays in
   the drawer and on `data-id`. Selected = 2px pine outline. Hover = a grey
   shadow. Move = flash. Cards are focusable (`tabindex="0"`); hovering or
   focusing one draws dependency **threads** in a passive `#threads` SVG overlay:
@@ -566,8 +573,9 @@ taller. This is the WOW:
 │  cheap · action · 12m 04s        │  model · step · elapsed
 │                                  │
 │  ┌────────────────────────────┐  │
-│  │  mermaid / task graph      │  │  cover: diagram if present,
-│  │  or last 3 log lines       │  │  else the live log ribbon
+│  │  task-graph thumbnail      │  │  cover: quiet mermaid from the
+│  │                     3 / 7  │  │  body's Task graph + ticked Tasks
+│  │  latest log line…          │  │  ribbon: latest log line while running
 │  └────────────────────────────┘  │
 │  ████████░░  4/7 gates           │  stepper from the column
 │  branch  sha  ·  1 →             │  fact gems
@@ -756,20 +764,21 @@ reorder, `g` then `c` jump to closed, and `a` then a number pool resize.
 
 Out of scope for this document to land; constraints for whoever does:
 
-- **Presentation may need snapshot fields the board face visualises.**
-  `CardRef` already carries `facts`, `depends_on`, `waiting_on`, `running`,
+- **Presentation needs snapshot fields the board face visualises.**
+  `CardRef` carries `facts`, `depends_on`, `waiting_on`, `running`,
   `awaiting`, `failed`, `attempts` and an optional compact `last_run` (`id`,
   `column`, `step`, `kind`, `attempt`, `started_at`, `ended_at`, `outcome`,
   `model`; absent when the card has never run, and no `summary`, `log` or
-  `exit_code`). It does **not** carry body / diagram, checklist progress,
-  or the column step index. Hero cards cannot be honest without some of
-  that. The snapshot half is settled: option 1 enriched `CardRef` with
-  `last_run`. Remaining options for the body / diagram, in order of
-  preference:
-  1. Lazy `GET /cards/{id}` for the body/diagram of cards in `doing` only
-     (WIP keeps N small) and cache against the board `seq`.
-  2. Do not scrape markdown on the client to fake evidence the snapshot
-     omitted.
+  `exit_code`). It deliberately carries no body / diagram, checklist
+  progress or card content (Browser safety). The body half is settled:
+  doing cards lazy-fetch `GET /cards/{id}` once while doing and cache it
+  until they leave doing; `ui/src/covers.js` extracts the `## Task graph`
+  mermaid source, `## Tasks` progress (`taskProgress`) and the latest log
+  line (`lastLogLine` over a bounded `appendTail` buffer). The board cover
+  renders through `makeDiagrams(loader, { quiet: true })` so an unparseable
+  plan diagram leaves no cover and no `.mermaid-error`, while the drawer
+  keeps its error box. The ribbon follows the existing `WS /ws/logs?card=`
+  stream and updates in place without re-rendering the board.
 - **Token foundation shipped.** `ui/public/style.css` declares the
   linen-and-pine palette and the spacing, radius and shadow tokens on `:root`;
   no colour literal survives outside `:root`, the header sits on the canvas,
@@ -808,11 +817,16 @@ Out of scope for this document to land; constraints for whoever does:
   palette, the no-raw-colour scan, the canvas header, the self-hosted font
   and the retargeted rails/spacing decisions; `card.test.ts` exercises the
   face vocabulary and `html.test.ts` pins each face (ready / doing / done /
-  failed / awaiting) and the fact gems; `icons.test.ts`, `prose.test.ts`, the
-  binary-asset handler test and `bundle.test.ts` cover the new modules. The
-  hero elapsed tick lives in coverage-exempt `ui/src/main.js`, with
-  `elapsed.test.ts` and the `data-started-at` markup test proving the timer
-  can recompute it without a board re-render.
+  failed / awaiting), the cover shell and `coverHTML`; `covers.test.ts`
+  exercises `taskGraph`, `taskProgress`, `lastLogLine` and `appendTail`
+  including hostile, empty and boundary cases; `diagrams.test.ts` pins the
+  quiet cover mode beside the default error box; `icons.test.ts`,
+  `prose.test.ts`, the binary-asset handler test and `bundle.test.ts` cover
+  the new modules. The hero elapsed tick and the cover/ribbon wiring live in
+  coverage-exempt `ui/src/main.js`, with `elapsed.test.ts` and the
+  `data-started-at` markup test proving the timer can recompute it without
+  a board re-render, and the pure extraction/markup tests proving the cover
+  contents.
 - **Command palette and keyboard flow shipped; browser dialogs retired.**
   `ui/src/palette.js` owns pure ranking and row markup (`paletteItems`,
   `paletteHTML`), `ui/src/focus.js` owns board traversal and clamping
@@ -863,7 +877,7 @@ Out of scope for this document to land; constraints for whoever does:
 - **Lucide** via a bundled subset behind `icon()`, not a CDN, not the whole
   set in RAM; later cards rewire call sites instead of text glyphs.
 - **Column width** is 296px, inside the 280–320px range, leaving room for the
-  header gauge now and a diagram or log ribbon on hero cards later.
+  header gauge and the hero card's task-graph cover and log ribbon.
 - Light is v1. Dark is a later generation from the same three knobs, not a
   second hand-authored sheet.
 
@@ -874,9 +888,12 @@ Out of scope for this document to land; constraints for whoever does:
 - Command palette: settled — shipped in v1 with card/board/action search,
   focused-card submit/restart/delete and agent-slot resize. Pass/fail stays in
   the drawer, and interrupt waits on an API verb.
-- Hero-card diagrams: lazy-fetch the card body only when a diagram
-  thumbnail is needed. (`CardRef.last_run` is settled: the snapshot
-  carries the compact run summary.)
+- Hero-card covers are **settled**: only `doing` cards lazy-fetch
+  `GET /cards/{id}` once and cache it until they leave doing (`ui/src/covers.js`
+  extracts the task-graph thumbnail and `n / m` ticked Tasks); a running card
+  follows `WS /ws/logs` into a bounded in-place ribbon; quiet Mermaid keeps an
+  unparseable cover off the board. (`CardRef.last_run` is settled: the
+  snapshot carries the compact run summary.)
 - Dark theme: not v1.
 - Holding-column treatment for 28+ closed cards: collapse vs virtualised
   stack. Settle when closed is measured against a real night's board.
