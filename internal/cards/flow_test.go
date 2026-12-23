@@ -112,8 +112,9 @@ func TestFlow_HumanColumnsToClosed(t *testing.T) {
 	}
 
 	ev := f.events(t, id)
-	if len(ev) != 12 || !strings.HasPrefix(ev[3], `answer@3 {"column":"intake","facts":{"pr":"42"},"note":"looks specific","outcome":"pass","step":"action"}`) ||
-		!strings.HasPrefix(ev[11], `transition@11 {"from":"check","from_sub_column":"published","sub_column":null,"to":"closed"}`) {
+	if len(ev) != 14 || !strings.HasPrefix(ev[3], `answer@3 {"column":"intake","note":"looks specific","outcome":"pass","step":"action"}`) ||
+		!strings.HasPrefix(ev[4], `facts@3 {"keys":["pr"],"source":"answer"}`) ||
+		!strings.HasPrefix(ev[13], `transition@11 {"from":"check","from_sub_column":"published","sub_column":null,"to":"closed"}`) {
 		t.Errorf("events = %v", ev)
 	}
 	moved := f.records(t, "card moved")

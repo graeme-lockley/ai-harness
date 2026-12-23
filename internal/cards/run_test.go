@@ -218,9 +218,10 @@ func TestRun_CommandColumn(t *testing.T) {
 	}
 
 	ev := f.events(t, id)
-	if len(ev) != 13 || !strings.Contains(ev[3], `"kind":"action"`) || !strings.HasPrefix(ev[4], `run@4 {"column":"check","exit_code":0,"outcome":"ok"`) ||
+	if len(ev) != 14 || !strings.Contains(ev[3], `"kind":"action"`) || !strings.HasPrefix(ev[4], `run@4 {"column":"check","exit_code":0,"outcome":"ok"`) ||
 		!strings.HasPrefix(ev[5], "content@4 {\"notes\":[\"`id` is set by the harness") || !strings.HasSuffix(ev[5], `"revision":2}`) ||
-		!strings.HasPrefix(ev[12], `transition@10 {"from":"check","from_sub_column":"done"`) {
+		!strings.HasPrefix(ev[6], `facts@4 {"keys":["branch"],"source":"run"}`) ||
+		!strings.HasPrefix(ev[13], `transition@10 {"from":"check","from_sub_column":"done"`) {
 		t.Errorf("events =\n%s", strings.Join(ev, "\n"))
 	}
 	if r := f.records(t, "workspace bound"); len(r) != 1 || r[0]["workspace"] != "ws1" || r[0]["project"] != "acme/tools" || r[0]["card"] != id {
@@ -475,7 +476,7 @@ func TestAnswer_Fail(t *testing.T) {
 		t.Fatalf("fail = %+v %v", c, err)
 	}
 	ev := f.events(t, id)
-	if !strings.Contains(ev[len(ev)-2], `"outcome":"fail"`) || !strings.HasPrefix(ev[len(ev)-1], `failed@`) {
+	if !strings.Contains(ev[len(ev)-3], `"outcome":"fail"`) || !strings.HasPrefix(ev[len(ev)-2], `facts@`) || !strings.HasPrefix(ev[len(ev)-1], `failed@`) {
 		t.Errorf("events = %v", ev)
 	}
 	if r := f.records(t, "card answered"); len(r) != 1 || r[0]["outcome"] != "fail" {

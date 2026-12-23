@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -667,6 +668,18 @@ func addEvents(ctx context.Context, tx *sql.Tx, cardID string, seq int64, at str
 		}
 	}
 	return nil
+}
+
+// factsEvent records that keys of the card's facts were written by source
+// ("run", "answer" or "restart"); nil when nothing changed. Values are not recorded —
+// the current values are on the card.
+func factsEvent(source string, keys []string) []event {
+	if len(keys) == 0 {
+		return nil
+	}
+	sorted := slices.Clone(keys)
+	slices.Sort(sorted)
+	return []event{{"facts", map[string]any{"source": source, "keys": sorted}}}
 }
 
 func notDraft(err error, id string) error {

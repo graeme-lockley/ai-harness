@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/graeme-lockley/ai-harness/internal/execute"
@@ -68,6 +69,17 @@ func TestLand_PublishesWithShaFact(t *testing.T) {
 	}
 }
 
+func TestLand_RecordsFactsEvent(t *testing.T) {
+	f, id := landing(t)
+	job := f.dispatch(t, id)
+	f.complete(t, execute.Result{RunID: job.RunID, Outcome: execute.OK, ExitCode: 0, Facts: map[string]any{"sha": "abc"}})
+	ev := f.events(t, id)
+	last := ev[len(ev)-1]
+	if !strings.HasPrefix(last, `facts@`) || !strings.Contains(last, `"keys":["sha"]`) || !strings.Contains(last, `"source":"run"`) {
+		t.Errorf("land facts event = %q in %v", last, ev)
+	}
+}
+
 func TestLand_FailureRestartsAtPublish(t *testing.T) {
 	ctx := context.Background()
 	f, id := landing(t)
@@ -102,7 +114,7 @@ func TestLand_FailureRestartsAtPublish(t *testing.T) {
 	if r := f.records(t, "workspace released"); len(r) != 0 {
 		t.Errorf("workspace released = %v", r)
 	}
-	if ev := f.events(t, id); ev[len(ev)-1] != `restart@5 {"column":"ship","facts":null,"from_sub_column":"done","to":"publish"}` {
+	if ev := f.events(t, id); ev[len(ev)-1] != `restart@5 {"column":"ship","from_sub_column":"done","to":"publish"}` {
 		t.Errorf("events = %v", ev)
 	}
 	if again := f.dispatch(t, id); again.Kind != execute.KindLand || again.Dir != job.Dir {

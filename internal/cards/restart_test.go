@@ -116,7 +116,10 @@ func TestRestart_FactsAreMerged(t *testing.T) {
 	if got.Facts["branch"] != "card-2" || got.Facts["keep"] != "yes" || got.Facts["token"] != secret || got.Position != (Position{"ship", Done}) {
 		t.Errorf("facts = %v position %+v", got.Facts, got.Position)
 	}
-	if ev := f.events(t, id); !strings.Contains(ev[len(ev)-1], `"facts":{"branch":"card-2","token":"`+secret+`"}`) || !strings.Contains(ev[len(ev)-1], `"to":"publish"`) {
+	if ev := f.events(t, id); !strings.HasPrefix(ev[len(ev)-2], `restart@`) || !strings.Contains(ev[len(ev)-2], `"to":"publish"`) ||
+		strings.Contains(ev[len(ev)-2], `"facts"`) ||
+		!strings.HasPrefix(ev[len(ev)-1], `facts@`) || !strings.Contains(ev[len(ev)-1], `"keys":["branch","token"]`) ||
+		!strings.Contains(ev[len(ev)-1], `"source":"restart"`) {
 		t.Errorf("events = %v", ev)
 	}
 	recs := f.records(t, "card restarted")
@@ -142,6 +145,11 @@ func TestRestart_FactsAreMerged(t *testing.T) {
 	}
 	if r := f2.records(t, "card restarted"); len(r) != 1 || r[0]["to"] != "action" || !reflect.DeepEqual(r[0]["fact_keys"], []any{"branch"}) {
 		t.Errorf("card restarted = %v", r)
+	}
+	if ev := f2.events(t, id2); !strings.HasPrefix(ev[len(ev)-2], `restart@`) || strings.Contains(ev[len(ev)-2], `"facts"`) ||
+		!strings.HasPrefix(ev[len(ev)-1], `facts@`) || !strings.Contains(ev[len(ev)-1], `"keys":["branch"]`) ||
+		!strings.Contains(ev[len(ev)-1], `"source":"restart"`) {
+		t.Errorf("events = %v", ev)
 	}
 }
 

@@ -340,8 +340,13 @@ func (s *Service) Answer(ctx context.Context, ref string, req AnswerRequest) (Ca
 			return err
 		}
 		events := []event{{"answer", map[string]any{
-			"column": fromPos.Column, "step": step, "outcome": outcome, "note": req.Note, "facts": req.Facts,
+			"column": fromPos.Column, "step": step, "outcome": outcome, "note": req.Note,
 		}}}
+		keys := make([]string, 0, len(req.Facts))
+		for k := range req.Facts {
+			keys = append(keys, k)
+		}
+		events = append(events, factsEvent("answer", keys)...)
 		if rework != "" {
 			events, ws, reworked, err = s.applyRework(ctx, tx, &c, rework, events)
 			if errors.Is(err, ErrWrongPosition) {

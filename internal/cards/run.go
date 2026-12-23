@@ -436,6 +436,11 @@ func (s *Service) Complete(ctx context.Context, res execute.Result) error {
 				return err
 			}
 		}
+		keys := make([]string, 0, len(res.Facts))
+		for k := range res.Facts {
+			keys = append(keys, k)
+		}
+		events = append(events, factsEvent("run", keys)...)
 		return addEvents(ctx, tx, c.ID, seq, now.Format(time.RFC3339), append(events, failedEvent(c)...))
 	}); err != nil {
 		return err
@@ -547,6 +552,11 @@ func (s *Service) Restart(ctx context.Context, ref string, req RestartRequest) (
 	} else if len(req.Facts) > 0 {
 		facts = toJSON(c.Facts)
 	}
+	keys := make([]string, 0, len(req.Facts))
+	for k := range req.Facts {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
 	var ws string
 	if _, err := s.store.Mutate(ctx, func(tx *sql.Tx, seq int64) (err error) {
 		if retryPublish {
@@ -562,9 +572,11 @@ func (s *Service) Restart(ctx context.Context, ref string, req RestartRequest) (
 		if err != nil {
 			return err
 		}
-		return addEvents(ctx, tx, c.ID, seq, at, []event{{"restart", map[string]any{
-			"column": c.Position.Column, "from_sub_column": c.Position.SubColumn, "to": to, "facts": req.Facts,
-		}}})
+		events := []event{{"restart", map[string]any{
+			"column": c.Position.Column, "from_sub_column": c.Position.SubColumn, "to": to,
+		}}}
+		events = append(events, factsEvent("restart", keys)...)
+		return addEvents(ctx, tx, c.ID, seq, at, events)
 	}); err != nil {
 		return Card{}, err
 	}
@@ -572,11 +584,6 @@ func (s *Service) Restart(ctx context.Context, ref string, req RestartRequest) (
 	if !retryPublish {
 		c.Position.SubColumn, c.Step = Ready, 0
 	}
-	keys := make([]string, 0, len(req.Facts))
-	for k := range req.Facts {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
 	s.log.InfoContext(ctx, "card restarted", "card", c.ID, "column", c.Position.Column, "sub_column", c.Position.SubColumn,
 		"to", to, "fact_keys", keys)
 	if !retryPublish {
