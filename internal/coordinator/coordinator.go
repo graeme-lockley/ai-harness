@@ -75,9 +75,12 @@ type Move struct {
 }
 
 // Default pacing: a project that moved nothing is visited again after Base, doubling up to Max.
+// A project whose model gateway was unavailable is not dispatched an agent run for ModelBase,
+// doubling to Max.
 const (
-	Base = 2 * time.Second
-	Max  = 5 * time.Minute
+	Base      = 2 * time.Second
+	Max       = 5 * time.Minute
+	ModelBase = 30 * time.Second
 )
 
 // Loop is the coordinator loop. It remembers which cards were waiting at a dependency gate on
@@ -99,10 +102,16 @@ type Loop struct {
 	waiting map[string]map[string]bool
 }
 
-// pace is one project's backoff.
+// pace is one project's backoff: idle visits and the model-gateway retry deadline.
 type pace struct {
-	delay time.Duration
-	due   time.Time
+	delay    time.Duration
+	due      time.Time
+	model    time.Duration
+	modelDue time.Time
+}
+
+func newPace(now time.Time) *pace {
+	return &pace{delay: Base, due: now, model: ModelBase}
 }
 
 // New builds the loop.
@@ -171,16 +180,23 @@ func (l *Loop) pass(ctx context.Context) time.Duration {
 
 	next := now.Add(Max)
 	for _, pb := range pbs {
+		l.mu.Lock()
 		p := l.pace[pb.Project.ID]
-		if p == nil || all || woken[pb.Project.ID] {
-			p = &pace{delay: Base, due: now}
+		if p == nil {
+			p = newPace(now)
 			l.pace[pb.Project.ID] = p
+		} else if all || woken[pb.Project.ID] {
+			// Wake resets idle pacing, never the model gateway's retry deadline.
+			p.delay, p.due = Base, now
 		}
-		if !now.Before(p.due) {
+		due := p.due
+		l.mu.Unlock()
+		if !now.Before(due) {
 			moved, err := l.project(ctx, pb)
 			if err != nil {
 				l.log.WarnContext(ctx, "coordinator pass failed", "project", pb.Project.Name, "err", err)
 			}
+			l.mu.Lock()
 			switch {
 			case moved > 0:
 				p.delay = Base
@@ -188,9 +204,14 @@ func (l *Loop) pass(ctx context.Context) time.Duration {
 				p.delay = min(2*p.delay, Max)
 			}
 			p.due = now.Add(p.delay)
+			if moved == 0 && p.modelDue.After(now) {
+				p.due = p.modelDue
+			}
+			due = p.due
+			l.mu.Unlock()
 		}
-		if p.due.Before(next) {
-			next = p.due
+		if due.Before(next) {
+			next = due
 		}
 	}
 	return next.Sub(now)
@@ -227,7 +248,7 @@ func (l *Loop) project(ctx context.Context, pb project.ProjectBoards) (int, erro
 			if !ok {
 				break
 			}
-			if err := l.apply(ctx, m); err != nil && !errors.Is(err, cards.ErrLadderExhausted) {
+			if err := l.apply(ctx, pb.Project.ID, pb.Project.Name, m); err != nil && !errors.Is(err, cards.ErrLadderExhausted) {
 				if errors.Is(err, cards.ErrColumnFull) || errors.Is(err, cards.ErrWrongPosition) || errors.Is(err, cards.ErrNoWorkspace) ||
 					errors.Is(err, cards.ErrNoSlot) || errors.Is(err, cards.ErrWaiting) {
 					break
@@ -284,11 +305,47 @@ func (l *Loop) nextBoardMove(ctx context.Context, projectID string, b board.Load
 	if err != nil {
 		return Move{}, false, err
 	}
-	m, ok := NextMove(b.Board, flow, free, slots)
+	m, ok := nextMove(b.Board, flow, free, slots, l.modelOpen(projectID, l.now()))
 	return m, ok, nil
 }
 
-func (l *Loop) apply(ctx context.Context, m Move) error {
+// modelOpen reports whether an agent run may be dispatched for the project at now.
+func (l *Loop) modelOpen(projectID string, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	p := l.pace[projectID]
+	return p == nil || !now.Before(p.modelDue)
+}
+
+// noteModelResult updates the project's model-gateway backoff from an agent run's result: an
+// unavailable result defers agent dispatch, logging how long until the retry, and backs off
+// further up to Max; any other agent result reached the model and resets the backoff.
+func (l *Loop) noteModelResult(ctx context.Context, projectID, projectName, cardID string, job execute.Job, res execute.Result) {
+	if job.Kind != execute.KindAgent {
+		return
+	}
+	now := l.now()
+	l.mu.Lock()
+	p := l.pace[projectID]
+	if p == nil {
+		p = newPace(now)
+		l.pace[projectID] = p
+	}
+	if res.Outcome != execute.Unavailable {
+		p.model = ModelBase
+		p.modelDue = time.Time{}
+		l.mu.Unlock()
+		return
+	}
+	retryIn := p.model
+	p.modelDue = now.Add(retryIn)
+	p.model = min(2*retryIn, Max)
+	l.mu.Unlock()
+	l.log.WarnContext(ctx, "model unavailable", "project", projectName, "card", cardID,
+		"run_id", res.RunID, "model", job.Model, "err", res.Summary, "retry_in", retryIn.String())
+}
+
+func (l *Loop) apply(ctx context.Context, projectID, projectName string, m Move) error {
 	switch m.Verb {
 	case Finish:
 		return l.cards.Finish(ctx, m.Card)
@@ -300,6 +357,9 @@ func (l *Loop) apply(ctx context.Context, m Move) error {
 			return err
 		}
 		l.exec.Run(ctx, job, func(res execute.Result) {
+			// Note the model before Complete notifies the loop, so an unavailable result's
+			// retry deadline is in place before the next pass can dispatch again.
+			l.noteModelResult(ctx, projectID, projectName, m.Card, job, res)
 			// A run that finished as the loop stopped is still recorded, so it is not run again.
 			if err := l.cards.Complete(context.WithoutCancel(ctx), res); err != nil {
 				l.log.WarnContext(ctx, "run result refused", "card", m.Card, "run_id", res.RunID, "err", err)
@@ -344,6 +404,12 @@ func waitingAtGate(b board.Board, c cards.FlowCard) bool {
 // affect selection, and a waiting card still counts against WIP. Within each phase, cards are
 // taken by priority (high first), then further right, then nearer the top.
 func NextMove(b board.Board, flow []cards.FlowCard, freeWorkspaces, freeSlots int) (Move, bool) {
+	return nextMove(b, flow, freeWorkspaces, freeSlots, true)
+}
+
+// nextMove is NextMove with the project's model gate: when agentReady is false an agent action
+// step is not dispatched, though every other move remains available.
+func nextMove(b board.Board, flow []cards.FlowCard, freeWorkspaces, freeSlots int, agentReady bool) (Move, bool) {
 	totals := map[string]int{}
 	index := map[string]int{}
 	for i, c := range b.Columns {
@@ -399,7 +465,7 @@ func NextMove(b board.Board, flow []cards.FlowCard, freeWorkspaces, freeSlots in
 			case board.Command:
 				return verbIf(canRun(c), Dispatch)
 			case board.Agent:
-				return verbIf(canRunAgent(c), Dispatch)
+				return verbIf(canRunAgent(c) && agentReady, Dispatch)
 			}
 			return ""
 		}},

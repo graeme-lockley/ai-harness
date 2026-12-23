@@ -361,7 +361,47 @@ func (f *fakeCards) Dispatch(_ context.Context, id string) (execute.Job, error) 
 		return execute.Job{}, fmt.Errorf("%w: card %s", cards.ErrLadderExhausted, id)
 	}
 	err := f.verb(Dispatch, id, func(c *cards.FlowCard) { c.Running = true })
-	return execute.Job{RunID: "run-" + id, Card: id}, err
+	job := execute.Job{RunID: "run-" + id, Card: id}
+	if err == nil {
+		job = f.dispatchJob(id)
+	}
+	return job, err
+}
+
+// dispatchJob describes the kind and model of the step the card was just dispatched at.
+func (f *fakeCards) dispatchJob(id string) execute.Job {
+	job := execute.Job{RunID: "run-" + id, Card: id}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, list := range f.flow {
+		for _, c := range list {
+			if c.ID != id {
+				continue
+			}
+			col, _, ok := f.b.Column(c.Position.Column)
+			if !ok {
+				return job
+			}
+			if c.Position.SubColumn == cards.Doing {
+				steps := col.Steps()
+				if c.Step < len(steps) && steps[c.Step].Kind == board.Agent {
+					job.Kind, job.Model = execute.KindAgent, "litellm/fake"
+				}
+				return job
+			}
+			if c.Position.SubColumn == cards.Done {
+				if step, runs := col.PublishStep(); runs {
+					if step.Kind == board.Land {
+						job.Kind = execute.KindLand
+					} else {
+						job.Kind = execute.KindCommand
+					}
+				}
+			}
+			return job
+		}
+	}
+	return job
 }
 
 // Complete passes the step the run was for, or publishes a done card.
@@ -371,6 +411,9 @@ func (f *fakeCards) Complete(ctx context.Context, res execute.Result) error {
 	f.mu.Unlock()
 	return f.verb("complete", strings.TrimPrefix(res.RunID, "run-"), func(c *cards.FlowCard) {
 		c.Running = false
+		if res.Outcome == execute.Unavailable {
+			return
+		}
 		if c.Position.SubColumn == cards.Done {
 			c.Position.SubColumn = cards.Published
 		} else {
@@ -397,13 +440,19 @@ func (x *fakeExec) Run(_ context.Context, job execute.Job, done func(execute.Res
 	x.runs = append(x.runs, done)
 }
 
-// finish reports the oldest run still held.
+// finish reports the oldest run still held, ok, stuck or unavailable.
 func (x *fakeExec) finish(outcome string) {
+	x.finishResult(execute.Result{Outcome: outcome})
+}
+
+// finishResult reports a custom result for the oldest run still held.
+func (x *fakeExec) finishResult(res execute.Result) {
 	x.mu.Lock()
 	done, job := x.runs[0], x.jobs[0]
 	x.runs, x.jobs = x.runs[1:], x.jobs[1:]
 	x.mu.Unlock()
-	done(execute.Result{RunID: job.RunID, Outcome: outcome})
+	res.RunID = job.RunID
+	done(res)
 }
 
 // answer stands in for harness answer: it advances the card's step.
@@ -809,6 +858,136 @@ func TestPass_LadderExhaustedIsAMove(t *testing.T) {
 	}
 	if len(f.records(t, "coordinator pass failed")) != 0 {
 		t.Error("an exhausted ladder is not a pass failure")
+	}
+}
+
+func agentCard(id string) cards.FlowCard {
+	c := fc(id, "normal", "build", "doing", 0, 0)
+	c.Bound, c.Slotted = true, true
+	return c
+}
+
+func TestPass_ModelBackoff(t *testing.T) {
+	ctx := context.Background()
+	f := boardFixture(t, withAgent, "p1")
+	f.cards.flow["p1"] = []cards.FlowCard{agentCard("a")}
+
+	if wait := f.loop.pass(ctx); wait != Base || len(f.exec.jobs) != 1 {
+		t.Fatalf("first dispatch: wait %v jobs %v", wait, f.exec.jobs)
+	}
+	if job := f.exec.jobs[0]; job.Kind != execute.KindAgent || job.Model != "litellm/fake" {
+		t.Errorf("job = %+v", job)
+	}
+	f.exec.finishResult(execute.Result{Outcome: execute.Unavailable, Summary: "gateway down"})
+	if c := f.cards.flow["p1"][0]; c.Running || c.Step != 0 {
+		t.Errorf("unavailable card = %+v; want it in place and not running", c)
+	}
+	p := f.loop.pace["p1"]
+	if p.model != 2*ModelBase || !p.modelDue.Equal(f.now.Add(ModelBase)) {
+		t.Errorf("after first unavailable: model %v due %v", p.model, p.modelDue)
+	}
+	recs := f.records(t, "model unavailable")
+	if len(recs) != 1 {
+		t.Fatalf("model unavailable records = %v", recs)
+	}
+	r := recs[0]
+	if r["level"] != "WARN" || r["project"] != "acme/p1" || r["card"] != "a" || r["run_id"] != "run-a" ||
+		r["model"] != "litellm/fake" || r["err"] != "gateway down" || r["retry_in"] != "30s" {
+		t.Errorf("model unavailable record = %v", r)
+	}
+
+	// Every wait is the remaining model backoff, doubled to Max; the project keeps an agent
+	// result's retry deadline through Wake/WakeAll and eventually resets on an ok run.
+	wants := []time.Duration{30 * time.Second, 60 * time.Second, 120 * time.Second, 240 * time.Second, Max, Max, Max}
+	for i, want := range wants {
+		jobs := len(f.exec.jobs)
+		if i == 0 {
+			f.loop.WakeAll()
+		} else {
+			f.loop.Wake("p1")
+		}
+		if wait := f.loop.pass(ctx); wait != want || len(f.exec.jobs) != jobs {
+			t.Fatalf("before retry %d: wait %v jobs %d, want %v and %d", i, wait, len(f.exec.jobs), want, jobs)
+		}
+		f.now = f.now.Add(want)
+		if wait := f.loop.pass(ctx); wait != Base || len(f.exec.jobs) != jobs+1 {
+			t.Fatalf("at retry %d: wait %v jobs %d, want %v and %d", i, wait, len(f.exec.jobs), Base, jobs+1)
+		}
+		if i < len(wants)-1 {
+			f.exec.finishResult(execute.Result{Outcome: execute.Unavailable, Summary: "still down"})
+			next := wants[i+1]
+			p := f.loop.pace["p1"]
+			if !p.modelDue.Equal(f.now.Add(next)) || p.model != min(2*next, Max) {
+				t.Errorf("after unavailable %d: model %v due %v, want %v and %v", i, p.model, p.modelDue, min(2*next, Max), f.now.Add(next))
+			}
+			recs := f.records(t, "model unavailable")
+			if len(recs) != i+2 || recs[len(recs)-1]["retry_in"] != next.String() {
+				t.Errorf("model unavailable %d = %v", i, recs)
+			}
+		}
+	}
+	f.exec.finishResult(execute.Result{Outcome: execute.OK})
+	if p := f.loop.pace["p1"]; p.model != ModelBase || !p.modelDue.IsZero() {
+		t.Errorf("after ok run: model %v due %v", p.model, p.modelDue)
+	}
+	if recs := f.records(t, "model unavailable"); len(recs) != 7 {
+		t.Errorf("an ok run logged model unavailable: %v", recs)
+	}
+}
+
+func TestPass_ModelBackoffIsPerProject(t *testing.T) {
+	ctx := context.Background()
+	f := boardFixture(t, withAgent, "p1", "p2")
+	f.cards.flow["p1"] = []cards.FlowCard{agentCard("a")}
+	f.loop.pass(ctx)
+	f.exec.finishResult(execute.Result{Outcome: execute.Unavailable, Summary: "gateway down"})
+
+	f.cards.flow["p2"] = []cards.FlowCard{agentCard("b")}
+	f.loop.Wake("p1")
+	f.loop.Wake("p2")
+	if wait := f.loop.pass(ctx); wait != Base || len(f.exec.jobs) != 1 || f.exec.jobs[0].Card != "b" {
+		t.Fatalf("another project's work waits for p1's model: wait %v jobs %v", wait, f.exec.jobs)
+	}
+	if p := f.loop.pace["p1"]; !p.modelDue.Equal(f.now.Add(ModelBase)) {
+		t.Errorf("p1 model due = %v", p.modelDue)
+	}
+	if p := f.loop.pace["p2"]; p.model != ModelBase || !p.modelDue.IsZero() {
+		t.Errorf("p2 inherited p1's model backoff: %+v", p)
+	}
+}
+
+func TestPass_ModelBackoffKeepsOtherMoves(t *testing.T) {
+	ctx := context.Background()
+	f := boardFixture(t, withAgent, "p1")
+	f.cards.flow["p1"] = []cards.FlowCard{agentCard("a")}
+	f.loop.pass(ctx)
+	f.exec.finishResult(execute.Result{Outcome: execute.Unavailable, Summary: "gateway down"})
+
+	f.cards.flow["p1"] = append(f.cards.flow["p1"], fc("h", "normal", "intake", "ready", 1, 0))
+	f.loop.Wake("p1")
+	if wait := f.loop.pass(ctx); wait != Base || len(f.exec.jobs) != 0 {
+		t.Fatalf("wait %v jobs %d, want %v and none", wait, len(f.exec.jobs), Base)
+	}
+	if got := f.cards.calls[len(f.cards.calls)-1]; got != "start h" {
+		t.Errorf("last call = %q, want start h", got)
+	}
+	if p := f.loop.pace["p1"]; !p.modelDue.Equal(f.now.Add(ModelBase)) {
+		t.Errorf("another move cleared the model backoff: due %v", p.modelDue)
+	}
+}
+
+func TestNoteModelResult_NewProject(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, "p1")
+	f.loop.noteModelResult(ctx, "p9", "acme/p9", "c9",
+		execute.Job{RunID: "run-c9", Kind: execute.KindAgent, Model: "m"}, execute.Result{Outcome: execute.OK})
+	if p := f.loop.pace["p9"]; p == nil || p.model != ModelBase || !p.modelDue.IsZero() {
+		t.Errorf("new project pace = %+v", p)
+	}
+	f.loop.noteModelResult(ctx, "p10", "acme/p10", "c10",
+		execute.Job{Kind: execute.KindCommand}, execute.Result{Outcome: execute.Unavailable})
+	if p := f.loop.pace["p10"]; p != nil {
+		t.Errorf("a command result set model backoff: %+v", p)
 	}
 }
 
