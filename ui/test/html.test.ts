@@ -5,6 +5,7 @@ import {
   blocksOf,
   boardHTML,
   cardHTML,
+  coverHTML,
   dependsHTML,
   depIndex,
   depMatch,
@@ -202,6 +203,46 @@ describe("cardHTML, listHTML, holdingHTML", () => {
     expect(html).not.toContain(`<a href="javascript:`);
     expect(html).toContain(`<span class="fact kv">danger: javascript:alert(1)</span>`);
     expect(html).toContain(`<span class="fact kv">long: ${"x".repeat(32)}…</span>`);
+  });
+
+  test("doing faces carry exactly one empty cover shell and other faces carry none", () => {
+    const doing = cardHTML(card(), "build/doing", ctx());
+    expect(doing.match(/class="cover"/g)?.length).toBe(1);
+    expect(doing).toContain(`<div class="cover" data-id="${ID}"></div>`);
+    expect(doing.endsWith(`<div class="cover" data-id="${ID}"></div></div>`)).toBe(true);
+    const failed = cardHTML(card({ failed: true }), "build/doing", ctx());
+    expect(failed.match(/class="cover"/g)?.length).toBe(1);
+    for (const where of ["build/ready", "build/done", "build/published", "draft", "closed", "stranded"]) {
+      const html = cardHTML(card(), where, ctx());
+      expect(html).not.toContain(`class="cover"`);
+    }
+  });
+
+  test("coverHTML orders graph, progress and ribbon and escapes hostile text", () => {
+    const all = coverHTML({
+      graph: 'graph TD\n  A["<img src=x onerror=alert(1)>"]',
+      progress: { done: 3, total: 7 },
+      ribbon: "building <img src=y onerror=alert(2)>",
+    });
+    expect(all).not.toContain("<img");
+    expect(all).toContain("&lt;img src=x onerror=alert(1)&gt;");
+    expect(all).toContain("&lt;img src=y onerror=alert(2)&gt;");
+    const graphAt = all.indexOf(`<pre class="mermaid">`);
+    const progressAt = all.indexOf(`<span class="cover-progress">3 / 7</span>`);
+    const ribbonAt = all.indexOf(`<span class="ribbon">`);
+    expect(graphAt).toBe(0);
+    expect(progressAt).toBeGreaterThan(graphAt);
+    expect(ribbonAt).toBeGreaterThan(progressAt);
+    expect(all).toContain(`class="ribbon">building &lt;img`);
+  });
+
+  test("coverHTML handles each single part and the all-null case", () => {
+    expect(coverHTML({ graph: "graph TD\n  A-->B" })).toBe(`<pre class="mermaid">graph TD\n  A--&gt;B</pre>`);
+    expect(coverHTML({ progress: { done: 0, total: 4 } })).toBe(`<span class="cover-progress">0 / 4</span>`);
+    expect(coverHTML({ ribbon: "latest line" })).toBe(`<span class="ribbon">latest line</span>`);
+    expect(coverHTML({ graph: "", progress: null, ribbon: "" })).toBe("");
+    expect(coverHTML({})).toBe("");
+    expect(coverHTML()).toBe("");
   });
 
   test("an empty list renders the placeholder and a non-empty list renders the cards", () => {

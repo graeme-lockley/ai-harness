@@ -119,6 +119,16 @@ export function factMark(entries) {
     .join("");
 }
 
+// coverHTML is the inner markup of a doing card's cover: task-graph source for quiet Mermaid,
+// checklist progress and the latest log line. The empty shell is collapsed by style.css.
+export function coverHTML({ graph, progress, ribbon } = {}) {
+  const parts = [];
+  if (graph) parts.push(`<pre class="mermaid">${esc(graph)}</pre>`);
+  if (progress) parts.push(`<span class="cover-progress">${esc(progress.done)} / ${esc(progress.total)}</span>`);
+  if (ribbon) parts.push(`<span class="ribbon">${esc(ribbon)}</span>`);
+  return parts.join("");
+}
+
 export function cardHTML(c, where, { selected, positions, now = Date.now() } = {}) {
   const prev = positions.get(c.id);
   const moved = prev !== undefined && prev !== where;
@@ -174,7 +184,8 @@ export function cardHTML(c, where, { selected, positions, now = Date.now() } = {
     meta = joinBits(bits);
   }
   const metaHTML = meta ? `<div class="m">${meta}</div>` : "";
-  return `<div class="${cls.join(" ")}" data-id="${c.id}" tabindex="0"><div class="t">${esc(c.title)}</div>${metaHTML}</div>`;
+  const cover = sub === "doing" ? `<div class="cover" data-id="${esc(c.id)}"></div>` : "";
+  return `<div class="${cls.join(" ")}" data-id="${c.id}" tabindex="0"><div class="t">${esc(c.title)}</div>${metaHTML}${cover}</div>`;
 }
 
 // The per-state icon table. The header stepper carries the icons and counts; the body shows
