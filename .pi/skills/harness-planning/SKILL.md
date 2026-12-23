@@ -18,7 +18,7 @@ only if they would paste this into Cursor as the plan.
 | Scope | One problem, explicit out of scope, `Builds on:` |
 | Context | Paths, function names, the invariant or decision |
 | Solution | Chosen design, files, seams, what is true after |
-| Approach | Staging, tests that lock it, rejected alternatives (one line each) |
+| Approach | Staging, tests that lock it, rejected alternatives (one line each), `Dependencies:` when the planner changes the author's list |
 | Task graph | mermaid `flowchart TD`; nodes = commits; edges = dependencies. Replace the `…` skeleton. |
 | Tasks | Same nodes as a checklist, **unticked**. A lone `- [ ] …` is empty to the gate. |
 | Acceptance | Observable; 100% coverage if Go/runner changes |
@@ -49,10 +49,16 @@ write `pr_title`: a Conventional Commits title ≤80 chars, type from `kind`
 
 ## Dependencies
 
-Fill `depends_on` as a frontmatter list of card ids or unique prefixes this card builds on:
+Fill `depends_on` as a frontmatter list of **card ids or unique id prefixes only** — never
+commit shas, branch names, PR numbers or issue numbers. A `Builds on:` line that names a commit
+or branch stays in Scope's context and contributes nothing to `depends_on`. Include:
 
 - every card named in Scope's `Builds on:`;
 - any card whose files or spec sections this card must build on, even when Scope did not name it.
+
+The author's list is an assumption: the planner **may add or drop** entries, and when it does it
+must record one line in **Approach** of the form
+`Dependencies: added X because …; dropped Y because …` so the human sees it at `release`.
 
 Never name a card that is already `closed` (it is already in `main`). Leave `depends_on` empty
 when there are none. The agent prompt appendix carries each dependency's id, title, position,

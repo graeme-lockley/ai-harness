@@ -15,10 +15,10 @@ fields:
     guidance: "Conventional Commits title for the PR, <=80 chars, e.g. `fix(gitclient): stop land from force-pushing main`. Type follows kind (defect→fix, refactor→refactor, gap→feat or docs, improvement→feat/perf/test). Written by the plan column."
   - name: depends_on
     type: list
-    guidance: "Card ids or unique prefixes this card builds on; leave empty when none."
+    guidance: "Card ids only, never commits or branches: card ids or unique prefixes this card builds on; leave empty when none."
 sections:
   - heading: Scope
-    guidance: "What changes, what stays out, and which card this follows (`Builds on:`). Enough that planning does not have to invent the problem."
+    guidance: "What changes, what stays out, and which card this follows (`Builds on:` names a card or `no card (current main)`; a commit or branch mentioned there is context, not a dependency). Enough that planning does not have to invent the problem."
   - heading: Context
     guidance: "Where in the code/docs this lives, the invariant or decision it touches, and how a reviewer would see the failure today."
   - heading: Solution
