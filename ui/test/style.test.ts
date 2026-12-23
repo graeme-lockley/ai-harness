@@ -48,3 +48,32 @@ describe("header", () => {
     expect(css.match(/44px/g)).toEqual(["44px"]);
   });
 });
+
+describe("rails and spacing", () => {
+  test("each sub-column carries a distinct quiet rail that cannot be mistaken for a card state", () => {
+    expect(decl(".sub", "border-left")).toBe("3px solid #d0d7de");
+    expect(decl(".sub", "padding-left")).toBe("6px");
+    const rails = [".sub-ready", ".sub-doing", ".sub-done", ".sub-published"].map((sel) => decl(sel, "border-left-color"));
+    expect(rails.every((colour) => /^#[0-9a-f]{6}$/.test(colour || ""))).toBe(true);
+    expect(new Set(rails).size).toBe(4);
+    for (const colour of rails) expect(["#cf222e", "#bf8700", "#0969da"]).not.toContain(colour);
+  });
+
+  test("the band label centres its icon and pushes the count right", () => {
+    expect(decl(".sub-name", "display")).toBe("flex");
+    expect(decl(".sub-name", "align-items")).toBe("center");
+    expect(decl(".sub-name", "gap")).toBe("4px");
+    expect(decl(".sub-count", "margin-left")).toBe("auto");
+  });
+
+  test("the board spacing is the tuned one", () => {
+    expect(decl("main", "gap")).toBe("12px");
+    expect(decl("main", "padding")).toBe("16px");
+    expect(decl(".column", "width")).toBe("248px");
+    expect(decl(".column", "min-width")).toBe("248px");
+    expect(decl(".column", "padding")).toBe("10px");
+    expect(decl(".card", "padding")).toBe("7px 9px");
+    expect(decl(".card", "margin-bottom")).toBe("6px");
+    expect(decl(".card .m", "gap")).toBe("4px 6px");
+  });
+});
