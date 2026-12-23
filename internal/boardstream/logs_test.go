@@ -6,10 +6,13 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/graeme-lockley/ai-harness/api"
 )
 
 // logConn records raw messages; the failAt'th write fails (never when zero), after cancel is
@@ -64,6 +67,7 @@ func (c *logConn) texts(t *testing.T) (string, []int64, string) {
 				Run     string `json:"run"`
 				Offset  int64  `json:"offset"`
 				Text    string `json:"text"`
+				Format  string `json:"format"`
 				Outcome string `json:"outcome"`
 			} `json:"data"`
 		}
@@ -72,6 +76,9 @@ func (c *logConn) texts(t *testing.T) (string, []int64, string) {
 		}
 		switch m.Type {
 		case TypeLog:
+			if m.Data.Format != FormatText {
+				t.Fatalf("log format %q", m.Data.Format)
+			}
 			text.WriteString(m.Data.Text)
 			offsets = append(offsets, m.Data.Offset)
 		case TypeEnd:
@@ -81,6 +88,38 @@ func (c *logConn) texts(t *testing.T) (string, []int64, string) {
 		}
 	}
 	return text.String(), offsets, outcome
+}
+
+// transcripts is the transcript entries sent and the end outcome, if any.
+func (c *logConn) transcripts(t *testing.T) ([]api.TranscriptEntry, string) {
+	t.Helper()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var entries []api.TranscriptEntry
+	outcome := ""
+	for _, raw := range c.msgs {
+		var m struct {
+			Type string `json:"type"`
+			TS   string `json:"ts"`
+			Data struct {
+				Run     string              `json:"run"`
+				Entry   api.TranscriptEntry `json:"entry"`
+				Outcome string              `json:"outcome"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(raw, &m); err != nil || m.Data.Run != "r1" || m.TS != "2026-12-20T09:00:00Z" {
+			t.Fatalf("message %s: %v", raw, err)
+		}
+		switch m.Type {
+		case TypeTranscript:
+			entries = append(entries, m.Data.Entry)
+		case TypeEnd:
+			outcome = m.Data.Outcome
+		default:
+			t.Fatalf("type %q", m.Type)
+		}
+	}
+	return entries, outcome
 }
 
 func (c *logConn) count() int {
@@ -222,6 +261,121 @@ func TestFollowLog_Ends(t *testing.T) {
 	conn := newLogConn()
 	conn.failAt, conn.cancel = 1, cancel
 	h.FollowLog(ctx, conn, LogRun{Run: "r1", Path: path, Ended: (&runState{}).get})
+	if s := conn.waitClosed(t); s != "1000 client" {
+		t.Errorf("a write failing as the client goes: %s", s)
+	}
+}
+
+func TestFollowTranscript_GrowsAndEnds(t *testing.T) {
+	h, logs := logHub()
+	path := filepath.Join(t.TempDir(), "r1.transcript.jsonl")
+	run := &runState{}
+	conn := newLogConn()
+	done := make(chan struct{})
+	go func() {
+		h.FollowTranscript(context.Background(), conn, LogRun{Card: "c1", Run: "r1", Path: "unused.log", Transcript: path, Ended: run.get})
+		close(done)
+	}()
+	settle(t, h, 1)
+
+	os.WriteFile(path, nil, 0o644)
+	time.Sleep(20 * time.Millisecond)
+	if conn.count() != 0 {
+		t.Fatalf("an empty transcript sent %d messages", conn.count())
+	}
+	line1 := `{"at":"t1","kind":"text","text":"one"}` + "\n"
+	if err := os.WriteFile(path, []byte(line1+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "sent the first transcript entry", func() bool { return conn.count() == 1 })
+	part := `{"at":"t2","kind":"text","te`
+	f, _ := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	f.WriteString(part)
+	f.Close()
+	time.Sleep(20 * time.Millisecond)
+	if conn.count() != 1 {
+		t.Fatalf("a line cut short was sent: %d messages", conn.count())
+	}
+	f, _ = os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	f.WriteString(`xt":"two"}` + "\n")
+	f.Close()
+	waitFor(t, "sent the completed line", func() bool { return conn.count() == 2 })
+	last := `{"at":"t3","kind":"note","text":"three"}`
+	f, _ = os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	f.WriteString(last)
+	f.Close()
+	run.end("stuck")
+	<-done
+
+	entries, outcome := conn.transcripts(t)
+	want := []api.TranscriptEntry{
+		{At: "t1", Kind: api.TranscriptEntryKindText, Text: "one"},
+		{At: "t2", Kind: api.TranscriptEntryKindText, Text: "two"},
+		{At: "t3", Kind: api.TranscriptEntryKindNote, Text: "three"},
+	}
+	if len(entries) != len(want) {
+		t.Fatalf("entries = %+v", entries)
+	}
+	for i := range want {
+		if !reflect.DeepEqual(entries[i], want[i]) {
+			t.Errorf("entry %d = %+v, want %+v", i, entries[i], want[i])
+		}
+	}
+	if outcome != "stuck" {
+		t.Errorf("outcome = %q", outcome)
+	}
+	if s := conn.waitClosed(t); s != "1000 ended" {
+		t.Errorf("closed = %s", s)
+	}
+	if r := logs.records(t, "transcript followed"); len(r) != 1 || r[0]["card"] != "c1" || r[0]["run_id"] != "r1" || r[0]["path"] != path {
+		t.Errorf("transcript followed = %v", r)
+	}
+	if r := logs.records(t, "transcript follow closed"); len(r) != 1 || r[0]["reason"] != "ended" || r[0]["bytes"] != float64(len(line1)+1+len(`{"at":"t2","kind":"text","text":"two"}`)+1+len(last)) {
+		t.Errorf("transcript follow closed = %v", r)
+	}
+}
+
+func TestFollowTranscript_Errors(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "r1.transcript.jsonl")
+	os.WriteFile(path, []byte(`{"at":"t1","kind":"text","text":"one"}`+"\n"), 0o644)
+	locked := filepath.Join(dir, "locked.transcript.jsonl")
+	os.WriteFile(locked, nil, 0o000)
+	notJSON := filepath.Join(dir, "bad.transcript.jsonl")
+	os.WriteFile(notJSON, []byte("not json\n"), 0o644)
+	badKind := filepath.Join(dir, "kind.transcript.jsonl")
+	os.WriteFile(badKind, []byte(`{"at":"t","kind":"bogus"}`+"\n"), 0o644)
+	ended := (&runState{ended: true}).get
+	cases := []struct {
+		name string
+		run  LogRun
+		conn func() *logConn
+	}{
+		{"ended fails", LogRun{Run: "r1", Transcript: path, Ended: (&runState{err: errors.New("locked")}).get}, newLogConn},
+		{"open fails", LogRun{Run: "r1", Transcript: locked, Ended: ended}, newLogConn},
+		{"read fails", LogRun{Run: "r1", Transcript: dir, Ended: ended}, newLogConn},
+		{"not json", LogRun{Run: "r1", Transcript: notJSON, Ended: ended}, newLogConn},
+		{"unknown kind", LogRun{Run: "r1", Transcript: badKind, Ended: ended}, newLogConn},
+		{"write fails", LogRun{Run: "r1", Transcript: path, Ended: ended}, func() *logConn { c := newLogConn(); c.failAt = 1; return c }},
+		{"end write fails", LogRun{Run: "r1", Transcript: path, Ended: ended}, func() *logConn { c := newLogConn(); c.failAt = 2; return c }},
+	}
+	for _, tc := range cases {
+		h, logs := logHub()
+		conn := tc.conn()
+		h.FollowTranscript(context.Background(), conn, tc.run)
+		if s := conn.waitClosed(t); s != "1011 error" {
+			t.Errorf("%s: closed = %s", tc.name, s)
+		}
+		if r := logs.records(t, "transcript follow closed"); len(r) != 1 || r[0]["reason"] != "error" {
+			t.Errorf("%s: records = %v", tc.name, r)
+		}
+	}
+
+	h, _ := logHub()
+	ctx, cancel := context.WithCancel(context.Background())
+	conn := newLogConn()
+	conn.failAt, conn.cancel = 1, cancel
+	h.FollowTranscript(ctx, conn, LogRun{Run: "r1", Transcript: path, Ended: (&runState{}).get})
 	if s := conn.waitClosed(t); s != "1000 client" {
 		t.Errorf("a write failing as the client goes: %s", s)
 	}

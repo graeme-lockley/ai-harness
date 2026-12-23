@@ -65,16 +65,24 @@ channels:
     description: |
       `GET /ws/logs?slot=<n>`, `GET /ws/logs?card=<ref>` or `GET /ws/logs?run=<id>` follows one
       run log: the run in flight of the card holding the slot, or of the card, else its latest
-      run with a log; or the run named by its id. The log is sent from its start in `log`
-      messages as it grows (polled every 200ms, at most 64 KiB a message, a rune cut at the end
-      held back until it is whole). A finished run's stream sends what is there, then one `end`
-      message, and the socket closes with 1000.
+      run with a log; or the run named by its id.
+
+      `format` is `text` (the default) or `transcript`. With `text`, the log is sent from its
+      start in `log` messages as it grows (polled every 200ms, at most 64 KiB a message, a rune
+      cut at the end held back until it is whole); each `log` payload carries
+      `format: "text"`. With `transcript`, an agent run's transcript (`<run>.transcript.jsonl`)
+      is followed instead: one `transcript` message per whole JSONL entry as its line lands
+      (`data: {run, entry}`), a transcript not yet created waits, and a line cut at the end is
+      held back until its newline. A command, gate or land run has no transcript, so
+      `format=transcript` falls back to the text follow and sends `log` messages with
+      `format: "text"`. A finished run's stream sends what is there, then one `end` message, and
+      the socket closes with 1000.
 
       The request is checked before the upgrade, as `GET /logs` is: 400 `invalid_request`
-      (neither or more than one of card, slot and run, or a bad slot), 404 `card_not_found`,
-      `slot_free`, `run_not_found` or `no_run_log`, 409 `ambiguous_card`, 503
+      (neither or more than one of card, slot and run, a bad slot, or an unknown format), 404
+      `card_not_found`, `slot_free`, `run_not_found` or `no_run_log`, 409 `ambiguous_card`, 503
       `store_unavailable`. Other closes: 1001 going away (server stopping), 1011 internal error
-      (the log or the run could not be read).
+      (the log, transcript or run could not be read, or a transcript line is malformed).
     parameters:
       slot:
         description: Agent slot index (query parameter); exactly one of slot, card and run
@@ -82,9 +90,14 @@ channels:
         description: Card GUID or unique prefix (query parameter)
       run:
         description: Full run id (query parameter)
+      format:
+        description: |
+          `text` (the default) or `transcript` (query parameter); anything else is 400
     messages:
       log:
         $ref: "#/components/messages/log"
+      transcript:
+        $ref: "#/components/messages/transcript"
       end:
         $ref: "#/components/messages/end"
 
@@ -107,9 +120,10 @@ operations:
     action: receive
     channel:
       $ref: "#/channels/logStream"
-    summary: Receive a run log as it grows, then how the run ended
+    summary: Receive a run log or transcript as it grows, then how the run ended
     messages:
       - $ref: "#/channels/logStream/messages/log"
+      - $ref: "#/channels/logStream/messages/transcript"
       - $ref: "#/channels/logStream/messages/end"
 
 components:
@@ -138,6 +152,12 @@ components:
       summary: The log from offset on
       payload:
         $ref: "#/components/schemas/LogMessage"
+    transcript:
+      name: transcript
+      title: Transcript entry
+      summary: One finished transcript entry as its line lands
+      payload:
+        $ref: "#/components/schemas/TranscriptMessage"
     end:
       name: end
       title: Run ended
@@ -222,7 +242,7 @@ components:
           format: date-time
         data:
           type: object
-          required: [run, offset, text]
+          required: [run, offset, text, format]
           properties:
             run:
               type: string
@@ -233,6 +253,33 @@ components:
               description: Byte offset of text in the log
             text:
               type: string
+            format:
+              type: string
+              const: text
+              description: Always `text`; also says a `format=transcript` request fell back
+
+    TranscriptMessage:
+      type: object
+      required: [type, ts, data]
+      properties:
+        type:
+          type: string
+          const: transcript
+        ts:
+          type: string
+          format: date-time
+        data:
+          type: object
+          required: [run, entry]
+          properties:
+            run:
+              type: string
+              description: Run id
+            entry:
+              type: object
+              description: |
+                One whole transcript entry, same shape as TranscriptEntry in openapi.yaml (at,
+                kind and the per-kind fields of that kind).
 
     EndMessage:
       type: object

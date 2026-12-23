@@ -185,7 +185,17 @@ func readTail(path string, limit int64, out *api.RunLogRead) error {
 
 // handleLogStream upgrades to a WebSocket that follows a run log from its start until the run
 // ends. The request is checked before the upgrade, so a bad one gets an ordinary error response.
+// format=transcript follows an agent run's transcript entries and falls back to the text log on
+// a command or land run.
 func (s *Server) handleLogStream(w http.ResponseWriter, r *http.Request) {
+	format := api.RunLogReadFormat(r.URL.Query().Get("format"))
+	if format == "" {
+		format = api.RunLogReadFormatText
+	}
+	if !format.Valid() {
+		writeError(w, http.StatusBadRequest, "invalid_request", "format must be text or transcript")
+		return
+	}
 	if s.hub == nil {
 		writeError(w, http.StatusServiceUnavailable, "store_unavailable", "the store is not open")
 		return
@@ -198,8 +208,13 @@ func (s *Server) handleLogStream(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	s.hub.FollowLog(conn.CloseRead(r.Context()), wsConn{conn}, boardstream.LogRun{
-		Card: run.Card, Run: run.Run, Path: run.Path,
+	spec := boardstream.LogRun{
+		Card: run.Card, Run: run.Run, Path: run.Path, Transcript: run.Transcript,
 		Ended: func(ctx context.Context) (string, bool, error) { return s.logs.RunEnded(ctx, run.Run) },
-	})
+	}
+	if format == api.RunLogReadFormatTranscript && run.Transcript != "" {
+		s.hub.FollowTranscript(conn.CloseRead(r.Context()), wsConn{conn}, spec)
+		return
+	}
+	s.hub.FollowLog(conn.CloseRead(r.Context()), wsConn{conn}, spec)
 }

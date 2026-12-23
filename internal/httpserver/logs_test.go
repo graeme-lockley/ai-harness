@@ -347,7 +347,7 @@ func TestLogStream(t *testing.T) {
 	defer c.CloseNow()
 	_, data, err := c.Read(ctx)
 	var chunk boardstream.LogMessage
-	if err != nil || json.Unmarshal(data, &chunk) != nil || chunk.Type != boardstream.TypeLog || chunk.Data.Text != "first\n" || chunk.Data.Run != "r1" {
+	if err != nil || json.Unmarshal(data, &chunk) != nil || chunk.Type != boardstream.TypeLog || chunk.Data.Text != "first\n" || chunk.Data.Run != "r1" || chunk.Data.Format != boardstream.FormatText {
 		t.Fatalf("chunk %s %v", data, err)
 	}
 	logs.end()
@@ -371,5 +371,100 @@ func TestLogStream(t *testing.T) {
 	}
 	if rec := get(t, srv, "/ws/logs?slot=0"); rec.Code == http.StatusOK || rec.Code == http.StatusSwitchingProtocols {
 		t.Errorf("a plain GET was upgraded: %d", rec.Code)
+	}
+	if got := errorCode(get(t, srv, "/ws/logs?slot=0&format=json")); got != "400 invalid_request" {
+		t.Errorf("bad format: %s", got)
+	}
+}
+
+func TestLogStreamTranscript(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "r1.transcript.jsonl")
+	line1 := `{"at":"t1","kind":"text","text":"one"}` + "\n"
+	if err := os.WriteFile(path, []byte(line1), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	logs := &stubLogs{run: cards.LogRun{Card: "c1", Run: "r1", Step: "action", Path: writeLog(t, "plain\n"), Transcript: path}}
+	srv := logsServer(logs)
+	hub := boardstream.New(slog.New(slog.NewJSONHandler(&syncLogs{}, nil)))
+	srv.SetHub(hub)
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(func() {
+		hub.Close()
+		ts.Close()
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws/logs?slot=0&format=transcript", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.CloseNow()
+	readEntry := func() boardstream.TranscriptMessage {
+		t.Helper()
+		_, data, err := c.Read(ctx)
+		var msg boardstream.TranscriptMessage
+		if err != nil || json.Unmarshal(data, &msg) != nil || msg.Type != boardstream.TypeTranscript || msg.Data.Run != "r1" {
+			t.Fatalf("transcript message %s: %v", data, err)
+		}
+		return msg
+	}
+	first := readEntry()
+	if want := (api.TranscriptEntry{At: "t1", Kind: api.TranscriptEntryKindText, Text: "one"}); !reflect.DeepEqual(first.Data.Entry, want) {
+		t.Errorf("first entry = %+v, want %+v", first.Data.Entry, want)
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteString(`{"at":"t2","kind":"note","text":"two"}` + "\n")
+	f.Close()
+	second := readEntry()
+	if want := (api.TranscriptEntry{At: "t2", Kind: api.TranscriptEntryKindNote, Text: "two"}); !reflect.DeepEqual(second.Data.Entry, want) {
+		t.Errorf("second entry = %+v, want %+v", second.Data.Entry, want)
+	}
+	logs.end()
+	_, data, err := c.Read(ctx)
+	var end boardstream.EndMessage
+	if err != nil || json.Unmarshal(data, &end) != nil || end.Data.Outcome != "ok" {
+		t.Fatalf("end %s %v", data, err)
+	}
+	if _, _, err := c.Read(ctx); websocket.CloseStatus(err) != websocket.StatusNormalClosure {
+		t.Errorf("close = %v", err)
+	}
+}
+
+func TestLogStreamTranscriptFallback(t *testing.T) {
+	logs := &stubLogs{run: cards.LogRun{Card: "c1", Run: "r1", Path: writeLog(t, "command out\n")}}
+	srv := logsServer(logs)
+	hub := boardstream.New(slog.New(slog.NewJSONHandler(&syncLogs{}, nil)))
+	srv.SetHub(hub)
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(func() {
+		hub.Close()
+		ts.Close()
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws/logs?card=c1&format=transcript", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.CloseNow()
+	_, data, err := c.Read(ctx)
+	var chunk boardstream.LogMessage
+	if err != nil || json.Unmarshal(data, &chunk) != nil || chunk.Type != boardstream.TypeLog ||
+		chunk.Data.Format != boardstream.FormatText || chunk.Data.Text != "command out\n" || chunk.Data.Run != "r1" {
+		t.Fatalf("chunk %s %v", data, err)
+	}
+	logs.end()
+	_, data, err = c.Read(ctx)
+	var end boardstream.EndMessage
+	if err != nil || json.Unmarshal(data, &end) != nil || end.Type != boardstream.TypeEnd || end.Data.Outcome != "ok" {
+		t.Fatalf("end %s %v", data, err)
+	}
+	if _, _, err := c.Read(ctx); websocket.CloseStatus(err) != websocket.StatusNormalClosure {
+		t.Errorf("close = %v", err)
 	}
 }

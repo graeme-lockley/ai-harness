@@ -87,12 +87,16 @@ column's `ready`, releasing workspace and slot — and `facts` are merged into t
 other failed card goes back to its column's `ready`, releasing workspace and slot; `not_failed`
 otherwise), **`GET /agents`** (the agent slot pool, as `agents` in `/health`),
 **`PUT /agents`** (resize the pool live and save it to `server.yaml`; lowering it burns down)
-and **`GET /logs?card=|slot=|run=`** (the end of a card's current or latest run log, or one run's
-log by id, at most 1 MiB).
+and **`GET /logs?card=|slot=|run=[&limit=][&format=]`** (the end of a card's current or latest
+run log, or one run's log by id, at most 1 MiB; `format=transcript` returns an agent run's
+`entries` with `format: "transcript"`, and falls back to the text log with `format: "text"` on a
+command, gate or land run).
 
 Shipped AsyncAPI channels: **`/ws/board?project=&board=&since=`** (one board: a full snapshot,
 stamped with the store `seq`, whenever it changes after the client's `GET /boards` snapshot at
 `since`; checked before the upgrade with the REST error envelope; pinged every 30s; closed with
 1001, 1008, 1011 or 1013 as `asyncapi.yaml` describes), **`/ws/agents`** (the whole agent slot
-pool on connect and on every change) and **`/ws/logs?card=|slot=|run=`** (one run log from its start
-as it grows, then an `end` message with the outcome and a 1000 close).
+pool on connect and on every change) and **`/ws/logs?card=|slot=|run=[&format=]`** (one run log
+from its start as it grows in `log` messages carrying `format: "text"`, or an agent run's
+transcript entries as `transcript` messages, then an `end` message with the outcome and a 1000
+close).
