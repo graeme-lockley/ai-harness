@@ -43,6 +43,13 @@ const (
 	StateError   = "error"
 )
 
+// MirrorStatus is the outcome of the last pull or clone of a project's definition clone.
+// Zero value means this process has not pulled the clone yet.
+type MirrorStatus struct {
+	At    time.Time // zero => unknown
+	Error string    // empty => the last pull succeeded
+}
+
 // Project is a registered project as seen by clients.
 type Project struct {
 	ID       string
@@ -52,6 +59,7 @@ type Project struct {
 	Boards   []string
 	State    string
 	Error    string
+	Mirror   MirrorStatus
 }
 
 // Registry registers projects and keeps their definition clones current.
@@ -67,6 +75,7 @@ type Registry struct {
 	newID     func() string
 	now       func() time.Time
 	errs      map[string]string
+	mirrors   map[string]MirrorStatus
 	boards    map[string][]board.Loaded
 	templates map[string]map[string]template.Loaded
 	log       *slog.Logger
@@ -105,6 +114,7 @@ func New(st *store.Store, git gitclient.Git, reposDir string, remoteFor func(git
 		now:       time.Now,
 		pulls:     map[string]*sync.Mutex{},
 		errs:      map[string]string{},
+		mirrors:   map[string]MirrorStatus{},
 		boards:    map[string][]board.Loaded{},
 		templates: map[string]map[string]template.Loaded{},
 		log:       log,
@@ -262,6 +272,10 @@ func (r *Registry) reload(ctx context.Context, p Project, repo githubrepo.Repo, 
 	}
 	r.cacheBoards(ctx, p, loaded)
 	r.cacheTemplates(ctx, p, template.LoadDir(r.dir(repo)))
+	// The mirror status is recorded on both forks, deliberately outside the switch below:
+	// a land-time pull failure must stay visible on /health without driving r.errs, which
+	// would mark the project state: error and undo the recordPull=false rule.
+	r.mirrors[p.ID] = MirrorStatus{At: r.now().UTC(), Error: redactErr(pullErr)}
 	switch {
 	case cfgErr != nil:
 		r.errs[p.ID] = cfgErr.Error()
@@ -272,6 +286,21 @@ func (r *Registry) reload(ctx context.Context, p Project, repo githubrepo.Repo, 
 		delete(r.errs, p.ID)
 	}
 	return r.dir(repo)
+}
+
+// redactErr renders err with credentials stripped from every whitespace-separated token that
+// looks like a URL or contains an @. Git errors echo remote URLs from combined output.
+func redactErr(err error) string {
+	if err == nil {
+		return ""
+	}
+	fields := strings.Fields(err.Error())
+	for i, f := range fields {
+		if strings.Contains(f, "://") || strings.Contains(f, "@") {
+			fields[i] = githubrepo.Redact(f)
+		}
+	}
+	return strings.Join(fields, " ")
 }
 
 // Boards returns registered projects in serving order, each with its boards in priority order
@@ -415,6 +444,7 @@ func (r *Registry) List(ctx context.Context) ([]Project, error) {
 	}
 	for i := range ps {
 		ps[i].Boards = r.boardIDs(ps[i].ID)
+		ps[i].Mirror = r.mirrors[ps[i].ID]
 		if msg, ok := r.errs[ps[i].ID]; ok {
 			ps[i].State = StateError
 			ps[i].Error = msg
@@ -454,6 +484,7 @@ func (r *Registry) register(ctx context.Context, repo githubrepo.Repo) (Project,
 		}
 	}
 	delete(r.errs, p.ID)
+	r.mirrors[p.ID] = MirrorStatus{At: r.now().UTC()}
 	r.cacheBoards(ctx, p, loaded)
 	r.cacheTemplates(ctx, p, template.LoadDir(dir))
 	p.Boards = r.boardIDs(p.ID)

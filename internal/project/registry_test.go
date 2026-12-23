@@ -880,3 +880,173 @@ func TestPull_ClosedStore(t *testing.T) {
 		t.Errorf("Pull on closed store: %v", err)
 	}
 }
+
+func TestList_MirrorStatusAfterSuccessfulPull(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.remote(t, "acme/a")
+	if _, _, err := f.reg.Register(ctx, "https://github.com/acme/a"); err != nil {
+		t.Fatal(err)
+	}
+	fixed := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	f.reg.now = func() time.Time { return fixed }
+	if _, err := f.reg.Refresh(ctx, "acme/a"); err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	ps, err := f.reg.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ps[0].Mirror.Error != "" || !ps[0].Mirror.At.Equal(fixed) {
+		t.Errorf("mirror = %+v, want ok at %v", ps[0].Mirror, fixed)
+	}
+}
+
+func TestList_MirrorFailureKeepsProjectServing(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.remote(t, "acme/a")
+	if _, _, err := f.reg.Register(ctx, "https://github.com/acme/a"); err != nil {
+		t.Fatal(err)
+	}
+	f.reg.git = &stubGit{pullErr: errors.New("offline")}
+	if _, err := f.reg.Refresh(ctx, "acme/a"); !errors.Is(err, ErrGit) {
+		t.Fatalf("Refresh err = %v", err)
+	}
+	ps, err := f.reg.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ps[0].State != StateServing || ps[0].Error != "" {
+		t.Errorf("project = %+v, want serving", ps[0])
+	}
+	if ps[0].Mirror.Error == "" || ps[0].Mirror.At.IsZero() {
+		t.Errorf("mirror = %+v, want failure with time", ps[0].Mirror)
+	}
+}
+
+func TestList_MirrorFailureClearedByNextSuccessfulPull(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.remote(t, "acme/a")
+	if _, _, err := f.reg.Register(ctx, "https://github.com/acme/a"); err != nil {
+		t.Fatal(err)
+	}
+	f.reg.git = &stubGit{pullErr: errors.New("offline")}
+	if _, err := f.reg.Refresh(ctx, "acme/a"); !errors.Is(err, ErrGit) {
+		t.Fatalf("Refresh err = %v", err)
+	}
+	f.reg.git = gitclient.Exec{}
+	if _, err := f.reg.Refresh(ctx, "acme/a"); err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	ps, err := f.reg.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ps[0].Mirror.Error != "" || ps[0].Mirror.At.IsZero() {
+		t.Errorf("mirror = %+v, want cleared failure", ps[0].Mirror)
+	}
+}
+
+func TestPull_RecordsMirrorStatus(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.remote(t, "acme/a")
+	p, _, err := f.reg.Register(ctx, "https://github.com/acme/a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var notified []string
+	f.reg.SetNotifier(func(id string) { notified = append(notified, id) })
+	fixed := time.Date(2026, 2, 3, 4, 5, 6, 0, time.UTC)
+	f.reg.now = func() time.Time { return fixed }
+	if _, err := f.reg.Pull(ctx, p.ID); err != nil {
+		t.Fatalf("Pull: %v", err)
+	}
+	ps, err := f.reg.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ps[0].Mirror.Error != "" || !ps[0].Mirror.At.Equal(fixed) {
+		t.Errorf("mirror = %+v, want ok at %v", ps[0].Mirror, fixed)
+	}
+	if len(notified) != 0 {
+		t.Errorf("Pull notified %v", notified)
+	}
+}
+
+func TestRefresh_SuccessDoesNotClearStartupError(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.remote(t, "acme/a")
+	if _, _, err := f.reg.Register(ctx, "https://github.com/acme/a"); err != nil {
+		t.Fatal(err)
+	}
+	testgit.Commit(t, f.remotes["acme/a"], "main", ".ai-harness/harness.yaml", "integration: trunk\nboards: []\n")
+	if _, err := f.reg.Refresh(ctx, "acme/a"); err != nil {
+		t.Fatalf("invalid refresh err = %v", err)
+	}
+	testgit.Commit(t, f.remotes["acme/a"], "main", ".ai-harness/harness.yaml", testgit.HarnessFiles[".ai-harness/harness.yaml"])
+	if _, err := f.reg.Refresh(ctx, "acme/a"); err != nil {
+		t.Fatalf("successful refresh err = %v", err)
+	}
+	ps, err := f.reg.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ps[0].State != StateError || !strings.Contains(ps[0].Error, "invalid harness.yaml") {
+		t.Errorf("project = %+v, want startup config error", ps[0])
+	}
+	if ps[0].Mirror.Error != "" || ps[0].Mirror.At.IsZero() {
+		t.Errorf("mirror = %+v, want successful pull", ps[0].Mirror)
+	}
+}
+
+func TestRedactErr(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{name: "nil", err: nil, want: ""},
+		{
+			name: "url token",
+			err:  errors.New("git failed: https://x-token:ghp_abc@github.com/acme/a: offline"),
+			want: "git failed: https://github.com/acme/a: offline",
+		},
+		{
+			name: "no url",
+			err:  errors.New("git failed: acme/a: offline"),
+			want: "git failed: acme/a: offline",
+		},
+		{
+			name: "unparsable token",
+			err:  errors.New("git failed: user@host:22"),
+			want: "git failed: host:22",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := redactErr(tc.err); got != tc.want {
+				t.Errorf("redactErr(%v) = %q, want %q", tc.err, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRegister_RecordsMirrorOK(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.remote(t, "acme/a")
+	if _, _, err := f.reg.Register(ctx, "https://github.com/acme/a"); err != nil {
+		t.Fatal(err)
+	}
+	ps, err := f.reg.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ps[0].Mirror.Error != "" || ps[0].Mirror.At.IsZero() {
+		t.Errorf("mirror = %+v, want ok after registration", ps[0].Mirror)
+	}
+}
