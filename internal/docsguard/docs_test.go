@@ -122,3 +122,8 @@ func TestOpenDecisionsDoNotListSettledTopics(t *testing.T) {
 		}
 	}
 }
+
+func TestConceptualSaysWhenEditsAreRefused(t *testing.T) {
+	assertContains(t, "docs/conceptual-design.md", "refused while a run is in flight", "Every dispatch writes the current card")
+	assertAbsent(t, "docs/conceptual-design.md", "Pi run is in progress")
+}

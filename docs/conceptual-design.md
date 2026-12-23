@@ -444,8 +444,8 @@ These are the load-bearing rules. Everything else is negotiable.
     workspace is bound, freshen/materialize copies the card into the workspace; the end of the
     action, the gates, and publish each harvest it back. A human edit writes the store and
     rematerializes so both stay in sync. Content never waits on a product merge. Ordinary
-    `card edit` is refused while a Pi run is in progress; `interrupt` then `card edit` is the
-    stop-now path.
+    `card edit` is refused while a run is in flight; `interrupt` then `card edit` is the
+    stop-now path. Every dispatch writes the current card to the workspace card file.
 19. **Workspaces are reusable project clones.** They are full clones of the project (not
     worktrees), pooled and bound to a card only while allocated. On **start**, the coordinator
     **freshens** the workspace (discard uncommitted changes; clear prior card file and that
@@ -895,8 +895,8 @@ Human edits are controlled because an agent may be mid-run on the same file:
   sets `awaiting_human`, and refuses further starts until cleared. `card edit` is then allowed
   immediately. Use when the card is wrong and work must not continue on the old content.
 - **`harness card edit`** — writes the store and rematerializes the workspace copy. Refused
-  while a Pi run is in progress unless `interrupt` (or a completed `park`) has already set
-  `awaiting_human`.
+  while a run is in flight unless `interrupt` (or a completed `park`) has already set
+  `awaiting_human`. Every dispatch writes the current card to the workspace file.
 
 Ids are GUIDs with no semantic value. The coordinator generates one when it creates a card —
 `harness card new` (unless the supplied frontmatter names an unused id), or validating an
@@ -1334,7 +1334,7 @@ call against the server's API — none of them reads or writes a repo, or the st
 `card check` reads only a card file and `$HARNESS_REQUIREMENTS`, so it works inside a workspace
 without board access. `status`, `agents`, `logs`, `card show` and `card check` are reads and
 change nothing; the rest are commands. `move` is legal only from
-`stranded`. `card edit` is refused while a Pi run is in progress unless the card is already
+`stranded`. `card edit` is refused while a run is in flight unless the card is already
 `awaiting_human` (`park` or `interrupt`). Card content shown to a client comes from the store via
 the API, not from the project repo. Soft **`project remove`** does not delete the store or
 clones; a future **`project purge`** will. Workspace disk purge (per-card housekeeping) remains

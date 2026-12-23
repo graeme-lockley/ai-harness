@@ -284,7 +284,7 @@ Commands:
   card new --board <id> --template <id>        create a draft card (--submit to send it to ready)
   card submit <card>                           move a draft to its board's entry column
   card delete <card>                           delete a draft card and its events
-  card edit <card> [--from <file|->]           replace a draft's content (default stdin)
+  card edit <card> [--from <file|->]           replace a card's content (any column; refused while a command runs)
   card show <card> [--json]                    print a card file and its position
   card check [--file <card.md>]                in a command step, check the card against its column's card gates
   branch check [--branch <name>] [--dir <path>]  check the branch still rebases onto origin/main (0 clean, 1 conflicts, 2 cannot check)

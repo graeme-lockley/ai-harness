@@ -59,6 +59,11 @@ func TestRun_CommandHelp(t *testing.T) {
 			t.Fatalf("%v: code=%d stdout=%q", args, code, stdout.String())
 		}
 	}
+	var stderr bytes.Buffer
+	if code := run([]string{"help"}, nil, io.Discard, &stderr, getenvEmpty, http.DefaultClient); code != 0 ||
+		!strings.Contains(stderr.String(), "replace a card's content (any column; refused while a command runs)") {
+		t.Fatalf("help: code=%d stderr=%q", code, stderr.String())
+	}
 }
 
 func TestRun_ArgumentErrors(t *testing.T) {
