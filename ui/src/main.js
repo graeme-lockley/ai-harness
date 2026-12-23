@@ -8,7 +8,7 @@
 import mermaid from "mermaid";
 import { renderMarkdown } from "./markdown";
 import { actionsHTML, agentsHTML, blocksHTML, boardHTML, dependsHTML, depIndex, esc, metaBits, short } from "./html";
-import { api, wsURL } from "./api";
+import { api, isStale, saveCard, wsURL } from "./api";
 
 // Card bodies are agent-written and agents read steerable repo content, so Mermaid must not
 // wire interactive handlers (click directives) or inject HTML labels.
@@ -26,6 +26,7 @@ const state = {
   selected: null, // card id
   card: null, // full card
   tab: "card",
+  editedRevision: null, // revision the edit box was loaded from
   logWS: null,
   positions: new Map(), // card id -> "column/sub" for flash on move
   agents: null, // latest agents snapshot
@@ -212,6 +213,7 @@ $("agents").addEventListener("click", async (e) => {
 async function openCard(id, tab) {
   state.selected = id;
   state.editing = false;
+  $("d-reload").hidden = true;
   $("drawer").hidden = false;
   showMessage("");
   renderBoard();
@@ -253,7 +255,10 @@ function renderCard() {
   $("tab-card").innerHTML = `<table class="fm">${fm.join("")}${facts.join("")}</table>${renderMarkdown(c.body)}`;
   renderDiagrams($("tab-card"));
 
-  if (!state.editing) $("d-edit").value = c.file;
+  if (!state.editing) {
+    $("d-edit").value = c.file;
+    state.editedRevision = c.revision;
+  }
   const run = c.last_run;
   $("d-raw").textContent = JSON.stringify({ position: c.position, facts: c.facts, last_run: run, notes: c.notes }, null, 2);
   renderActions();
@@ -342,13 +347,21 @@ function answer(outcome) {
 $("d-edit").addEventListener("input", () => { state.editing = true; });
 $("d-save").addEventListener("click", async () => {
   try {
-    const card = await api("PUT", `/cards/${state.selected}/content`, { content: $("d-edit").value });
+    const card = await saveCard(state.selected, $("d-edit").value, state.editedRevision);
     state.editing = false;
+    $("d-reload").hidden = true;
     showMessage(card?.notes?.length ? `Saved. Discarded: ${card.notes.join("; ")}` : "Saved.");
     await refreshCard();
   } catch (err) {
     showMessage(err.message, true);
+    if (isStale(err)) $("d-reload").hidden = false;
   }
+});
+
+$("d-reload").addEventListener("click", async () => {
+  $("d-reload").hidden = true;
+  state.editing = false;
+  await refreshCard();
 });
 
 function showMessage(text, err = false) {
