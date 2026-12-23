@@ -258,6 +258,24 @@ func (e HealthProjectState) Valid() bool {
 	}
 }
 
+// Defines values for HealthProjectMirrorState.
+const (
+	HealthProjectMirrorStateFailed HealthProjectMirrorState = "failed"
+	HealthProjectMirrorStateOk     HealthProjectMirrorState = "ok"
+)
+
+// Valid indicates whether the value is a known member of the HealthProjectMirrorState enum.
+func (e HealthProjectMirrorState) Valid() bool {
+	switch e {
+	case HealthProjectMirrorStateFailed:
+		return true
+	case HealthProjectMirrorStateOk:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for HealthStoreState.
 const (
 	HealthStoreStateOpen        HealthStoreState = "open"
@@ -680,8 +698,9 @@ type HealthProject struct {
 	Boards []string `json:"boards"`
 
 	// Error Last refresh failure when state is error
-	Error string             `json:"error,omitempty"`
-	Id    openapi_types.UUID `json:"id"`
+	Error  string               `json:"error,omitempty"`
+	Id     openapi_types.UUID   `json:"id"`
+	Mirror *HealthProjectMirror `json:"mirror,omitempty"`
 
 	// Name GitHub owner/repo
 	Name  string             `json:"name"`
@@ -691,6 +710,21 @@ type HealthProject struct {
 
 // HealthProjectState defines model for HealthProject.State.
 type HealthProjectState string
+
+// HealthProjectMirror defines model for HealthProjectMirror.
+type HealthProjectMirror struct {
+	// At RFC 3339; when that pull or clone finished
+	At string `json:"at,omitempty"`
+
+	// Error Why the last pull failed, with any URL credentials redacted
+	Error string `json:"error,omitempty"`
+
+	// State Whether the last pull or clone of repos/<owner>/<repo>/ succeeded
+	State HealthProjectMirrorState `json:"state"`
+}
+
+// HealthProjectMirrorState Whether the last pull or clone of repos/<owner>/<repo>/ succeeded
+type HealthProjectMirrorState string
 
 // HealthStore defines model for HealthStore.
 type HealthStore struct {

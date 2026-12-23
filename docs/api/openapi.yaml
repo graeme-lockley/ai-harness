@@ -1229,6 +1229,24 @@ components:
           type: array
           items:
             type: string
+        mirror:
+          $ref: "#/components/schemas/HealthProjectMirror"
+          x-go-type-skip-optional-pointer: false
+
+    HealthProjectMirror:
+      type: object
+      required: [state]
+      properties:
+        state:
+          type: string
+          enum: [ok, failed]
+          description: Whether the last pull or clone of repos/<owner>/<repo>/ succeeded
+        at:
+          type: string
+          description: RFC 3339; when that pull or clone finished
+        error:
+          type: string
+          description: Why the last pull failed, with any URL credentials redacted
 
     AgentsSetRequest:
       type: object

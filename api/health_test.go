@@ -25,8 +25,12 @@ func TestHealthJSONRoundTrip(t *testing.T) {
 		},
 		Pi:       api.HealthPi{Available: true, Detail: "/bin/pi"},
 		Logs:     api.HealthLogs{Root: &root, Slots: []api.HealthLogLink{{Slot: 0, Path: "/tmp/runs/0.log"}}},
-		Store:    api.HealthStore{State: api.HealthStoreStateOpen},
-		Projects: []api.HealthProject{},
+		Store: api.HealthStore{State: api.HealthStoreStateOpen},
+		Projects: []api.HealthProject{{
+			Id: uuid.New(), Name: "acme/tools", Url: "https://github.com/acme/tools",
+			State: api.HealthProjectStateServing, Boards: []string{"build"},
+			Mirror: &api.HealthProjectMirror{State: api.HealthProjectMirrorStateFailed, At: "2026-01-01T00:00:00Z", Error: "offline"},
+		}},
 	}
 
 	b, err := json.Marshal(in)
@@ -45,6 +49,22 @@ func TestHealthJSONRoundTrip(t *testing.T) {
 	}
 	if len(out.Agents.Running) != 1 || out.Agents.Running[0].CardId != "c1" {
 		t.Fatalf("running = %+v", out.Agents.Running)
+	}
+	if len(out.Projects) != 1 || out.Projects[0].Mirror == nil || *out.Projects[0].Mirror != *in.Projects[0].Mirror {
+		t.Fatalf("projects = %+v", out.Projects)
+	}
+}
+
+func TestHealthProject_MirrorOmittedWhenNil(t *testing.T) {
+	b, err := json.Marshal(api.HealthProject{
+		Id: uuid.New(), Name: "acme/tools", Url: "https://github.com/acme/tools",
+		State: api.HealthProjectStateServing, Boards: []string{"build"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), `"mirror"`) {
+		t.Fatalf("project = %s, want mirror omitted", b)
 	}
 }
 
