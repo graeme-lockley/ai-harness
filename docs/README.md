@@ -14,6 +14,11 @@ package; they do not re-specify every operation in prose. UI/UX does not constra
 | **[Runner protocol](runner/)** (`docs/runner/`) | Server ↔ spawned Pi runner wire ([ADR-0006](adr/0006-typescript-pi-runner-wire.md)). | Shipped sync and async messages; [runner/README.md](runner/README.md) is the live catalogue |
 | **[Web UI / UX](ui-ux.md)** | How the web client presents the API: visual language, card/column anatomy, colour, icons, keyboard, and the project panel (chat, files, card tabs beside the board). Data-driven, AI-native, visually rich. Not the wire and not the domain model. | Proposed — linen-and-pine chrome; hero cards for live work; project panel to the right of the board |
 
+A [codebase map](codebase-map.md) lists every package and module, the common recipes and the
+traps. It is a curated working aid for agents and humans exploring the tree, not part of the
+spec spine's authority order above and not a place to settle behaviour — link to the design
+documents instead.
+
 Presentation is outside the conceptual / architecture / technical spine. The web
 client still holds no business logic; this document only constrains how it looks
 and behaves. The CLI and native clients are out of scope there.
