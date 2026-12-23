@@ -2,15 +2,19 @@ package main
 
 import (
 	"context"
+	"errors"
+	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
-	"time"
 
 	"github.com/graeme-lockley/ai-harness/api"
-	"github.com/graeme-lockley/ai-harness/internal/store"
+	"github.com/graeme-lockley/ai-harness/internal/execute"
+	"github.com/graeme-lockley/ai-harness/internal/gitclient"
 	"github.com/graeme-lockley/ai-harness/internal/testgit"
 )
 
@@ -54,8 +58,9 @@ echo '{"facts":{"branch":"card-x"}}' > "$HARNESS_OUTPUT"
 `
 
 // landServer serves a repository with landBoard and returns the server, its home, the bare
-// remote and a restart that serves the same home and remote again.
-func landServer(t *testing.T, scenario string) (r *running, home, remote string, restart func() *running) {
+// remote and a restart that serves the same home and remote again. The optional firstStart
+// hook adjusts the first server's deps; restart always uses plain deps.
+func landServer(t *testing.T, scenario string, firstStart ...func(*deps)) (r *running, home, remote string, restart func() *running) {
 	t.Helper()
 	for k, v := range map[string]string{"GIT_AUTHOR_NAME": "test", "GIT_AUTHOR_EMAIL": "test@example.com",
 		"GIT_COMMITTER_NAME": "test", "GIT_COMMITTER_EMAIL": "test@example.com", "LAND_SCENARIO": scenario} {
@@ -68,12 +73,44 @@ func landServer(t *testing.T, scenario string) (r *running, home, remote string,
 	files[".ai-harness/boards/build.board.yaml"] = landBoard
 	remote = testgit.Bare(t, "main", files)
 	home = t.TempDir()
+	first := true
 	restart = func() *running {
 		t.Helper()
 		d, addrs := testDeps(map[string]string{"acme/tools": remote})
+		if first && len(firstStart) > 0 && firstStart[0] != nil {
+			firstStart[0](&d)
+		}
+		first = false
 		return start(t, []string{"-home", home, "-agents", "1", "-log-format", "json", "-repos", "https://github.com/acme/tools"}, d, addrs)
 	}
 	return restart(), home, remote, restart
+}
+
+// interruptGit wraps the real git so a test can stop the server in the middle of a land. on
+// is called for the first Land only; later lands (the restarted server's) are delegated
+// untouched.
+type interruptGit struct {
+	git
+	mu    sync.Mutex
+	calls int
+	on    func(ctx context.Context, dir, branch string, out io.Writer) (execute.Landing, error)
+}
+
+func (g *interruptGit) Land(ctx context.Context, dir, branch string, out io.Writer) (execute.Landing, error) {
+	g.mu.Lock()
+	g.calls++
+	n := g.calls
+	g.mu.Unlock()
+	if n == 1 && g.on != nil {
+		return g.on(ctx, dir, branch, out)
+	}
+	return g.git.Land(ctx, dir, branch, out)
+}
+
+func (g *interruptGit) landCalls() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.calls
 }
 
 func submitLandCard(t *testing.T, addr string) string {
@@ -101,7 +138,8 @@ func records(t *testing.T, r *running, msg string) []map[string]any {
 }
 
 func TestRun_LandOntoMain(t *testing.T) {
-	r, home, remote, restart := landServer(t, "")
+	r, home, remote, _ := landServer(t, "")
+	defer r.stop(t)
 	id := submitLandCard(t, r.addr)
 	c := waitCard(t, r.addr, id, closed)
 	tip := strings.TrimSpace(testgit.Run(t, remote, "rev-parse", "main"))
@@ -121,34 +159,53 @@ func TestRun_LandOntoMain(t *testing.T) {
 	if rec := records(t, r, "card landed"); len(rec) != 1 || rec[0]["card"] != id || rec[0]["commit"] != tip || rec[0]["branch"] != "card-x" {
 		t.Errorf("card landed = %v", rec)
 	}
-	r.stop(t)
+}
 
-	// The server stopped after the push but before the land was recorded: the land is still in
-	// flight in the store. The restarted server runs it again and git says it already happened.
-	st, err := store.Open(context.Background(), filepath.Join(home, "store", "harness.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, q := range []string{
-		`UPDATE cards SET column_id = 'ship', sub_column = 'done', run_id = 'r-crash' WHERE id = '` + id + `'`,
-		`UPDATE workspaces SET card_id = '` + id + `'`,
-		`INSERT INTO runs (id, card_id, project_id, column_id, step, kind, attempt, started_at, log)
-		 SELECT 'r-crash', id, project_id, 'ship', 'publish', 'land', 1, '` + time.Now().UTC().Format(time.RFC3339Nano) + `', '' FROM cards WHERE id = '` + id + `'`,
-	} {
-		if _, err := st.DB().Exec(q); err != nil {
-			t.Fatal(err)
+func TestRun_LandInterruptedAfterPush(t *testing.T) {
+	var srv *running
+	var w *interruptGit
+	var tip string
+	stopped := make(chan struct{})
+	r, _, remote, restart := landServer(t, "", func(d *deps) {
+		d.newGit = func(log *slog.Logger) git {
+			w = &interruptGit{git: execute.ExecGit{Exec: gitclient.Exec{Log: log}}}
+			w.on = func(ctx context.Context, dir, branch string, out io.Writer) (execute.Landing, error) {
+				landing, err := w.git.Land(ctx, dir, branch, out)
+				if err != nil {
+					return landing, err
+				}
+				tip = landing.Commit
+				srv.cancel()
+				close(stopped)
+				return landing, errors.New("interrupted after push")
+			}
+			return w
 		}
+	})
+	srv = r
+	id := submitLandCard(t, r.addr)
+	<-stopped
+	r.stop(t)
+	if got := w.landCalls(); got != 1 {
+		t.Errorf("wrapper saw %d Land calls, want 1", got)
 	}
-	st.Close()
+	if got := strings.TrimSpace(testgit.Run(t, remote, "rev-parse", "main")); got != tip {
+		t.Fatalf("remote main = %s, want the landed commit %s", got, tip)
+	}
+	countBefore := strings.TrimSpace(testgit.Run(t, remote, "rev-list", "--count", "main"))
 
 	r = restart()
 	defer r.stop(t)
-	c = waitCard(t, r.addr, id, closed)
-	if c.LastRun.Kind != api.CardRunKindLand || c.LastRun.Summary != "card-x was already on main at "+tip {
-		t.Fatalf("re-run land = %+v", c.LastRun)
+	c := waitCard(t, r.addr, id, closed)
+	if c.LastRun == nil || c.LastRun.Kind != api.CardRunKindLand || c.LastRun.Outcome != "ok" ||
+		c.LastRun.Summary != "card-x was already on main at "+tip {
+		t.Fatalf("restarted last run = %+v, want already landed at %s", c.LastRun, tip)
 	}
-	if strings.TrimSpace(testgit.Run(t, remote, "rev-parse", "main")) != tip {
-		t.Error("a re-run land moved main")
+	if got := strings.TrimSpace(testgit.Run(t, remote, "rev-parse", "main")); got != tip {
+		t.Errorf("restart moved main to %s, want %s", got, tip)
+	}
+	if got := strings.TrimSpace(testgit.Run(t, remote, "rev-list", "--count", "main")); got != countBefore {
+		t.Errorf("main commit count = %s, want unchanged %s", got, countBefore)
 	}
 	if rec := records(t, r, "run interrupted"); len(rec) != 1 || rec[0]["kind"] != "land" {
 		t.Errorf("run interrupted = %v", rec)
