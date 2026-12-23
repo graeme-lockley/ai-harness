@@ -251,4 +251,3 @@ func TestSessionSeatIndependentFromAgentsAndWIP(t *testing.T) {
 		t.Errorf("GET /agents after PUT unexpected: %+v", finalAgents)
 	}
 }
-
