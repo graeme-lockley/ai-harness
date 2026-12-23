@@ -1,0 +1,81 @@
+import { describe, expect, test } from "bun:test";
+import { keyAction, shortcutHTML, shortcutMap } from "../src/keys";
+
+const ev = (key: string, over: Record<string, unknown> = {}) => ({ key, ...over });
+
+describe("shortcutMap", () => {
+  test("every shipped binding maps to its action in board mode", () => {
+    const map = shortcutMap();
+    for (const entry of map) {
+      for (const binding of entry.bindings) {
+        const event = ev(binding.key, binding.mod ? { metaKey: true } : {});
+        expect(keyAction(event)).toBe(entry.action);
+      }
+    }
+  });
+
+  test("no phantom keys map back to an action", () => {
+    const map = shortcutMap();
+    const bound = new Set<string>();
+    for (const entry of map) for (const b of entry.bindings) bound.add(b.mod ? `Mod+${b.key}` : b.key);
+    for (const key of ["x", "Space", "s", "[", "]", "g", "c", "0"]) {
+      expect(bound.has(key)).toBe(false);
+      expect(keyAction(ev(key))).toBeNull();
+    }
+    expect(map.map((m) => m.action)).toEqual([
+      "palette",
+      "next",
+      "prev",
+      "next-column",
+      "prev-column",
+      "open",
+      "escape",
+      "new-card",
+      "help",
+    ]);
+  });
+
+  test("both meta-K and ctrl-K open the palette and modifiers suppress plain keys", () => {
+    expect(keyAction(ev("k", { metaKey: true }))).toBe("palette");
+    expect(keyAction(ev("k", { ctrlKey: true }))).toBe("palette");
+    expect(keyAction(ev("j", { metaKey: true }))).toBeNull();
+    expect(keyAction(ev("j", { altKey: true }))).toBeNull();
+    expect(keyAction({})).toBeNull();
+    expect(keyAction(ev("j"), { mode: "board" })).toBe("next");
+  });
+});
+
+describe("modes", () => {
+  test("edit and dialog modes suppress keys except Escape", () => {
+    expect(keyAction(ev("j"), { mode: "edit" })).toBeNull();
+    expect(keyAction(ev("n"), { mode: "dialog" })).toBeNull();
+    expect(keyAction(ev("Escape"), { mode: "edit" })).toBe("escape");
+    expect(keyAction(ev("Escape"), { mode: "dialog" })).toBe("escape");
+  });
+
+  test("fields suppress keys except Escape and palette arrows", () => {
+    const input = { tagName: "INPUT" };
+    expect(keyAction(ev("j", { target: input }), { mode: "board" })).toBeNull();
+    expect(keyAction(ev("Escape", { target: input }), { mode: "board" })).toBe("escape");
+    expect(keyAction(ev("ArrowDown", { target: input }), { mode: "palette" })).toBe("next");
+    expect(keyAction(ev("ArrowUp", { target: input }), { mode: "palette" })).toBe("prev");
+    expect(keyAction(ev("Enter", { target: input }), { mode: "palette" })).toBe("open");
+    expect(keyAction(ev("x", { target: input }), { mode: "palette" })).toBeNull();
+    expect(keyAction(ev("k", { metaKey: true }), { mode: "palette" })).toBe("palette");
+    expect(keyAction(ev("j", { target: { isContentEditable: true } }), { mode: "board" })).toBeNull();
+  });
+});
+
+describe("shortcutHTML", () => {
+  test("contains exactly the shipped bindings and no deferred keys", () => {
+    const html = shortcutHTML();
+    for (const entry of shortcutMap()) {
+      expect(html).toContain(entry.display);
+      expect(html).toContain(entry.label);
+    }
+    expect(html.match(/class="keys-row"/g)?.length).toBe(shortcutMap().length);
+    for (const deferred of ["⌘S", "⌘Enter", "Space", "Peek", "then c"]) {
+      expect(html).not.toContain(deferred);
+    }
+  });
+});
