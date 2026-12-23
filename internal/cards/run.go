@@ -390,11 +390,12 @@ func branch(facts map[string]any) string {
 
 // Complete ends a run in flight. The card file the command left is taken back as an edit (the
 // fixed header kept) and its facts are merged. ok moves the card to its next step, or for a
-// publish or land to published, releasing its workspace; anything else counts an attempt as
-// Answer's fail does, except that a land that is not ok fails the card at once, in done with its
-// workspace, so a restart retries only the land. A card that can no longer be placed on its
-// board is failed instead, unless a land succeeded: a landed card closes, because main already
-// moved and its board reloading invalid cannot undo that.
+// publish or land to published, releasing its workspace; unavailable leaves the card in doing
+// at the same step with its workspace and slot, counting no attempt; anything else counts an
+// attempt as Answer's fail does, except that a land that is not ok fails the card at once, in
+// done with its workspace, so a restart retries only the land. A card that can no longer be
+// placed on its board is failed instead, unless a land succeeded: a landed card closes, because
+// main already moved and its board reloading invalid cannot undo that.
 func (s *Service) Complete(ctx context.Context, res execute.Result) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -441,6 +442,9 @@ func (s *Service) Complete(ctx context.Context, res execute.Result) error {
 		}
 	case res.Outcome == execute.OK:
 		c.Step++
+	case res.Outcome == execute.Unavailable:
+		// The model could not serve the run, so it is not an attempt: the card stays at
+		// the same step, keeps its workspace and slot, and is dispatched again after backoff.
 	case kind == execute.KindLand:
 		c.Attempts, c.Failed = c.Attempts+1, true
 	default:

@@ -90,6 +90,9 @@ func TestLand_FailureRestartsAtPublish(t *testing.T) {
 	if c.Position != (Position{"ship", Done}) || !c.Failed || c.Attempts != 1 {
 		t.Errorf("failed land = %+v failed %v attempts %d", c.Position, c.Failed, c.Attempts)
 	}
+	if c.LastRun == nil || c.LastRun.Outcome != execute.Stuck {
+		t.Errorf("a failed land is stuck, never unavailable: %+v", c.LastRun)
+	}
 	if f.free(t) != 0 {
 		t.Error("a failed land must keep its workspace for the fix")
 	}

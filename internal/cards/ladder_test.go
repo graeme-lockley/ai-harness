@@ -77,6 +77,60 @@ func TestDispatch_ClimbsTheLadder(t *testing.T) {
 	}
 }
 
+
+func TestComplete_UnavailableCountsNoAttempt(t *testing.T) {
+	f := ladderFixture(t)
+	id := f.doing(t, "climb", 0)
+	woken := 0
+	f.svc.SetNotifier(func(string) { woken++ })
+
+	job := f.dispatch(t, id)
+	if job.Kind != execute.KindAgent || job.Model != "litellm/auto" || job.Slot != 0 {
+		t.Fatalf("job = %+v", job)
+	}
+	if got := f.slot(t, id); got != 0 {
+		t.Fatalf("slot = %d", got)
+	}
+	f.complete(t, execute.Result{RunID: job.RunID, Outcome: execute.Unavailable, ExitCode: -1, Summary: "gateway down (UND_ERR_CONNECT_TIMEOUT)"})
+
+	c := f.position(t, id)
+	if c.Position != (Position{"climb", Doing}) || c.Step != 0 || c.Attempts != 0 || c.Failed || c.Running != "" {
+		t.Errorf("after unavailable = %+v", c)
+	}
+	if c.LastRun == nil || c.LastRun.Outcome != execute.Unavailable || c.LastRun.Summary != "gateway down (UND_ERR_CONNECT_TIMEOUT)" || c.LastRun.Attempt != 1 {
+		t.Errorf("last run = %+v", c.LastRun)
+	}
+	if got := f.slot(t, id); got != 0 || f.freeSlots(t) != 8 {
+		t.Errorf("slot = %d free = %d; the unavailable card keeps its slot", got, f.freeSlots(t))
+	}
+	if n := f.count(t, `SELECT COUNT(*) FROM workspaces WHERE card_id = ?`, id); n != 1 || f.free(t) != 8 {
+		t.Errorf("workspace bound = %d free = %d; the unavailable card keeps its workspace", n, f.free(t))
+	}
+	if woken != 1 {
+		t.Errorf("notified = %d, want 1", woken)
+	}
+	if r := f.records(t, "card failed"); len(r) != 0 {
+		t.Errorf("card failed = %v", r)
+	}
+	if r := f.records(t, "card moved"); len(r) != 0 {
+		t.Errorf("card moved = %v", r)
+	}
+	if r := f.records(t, "slot released"); len(r) != 0 || len(f.records(t, "workspace released")) != 0 {
+		t.Errorf("released on unavailable: %v", r)
+	}
+	if ev := f.events(t, id); !strings.HasPrefix(ev[len(ev)-1], `run@`) || !strings.Contains(ev[len(ev)-1], `"outcome":"unavailable"`) {
+		t.Errorf("events = %v", ev)
+	}
+
+	again := f.dispatch(t, id)
+	if again.Model != "litellm/auto" || again.Slot != 0 || again.Dir != job.Dir || again.Workspace != job.Workspace {
+		t.Errorf("retry = %+v; want the same model, slot and workspace", again)
+	}
+	if c := f.position(t, id); c.LastRun.Attempt != 1 {
+		t.Errorf("retry counted an attempt: %+v", c.LastRun)
+	}
+}
+
 func TestDispatch_PastTheLadderFails(t *testing.T) {
 	ctx := context.Background()
 	f := ladderFixture(t)

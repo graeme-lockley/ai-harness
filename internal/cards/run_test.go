@@ -589,6 +589,29 @@ func TestRun_WorkspaceCap(t *testing.T) {
 	}
 }
 
+func TestComplete_UnavailableNotInterruptedOnRequeue(t *testing.T) {
+	ctx := context.Background()
+	f := promptFixture(t)
+	id := f.doing(t, "build", 0)
+	job := f.dispatch(t, id)
+	f.complete(t, execute.Result{RunID: job.RunID, Outcome: execute.Unavailable, Summary: "gateway down"})
+
+	must(t, f.svc.Requeue(ctx))
+	c := f.position(t, id)
+	if c.Position != (Position{"build", Doing}) || c.Running != "" || c.Step != 0 || c.Attempts != 0 || c.Failed {
+		t.Errorf("an unavailable card after restart = %+v", c)
+	}
+	if c.LastRun == nil || c.LastRun.Outcome != execute.Unavailable || c.LastRun.Summary != "gateway down" {
+		t.Errorf("last run after restart = %+v", c.LastRun)
+	}
+	if r := f.records(t, "run interrupted"); len(r) != 0 {
+		t.Errorf("an unavailable card was interrupted: %v", r)
+	}
+	if n := f.count(t, `SELECT COUNT(*) FROM workspaces WHERE card_id = ?`, id); n != 1 || f.slot(t, id) != 0 {
+		t.Errorf("workspace %d slot %d; an unavailable card keeps both across restart", n, f.slot(t, id))
+	}
+}
+
 func TestRequeue(t *testing.T) {
 	ctx := context.Background()
 	f := runFixture(t, 3)
