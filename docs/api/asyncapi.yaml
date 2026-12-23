@@ -115,13 +115,13 @@ channels:
 
       The request is checked before the upgrade, with the HTTP error envelope of the REST API:
       400 `invalid_request` when project is missing, 404 `unknown_project`, 409
-      `project_removed`, 503 `store_unavailable`.
+      `project_removed`, 500 `internal` when the session could not be read, 503
+      `store_unavailable`.
 
       The server pings every 30s and drops a subscriber that does not answer. It closes with:
-      1000 normal (the client left), 1001 going away (server stopping, or no pong), 1008
-      policy violation (the project is no longer served), 1011 internal error (the session
-      could not be read), 1013 try again later (16 messages queued unread). A client reconnects
-      with a fresh subscription.
+      1000 normal (the client left), 1001 going away (server stopping, or no pong), 1011
+      internal error (a connection write failed), 1013 try again later (16 messages queued
+      unread). A client reconnects with a fresh subscription.
     parameters:
       project:
         description: Project name, owner/repo (query parameter)
