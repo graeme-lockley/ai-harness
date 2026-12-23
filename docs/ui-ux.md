@@ -152,7 +152,7 @@ red danger, and the issue-page drawer.
   over `WS /ws/logs` and updated in place from a bounded buffer. Leaving
   doing closes the stream and drops the body cache; ready/done cards fetch
   and subscribe to nothing. The short UUID and tag pile are gone; id stays in
-  the drawer and on `data-id`. Selected = 2px pine outline. Hover = a grey
+  the card tab and on `data-id`. Selected = 2px pine outline. Hover = a grey
   shadow. Move = flash. Cards are focusable (`tabindex="0"`); hovering or
   focusing one draws dependency **threads** in a passive `#threads` SVG overlay:
   pine to closed dependencies and satisfied blockers, ochre to open ones, from
@@ -160,25 +160,36 @@ red danger, and the issue-page drawer.
   small stacked end-cap on the card's right edge with its `title · position`
   (or `unknown <short>`) on hover. The overlay never intercepts clicks, and
   redraws on board pushes, hover/focus, scroll and resize.
-- **Drawer.** A full-height studio sheet over the board (`top: 0`,
-  `min(42rem, 100% - 2rem)`, hairline left edge, no drop-shadow, reduced-motion
-  opt-out) behind a `#scrim`, closing on ✕, `Escape` or scrim click with the
-  unsaved-edit guard. Header has the title (`.prio` ochre dot iff high), a
-  receding `Column · Subcolumn · template` meta line with the sub-column state
-  icon and a copyable full id, and icon actions with `title`/`aria-label`
-  (submit `send`, delete `trash-2`, restart `rotate-ccw`, reorder
-  `chevrons-up`/`arrow-up`/`arrow-down`, refresh `refresh-cw`). A now strip
-  appears while running (`step · model · elapsed` and a 3-line live log tail)
-  or awaiting (hand icon, step name, Pass/Fail that open the answer dialog);
-  failed cards leave it to Evidence. Evidence is the fact vocabulary
-  (`branch`/`sha`/`url`/`kv` with full values and copy for branch/sha), the
-  last-run outcome and `×N` attempts. Tabs: Plan (default: Task graph, Tasks,
-  Acceptance criteria, Risks, with dependencies at the top), Body (full
-  markdown + Mermaid), Edit (raw file), Log (full follow of the selected run:
+- **Project panel and card tabs.** The board stays left; a resizable panel
+  sits right as a flex sibling (never an overlay): a drag handle clamps it to
+  360px–60% of the viewport, and a header button, `⌘\` / `Ctrl-\` or the
+  palette row "Toggle panel" closes and opens it. Closing pauses nothing and
+  keeps tabs and unsaved edits; reopening restores width, tabs and the active
+  tab. State (`open`, `width`, tab ids, active tab) persists per project in
+  `localStorage`; tabs for cards that no longer exist are dropped quietly. The
+  strip shows icon + label, × close, middle-click close, drag reorder and
+  overflow scrolling; re-opening an open card focuses its tab. Closing a tab
+  with unsaved edits runs the discard guard (`#dlg-confirm`). While the panel
+  is open the board is compact: columns narrow to 200px and empty columns fold
+  to a 44px strip with the display name and WIP; closing restores 296px
+  columns. Each card tab holds the card face: header (title with `.prio`
+  ochre dot iff high, a receding `Column · Subcolumn · template` meta line
+  with the sub-column state icon and a copyable full id, and icon actions
+  with `title`/`aria-label`: submit `send`, delete `trash-2`, restart
+  `rotate-ccw`, reorder `chevrons-up`/`arrow-up`/`arrow-down`, refresh
+  `refresh-cw`), a now strip while running (`step · model · elapsed` and a
+  3-line live log tail) or awaiting (hand icon, step name, Pass/Fail that open
+  the answer dialog; failed cards leave it to Evidence), Evidence (fact
+  vocabulary with full values and copy for branch/sha, last-run outcome and
+  `×N` attempts), and the Plan (default: Task graph, Tasks, Acceptance
+  criteria, Risks, with dependencies at the top) / Body (full markdown +
+  Mermaid) / Edit (raw file) / Log (full follow of the selected run:
   structured transcript for agent runs, ANSI terminal text for command/land
-  runs, thinking/tool-result filters, follow / jump-to-live), Raw
-  (`JSON.stringify`). The frontmatter table is gone. New card is a modal that
-  asks for a template name and a markdown body.
+  runs, thinking/tool-result filters, follow / jump-to-live) / Raw
+  (`JSON.stringify`) tabs. Only the active tab holds a log socket; the
+  studio sheet and `#scrim` are retired, and `Escape` closes overlays and
+  dialogs only. The frontmatter table is gone. New card is a modal that asks
+  for a template name and a markdown body.
 
 ### What already works
 
@@ -526,12 +537,11 @@ Follow Atlassian's four planes, with our warmer tokens:
 | Canvas (`--canvas`) | Page, header |
 | Sunken (`--well`) | Columns |
 | Raised (`--card` + 1px hairline + `0 1px 2px rgba(31,28,24,0.06)`) | Cards |
-| Overlay (card + `0 8px 24px rgba(31,28,24,0.12)`) | Drawer, dialogs, command palette |
+| Overlay (card + `0 8px 24px rgba(31,28,24,0.12)`) | Dialogs, command palette |
 
-Radius: columns 12px, cards 8px, controls 8px, pills (rare) 999px. Drawer
-is a sheet from the right with no 62vw grab — `min(42rem, 100% - 2rem)`,
-hairline left edge, no drop-shadow wall. Overlay, not "GitHub enterprise
-panel".
+Radius: columns 12px, cards 8px, controls 8px, pills (rare) 999px. The
+project panel is docked beside the board — `--card` surface with a hairline
+left edge, width 360px–60% of the viewport, no box-shadow and no scrim.
 
 ### Motion
 
@@ -541,7 +551,7 @@ panel".
 | Card starts running | Grows to hero height 220ms; pine wash; breath 2.4s linear |
 | Log ribbon | New lines fade in; pin to bottom; `prefers-reduced-motion` = static last line |
 | Card moves column | FLIP 220ms ease-out; no yellow flash |
-| Drawer open | 200ms ease-out translateX; respect `prefers-reduced-motion` |
+| Panel toggle | Instant dock/undock; no slide-in, no scrim |
 | WIP hits limit | Well darkens 160ms |
 | Agent slot take/release | Cross-fade 160ms |
 | Dependency threads | Redraw on hover/focus, board push, scroll and resize |
@@ -686,11 +696,18 @@ The pool is the heartbeat. It is a presence strip, not a GitHub label row.
 
 ### Project panel
 
-North star. The board stays on the left. A resizable panel on the right holds
+The board stays on the left. A resizable panel on the right holds
 **everything that is not the board**: the project session, files, and open
 cards. Closing it maximises the board. Binding of the session itself is
 Conceptual invariant 20 and [ADR-0009](adr/0009-project-sessions.md); this
 section is presentation only.
+
+**Shipped: the shell and card tabs.** The docked, resizable, closable panel,
+per-project persistence, compact board, tab strip (icon + label, close,
+middle-click close, drag reorder, overflow) and card tabs are live; the logic
+lives in `ui/src/panel.js` and `ui/src/tabs.js` while `main.js` stays wiring.
+**Still design: Chat, Files, file tabs and code views** (the tab model's
+`KINDS` registry leaves room for them without reshaping the list).
 
 ```
   [ board, always visible ]   │  [ tabs: Chat · Files · foo.ts · card title ]
@@ -736,12 +753,12 @@ section is presentation only.
 - **Session seat and header mark.** See **Agent pool**. Two browser tabs on
   the same project share the session; either may send.
 
-### Drawer
+### Drawer (historical)
 
-Shipped today as a studio sheet over the board. The north star replaces it
-with **card tabs** in the project panel (above); until that slice lands, this
-is the card surface. The live surface is the first thing you
-see; the full log stays one tab away. `ui/src/drawer.js` owns every drawer
+**Retired.** The full-height studio sheet and `#scrim` are gone; the card
+surface is now the **card tab** in the project panel (above). The content
+below is the card-tab body, kept as the live contract; the pure builders in
+`ui/src/drawer.js` are unchanged. `ui/src/drawer.js` owns every card-face
 decision as pure DOM-free builders (`drawerTitle`, `drawerMeta`, `nowStrip`,
 `tailLines`, `factList`, `runOutcome`, `evidenceHTML`, `sections`,
 `planHTML`); `ui/src/runs.js` owns the Log tab's run picker and timed run
@@ -750,12 +767,11 @@ header as pure builders (`runState`, `runMark`, `runLabel`, `runPickerHTML`,
 transcript builders (`toolIcon`, `keyArg`, `durationText`, `gutterLabel`,
 `nearBottom`, `exitCodeText`, `entryHTML`, `transcriptHTML`) and
 `ui/src/ansi.js` owns chunk-safe `ansiHTML`; `main.js` only injects them and
-owns sockets and clipboard.
-
-1. **Sheet.** Full-height sheet over the board with a `#scrim`: `top: 0`,
-   `width: min(42rem, 100% - 2rem)`, hairline left edge, no drop-shadow,
-   reduced-motion opt-out. It closes on ✕, `Escape` or a scrim click, keeping
-   the unsaved-edit guard.
+owns sockets and clipboard. The live surface is the first thing you see; the
+full log stays one tab away. 1. **Surface.** Retired as a sheet: the card face lives in a **card tab**
+   inside the docked project panel. Tabs close with × or middle-click; a
+   close with unsaved edits keeps the discard guard; the panel itself toggles
+   from the header button, `⌘\` / `Ctrl-\` or the palette.
 2. **Header.** Title with an ochre `.prio` dot iff `priority === "high"`; a
    receding `Column · Subcolumn · template` meta line where the sub-column
    carries its state icon (`SUB_ICON`: ready `circle`, doing `circle-dot`,
@@ -847,8 +863,9 @@ Parity with the mouse for the verbs we already have.
 | `k` / `↑` | Previous card |
 | `l` / `→` | Next column |
 | `h` / `←` | Previous column |
-| `Enter` | Open the focused card's drawer (becomes a card tab when the panel ships) |
-| `Escape` | Close the shortcuts overlay, then the palette, then the drawer (keeping the unsaved-edit guard). After card tabs: confirm dialogs only; the panel stays unless toggled |
+| `Enter` | Open the focused card as a tab in the project panel (reopening it if closed) |
+| `⌘\` / `Ctrl-\` | Toggle the project panel |
+| `Escape` | Close overlays and dialogs only (shortcuts overlay, run switch, palette, confirm dialogs); the panel stays unless toggled |
 | `n` | New card |
 | `?` | Toggle the shortcuts overlay |
 
@@ -861,9 +878,9 @@ we have one view, so one map.
 **Deferred to a later card** (listed here so they are not advertised as live):
 `Space` peek, `⌘S` save edit (file tab and card edit), `⌘Enter` submit / Pass
 when awaiting, `[` / `]` reorder, `g` then `c` jump to closed, `a` then a
-number pool resize, split-pane (chat beside a file), and with the panel
-slice: `⌘\` / `Ctrl-\` toggle panel, `⌘P` / `Ctrl-P` quick-open a file, palette
-rows for open file / focus chat / toggle panel.
+number pool resize, split-pane (chat beside a file), and with the session
+slice: `⌘P` / `Ctrl-P` quick-open a file and palette rows for open file /
+focus chat.
 
 ### What we will not copy
 
@@ -977,18 +994,24 @@ Out of scope for this document to land; constraints for whoever does:
   edges, path clamps and end-cap stacking; `html.test.ts` covers `depMatch`
   and `blocksOf`; `style.test.ts` pins the overlay and thread/end-cap tokens
   and the removal of the old `.card.dep-of`/`.card.blocks` highlight.
-- **Studio sheet drawer shipped.** `ui/src/drawer.js` holds the pure builders
-  (`drawerTitle`, `drawerMeta`, `nowStrip`, `tailLines`, `factList`,
-  `runOutcome`, `evidenceHTML`, `sections`, `planHTML`); `main.js` injects
-  their strings, wires clipboard copy, the scrim and one log socket that feeds
-  both the full Log tab and the now-strip tail whenever the open card has a
-  live run or Log is active. `actionsHTML` renders labelled Lucide icon
-  buttons and `metaBits` is gone; `SUB_ICON` in `ui/src/column.js` maps
-  sub-columns to state icons and `ui/src/icons.js` carries the seven drawer
-  marks (`arrow-down`, `arrow-up`, `chevrons-up`, `copy`, `rotate-ccw`, `send`,
-  `trash-2`). `ui/test/drawer.test.ts` pins the header, meta, now strip,
-  evidence, plan and index structure; `style.test.ts` pins `top: 0`, the sheet
-  width, no box-shadow, `--scrim` and the reduced-motion opt-out.
+- **Project panel and card tabs shipped; studio sheet retired.**
+  `ui/src/panel.js` owns the panel model (`panelKey`, `clampWidth` 360px–60%,
+  `defaultPanel`, `loadPanel`, `savePanel`), `ui/src/tabs.js` owns the kind
+  registry and list operations (`KINDS`, `tabModel`, `tabLabel`, `openTab`,
+  `closeTab`, `focusTab`, `reorderTabs`, `restoreTabs`, `tabsToIds`,
+  `tabStripHTML`), and `ui/src/column.js` gains `columnEmpty` for the folded
+  empty-column strip. `main.js` keeps per-card state in `state.tabs` (card,
+  runs, log buffers, unsaved `editText`), keeps one active log socket,
+  restores tabs per project after the first board snapshot, and wires the
+  header toggle, `⌘\` / `Ctrl-\`, palette row, drag resize, tab close /
+  middle-click / drag reorder and the compact board class. `ui/src/drawer.js`
+  still holds the pure card-face builders (`drawerTitle`, `drawerMeta`,
+  `nowStrip`, `tailLines`, `factList`, `runOutcome`, `evidenceHTML`,
+  `sections`, `planHTML`); `actionsHTML` renders labelled Lucide icon buttons
+  and `metaBits` is gone; `SUB_ICON` in `ui/src/column.js` maps sub-columns to
+  state icons. `panel.test.ts` and `tabs.test.ts` pin the new seams,
+  `drawer.test.ts` and `style.test.ts` pin the panel structure and the
+  retired `#scrim`/sheet.
 - **Run picker and timed header shipped.** `ui/src/runs.js` owns the Log
   tab's pure vocabulary (`runState`, `runMark`, `runLabel`, `runPickerHTML`,
   `pickRun`, `formatStamp`, `runHeaderHTML`); `main.js` fetches
@@ -1024,24 +1047,25 @@ Out of scope for this document to land; constraints for whoever does:
   header gauge and the hero card's task-graph cover and log ribbon.
 - Light is v1. Dark is a later generation from the same three knobs, not a
   second hand-authored sheet.
-- **Project panel is design, not shipped.** Conceptual and
-  [ADR-0009](adr/0009-project-sessions.md) bind the session; this document
-  binds the chrome (right of the board, tabs, closable, compact board,
-  card tabs retiring the sheet). Implementation waits on the session API,
-  the files API, interactive runner mode, and the logging transcript /
-  console-renderer cards for Chat. Logic belongs in tested modules
-  (`panel.js`, `tabs.js`, `files.js`, `chat.js`); `main.js` stays wiring.
+- **Project panel shell and card tabs are shipped; Chat and Files wait on
+  their APIs.** Conceptual and [ADR-0009](adr/0009-project-sessions.md) bind
+  the session; this document binds the chrome (right of the board, tabs,
+  closable, compact board, card tabs retiring the sheet). The shell, tab
+  model, card tabs and compact board are live in `panel.js`, `tabs.js` and
+  `main.js`; Chat and Files wait on the session API, the files API,
+  interactive runner mode and the logging transcript / console-renderer
+  cards, and plug into `tabs.js`'s `KINDS` registry (`files.js`, `chat.js`).
   File highlighting has no CDN. The files API must never serve a path
   outside the session workspace.
 
 ## Open decisions
 
-- Peek (`Space`) vs only the card tab (today: the drawer). Recommended: both,
-  with peek = hero face.
+- Peek (`Space`) vs only the card tab (today: the card tab). Recommended:
+  both, with peek = hero face.
 - Command palette: settled — shipped in v1 with card/board/action search,
-  focused-card submit/restart/delete and agent-slot resize. Pass/fail stays in
-  the card surface, and interrupt waits on an API verb. Open file / focus
-  chat / toggle panel join the palette with the panel slice.
+  focused-card submit/restart/delete, agent-slot resize and Toggle panel.
+  Pass/fail stays in the card surface, and interrupt waits on an API verb.
+  Open file / focus chat join the palette with the session slice.
 - **Project panel layout: settled.** Right of the board; everything is a tab
   (Chat permanent, Files, file tabs, code views, card tabs); closable;
   compact board while open; remembered per project. Chat is not pinned to
