@@ -151,9 +151,23 @@ func TestReorderCommand(t *testing.T) {
 	}
 }
 
+func TestMoveCommand(t *testing.T) {
+	s := newCardServer(t, http.StatusOK, draftCard)
+	if code, out, errOut := runCard(s, nil, "move", "74b3", "--column", "intake"); code != 0 || !strings.Contains(out, "position: draft\n") {
+		t.Fatalf("move: %d %q %q", code, out, errOut)
+	}
+	if want := `POST /cards/74b3/move {"column":"intake"}`; len(s.got) != 1 || s.got[0] != want {
+		t.Errorf("move request = %q want %q", s.got, want)
+	}
+	s = newCardServer(t, http.StatusNotFound, `{"error":{"code":"unknown_column","message":"no such column"}}`)
+	if code, _, errOut := runCard(s, nil, "move", "74b3", "--column", "nope"); code != 1 || !strings.Contains(errOut, "unknown_column") {
+		t.Errorf("unknown column: %d %q", code, errOut)
+	}
+}
+
 func TestAnswerReorder_Unreachable(t *testing.T) {
 	down := &http.Client{Timeout: 50 * time.Millisecond}
-	for _, args := range [][]string{{"answer", "a", "--pass", "--note", "x"}, {"reorder", "a", "--top"}, {"restart", "a"}} {
+	for _, args := range [][]string{{"answer", "a", "--pass", "--note", "x"}, {"reorder", "a", "--top"}, {"move", "a", "--column", "intake"}, {"restart", "a"}} {
 		var stderr bytes.Buffer
 		if code := run(append(args, "--addr", "127.0.0.1:1"), nil, io.Discard, &stderr, getenvEmpty, down); code != 1 || !strings.Contains(stderr.String(), "/cards/a/") {
 			t.Errorf("%v: %d %q", args, code, stderr.String())
@@ -173,6 +187,10 @@ func TestAnswerReorder_Usage(t *testing.T) {
 		{"reorder", "a"},
 		{"reorder", "a", "--top", "--down"},
 		{"reorder", "--up"},
+		{"move", "a"},
+		{"move", "a", "--column", "  "},
+		{"move", "--column", "intake"},
+		{"move", "a", "b", "--column", "intake"},
 		{"restart"},
 		{"restart", "a", "b"},
 		{"restart", "a", "--fact", "novalue"},

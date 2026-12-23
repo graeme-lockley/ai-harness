@@ -39,6 +39,7 @@ is running, and new starts wait until fewer than N slots are held)`,
 card. Prints the current or latest run's log; -f follows the run from its start until it ends)`,
 	"answer":  "Usage: harness answer <card> --pass|--fail --note <text> [--fact k=v]... [--addr host:port]",
 	"reorder": "Usage: harness reorder <card> --top|--up|--down [--addr host:port]",
+	"move":    "Usage: harness move <card> --column <id> [--addr host:port]",
 	"restart": `Usage: harness restart <card> [--to-action] [--fact k=v]... [--addr host:port]
 (clears failed and attempts; a card failed in done retries only the publish, unless --to-action
 sends it back to its column's ready and discards its workspace; --fact merges facts)`,
@@ -80,6 +81,7 @@ var commandFlags = map[string]map[string]bool{
 	"branch rebase": {"--branch": true, "--dir": true},
 	"answer":        {"--pass": false, "--fail": false, "--note": true, "--fact": true},
 	"reorder":       {"--top": false, "--up": false, "--down": false},
+	"move":          {"--column": true},
 	"restart":       {"--to-action": false, "--fact": true},
 }
 
@@ -230,6 +232,12 @@ func run(
 			return 2
 		}
 		err = cmdReorder(stdout, newClient(client, addr), pos[0], dirs[0])
+	case "move":
+		if len(pos) != 1 || strings.TrimSpace(flags["--column"]) == "" {
+			fmt.Fprintln(stderr, commandUsage[cmd])
+			return 2
+		}
+		err = cmdMove(stdout, newClient(client, addr), pos[0], flags["--column"])
 	case "restart":
 		req, ok := restartRequest(flags, facts)
 		if len(pos) != 1 || !ok {
@@ -291,6 +299,7 @@ Commands:
   branch rebase [--branch <name>] [--dir <path>] rebase the branch onto origin/main and push it with a lease
   answer <card> --pass|--fail --note <text>    answer the human step a card waits on ([--fact k=v]...)
   reorder <card> --top|--up|--down             move a card within its sub-column
+  move <card> --column <id>                    move a stranded card to the bottom of an open column's ready
   restart <card> [--to-action] [--fact k=v]...  clear failed: retry the publish in done, or --to-action back to ready (discards workspace)
   agents [--json]                              the agent slot pool and the card in each slot
   agents set <N>                               resize the agent slot pool live (saved to server.yaml)
@@ -822,6 +831,18 @@ func cmdReorder(stdout io.Writer, c *api.ClientWithResponses, ref, dir string) e
 		return fmt.Errorf("POST /cards/%s/reorder: %w", ref, err)
 	}
 	card, err := cardResult("POST /cards/"+ref+"/reorder", resp.StatusCode(), http.StatusOK, resp.Body, resp.JSON200)
+	if err != nil {
+		return err
+	}
+	return printCardSummary(stdout, card)
+}
+
+func cmdMove(stdout io.Writer, c *api.ClientWithResponses, ref, column string) error {
+	resp, err := c.MoveCardWithResponse(context.Background(), ref, api.CardMoveRequest{Column: column})
+	if err != nil {
+		return fmt.Errorf("POST /cards/%s/move: %w", ref, err)
+	}
+	card, err := cardResult("POST /cards/"+ref+"/move", resp.StatusCode(), http.StatusOK, resp.Body, resp.JSON200)
 	if err != nil {
 		return err
 	}
