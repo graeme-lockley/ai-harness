@@ -318,6 +318,50 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /cards/{ref}/runs:
+    parameters:
+      - $ref: "#/components/parameters/CardRefParam"
+    get:
+      tags: [cards]
+      operationId: getCardRuns
+      summary: List a card's runs
+      description: |
+        Every run of the card, newest first, as facts: no summary text, log path or log
+        content. A card that has never run returns an empty `runs` array.
+      responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CardRuns"
+        "404":
+          description: "`card_not_found`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "`ambiguous_card` — the prefix matches more than one card"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "`store_unavailable`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /cards/{ref}/content:
     parameters:
       - $ref: "#/components/parameters/CardRefParam"
@@ -745,10 +789,10 @@ paths:
       description: |
         Reads the log of one run: the run in flight of the card (by `card`) or of the card
         holding an agent slot (by `slot`), else that card's latest run that has a log (a card
-        gate's check has none). Exactly one of `card` and `slot` is required. At most the last
-        `limit` bytes are returned; when they start part way through a line, that line is dropped
-        unless nothing follows it. A log not yet created reads as empty. `GET /ws/logs` follows a
-        run as it grows.
+        gate's check has none); or one run by its id (by `run`). Exactly one of `card`, `slot`
+        and `run` is required. At most the last `limit` bytes are returned; when they start part
+        way through a line, that line is dropped unless nothing follows it. A log not yet created
+        reads as empty. `GET /ws/logs` follows a run as it grows.
       parameters:
         - name: card
           in: query
@@ -763,6 +807,12 @@ paths:
           schema:
             type: integer
             minimum: 0
+        - name: run
+          in: query
+          x-go-type-skip-optional-pointer: false
+          description: A full run id
+          schema:
+            type: string
         - name: limit
           in: query
           x-go-type-skip-optional-pointer: false
@@ -780,13 +830,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/RunLogRead"
         "400":
-          description: "`invalid_request` — neither or both of card and slot, or a bad number"
+          description: "`invalid_request` — neither or more than one of card, slot and run, or a bad number"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
         "404":
-          description: "`card_not_found`, `slot_free` (no card holds the slot) or `no_run_log` (the card has no run with a log)"
+          description: "`card_not_found`, `slot_free` (no card holds the slot), `run_not_found` (no run has that id) or `no_run_log` (the card has no run with a log, or the run has none)"
           content:
             application/json:
               schema:
@@ -1214,6 +1264,58 @@ components:
           description: |
             The agent run's Pi model (`provider/id`), from the escalation rung its attempt falls
             in; empty for a command, a card gate, or Pi's default model
+
+    CardRuns:
+      type: object
+      description: A card's runs, newest first.
+      required: [runs]
+      properties:
+        runs:
+          type: array
+          items:
+            $ref: "#/components/schemas/CardRunItem"
+
+    CardRunItem:
+      type: object
+      description: |
+        One run of a card, as a fact: whether it has a log, never its path, summary or content.
+      required: [id, column, step, kind, attempt, started_at, ended_at, outcome, exit_code, model, has_log]
+      properties:
+        id:
+          type: string
+        column:
+          type: string
+        step:
+          type: string
+          description: "`action`, a gate id or `publish`"
+        kind:
+          type: string
+          description: "`land` is a `publish` step that lands the card branch onto `main`"
+          enum: [action, gate, publish, land]
+        attempt:
+          type: integer
+        started_at:
+          type: string
+          description: RFC 3339
+        ended_at:
+          type: string
+          description: RFC 3339; empty while the run is in flight
+        outcome:
+          type: string
+          description: "`ok`, `stuck` or `interrupted`; empty while the run is in flight"
+        exit_code:
+          type: integer
+          nullable: true
+          x-go-type-skip-optional-pointer: false
+          description: Null until the command exits, and when it timed out or could not start
+        model:
+          type: string
+          description: |
+            The agent run's Pi model (`provider/id`), from the escalation rung its attempt falls
+            in; empty for a command, a card gate, or Pi's default model
+        has_log:
+          type: boolean
+          description: Whether the run has a log file; a card gate's check has none
 
     CardProject:
       type: object

@@ -198,6 +198,30 @@ func (e CardRunKind) Valid() bool {
 	}
 }
 
+// Defines values for CardRunItemKind.
+const (
+	CardRunItemKindAction  CardRunItemKind = "action"
+	CardRunItemKindGate    CardRunItemKind = "gate"
+	CardRunItemKindLand    CardRunItemKind = "land"
+	CardRunItemKindPublish CardRunItemKind = "publish"
+)
+
+// Valid indicates whether the value is a known member of the CardRunItemKind enum.
+func (e CardRunItemKind) Valid() bool {
+	switch e {
+	case CardRunItemKindAction:
+		return true
+	case CardRunItemKindGate:
+		return true
+	case CardRunItemKindLand:
+		return true
+	case CardRunItemKindPublish:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ColumnAction.
 const (
 	ColumnActionAgent   ColumnAction = "agent"
@@ -631,6 +655,46 @@ type CardRun struct {
 // CardRunKind `land` is a `publish` step that lands the card branch onto `main`
 type CardRunKind string
 
+// CardRunItem One run of a card, as a fact: whether it has a log, never its path, summary or content.
+type CardRunItem struct {
+	Attempt int    `json:"attempt"`
+	Column  string `json:"column"`
+
+	// EndedAt RFC 3339; empty while the run is in flight
+	EndedAt string `json:"ended_at"`
+
+	// ExitCode Null until the command exits, and when it timed out or could not start
+	ExitCode *int `json:"exit_code"`
+
+	// HasLog Whether the run has a log file; a card gate's check has none
+	HasLog bool   `json:"has_log"`
+	Id     string `json:"id"`
+
+	// Kind `land` is a `publish` step that lands the card branch onto `main`
+	Kind CardRunItemKind `json:"kind"`
+
+	// Model The agent run's Pi model (`provider/id`), from the escalation rung its attempt falls
+	// in; empty for a command, a card gate, or Pi's default model
+	Model string `json:"model"`
+
+	// Outcome `ok`, `stuck` or `interrupted`; empty while the run is in flight
+	Outcome string `json:"outcome"`
+
+	// StartedAt RFC 3339
+	StartedAt string `json:"started_at"`
+
+	// Step `action`, a gate id or `publish`
+	Step string `json:"step"`
+}
+
+// CardRunItemKind `land` is a `publish` step that lands the card branch onto `main`
+type CardRunItemKind string
+
+// CardRuns A card's runs, newest first.
+type CardRuns struct {
+	Runs []CardRunItem `json:"runs"`
+}
+
 // Column defines model for Column.
 type Column struct {
 	// Action Action type; absent when the column has no action
@@ -890,6 +954,9 @@ type ReadRunLogParams struct {
 
 	// Slot An agent slot index
 	Slot *int `form:"slot,omitempty" json:"slot,omitempty"`
+
+	// Run A full run id
+	Run *string `form:"run,omitempty" json:"run,omitempty"`
 
 	// Limit Most bytes returned, from the end of the log (default and maximum 1048576)
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
@@ -1208,6 +1275,14 @@ type ClientInterface interface {
 	// Corresponds with POST /cards/{ref}/restart (the `RestartCard` operationId).
 	RestartCard(ctx context.Context, ref CardRefParam, body RestartCardJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetCardRuns List a card's runs
+	//
+	// Every run of the card, newest first, as facts: no summary text, log path or log
+	// content. A card that has never run returns an empty `runs` array.
+	//
+	// Corresponds with GET /cards/{ref}/runs (the `GetCardRuns` operationId).
+	GetCardRuns(ctx context.Context, ref CardRefParam, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// SubmitCard Move a draft into the flow
 	//
 	// The author's "this card is finished" — `draft` to the bottom of the entry column's `ready`.
@@ -1229,10 +1304,10 @@ type ClientInterface interface {
 	//
 	// Reads the log of one run: the run in flight of the card (by `card`) or of the card
 	// holding an agent slot (by `slot`), else that card's latest run that has a log (a card
-	// gate's check has none). Exactly one of `card` and `slot` is required. At most the last
-	// `limit` bytes are returned; when they start part way through a line, that line is dropped
-	// unless nothing follows it. A log not yet created reads as empty. `GET /ws/logs` follows a
-	// run as it grows.
+	// gate's check has none); or one run by its id (by `run`). Exactly one of `card`, `slot`
+	// and `run` is required. At most the last `limit` bytes are returned; when they start part
+	// way through a line, that line is dropped unless nothing follows it. A log not yet created
+	// reads as empty. `GET /ws/logs` follows a run as it grows.
 	//
 	// Corresponds with GET /logs (the `ReadRunLog` operationId).
 	ReadRunLog(ctx context.Context, params *ReadRunLogParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -1655,6 +1730,24 @@ func (c *Client) RestartCard(ctx context.Context, ref CardRefParam, body Restart
 	return c.Client.Do(req)
 }
 
+// GetCardRuns List a card's runs
+//
+// Every run of the card, newest first, as facts: no summary text, log path or log
+// content. A card that has never run returns an empty `runs` array.
+//
+// Corresponds with GET /cards/{ref}/runs (the `GetCardRuns` operationId).
+func (c *Client) GetCardRuns(ctx context.Context, ref CardRefParam, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetCardRunsRequest(c.Server, ref)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // SubmitCard Move a draft into the flow
 //
 // The author's "this card is finished" — `draft` to the bottom of the entry column's `ready`.
@@ -1696,10 +1789,10 @@ func (c *Client) GetHealth(ctx context.Context, reqEditors ...RequestEditorFn) (
 //
 // Reads the log of one run: the run in flight of the card (by `card`) or of the card
 // holding an agent slot (by `slot`), else that card's latest run that has a log (a card
-// gate's check has none). Exactly one of `card` and `slot` is required. At most the last
-// `limit` bytes are returned; when they start part way through a line, that line is dropped
-// unless nothing follows it. A log not yet created reads as empty. `GET /ws/logs` follows a
-// run as it grows.
+// gate's check has none); or one run by its id (by `run`). Exactly one of `card`, `slot`
+// and `run` is required. At most the last `limit` bytes are returned; when they start part
+// way through a line, that line is dropped unless nothing follows it. A log not yet created
+// reads as empty. `GET /ws/logs` follows a run as it grows.
 //
 // Corresponds with GET /logs (the `ReadRunLog` operationId).
 func (c *Client) ReadRunLog(ctx context.Context, params *ReadRunLogParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -2224,6 +2317,40 @@ func NewRestartCardRequestWithBody(server string, ref CardRefParam, contentType 
 	return req, nil
 }
 
+// NewGetCardRunsRequest constructs an http.Request for the GetCardRuns method
+func NewGetCardRunsRequest(server string, ref CardRefParam) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "ref", ref, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/cards/" + pathParam0 + "/runs"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewSubmitCardRequest constructs an http.Request for the SubmitCard method
 func NewSubmitCardRequest(server string, ref CardRefParam) (*http.Request, error) {
 	var err error
@@ -2328,6 +2455,18 @@ func NewReadRunLogRequest(server string, params *ReadRunLogParams) (*http.Reques
 		if params.Slot != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "slot", *params.Slot, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Run != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "run", *params.Run, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
 				return nil, err
 			} else {
 				for _, qp := range strings.Split(queryFrag, "&") {
@@ -2670,6 +2809,16 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /cards/{ref}/restart (the `RestartCard` operationId).
 	RestartCardWithResponse(ctx context.Context, ref CardRefParam, body RestartCardJSONRequestBody, reqEditors ...RequestEditorFn) (*RestartCardResponse, error)
 
+	// GetCardRunsWithResponse List a card's runs
+	//
+	// Every run of the card, newest first, as facts: no summary text, log path or log
+	// content. A card that has never run returns an empty `runs` array.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /cards/{ref}/runs (the `GetCardRuns` operationId).
+	GetCardRunsWithResponse(ctx context.Context, ref CardRefParam, reqEditors ...RequestEditorFn) (*GetCardRunsResponse, error)
+
 	// SubmitCardWithResponse Move a draft into the flow
 	//
 	// The author's "this card is finished" — `draft` to the bottom of the entry column's `ready`.
@@ -2695,10 +2844,10 @@ type ClientWithResponsesInterface interface {
 	//
 	// Reads the log of one run: the run in flight of the card (by `card`) or of the card
 	// holding an agent slot (by `slot`), else that card's latest run that has a log (a card
-	// gate's check has none). Exactly one of `card` and `slot` is required. At most the last
-	// `limit` bytes are returned; when they start part way through a line, that line is dropped
-	// unless nothing follows it. A log not yet created reads as empty. `GET /ws/logs` follows a
-	// run as it grows.
+	// gate's check has none); or one run by its id (by `run`). Exactly one of `card`, `slot`
+	// and `run` is required. At most the last `limit` bytes are returned; when they start part
+	// way through a line, that line is dropped unless nothing follows it. A log not yet created
+	// reads as empty. `GET /ws/logs` follows a run as it grows.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -3592,6 +3741,82 @@ func (r RestartCardResponse) ContentType() string {
 	return ""
 }
 
+type GetCardRunsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *CardRuns
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetCardRunsResponse) GetJSON200() *CardRuns {
+	return r.JSON200
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetCardRunsResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetCardRunsResponse) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r GetCardRunsResponse) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r GetCardRunsResponse) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r GetCardRunsResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetCardRunsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetCardRunsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetCardRunsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetCardRunsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type SubmitCardResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -4234,6 +4459,22 @@ func (c *ClientWithResponses) RestartCardWithResponse(ctx context.Context, ref C
 	return ParseRestartCardResponse(rsp)
 }
 
+// GetCardRunsWithResponse List a card's runs
+//
+// Every run of the card, newest first, as facts: no summary text, log path or log
+// content. A card that has never run returns an empty `runs` array.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /cards/{ref}/runs (the `GetCardRuns` operationId).
+func (c *ClientWithResponses) GetCardRunsWithResponse(ctx context.Context, ref CardRefParam, reqEditors ...RequestEditorFn) (*GetCardRunsResponse, error) {
+	rsp, err := c.GetCardRuns(ctx, ref, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetCardRunsResponse(rsp)
+}
+
 // SubmitCardWithResponse Move a draft into the flow
 //
 // The author's "this card is finished" — `draft` to the bottom of the entry column's `ready`.
@@ -4271,10 +4512,10 @@ func (c *ClientWithResponses) GetHealthWithResponse(ctx context.Context, reqEdit
 //
 // Reads the log of one run: the run in flight of the card (by `card`) or of the card
 // holding an agent slot (by `slot`), else that card's latest run that has a log (a card
-// gate's check has none). Exactly one of `card` and `slot` is required. At most the last
-// `limit` bytes are returned; when they start part way through a line, that line is dropped
-// unless nothing follows it. A log not yet created reads as empty. `GET /ws/logs` follows a
-// run as it grows.
+// gate's check has none); or one run by its id (by `run`). Exactly one of `card`, `slot`
+// and `run` is required. At most the last `limit` bytes are returned; when they start part
+// way through a line, that line is dropped unless nothing follows it. A log not yet created
+// reads as empty. `GET /ws/logs` follows a run as it grows.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -4982,6 +5223,67 @@ func ParseRestartCardResponse(rsp *http.Response) (*RestartCardResponse, error) 
 			return nil, err
 		}
 		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetCardRunsResponse parses an HTTP response from a GetCardRunsWithResponse call
+func ParseGetCardRunsResponse(rsp *http.Response) (*GetCardRunsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetCardRunsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest CardRuns
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
 		var dest Forbidden

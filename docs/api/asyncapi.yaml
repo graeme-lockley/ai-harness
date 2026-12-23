@@ -63,22 +63,25 @@ channels:
     address: /logs
     title: Log stream
     description: |
-      `GET /ws/logs?slot=<n>` or `GET /ws/logs?card=<ref>` follows one run log: the run in
-      flight of the card holding the slot, or of the card, else its latest run with a log. The
-      log is sent from its start in `log` messages as it grows (polled every 200ms, at most
-      64 KiB a message, a rune cut at the end held back until it is whole). When the run has
-      ended the rest of the log is sent, then one `end` message, and the socket closes with
-      1000.
+      `GET /ws/logs?slot=<n>`, `GET /ws/logs?card=<ref>` or `GET /ws/logs?run=<id>` follows one
+      run log: the run in flight of the card holding the slot, or of the card, else its latest
+      run with a log; or the run named by its id. The log is sent from its start in `log`
+      messages as it grows (polled every 200ms, at most 64 KiB a message, a rune cut at the end
+      held back until it is whole). A finished run's stream sends what is there, then one `end`
+      message, and the socket closes with 1000.
 
       The request is checked before the upgrade, as `GET /logs` is: 400 `invalid_request`
-      (neither or both of card and slot, or a bad slot), 404 `card_not_found`, `slot_free` or
-      `no_run_log`, 409 `ambiguous_card`, 503 `store_unavailable`. Other closes: 1001 going
-      away (server stopping), 1011 internal error (the log or the run could not be read).
+      (neither or more than one of card, slot and run, or a bad slot), 404 `card_not_found`,
+      `slot_free`, `run_not_found` or `no_run_log`, 409 `ambiguous_card`, 503
+      `store_unavailable`. Other closes: 1001 going away (server stopping), 1011 internal error
+      (the log or the run could not be read).
     parameters:
       slot:
-        description: Agent slot index (query parameter); exactly one of slot and card
+        description: Agent slot index (query parameter); exactly one of slot, card and run
       card:
         description: Card GUID or unique prefix (query parameter)
+      run:
+        description: Full run id (query parameter)
     messages:
       log:
         $ref: "#/components/messages/log"
