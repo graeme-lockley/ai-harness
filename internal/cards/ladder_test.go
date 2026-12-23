@@ -77,7 +77,6 @@ func TestDispatch_ClimbsTheLadder(t *testing.T) {
 	}
 }
 
-
 func TestComplete_UnavailableCountsNoAttempt(t *testing.T) {
 	f := ladderFixture(t)
 	id := f.doing(t, "climb", 0)
