@@ -23,6 +23,9 @@ Authority, in order:
 - If restart, land, publish-failure, or on-`main` evidence changes, update Conceptual **and** Architecture in the same slice as the code, or the code is lying.
 - If an HTTP path or schema changes, edit `docs/api/openapi.yaml` and run `go generate ./api`. Never hand-edit `api/api.gen.go`.
 - Technical design rows that are settled must match the code; open-decision tables must not still list a settled topic.
+- `internal/docsguard` pins some doc sentences word for word. Before rewording a doc, search
+  `internal/docsguard/*_test.go` for the text you are changing; if you reword a pinned
+  sentence, update the guard in the same commit, or the coverage gate fails.
 
 ## Do not
 

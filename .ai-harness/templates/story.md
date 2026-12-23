@@ -20,7 +20,7 @@ sections:
   - heading: Scope
     guidance: "What changes, what stays out, and which card this follows (`Builds on:` names a card or `no card (current main)`; a commit or branch mentioned there is context, not a dependency). Enough that planning does not have to invent the problem."
   - heading: Context
-    guidance: "Where in the code/docs this lives, the invariant or decision it touches, and how a reviewer would see the failure today."
+    guidance: "Where in the code/docs this lives — name files and functions (e.g. `internal/execute/execute.go` `prepare`), not search hints — the invariant or decision it touches, and how a reviewer would see the failure today."
   - heading: Solution
     guidance: "The plan's chosen design, as rich as a Cursor plan: what is true after, files, seams, and why not the alternatives."
   - heading: Approach

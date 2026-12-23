@@ -68,4 +68,6 @@ plan rather than a stale `main`.
 ## Not your job
 
 Do not implement, commit, branch, push, land, tick Tasks, or tick Quality. Gates and later
-columns own those.
+columns own those. You do not need the build skills (`go-coverage`, `conventional-commits`,
+`incremental-commits`) to plan: the Task graph rules above and the 100% coverage rule in
+`AGENTS.md` are enough.
