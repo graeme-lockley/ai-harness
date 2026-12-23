@@ -234,6 +234,20 @@ func TestWriteRequirements_Closed(t *testing.T) {
 	}
 }
 
+func TestWriteRequirements_Resolved(t *testing.T) {
+	var b strings.Builder
+	col := board.Column{ID: "plan"}
+	req := requirements.Requirements{Template: "story", Gates: []requirements.Gate{{
+		ID:       "shape",
+		Resolved: []requirements.Field{{Name: "depends_on", Declared: true, Type: "list"}},
+	}}}
+	writeRequirements(&b, col, req)
+	want := "- Field `depends_on` (list): every entry must name exactly one existing card\n"
+	if !strings.Contains(b.String(), want) {
+		t.Errorf("requirements =\n%s\nwant %q", b.String(), want)
+	}
+}
+
 // planDep creates a card on the prompt fixture with the given title, position and body.
 func (f *fixture) planDep(t *testing.T, title, column, sub, body string) string {
 	t.Helper()

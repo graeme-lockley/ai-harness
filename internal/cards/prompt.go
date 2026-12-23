@@ -131,6 +131,10 @@ func writeRequirements(b *strings.Builder, col board.Column, req requirements.Re
 			fmt.Fprintf(b, "- Field `%s`%s: every card it names must be closed before the card leaves %s\n",
 				f.Name, declared(f.Declared, kindOf(f), f.Guidance, req.Template), col.ID)
 		}
+		for _, f := range g.Resolved {
+			fmt.Fprintf(b, "- Field `%s`%s: every entry must name exactly one existing card\n",
+				f.Name, declared(f.Declared, kindOf(f), f.Guidance, req.Template))
+		}
 	}
 	b.WriteString("\n")
 }
