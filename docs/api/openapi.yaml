@@ -1480,6 +1480,62 @@ components:
           type: string
           description: Empty, or why the saved value will not be used at the next start
 
+    TranscriptEntry:
+      type: object
+      description: |
+        One finished element of an agent run's transcript (`<run>.transcript.jsonl`): a line
+        of the file and one entry served by `GET /logs?format=transcript` or
+        `GET /ws/logs?format=transcript`. Per-kind fields are absent when they do not apply.
+      required: [at, kind]
+      properties:
+        at:
+          type: string
+          description: RFC 3339; when the hub received the element
+        kind:
+          type: string
+          enum: [text, thinking, tool, retry, error, settled, stderr, note]
+          description: Element kind
+        text:
+          type: string
+          description: A block or line, whole, with trailing newlines trimmed (`text`, `thinking`, `stderr`, `note`)
+        call_id:
+          type: string
+          description: Tool call id joining a start entry to its end entry (`tool`)
+        name:
+          type: string
+          description: Tool name (`tool`)
+        args:
+          type: object
+          additionalProperties: true
+          description: Tool arguments, full and unclipped (`tool`, start entry)
+        result:
+          type: string
+          description: Tool result text, capped at 16 KiB (`tool`, end entry)
+        truncated:
+          type: boolean
+          description: The result was cut at 16 KiB (`tool`)
+        error:
+          type: boolean
+          description: The tool call failed (`tool`)
+        started_at:
+          type: string
+          description: RFC 3339; when the tool call started (`tool`)
+        ended_at:
+          type: string
+          description: RFC 3339; when the tool call ended (`tool`, end entry)
+        attempt:
+          type: integer
+          description: Retry attempt number (`retry`)
+        max_attempts:
+          type: integer
+          description: Most retry attempts (`retry`)
+        message:
+          type: string
+          description: Retry, error or refusal detail (`retry`, `error`)
+        aborted:
+          type: boolean
+          description: The agent was aborted (`settled`)
+
     RunLogRead:
       type: object
       required: [card, run, step, running, size, truncated, content]

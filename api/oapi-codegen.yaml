@@ -6,4 +6,5 @@ compatibility:
   always-prefix-enum-values: true
 output-options:
   prefer-skip-optional-pointer: true
+  skip-prune: true
 output: api.gen.go

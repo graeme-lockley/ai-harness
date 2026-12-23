@@ -360,6 +360,42 @@ func (e ProjectState) Valid() bool {
 	}
 }
 
+// Defines values for TranscriptEntryKind.
+const (
+	TranscriptEntryKindError    TranscriptEntryKind = "error"
+	TranscriptEntryKindNote     TranscriptEntryKind = "note"
+	TranscriptEntryKindRetry    TranscriptEntryKind = "retry"
+	TranscriptEntryKindSettled  TranscriptEntryKind = "settled"
+	TranscriptEntryKindStderr   TranscriptEntryKind = "stderr"
+	TranscriptEntryKindText     TranscriptEntryKind = "text"
+	TranscriptEntryKindThinking TranscriptEntryKind = "thinking"
+	TranscriptEntryKindTool     TranscriptEntryKind = "tool"
+)
+
+// Valid indicates whether the value is a known member of the TranscriptEntryKind enum.
+func (e TranscriptEntryKind) Valid() bool {
+	switch e {
+	case TranscriptEntryKindError:
+		return true
+	case TranscriptEntryKindNote:
+		return true
+	case TranscriptEntryKindRetry:
+		return true
+	case TranscriptEntryKindSettled:
+		return true
+	case TranscriptEntryKindStderr:
+		return true
+	case TranscriptEntryKindText:
+		return true
+	case TranscriptEntryKindThinking:
+		return true
+	case TranscriptEntryKindTool:
+		return true
+	default:
+		return false
+	}
+}
+
 // AgentsSet defines model for AgentsSet.
 type AgentsSet struct {
 	Agents HealthAgents `json:"agents"`
@@ -931,6 +967,59 @@ type RunLogRead struct {
 	// Truncated Content is only the end of the log
 	Truncated bool `json:"truncated"`
 }
+
+// TranscriptEntry One finished element of an agent run's transcript (`<run>.transcript.jsonl`): a line
+// of the file and one entry served by `GET /logs?format=transcript` or
+// `GET /ws/logs?format=transcript`. Per-kind fields are absent when they do not apply.
+type TranscriptEntry struct {
+	// Aborted The agent was aborted (`settled`)
+	Aborted bool `json:"aborted,omitempty"`
+
+	// Args Tool arguments, full and unclipped (`tool`, start entry)
+	Args map[string]any `json:"args,omitempty"`
+
+	// At RFC 3339; when the hub received the element
+	At string `json:"at"`
+
+	// Attempt Retry attempt number (`retry`)
+	Attempt int `json:"attempt,omitempty"`
+
+	// CallId Tool call id joining a start entry to its end entry (`tool`)
+	CallId string `json:"call_id,omitempty"`
+
+	// EndedAt RFC 3339; when the tool call ended (`tool`, end entry)
+	EndedAt string `json:"ended_at,omitempty"`
+
+	// Error The tool call failed (`tool`)
+	Error bool `json:"error,omitempty"`
+
+	// Kind Element kind
+	Kind TranscriptEntryKind `json:"kind"`
+
+	// MaxAttempts Most retry attempts (`retry`)
+	MaxAttempts int `json:"max_attempts,omitempty"`
+
+	// Message Retry, error or refusal detail (`retry`, `error`)
+	Message string `json:"message,omitempty"`
+
+	// Name Tool name (`tool`)
+	Name string `json:"name,omitempty"`
+
+	// Result Tool result text, capped at 16 KiB (`tool`, end entry)
+	Result string `json:"result,omitempty"`
+
+	// StartedAt RFC 3339; when the tool call started (`tool`)
+	StartedAt string `json:"started_at,omitempty"`
+
+	// Text A block or line, whole, with trailing newlines trimmed (`text`, `thinking`, `stderr`, `note`)
+	Text string `json:"text,omitempty"`
+
+	// Truncated The result was cut at 16 KiB (`tool`)
+	Truncated bool `json:"truncated,omitempty"`
+}
+
+// TranscriptEntryKind Element kind
+type TranscriptEntryKind string
 
 // CardRefParam defines model for CardRefParam.
 type CardRefParam = string
