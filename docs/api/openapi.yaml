@@ -358,7 +358,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "409":
-          description: "`ambiguous_card` or `running` — a command is running for the card"
+          description: "`ambiguous_card`, `running` — a command is running for the card — or `stale_revision` — the card changed since the edit started"
           content:
             application/json:
               schema:
@@ -956,6 +956,10 @@ components:
         content:
           type: string
           description: The card file (frontmatter and body)
+        revision:
+          type: integer
+          x-go-type-skip-optional-pointer: false
+          description: The revision the edit was based on; the edit is refused when the card has moved on
 
     CardAnswerRequest:
       type: object

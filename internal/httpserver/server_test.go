@@ -407,6 +407,7 @@ type stubCards struct {
 	seqErr    error
 	got       []string
 	req       cards.NewRequest
+	edit      cards.EditRequest
 }
 
 func (s *stubCards) New(_ context.Context, req cards.NewRequest) (cards.Card, error) {
@@ -421,6 +422,7 @@ func (s *stubCards) Get(_ context.Context, ref string) (cards.Card, error) {
 
 func (s *stubCards) Edit(_ context.Context, ref string, req cards.EditRequest) (cards.Card, error) {
 	s.got = append(s.got, "edit "+ref+" "+req.Content)
+	s.edit = req
 	return s.card, s.err
 }
 
@@ -608,6 +610,24 @@ func TestNewCard_BadRequest(t *testing.T) {
 	}
 }
 
+func TestEditCard_Revision(t *testing.T) {
+	cs := &stubCards{card: sampleCard}
+	srv := cardServer(cs)
+	rec := do(t, srv, "PUT", "/cards/74b3/content", `{"content":"new","revision":7}`)
+	if rec.Code != http.StatusOK || cs.edit.Content != "new" || cs.edit.Revision == nil || *cs.edit.Revision != 7 {
+		t.Errorf("with revision: %d request %+v %s", rec.Code, cs.edit, rec.Body.String())
+	}
+	rec = do(t, srv, "PUT", "/cards/74b3/content", `{"content":"new"}`)
+	if rec.Code != http.StatusOK || cs.edit.Content != "new" || cs.edit.Revision != nil {
+		t.Errorf("without revision: %d request %+v %s", rec.Code, cs.edit, rec.Body.String())
+	}
+	rec = do(t, cardServer(&stubCards{err: fmt.Errorf("wrapped: %w", cards.ErrStaleRevision)}), "PUT", "/cards/74b3/content", `{"content":"new","revision":1}`)
+	var e api.Error
+	if rec.Code != http.StatusConflict || json.Unmarshal(rec.Body.Bytes(), &e) != nil || e.Error.Code != "stale_revision" {
+		t.Errorf("stale: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestCardRoutes(t *testing.T) {
 	draft := sampleCard
 	draft.Position = cards.Position{Column: cards.Draft}
@@ -784,6 +804,7 @@ func TestCardErrors(t *testing.T) {
 		{cards.ErrNotDraft, http.StatusConflict, "not_draft"},
 		{cards.ErrDependedOn, http.StatusConflict, "depended_on"},
 		{cards.ErrRunning, http.StatusConflict, "running"},
+		{cards.ErrStaleRevision, http.StatusConflict, "stale_revision"},
 		{cards.ErrInvalidBoard, http.StatusConflict, "invalid_board"},
 		{cards.ErrColumnFull, http.StatusConflict, "column_full"},
 		{cards.ErrNotAwaitingAnswer, http.StatusConflict, "not_awaiting_answer"},

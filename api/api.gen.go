@@ -437,6 +437,9 @@ type CardAnswerRequestOutcome string
 type CardContentRequest struct {
 	// Content The card file (frontmatter and body)
 	Content string `json:"content"`
+
+	// Revision The revision the edit was based on; the edit is refused when the card has moved on
+	Revision *int `json:"revision,omitempty"`
 }
 
 // CardNewRequest defines model for CardNewRequest.

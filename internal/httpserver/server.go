@@ -196,7 +196,7 @@ func (s *Server) handleEditCard(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", "body must be JSON {\"content\": \"...\"}")
 		return
 	}
-	c, err := s.cards.Edit(r.Context(), r.PathValue("ref"), cards.EditRequest{Content: req.Content})
+	c, err := s.cards.Edit(r.Context(), r.PathValue("ref"), cards.EditRequest{Content: req.Content, Revision: req.Revision})
 	writeCard(w, http.StatusOK, c, err)
 }
 
@@ -306,6 +306,8 @@ func cardError(w http.ResponseWriter, err error) bool {
 		writeError(w, http.StatusConflict, "depended_on", err.Error())
 	case errors.Is(err, cards.ErrRunning):
 		writeError(w, http.StatusConflict, "running", err.Error())
+	case errors.Is(err, cards.ErrStaleRevision):
+		writeError(w, http.StatusConflict, "stale_revision", err.Error())
 	case errors.Is(err, cards.ErrInvalidBoard):
 		writeError(w, http.StatusConflict, "invalid_board", err.Error())
 	case errors.Is(err, cards.ErrColumnFull):
