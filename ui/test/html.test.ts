@@ -138,10 +138,10 @@ describe("subHTML", () => {
 describe("boardHTML", () => {
   const column = (over: Record<string, unknown> = {}) => ({
     id: "build",
-    action: "build",
+    action: "agent",
     wip: 2,
     gates: ["go", "ui-test"],
-    publish: "auto",
+    publish: "keep",
     full: false,
     ready: [],
     doing: [],
@@ -150,44 +150,77 @@ describe("boardHTML", () => {
     ...over,
   });
 
-  test("column headings carry the entry marker, meta line, gates and publish rules", () => {
+  test("the column header shows a display name, action mark and WIP fraction", () => {
     const board = {
       draft: [ref({ id: "draft000-0000-0000-0000-000000000000" })],
       entry: "build",
       columns: [
-        column({ full: true, gates: ["go", "ui-test"], publish: "keep", published: [ref()], ready: [ref()], doing: [ref()] }),
-        column({ id: "land", action: "land", wip: null, gates: [], publish: "auto" }),
-        column({ id: "review", action: "review", wip: null, gates: [], publish: "keep", published: [] }),
+        column({ full: true, published: [ref()], ready: [ref()], doing: [ref()] }),
+        column({ id: "land", action: "command", wip: null, gates: [], publish: "land", ready: [ref(), ref({ id: "11111111-aaaa-bbbb-cccc-000000000002" })] }),
+        column({ id: "menard-lang", action: "human", wip: null, gates: [], publish: "keep", published: [] }),
       ],
       closed: [ref()],
       stranded: [ref()],
     };
     const html = boardHTML(board, ctx());
 
-    expect(html).toContain(`<span>build ⤵</span><span>3</span>`);
-    expect(html).toContain(`<div class="column full">`);
-    expect(html).toContain("build · wip 2 · gates: go, ui-test · publish: keep");
-    expect(html).toContain(`<div class="sub sub-published">`);
-
-    expect(html).toContain(`<span>land</span>`);
-    expect(html).not.toContain("land ⤵");
-    const land = html.slice(html.indexOf(`<span>land</span>`), html.indexOf(`<span>review</span>`));
-    expect(land).toContain("land · wip ∞ · publish: auto");
-    expect(land).not.toContain("gates:");
+    expect(html).toContain(`<span class="cname">Build</span>`);
+    expect(html).toContain(`<span class="cact" aria-label="agent">`);
+    expect(html).toContain("lucide-sparkles");
+    expect(html).toContain(`<span class="cwip limit">3 / 2</span>`);
+    expect(html).toContain(`<span class="cname">Land</span>`);
+    expect(html).toContain(`<span class="cact" aria-label="command">`);
+    expect(html).toContain("lucide-terminal");
+    expect(html).toContain(`<span class="cpub" aria-label="land">`);
+    expect(html).toContain("lucide-git-merge");
+    expect(html).toContain(`<span class="cwip">2 / ∞</span>`);
+    expect(html).toContain(`<span class="cname">Menard Lang</span>`);
+    expect(html).toContain(`<span class="cact" aria-label="human">`);
+    expect(html).toContain("lucide-hand");
     expect(html).toContain(`<div class="column holding"><h2><span>draft</span><span>1</span></h2>`);
     expect(html).toContain(`<div class="column holding"><h2><span>closed</span><span>1</span></h2>`);
     expect(html).toContain(`<h2><span>stranded</span><span>1</span></h2>`);
+  });
 
-    // review keeps publish=keep with no published cards, so it has no published sub-column
-    const review = html.slice(html.indexOf('<span>review</span>'));
-    expect(review).not.toContain("published");
+  test("the entry column carries the entry icon, not ⤵", () => {
+    const html = boardHTML(
+      {
+        draft: [],
+        entry: "build",
+        columns: [column(), column({ id: "review", action: "human", gates: [], published: [], publish: "keep" })],
+        closed: [],
+      },
+      ctx(),
+    );
+    expect(html.match(/class="centry"/g)?.length).toBe(1);
+    expect(html).toContain(`<span class="centry" aria-label="entry">`);
+    expect(html).toContain("lucide-log-in");
+    expect(html).not.toContain("⤵");
+  });
+
+  test("a column at its limit marks the fraction and the well and drops the full badge", () => {
+    const html = boardHTML(
+      { draft: [], entry: "build", columns: [column({ full: true, wip: 1, ready: [ref()] })], closed: [] },
+      ctx(),
+    );
+    expect(html).toContain(`class="column at-limit"`);
+    expect(html).toContain(`class="cwip limit"`);
+    expect(html).toContain("1 / 1");
+    expect(html).not.toContain("full");
+  });
+
+  test("the meta line is gone", () => {
+    const html = boardHTML({ draft: [], entry: "build", columns: [column()], closed: [] }, ctx());
+    expect(html).not.toContain("cmeta");
+    expect(html).not.toContain("wip 2 · gates:");
+    expect(html).not.toContain("build · wip 2 · gates: go, ui-test · publish: keep");
   });
 
   test("a board with no stranded cards omits the stranded column", () => {
-    const html = boardHTML({ draft: [], entry: "build", columns: [column({ wip: 0, gates: [], publish: "" })], closed: [] }, ctx());
+    const html = boardHTML({ draft: [], entry: "build", columns: [column({ wip: 0, gates: [] })], closed: [] }, ctx());
     expect(html).not.toContain("stranded");
-    expect(html).toContain("build · wip ∞");
-    expect(html).not.toContain("publish:");
+    expect(html).toContain(`<span class="cwip">0 / ∞</span>`);
+    expect(html).not.toContain(`class="cpub"`);
   });
 });
 

@@ -50,8 +50,12 @@ main { flex: 1; overflow: auto; display: flex; gap: 12px; padding: var(--space-4
 .column { min-width: 248px; width: 248px; background: var(--well); border-radius: var(--r-col); padding: var(--space-3); flex-shrink: 0; }
 .column.holding { background: var(--canvas); border: 1px dashed var(--hairline); }
 .column h2 { margin: 0 0 4px; font-size: 14px; display: flex; justify-content: space-between; }
-.column .cmeta { font-size: 11px; color: var(--muted); margin-bottom: 6px; }
-.column.full h2::after { content: "full"; font-size: 10px; background: var(--rust); color: var(--card); padding: 0 5px; border-radius: 6px; }
+.chead { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); margin-bottom: var(--space-2); }
+.chead:focus { outline: 2px solid var(--pine); outline-offset: 2px; border-radius: var(--r-ctl); }
+.cact, .centry, .cpub { display: inline-flex; align-items: center; color: var(--muted); }
+.cname { font-size: 12px; font-weight: 500; letter-spacing: .02em; flex: 1; }
+.cwip { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); }
+.cwip.limit { color: var(--rust); }
 .sub { margin-top: var(--space-2); border-left: 3px solid var(--hairline); padding-left: var(--space-2); }
 .sub-ready { border-left-color: var(--hairline); }
 .sub-doing { border-left-color: var(--pine-soft); }

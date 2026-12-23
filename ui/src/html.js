@@ -1,6 +1,8 @@
 // Pure HTML builders for the board page. They take the state they need as an argument
 // instead of closing over the module-level state, so `bun test` can drive them without a DOM.
 import { elapsedText, runTitle, timedRun } from "./elapsed";
+import { actionMark, displayName, wipText } from "./column";
+import { icon } from "./icons";
 
 export const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 export const short = (id) => id.slice(0, 8);
@@ -160,18 +162,20 @@ export function holdingHTML(name, cards, ctx) {
   return `<div class="column holding"><h2><span>${name}</span><span>${cards?.length || 0}</span></h2>${listHTML(cards, name, ctx)}</div>`;
 }
 
+function columnHeadHTML(col, board) {
+  const entry = col.id === board.entry ? `<span class="centry" aria-label="entry">${icon("log-in")}</span>` : "";
+  const publish = col.publish === "land" ? `<span class="cpub" aria-label="land">${icon("git-merge")}</span>` : "";
+  return `<div class="chead" tabindex="0">${actionMark(col)}<span class="cname">${esc(displayName(col.id))}</span>${entry}${publish}<span class="cwip${col.full ? " limit" : ""}">${esc(wipText(col))}</span></div>`;
+}
+
 export function boardHTML(b, ctx) {
   const indexed = { ...ctx, index: ctx.index || depIndex(b) };
   const parts = [holdingHTML("draft", b.draft, indexed)];
   for (const col of b.columns) {
     const subs = ["ready", "doing", "done"];
     if (col.publish !== "keep" || col.published?.length) subs.push("published");
-    const count = subs.reduce((n, s) => n + (col[s]?.length || 0), 0);
-    const meta = [col.action, col.wip ? `wip ${col.wip}` : "wip ∞", col.gates?.length ? `gates: ${col.gates.join(", ")}` : "", col.publish ? `publish: ${col.publish}` : ""]
-      .filter(Boolean).join(" · ");
-    parts.push(`<div class="column${col.full ? " full" : ""}">
-      <h2><span>${esc(col.id)}${col.id === b.entry ? " ⤵" : ""}</span><span>${count}</span></h2>
-      <div class="cmeta">${esc(meta)}</div>
+    parts.push(`<div class="column${col.full ? " at-limit" : ""}">
+      ${columnHeadHTML(col, b)}
       ${subs.map((s) => subHTML(col, s, indexed)).join("")}
     </div>`);
   }
