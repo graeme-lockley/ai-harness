@@ -56,7 +56,7 @@ Same-host only (Architecture). No cluster auth in this package.
 ## Status
 
 Shipped paths: **`GET /health`** (liveness and runtime detail — agent slots, Pi, logs,
-store, registered projects; 503 when the store is unavailable), **`POST /projects`**
+store, registered projects and live session list `sessions`; 503 when the store is unavailable), **`POST /projects`**
 (register a project from its GitHub URL), **`GET /boards`** (every project's boards in
 priority order, with columns, WIP limits, a `full` flag, sub-columns and the cards in each —
 `CardRef`: title, priority, attempts, failed flag, the human step it awaits, the step it runs,
@@ -91,7 +91,16 @@ and **`GET /logs?card=|slot=|run=[&limit=][&format=]`** (the end of a card's cur
 run log, or one run's log by id, at most 1 MiB; `format=transcript` returns an agent run's
 `entries` with `format: "transcript"`, rebuilding an ended run's missing transcript from its saved
 Pi events on first read and caching it on the run, and falls back to the text log with
-`format: "text"` on a command, gate or land run),
+`format: "text"` on a command, gate or land run), **`GET /session?project=`** (a served project's
+session: `live`, `busy`, model, branch, commit, ahead/behind, porcelain `files`, optional
+`context` and timestamps; `live: false` and no git fields for a never-used project),
+**`POST /session/messages`** (send `text` with mode `prompt`, `steer` or `follow_up`),
+**`POST /session/abort`** (stop the turn, leave Pi live), **`POST /session/new`** (discard the
+conversation and leave the workspace), **`POST /session/reset`** (optional `branch`, default
+`main`: fetch, discard the tree and checkout `origin/<branch>`, 404 `unknown_branch` with the tree
+untouched), **`POST /session/compact`** (ask Pi to compact its context) and
+**`PUT /session/model`** (switch to a server-defined model name, 400 `unknown_model`; returns the
+session status),
 **`GET /session/tree?project=&path=`** (one directory level of the project's session
 workspace: `entries` of `name`, `path`, `kind`, `size`, `git` and `ignored`; `.git` is never
 listed and directories sort first, then names), **`GET /session/file?project=&path=[&raw=1]`**
@@ -115,4 +124,7 @@ stamped with the store `seq`, whenever it changes after the client's `GET /board
 pool on connect and on every change) and **`/ws/logs?card=|slot=|run=[&format=]`** (one run log
 from its start as it grows in `log` messages carrying `format: "text"`, or an agent run's
 transcript entries as `transcript` messages, then an `end` message with the outcome and a 1000
-close).
+close), and **`/ws/session?project=`** (a project session: `status`, the bounded transcript as
+`entry` messages with `truncated` on the first when older entries were dropped, then live
+`status` and `entry` updates; pinged every 30s; closed with 1000, 1001, 1011 or 1013 as
+`asyncapi.yaml` describes).

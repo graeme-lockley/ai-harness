@@ -1435,18 +1435,19 @@ harness project remove <name>                      # planned: soft: drain curren
 harness pause / resume                             # planned: drain allocations; stay up / allocate again
 harness stop                                       # planned: drain, then bring the server down
 harness terminate                                  # planned: hard-stop agents, then bring the server down
-harness session [--project owner/repo]             # planned: session status (live, model, branch, dirty)
-harness session send [--project owner/repo] -- <text>  # planned: send a message
-harness session abort [--project owner/repo]       # planned: stop the turn in flight
-harness session new [--project owner/repo]         # planned: discard the conversation
-harness session reset [--project owner/repo] [--branch <name>]  # planned: fetch, discard tree, checkout origin/main or origin/<branch>
+harness session --project owner/repo [-f]          # session status; -f follows the session stream
+harness session send --project owner/repo [--steer|--follow-up] -- <text>  # send a message
+harness session abort --project owner/repo         # stop the turn in flight
+harness session new --project owner/repo           # discard the conversation, leave the workspace
+harness session compact --project owner/repo       # shrink the conversation's context
+harness session reset --project owner/repo [--branch <name>]  # fetch, discard tree, checkout origin/main or origin/<branch>
+harness session model <name> --project owner/repo  # switch the session model
 ```
 
 `<card>` is a GUID or any unique prefix of one. Every command above except `card check` is a thin
 call against the server's API — none of them reads or writes a repo, or the store, directly.
 `card check` reads only a card file and `$HARNESS_REQUIREMENTS`, so it works inside a workspace
-without board access. `status`, `agents`, `logs`, `card show`, `card check` and `session` (without
-`send` / `abort` / `new` / `reset`) are reads and
+without board access. `status`, `agents`, `logs`, `card show`, `card check` and `session` (without a verb) are reads and
 change nothing; the rest are commands. `move` is legal only from
 `stranded`. `card edit` is refused while a run is in flight unless the card is already
 `awaiting_human` (`park` or `interrupt`). Card content shown to a client comes from the store via
