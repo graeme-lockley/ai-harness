@@ -22,6 +22,7 @@ describe("icons", () => {
       "send",
       "settings",
       "sparkles",
+      "sticky-note",
       "terminal",
       "trash-2",
       "unplug",

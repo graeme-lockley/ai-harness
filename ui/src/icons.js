@@ -28,6 +28,7 @@ export const ICONS = Object.freeze({
     '<path d="M15 6a9 9 0 0 0-9 9V3" />\n  <circle cx="18" cy="6" r="3" />\n  <circle cx="6" cy="18" r="3" />',
   unplug:
     '<path d="m19 5 3-3" />\n  <path d="m2 22 3-3" />\n  <path d="M6.3 20.3a2.4 2.4 0 0 0 3.4 0L12 18l-6-6-2.3 2.3a2.4 2.4 0 0 0 0 3.4Z" />\n  <path d="M7.5 13.5 10 11" />\n  <path d="M10.5 16.5 13 14" />\n  <path d="m12 6 6 6 2.3-2.3a2.4 2.4 0 0 0 0-3.4l-2.6-2.6a2.4 2.4 0 0 0-3.4 0Z" />',
+  "sticky-note": '<path d="M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8Z" />\n  <path d="M15 3v4a2 2 0 0 0 2 2h4" />',
   x: '<path d="M18 6 6 18" />\n  <path d="m6 6 12 12" />',
   "refresh-cw":
     '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />\n  <path d="M21 3v5h-5" />\n  <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />\n  <path d="M8 16H3v5" />',
