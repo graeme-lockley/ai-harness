@@ -83,3 +83,4 @@ Builds on: …
 - [ ] Spec spine (Conceptual / Architecture / Technical / API) is consistent with the code
 - [ ] No credentials or card content in logs
 - [ ] Commits are small, conventional, and carry `Card: <guid>`
+- [ ] Codebase map matches any seam this change added, moved or removed
