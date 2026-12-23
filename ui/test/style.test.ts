@@ -135,6 +135,38 @@ describe("card faces", () => {
   });
 });
 
+
+describe("dependency threads", () => {
+  test("the overlay covers the board without intercepting clicks", () => {
+    expect(decl("main", "position")).toBe("relative");
+    expect(decl("#threads", "position")).toBe("absolute");
+    expect(decl("#threads", "top")).toBe("0");
+    expect(decl("#threads", "left")).toBe("0");
+    expect(decl("#threads", "width")).toBe("100%");
+    expect(decl("#threads", "height")).toBe("100%");
+    expect(decl("#threads", "pointer-events")).toBe("none");
+    expect(decl("#threads", "z-index")).toBe("1");
+    expect(decl("#threads", "overflow")).toBe("hidden");
+  });
+
+  test("threads and end-caps paint satisfied pine and waiting ochre from tokens", () => {
+    expect(decl(".thread", "fill")).toBe("none");
+    expect(decl(".thread", "stroke-width")).toBe("1");
+    expect(decl(".thread.pine", "stroke")).toBe("var(--pine)");
+    expect(decl(".thread.ochre", "stroke")).toBe("var(--ochre)");
+    expect(decl(".endcap.pine", "stroke")).toBe("var(--pine)");
+    expect(decl(".endcap.pine", "fill")).toBe("var(--pine)");
+    expect(decl(".endcap.ochre", "stroke")).toBe("var(--ochre)");
+    expect(decl(".endcap.ochre", "fill")).toBe("var(--ochre)");
+    expect(decl(".endcap path", "fill")).toBe("none");
+  });
+
+  test("the old purple dependency highlight rule is gone", () => {
+    expect(css).not.toContain(".card.dep-of");
+    expect(css).not.toContain(".card.blocks");
+  });
+});
+
 describe("column header", () => {
   test("the column header paints occupancy and marks the limit", () => {
     expect(decl(".chead", "background-image")).toBe(

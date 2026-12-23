@@ -8,6 +8,7 @@
 import { renderMarkdown } from "./markdown";
 import { makeDiagrams } from "./diagrams";
 import { actionsHTML, blocksHTML, boardHTML, dependsHTML, depIndex, esc, metaBits, seatsHTML, short, waitingHTML } from "./html";
+import { threadEdges, threadsSVG } from "./threads";
 import { cardIndex, poolStep } from "./seats";
 import { elapsedText } from "./elapsed";
 import { api, isStale, saveCard, wsURL } from "./api";
@@ -40,6 +41,8 @@ const state = {
   index: new Map(), // card id -> { title, column, sub_column, last_run }
   tickTimer: null,
 };
+
+let hoverCard = null;
 
 // ---------- board selection + stream ----------
 
@@ -111,36 +114,59 @@ function applyBoard(board) {
 
 function renderBoard() {
   $("board").innerHTML = boardHTML(state.data, { selected: state.selected, positions: state.positions });
-  paintDependencyHighlight(state.selected);
+  paintThreads();
 }
 
-function boardCards(board) {
-  const cards = [];
-  for (const col of board?.columns || []) {
-    for (const sub of ["ready", "doing", "done", "published"]) cards.push(...(col[sub] || []));
+// paintThreads draws the focus card's dependency threads in a viewport overlay on main#board.
+// Geometry and markup live in threads.js; here we only measure rects and trim to the visible box.
+function paintThreads() {
+  const board = $("board");
+  let svg = document.getElementById("threads");
+  const focusId = hoverCard ?? state.selected;
+  if (!state.data || !focusId) {
+    if (svg) svg.innerHTML = "";
+    return;
   }
-  cards.push(...(board?.draft || []), ...(board?.closed || []), ...(board?.stranded || []));
-  return cards;
+  const edges = threadEdges(state.data, focusId);
+  const cardEls = new Map();
+  for (const el of board.querySelectorAll(".card")) cardEls.set(el.dataset.id, el);
+  const focusEl = cardEls.get(focusId);
+  if (!edges.length || !focusEl) {
+    if (svg) svg.innerHTML = "";
+    return;
+  }
+  if (!svg) {
+    svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.id = "threads";
+    board.appendChild(svg);
+  }
+  const mainRect = board.getBoundingClientRect();
+  const toOverlay = (r) => ({
+    left: r.left - mainRect.left,
+    top: r.top - mainRect.top,
+    width: r.width,
+    height: r.height,
+  });
+  const focusRect = toOverlay(focusEl.getBoundingClientRect());
+  const rects = new Map();
+  for (const e of edges) {
+    if (e.id == null) continue;
+    const el = cardEls.get(e.id);
+    if (!el) continue;
+    const r = el.getBoundingClientRect();
+    if (r.right <= mainRect.left || r.left >= mainRect.right || r.bottom <= mainRect.top || r.top >= mainRect.bottom) continue;
+    rects.set(e.id, toOverlay(r));
+  }
+  svg.innerHTML = threadsSVG(edges, focusRect, rects);
 }
 
-// paintDependencyHighlight marks the focused card's dependencies (dep-of) and the cards that
-// depend on it (blocks) on the board.
-function paintDependencyHighlight(id) {
-  for (const el of document.querySelectorAll("#board .card")) el.classList.remove("dep-of", "blocks");
-  if (!id || !state.data) return;
-  const cards = boardCards(state.data);
-  const focus = state.card?.id === id ? state.card : cards.find((c) => c.id === id);
-  const mark = (cardId, cls) => {
-    const el = document.querySelector(`#board .card[data-id="${cardId}"]`);
-    if (el) el.classList.add(cls);
-  };
-  for (const ref of focus?.depends_on || []) {
-    const hits = cards.filter((c) => c.id === ref || c.id.startsWith(ref));
-    if (hits.length === 1) mark(hits[0].id, "dep-of");
-  }
-  for (const c of cards) {
-    if (c.id !== id && (c.depends_on || []).some((ref) => id === ref || id.startsWith(ref))) mark(c.id, "blocks");
-  }
+let threadFrame = null;
+function scheduleThreads() {
+  if (threadFrame !== null) return;
+  threadFrame = requestAnimationFrame(() => {
+    threadFrame = null;
+    paintThreads();
+  });
 }
 
 $("board").addEventListener("click", (e) => {
@@ -150,13 +176,38 @@ $("board").addEventListener("click", (e) => {
 
 $("board").addEventListener("mouseover", (e) => {
   const el = e.target.closest(".card");
-  if (el && !el.contains(e.relatedTarget)) paintDependencyHighlight(el.dataset.id);
+  if (el && !el.contains(e.relatedTarget)) {
+    hoverCard = el.dataset.id;
+    paintThreads();
+  }
 });
 
 $("board").addEventListener("mouseout", (e) => {
   const el = e.target.closest(".card");
-  if (el && !el.contains(e.relatedTarget)) paintDependencyHighlight(state.selected);
+  if (el && !el.contains(e.relatedTarget)) {
+    hoverCard = null;
+    paintThreads();
+  }
 });
+
+$("board").addEventListener("focusin", (e) => {
+  const el = e.target.closest(".card");
+  if (el) {
+    hoverCard = el.dataset.id;
+    paintThreads();
+  }
+});
+
+$("board").addEventListener("focusout", (e) => {
+  const el = e.target.closest(".card");
+  if (el && !el.contains(e.relatedTarget)) {
+    hoverCard = null;
+    paintThreads();
+  }
+});
+
+$("board").addEventListener("scroll", scheduleThreads);
+window.addEventListener("resize", scheduleThreads);
 
 // ---------- agents ----------
 
@@ -219,6 +270,7 @@ async function openCard(id, tab) {
 function closeCard() {
   state.selected = null;
   state.card = null;
+  hoverCard = null;
   stopLog();
   $("drawer").hidden = true;
   renderBoard();
