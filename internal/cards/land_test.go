@@ -165,3 +165,77 @@ func TestLand_InterruptedLandStaysInDone(t *testing.T) {
 		t.Errorf("redispatch = %+v", again)
 	}
 }
+
+func TestComplete_LandedClosesWhenBoardInvalid(t *testing.T) {
+	f, id := landing(t)
+	job := f.dispatch(t, id)
+	var woken int
+	f.svc.SetNotifier(func(string) { woken++ })
+	f.defs.d.Board.Errors = []string{"broken"}
+	f.complete(t, execute.Result{RunID: job.RunID, Outcome: execute.OK, ExitCode: 0, Summary: "landed card-1 at abc",
+		Facts: map[string]any{"sha": "abc"}})
+
+	c := f.position(t, id)
+	if c.Position != (Position{Column: Closed}) || c.Failed || c.Running != "" || c.Step != 0 {
+		t.Errorf("landed on an invalid board = %+v", c)
+	}
+	if c.Facts["sha"] != "abc" || c.Facts["branch"] != "card-1" || c.LastRun.Outcome != execute.OK || woken != 1 {
+		t.Errorf("facts %v last run %+v woken %d", c.Facts, c.LastRun, woken)
+	}
+	if n := f.count(t, `SELECT COUNT(*) FROM cards WHERE id = ? AND column_id = 'closed' AND sub_column IS NULL`, id); n != 1 {
+		t.Error("a closed card must store a NULL sub_column")
+	}
+	if f.free(t) != 1 {
+		t.Error("a closed card releases its workspace")
+	}
+	ev := f.events(t, id)
+	if len(ev) < 2 || !strings.HasSuffix(ev[len(ev)-2], `{"from":"ship","from_sub_column":"done","sub_column":null,"to":"closed"}`) {
+		t.Errorf("events = %v", ev)
+	}
+	if r := f.records(t, "card failed"); len(r) != 0 {
+		t.Errorf("a landed card must not fail: %v", r)
+	}
+	r := f.records(t, "land closed with invalid board")
+	if len(r) != 1 || r[0]["level"] != "WARN" || r[0]["project"] != "acme/tools" || r[0]["board"] != "build" ||
+		r[0]["card"] != id || r[0]["run_id"] != job.RunID || r[0]["reason"] != "board_invalid" ||
+		!strings.Contains(r[0]["err"].(string), "has errors") {
+		t.Errorf("land closed with invalid board = %v", r)
+	}
+	if strings.Contains(f.logs.String(), "Scope") {
+		t.Error("card content must not be logged")
+	}
+}
+
+func TestComplete_LandedClosesWhenColumnGone(t *testing.T) {
+	f, id := landing(t)
+	job := f.dispatch(t, id)
+	f.defs.d.Board.Errors = nil
+	f.useBoard(t, buildBoard)
+	f.complete(t, execute.Result{RunID: job.RunID, Outcome: execute.OK, ExitCode: 0, Facts: map[string]any{"sha": "abc"}})
+
+	if c := f.position(t, id); c.Position != (Position{Column: Closed}) || c.Failed {
+		t.Errorf("landed with the column gone = %+v", c)
+	}
+	r := f.records(t, "land closed with invalid board")
+	if len(r) != 1 || !strings.Contains(r[0]["err"].(string), "card") || r[0]["reason"] != "board_invalid" {
+		t.Errorf("land closed with invalid board = %v", r)
+	}
+}
+
+func TestComplete_FailedLandOnInvalidBoardStillAbandons(t *testing.T) {
+	f, id := landing(t)
+	job := f.dispatch(t, id)
+	f.defs.d.Board.Errors = []string{"broken"}
+	f.complete(t, execute.Result{RunID: job.RunID, Outcome: execute.Stuck, ExitCode: -1, Summary: "refused"})
+
+	c := f.position(t, id)
+	if c.Position != (Position{"ship", Done}) || !c.Failed || f.free(t) != 0 {
+		t.Errorf("failed land on an invalid board = %+v free %d", c, f.free(t))
+	}
+	if r := f.records(t, "card failed"); len(r) != 1 {
+		t.Errorf("card failed = %v", r)
+	}
+	if r := f.records(t, "land closed with invalid board"); len(r) != 0 {
+		t.Errorf("land closed with invalid board = %v", r)
+	}
+}

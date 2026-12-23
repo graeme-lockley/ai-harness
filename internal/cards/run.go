@@ -338,7 +338,8 @@ func branch(facts map[string]any) string {
 // publish or land to published, releasing its workspace; anything else counts an attempt as
 // Answer's fail does, except that a land that is not ok fails the card at once, in done with its
 // workspace, so a restart retries only the land. A card that can no longer be placed on its
-// board is failed instead.
+// board is failed instead, unless a land succeeded: a landed card closes, because main already
+// moved and its board reloading invalid cannot undo that.
 func (s *Service) Complete(ctx context.Context, res execute.Result) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -356,9 +357,10 @@ func (s *Service) Complete(ctx context.Context, res execute.Result) error {
 	if err != nil {
 		return err
 	}
-	col, _, err := s.column(ctx, c)
-	if err != nil {
-		return s.abandon(ctx, c, res, step, err)
+	col, _, colErr := s.column(ctx, c)
+	invalidBoard := colErr != nil
+	if invalidBoard && (kind != execute.KindLand || res.Outcome != execute.OK) {
+		return s.abandon(ctx, c, res, step, colErr)
 	}
 	from := c.Position
 
@@ -379,6 +381,9 @@ func (s *Service) Complete(ctx context.Context, res execute.Result) error {
 	switch {
 	case res.Outcome == execute.OK && (kind == KindPublish || kind == execute.KindLand):
 		c.Position, c.Step = Position{Column: col.ID, SubColumn: Published}, 0
+		if invalidBoard {
+			c.Position = Position{Column: Closed}
+		}
 	case res.Outcome == execute.OK:
 		c.Step++
 	case kind == execute.KindLand:
@@ -397,11 +402,11 @@ func (s *Service) Complete(ctx context.Context, res execute.Result) error {
 		}
 		err := tx.QueryRowContext(ctx,
 			`UPDATE cards SET title = ?, priority = ?, fields = ?, body = ?, revision = revision + ?, facts = ?,
-			        step = ?, attempts = ?, failed = ?, run_id = NULL, sub_column = ?,
+			        step = ?, attempts = ?, failed = ?, run_id = NULL, column_id = ?, sub_column = ?,
 			        rank = CASE WHEN ? THEN `+nextRank+` ELSE rank END, slot = CASE WHEN ? THEN NULL ELSE slot END
 			 WHERE id = ? AND run_id = ? RETURNING revision, rank`,
 			c.Title, c.Priority, toJSON(c.Fields), c.Body, harvested, toJSON(c.Facts),
-			c.Step, c.Attempts, c.Failed, c.Position.SubColumn,
+			c.Step, c.Attempts, c.Failed, c.Position.Column, nullable(c.Position.SubColumn),
 			moved, c.ProjectID, c.Board, c.Position.Column, c.Position.SubColumn, moved,
 			c.ID, res.RunID).Scan(&c.Revision, &c.Rank)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -415,7 +420,7 @@ func (s *Service) Complete(ctx context.Context, res execute.Result) error {
 				return err
 			}
 		}
-		events := []event{runEnded(res, col.ID, step)}
+		events := []event{runEnded(res, from.Column, step)}
 		if harvested {
 			content := map[string]any{"revision": c.Revision}
 			if len(notes) > 0 {
@@ -428,7 +433,7 @@ func (s *Service) Complete(ctx context.Context, res execute.Result) error {
 				return err
 			}
 			events = append(events, event{"transition", map[string]any{
-				"from": from.Column, "from_sub_column": from.SubColumn, "to": c.Position.Column, "sub_column": c.Position.SubColumn,
+				"from": from.Column, "from_sub_column": from.SubColumn, "to": c.Position.Column, "sub_column": nullable(c.Position.SubColumn),
 			}})
 		}
 		if rework != "" {
@@ -455,6 +460,10 @@ func (s *Service) Complete(ctx context.Context, res execute.Result) error {
 		s.log.InfoContext(ctx, "card moved", "card", c.ID, "from", label(from), "to", label(c.Position))
 		s.releasedSlot(ctx, c, c.Slot)
 		s.logWorkspace(ctx, "workspace released", c, ws)
+	}
+	if invalidBoard {
+		s.log.WarnContext(ctx, "land closed with invalid board", "project", c.ProjectName, "board", c.Board,
+			"card", c.ID, "run_id", res.RunID, "reason", "board_invalid", "err", colErr)
 	}
 	s.logRework(ctx, c, from, rework, ws, reworked)
 	s.logFailure(ctx, c)
