@@ -1050,3 +1050,64 @@ func TestRegister_RecordsMirrorOK(t *testing.T) {
 		t.Errorf("mirror = %+v, want ok after registration", ps[0].Mirror)
 	}
 }
+
+// harnessTree writes files under a fresh directory and returns it.
+func harnessTree(t *testing.T, files map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for name, body := range files {
+		testgit.Write(t, filepath.Join(dir, filepath.FromSlash(name)), body)
+	}
+	return dir
+}
+
+func TestCheckLand(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	valid := harnessTree(t, testgit.HarnessFiles)
+	if err := f.reg.CheckLand(ctx, valid); err != nil {
+		t.Errorf("CheckLand(valid) = %v", err)
+	}
+
+	for _, tc := range []struct {
+		name  string
+		files map[string]string
+		want  string
+	}{
+		{
+			name:  "missing harness.yaml",
+			files: map[string]string{"README.md": "x"},
+			want:  "read harness.yaml:",
+		},
+		{
+			name:  "invalid harness.yaml",
+			files: map[string]string{".ai-harness/harness.yaml": "integration: trunk\nboards: []\n"},
+			want:  "harness.yaml: integration must be branch or main",
+		},
+		{
+			name: "invalid board",
+			files: map[string]string{
+				".ai-harness/harness.yaml":            testgit.HarnessFiles[".ai-harness/harness.yaml"],
+				".ai-harness/boards/build.board.yaml": "id: build\nversion: 1\nentry: nope\ncolumns:\n  - id: a\n",
+			},
+			want: "boards/build.board.yaml: ",
+		},
+		{
+			name: "invalid template",
+			files: map[string]string{
+				".ai-harness/harness.yaml":            testgit.HarnessFiles[".ai-harness/harness.yaml"],
+				".ai-harness/boards/build.board.yaml": testgit.HarnessFiles[".ai-harness/boards/build.board.yaml"],
+				".ai-harness/templates/zebra.md":      "---\nid: zebra\nversion: 3\n---\n",
+				".ai-harness/templates/alpha.md":      "---\nid: alpha\nversion: 2\n---\n",
+			},
+			want: "templates/alpha.md: version must be 1",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := f.reg.CheckLand(ctx, harnessTree(t, tc.files))
+			if err == nil || !strings.HasPrefix(err.Error(), tc.want) {
+				t.Errorf("CheckLand = %v, want prefix %q", err, tc.want)
+			}
+		})
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -317,6 +318,33 @@ func (r *Registry) Boards(ctx context.Context) ([]ProjectBoards, error) {
 		out = append(out, ProjectBoards{Project: p, Boards: r.boards[p.ID]})
 	}
 	return out, nil
+}
+
+// CheckLand loads dir's `.ai-harness/` with the loaders the registry serves from and returns the
+// first problem it would refuse to serve: a harness.yaml error as-is, an invalid board as
+// `boards/<id>.board.yaml: <errors>`, or an invalid template as `templates/<id>.md: <errors>`.
+func (r *Registry) CheckLand(_ context.Context, dir string) error {
+	_, loaded, err := board.LoadProject(dir)
+	if err != nil {
+		return err
+	}
+	for _, l := range loaded {
+		if !l.Valid() {
+			return fmt.Errorf("boards/%s.board.yaml: %s", l.Ref.ID, strings.Join(l.Errors, "; "))
+		}
+	}
+	templates := template.LoadDir(dir)
+	ids := make([]string, 0, len(templates))
+	for id := range templates {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		if l := templates[id]; !l.Valid() {
+			return fmt.Errorf("templates/%s.md: %s", id, strings.Join(l.Errors, "; "))
+		}
+	}
+	return nil
 }
 
 // loadBoards reads a definition clone's harness.yaml and boards. A bad board is reported on its
