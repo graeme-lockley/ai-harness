@@ -61,6 +61,7 @@ describe("tokens", () => {
     const chrome = withoutRoot(raw);
     expect(chrome.match(/#[0-9a-fA-F]{3,8}\b/g)).toBeNull();
     expect(chrome.match(/\brgba?\(/g)).toBeNull();
+    expect(chrome.match(/\bhsla?\(/g)).toBeNull();
   });
 
   test("chrome uses the tokens instead of Primer values", () => {
@@ -180,6 +181,54 @@ describe("run picker and timed header", () => {
     expect(decl(".run-state.bad", "color")).toBe("var(--rust)");
     expect(decl(".run.active", "background")).toBe("var(--pine-soft)");
     expect(decl(".run-head .elapsed", "font-variant-numeric")).toBe("tabular-nums");
+  });
+});
+
+describe("run timeline and terminal", () => {
+  test("transcript rows, gutters and system notes paint from tokens", () => {
+    expect(decl(".log-controls", "display")).toBe("flex");
+    expect(decl(".log-filter", "display")).toBe("inline-flex");
+    expect(decl(".log-filter input", "accent-color")).toBe("var(--pine)");
+    expect(decl(".log-body.transcript", "display")).toBe("flex");
+    expect(decl(".log-body.transcript", "flex-direction")).toBe("column");
+    expect(decl(".entry", "display")).toBe("flex");
+    expect(decl(".gutter", "color")).toBe("var(--faint)");
+    expect(decl(".gutter", "font-variant-numeric")).toBe("tabular-nums");
+    expect(decl(".entry.text .entry-main", "color")).toBe("var(--ink)");
+    expect(decl(".entry.thinking", "color")).toBe("var(--muted)");
+    expect(decl(".entry.tool.failed .tool-row", "color")).toBe("var(--rust)");
+    expect(decl(".tool-state.ok", "color")).toBe("var(--moss)");
+    expect(decl(".tool-state.bad", "color")).toBe("var(--rust)");
+    expect(decl(".spinner", "border-top-color")).toBe("var(--pine)");
+    expect(decl(".entry.system", "color")).toBe("var(--muted)");
+    expect(decl(".entry.system.error", "color")).toBe("var(--rust)");
+    expect(decl(".entry.system.stderr", "color")).toBe("var(--rust)");
+    expect(decl(".run-head .exit.ok", "color")).toBe("var(--moss)");
+    expect(decl(".run-head .exit.bad", "color")).toBe("var(--rust)");
+  });
+
+  test("terminal output and ANSI classes map to tokens, never literals", () => {
+    expect(decl(".log-body.terminal", "background")).toBe("var(--well)");
+    expect(decl(".log-body.terminal", "font")).toContain("ui-monospace");
+    expect(decl(".log-body.terminal", "white-space")).toBe("pre-wrap");
+    expect(decl(".terminal-note", "color")).toBe("var(--muted)");
+    expect(decl(".ansi-fg-red", "color")).toBe("var(--rust)");
+    expect(decl(".ansi-fg-green", "color")).toBe("var(--moss)");
+    expect(decl(".ansi-fg-blue", "color")).toBe("var(--fjord)");
+    expect(decl(".ansi-bg-yellow", "background")).toBe("var(--ochre)");
+    expect(decl(".ansi-bg-bright-yellow", "background")).toBe("var(--ochre-soft)");
+    expect(decl(".ansi-bold", "font-weight")).toBe("600");
+    expect(decl(".ansi-italic", "font-style")).toBe("italic");
+    expect(decl(".ansi-underline", "text-decoration")).toBe("underline");
+    for (const [selector, decls] of rules) {
+      if (!/^\.ansi-(fg|bg)-/.test(selector)) continue;
+      for (const value of decls.values()) expect(value).toMatch(/^var\(--[a-z-]+\)$/);
+    }
+  });
+
+  test("reduced motion keeps the spinner static", () => {
+    const reduced = parseCSS(atRule(raw, "@media (prefers-reduced-motion: reduce)"));
+    expect(reduced.get(".spinner")?.get("animation")).toBe("none");
   });
 });
 
