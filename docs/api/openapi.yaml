@@ -27,7 +27,7 @@ tags:
   - name: agents
     description: The agent slot pool and run logs
   - name: session
-    description: Files and git state of the project's session workspace
+    description: The project session and the files and git state of its workspace
 
 paths:
   /health:
@@ -1191,8 +1191,371 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /session:
+    get:
+      tags: [session]
+      operationId: getSession
+      summary: One project's session status
+      description: |
+        The status of the served project's session: whether Pi is live and busy, the model
+        name, the session workspace's git state, and the context usage from Pi's
+        `get_session_stats` while live. A project whose session was never used reports
+        `live: false`, empty git fields and no `context`, without cloning its workspace.
+      parameters:
+        - $ref: "#/components/parameters/SessionProjectParam"
+      responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectSessionStatus"
+        "400":
+          description: "`invalid_request` — project is missing"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "`unknown_project` — no registered project has that name"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "`project_removed` — the project is no longer served"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "`store_unavailable`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /session/messages:
+    post:
+      tags: [session]
+      operationId: sendSessionMessage
+      summary: Send one message to the project session
+      description: |
+        Sends a message to the served project's session. With no live Pi it ensures the
+        session workspace, starts Pi on the dedicated session seat (resuming a saved
+        conversation when one exists) and sends the prompt. While a turn is in flight the
+        message is delivered as `steer`, or as `follow_up` when `mode` says so, never queued
+        silently. `context` prepends a short structured preamble (card id, title and position;
+        file path) and never inlines card bodies or file contents.
+      parameters:
+        - $ref: "#/components/parameters/SessionProjectParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SessionMessageRequest"
+      responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "202":
+          description: Accepted
+        "400":
+          description: "`invalid_request` — malformed body, empty text, unknown mode or bad context"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "`unknown_project`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "`project_removed` — the project is no longer served"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "`store_unavailable`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /session/abort:
+    post:
+      tags: [session]
+      operationId: abortSession
+      summary: Abort the turn in flight
+      description: Asks Pi to stop the current turn; Pi stays alive.
+      parameters:
+        - $ref: "#/components/parameters/SessionProjectParam"
+      responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "202":
+          description: Accepted
+        "400":
+          description: "`invalid_request`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "`unknown_project`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "`project_removed`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "`store_unavailable`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /session/new:
+    post:
+      tags: [session]
+      operationId: newSession
+      summary: Discard the conversation
+      description: |
+        Starts a new Pi conversation (`new_session`) and clears the transcript file. The
+        workspace is untouched.
+      parameters:
+        - $ref: "#/components/parameters/SessionProjectParam"
+      responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "202":
+          description: Accepted
+        "400":
+          description: "`invalid_request`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "`unknown_project`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "`project_removed`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "`store_unavailable`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /session/reset:
+    post:
+      tags: [session]
+      operationId: resetSession
+      summary: Reset the session workspace
+      description: |
+        Aborts any turn in flight, then fetches and discards every uncommitted change and
+        untracked file in the session workspace and checks out `origin/main`, or
+        `origin/<branch>` when `branch` is given. An unknown branch leaves the tree and HEAD
+        untouched (`unknown_branch`, 404). A status is emitted on the session stream.
+      parameters:
+        - $ref: "#/components/parameters/SessionProjectParam"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SessionResetRequest"
+      responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "202":
+          description: Accepted
+        "400":
+          description: "`invalid_request` — malformed body"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "`unknown_project` or `unknown_branch` (the tree is untouched)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "`project_removed`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "`store_unavailable`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /session/model:
+    put:
+      tags: [session]
+      operationId: setSessionModel
+      summary: Switch the session's model
+      description: |
+        Resolves `model` through `server.yaml` and sends Pi `set_model`. A name `server.yaml`
+        does not define is `unknown_model` (400), never a Pi error. The updated status is
+        returned and a status is emitted on the session stream.
+      parameters:
+        - $ref: "#/components/parameters/SessionProjectParam"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SessionModelRequest"
+      responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectSessionStatus"
+        "400":
+          description: "`invalid_request` (malformed body) or `unknown_model` (not defined in server.yaml)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "`unknown_project`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "`project_removed`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "`store_unavailable`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /session/compact:
+    post:
+      tags: [session]
+      operationId: compactSession
+      summary: Compact the conversation
+      description: Sends Pi `compact`; the tree is unchanged.
+      parameters:
+        - $ref: "#/components/parameters/SessionProjectParam"
+      responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "202":
+          description: Accepted
+        "400":
+          description: "`invalid_request`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "`unknown_project`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "`project_removed`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "`store_unavailable`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+
 components:
   parameters:
+    SessionProjectParam:
+      name: project
+      in: query
+      required: true
+      description: Project name, owner/repo
+      schema:
+        type: string
+
+
     CardRefParam:
       name: ref
       in: path
@@ -1709,7 +2072,7 @@ components:
 
     Health:
       type: object
-      required: [status, listen, agents, pi, logs, store, projects]
+      required: [status, listen, agents, pi, logs, store, projects, sessions]
       properties:
         status:
           type: string
@@ -1733,6 +2096,11 @@ components:
           items:
             $ref: "#/components/schemas/HealthProject"
           description: Registered projects in serving order; empty when none or the store is unavailable
+        sessions:
+          type: array
+          items:
+            $ref: "#/components/schemas/HealthSession"
+          description: Live project sessions; empty when none is live
 
     HealthStore:
       type: object
@@ -2097,6 +2465,144 @@ components:
         truncated:
           type: boolean
           description: The diff was capped at 1 MiB
+
+    ProjectSessionStatus:
+      type: object
+      required: [project, live, busy, model, branch, commit, ahead, behind, dirty, files]
+      properties:
+        project:
+          type: string
+          description: Project name, owner/repo
+        live:
+          type: boolean
+          description: Whether Pi is running for this session
+        busy:
+          type: boolean
+          description: Whether a turn is in flight
+        model:
+          type: string
+          description: The server-defined model name; empty for Pi's default
+        branch:
+          type: string
+          description: The session workspace's checked-out branch, or empty when detached or never cloned
+        commit:
+          type: string
+          description: The session workspace's commit, or empty when never cloned
+        ahead:
+          type: integer
+          description: Commits ahead of the branch's upstream
+        behind:
+          type: integer
+          description: Commits behind the branch's upstream
+        dirty:
+          type: integer
+          description: Number of dirty porcelain entries
+        files:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProjectSessionFile"
+          description: Dirty paths in porcelain v2 order; empty when clean or never cloned
+        context:
+          $ref: "#/components/schemas/SessionContext"
+          x-go-type-skip-optional-pointer: false
+          description: Context usage from Pi's `get_session_stats` while live; absent otherwise
+        started_at:
+          type: string
+          description: RFC 3339; when Pi started in this session, absent when idle
+        last_activity:
+          type: string
+          description: RFC 3339; when the session last saw a message or Pi event, absent when never used
+
+    ProjectSessionFile:
+      type: object
+      required: [path, xy]
+      properties:
+        path:
+          type: string
+        xy:
+          type: string
+          description: Git porcelain code such as `.M`, `M.`, `R.` or `??`
+        renamed_from:
+          type: string
+          description: Original path of a rename or copy
+
+    SessionContext:
+      type: object
+      required: [tokens, limit, percent]
+      properties:
+        tokens:
+          type: integer
+          description: Tokens in the current conversation context
+        limit:
+          type: integer
+          description: The model's context window
+        percent:
+          type: number
+          format: float
+          description: Share of the context window used, 0-100
+
+    SessionMessageRequest:
+      type: object
+      required: [text]
+      properties:
+        text:
+          type: string
+          description: The message text; never logged
+        mode:
+          type: string
+          enum: [prompt, steer, follow_up]
+          description: How to deliver the message; default `prompt`, or `steer` while a turn is in flight
+        context:
+          $ref: "#/components/schemas/SessionMessageContext"
+          x-go-type-skip-optional-pointer: false
+
+    SessionMessageContext:
+      type: object
+      properties:
+        card:
+          type: string
+          description: Card id (or unique prefix) whose id, title and position are prepended
+        file:
+          type: string
+          description: File path prepended to the prompt
+
+    SessionResetRequest:
+      type: object
+      properties:
+        branch:
+          type: string
+          description: Branch to check out from origin; empty means main
+
+    SessionModelRequest:
+      type: object
+      required: [model]
+      properties:
+        model:
+          type: string
+          description: A model name defined in server.yaml
+
+    HealthSession:
+      type: object
+      required: [project, model, busy, started_at, last_activity]
+      properties:
+        project:
+          type: string
+          description: Project name, owner/repo
+        model:
+          type: string
+          description: The session's model name
+        busy:
+          type: boolean
+          description: Whether a turn is in flight
+        started_at:
+          type: string
+          format: date-time
+          description: When Pi started
+        last_activity:
+          type: string
+          format: date-time
+          description: When the session last saw a message or Pi event
+
 
     Error:
       type: object

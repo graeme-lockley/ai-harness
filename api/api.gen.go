@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/oapi-codegen/runtime"
 	openapi_types "github.com/oapi-codegen/runtime/types"
@@ -372,6 +373,27 @@ func (e RunLogReadFormat) Valid() bool {
 	case RunLogReadFormatText:
 		return true
 	case RunLogReadFormatTranscript:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SessionMessageRequestMode.
+const (
+	SessionMessageRequestModeFollowUp SessionMessageRequestMode = "follow_up"
+	SessionMessageRequestModePrompt   SessionMessageRequestMode = "prompt"
+	SessionMessageRequestModeSteer    SessionMessageRequestMode = "steer"
+)
+
+// Valid indicates whether the value is a known member of the SessionMessageRequestMode enum.
+func (e SessionMessageRequestMode) Valid() bool {
+	switch e {
+	case SessionMessageRequestModeFollowUp:
+		return true
+	case SessionMessageRequestModePrompt:
+		return true
+	case SessionMessageRequestModeSteer:
 		return true
 	default:
 		return false
@@ -848,6 +870,9 @@ type Health struct {
 
 	// Projects Registered projects in serving order; empty when none or the store is unavailable
 	Projects []HealthProject `json:"projects"`
+
+	// Sessions Live project sessions; empty when none is live
+	Sessions []HealthSession `json:"sessions"`
 	Status   HealthStatus    `json:"status"`
 	Store    HealthStore     `json:"store"`
 
@@ -952,6 +977,24 @@ type HealthProjectMirror struct {
 // HealthProjectMirrorState Whether the last pull or clone of repos/<owner>/<repo>/ succeeded
 type HealthProjectMirrorState string
 
+// HealthSession defines model for HealthSession.
+type HealthSession struct {
+	// Busy Whether a turn is in flight
+	Busy bool `json:"busy"`
+
+	// LastActivity When the session last saw a message or Pi event
+	LastActivity time.Time `json:"last_activity"`
+
+	// Model The session's model name
+	Model string `json:"model"`
+
+	// Project Project name, owner/repo
+	Project string `json:"project"`
+
+	// StartedAt When Pi started
+	StartedAt time.Time `json:"started_at"`
+}
+
 // HealthStore defines model for HealthStore.
 type HealthStore struct {
 	// Error Why the store is unavailable
@@ -1003,6 +1046,57 @@ type ProjectBoards struct {
 	Name string `json:"name"`
 }
 
+// ProjectSessionFile defines model for ProjectSessionFile.
+type ProjectSessionFile struct {
+	Path string `json:"path"`
+
+	// RenamedFrom Original path of a rename or copy
+	RenamedFrom string `json:"renamed_from,omitempty"`
+
+	// Xy Git porcelain code such as `.M`, `M.`, `R.` or `??`
+	Xy string `json:"xy"`
+}
+
+// ProjectSessionStatus defines model for ProjectSessionStatus.
+type ProjectSessionStatus struct {
+	// Ahead Commits ahead of the branch's upstream
+	Ahead int `json:"ahead"`
+
+	// Behind Commits behind the branch's upstream
+	Behind int `json:"behind"`
+
+	// Branch The session workspace's checked-out branch, or empty when detached or never cloned
+	Branch string `json:"branch"`
+
+	// Busy Whether a turn is in flight
+	Busy bool `json:"busy"`
+
+	// Commit The session workspace's commit, or empty when never cloned
+	Commit  string          `json:"commit"`
+	Context *SessionContext `json:"context,omitempty"`
+
+	// Dirty Number of dirty porcelain entries
+	Dirty int `json:"dirty"`
+
+	// Files Dirty paths in porcelain v2 order; empty when clean or never cloned
+	Files []ProjectSessionFile `json:"files"`
+
+	// LastActivity RFC 3339; when the session last saw a message or Pi event, absent when never used
+	LastActivity string `json:"last_activity,omitempty"`
+
+	// Live Whether Pi is running for this session
+	Live bool `json:"live"`
+
+	// Model The server-defined model name; empty for Pi's default
+	Model string `json:"model"`
+
+	// Project Project name, owner/repo
+	Project string `json:"project"`
+
+	// StartedAt RFC 3339; when Pi started in this session, absent when idle
+	StartedAt string `json:"started_at,omitempty"`
+}
+
 // RunLogRead defines model for RunLogRead.
 type RunLogRead struct {
 	// Card Card GUID
@@ -1035,6 +1129,18 @@ type RunLogRead struct {
 
 // RunLogReadFormat The format actually returned (`text` also when a transcript read fell back)
 type RunLogReadFormat string
+
+// SessionContext defines model for SessionContext.
+type SessionContext struct {
+	// Limit The model's context window
+	Limit int `json:"limit"`
+
+	// Percent Share of the context window used, 0-100
+	Percent float32 `json:"percent"`
+
+	// Tokens Tokens in the current conversation context
+	Tokens int `json:"tokens"`
+}
 
 // SessionDiff defines model for SessionDiff.
 type SessionDiff struct {
@@ -1079,6 +1185,41 @@ type SessionFileWriteRequest struct {
 type SessionFileWriteResult struct {
 	// Version Lowercase hex SHA-256 of the written bytes
 	Version string `json:"version"`
+}
+
+// SessionMessageContext defines model for SessionMessageContext.
+type SessionMessageContext struct {
+	// Card Card id (or unique prefix) whose id, title and position are prepended
+	Card string `json:"card,omitempty"`
+
+	// File File path prepended to the prompt
+	File string `json:"file,omitempty"`
+}
+
+// SessionMessageRequest defines model for SessionMessageRequest.
+type SessionMessageRequest struct {
+	Context *SessionMessageContext `json:"context,omitempty"`
+
+	// Mode How to deliver the message; default `prompt`, or `steer` while a turn is in flight
+	Mode SessionMessageRequestMode `json:"mode,omitempty"`
+
+	// Text The message text; never logged
+	Text string `json:"text"`
+}
+
+// SessionMessageRequestMode How to deliver the message; default `prompt`, or `steer` while a turn is in flight
+type SessionMessageRequestMode string
+
+// SessionModelRequest defines model for SessionModelRequest.
+type SessionModelRequest struct {
+	// Model A model name defined in server.yaml
+	Model string `json:"model"`
+}
+
+// SessionResetRequest defines model for SessionResetRequest.
+type SessionResetRequest struct {
+	// Branch Branch to check out from origin; empty means main
+	Branch string `json:"branch,omitempty"`
 }
 
 // SessionStatus defines model for SessionStatus.
@@ -1183,6 +1324,9 @@ type TranscriptEntryKind string
 // CardRefParam defines model for CardRefParam.
 type CardRefParam = string
 
+// SessionProjectParam defines model for SessionProjectParam.
+type SessionProjectParam = string
+
 // Forbidden defines model for Forbidden.
 type Forbidden = Error
 
@@ -1216,6 +1360,24 @@ type ReadRunLogParams struct {
 // ReadRunLogParamsFormat defines parameters for ReadRunLog.
 type ReadRunLogParamsFormat string
 
+// GetSessionParams defines parameters for GetSession.
+type GetSessionParams struct {
+	// Project Project name, owner/repo
+	Project SessionProjectParam `form:"project" json:"project"`
+}
+
+// AbortSessionParams defines parameters for AbortSession.
+type AbortSessionParams struct {
+	// Project Project name, owner/repo
+	Project SessionProjectParam `form:"project" json:"project"`
+}
+
+// CompactSessionParams defines parameters for CompactSession.
+type CompactSessionParams struct {
+	// Project Project name, owner/repo
+	Project SessionProjectParam `form:"project" json:"project"`
+}
+
 // GetSessionDiffParams defines parameters for GetSessionDiff.
 type GetSessionDiffParams struct {
 	// Project The served project (`owner/repo`)
@@ -1244,6 +1406,30 @@ type PutSessionFileParams struct {
 
 	// Path File path relative to the session clone root
 	Path string `form:"path" json:"path"`
+}
+
+// SendSessionMessageParams defines parameters for SendSessionMessage.
+type SendSessionMessageParams struct {
+	// Project Project name, owner/repo
+	Project SessionProjectParam `form:"project" json:"project"`
+}
+
+// SetSessionModelParams defines parameters for SetSessionModel.
+type SetSessionModelParams struct {
+	// Project Project name, owner/repo
+	Project SessionProjectParam `form:"project" json:"project"`
+}
+
+// NewSessionParams defines parameters for NewSession.
+type NewSessionParams struct {
+	// Project Project name, owner/repo
+	Project SessionProjectParam `form:"project" json:"project"`
+}
+
+// ResetSessionParams defines parameters for ResetSession.
+type ResetSessionParams struct {
+	// Project Project name, owner/repo
+	Project SessionProjectParam `form:"project" json:"project"`
 }
 
 // GetSessionStatusParams defines parameters for GetSessionStatus.
@@ -1287,6 +1473,15 @@ type AddProjectJSONRequestBody = ProjectAddRequest
 
 // PutSessionFileJSONRequestBody defines body for PutSessionFile for application/json ContentType.
 type PutSessionFileJSONRequestBody = SessionFileWriteRequest
+
+// SendSessionMessageJSONRequestBody defines body for SendSessionMessage for application/json ContentType.
+type SendSessionMessageJSONRequestBody = SessionMessageRequest
+
+// SetSessionModelJSONRequestBody defines body for SetSessionModel for application/json ContentType.
+type SetSessionModelJSONRequestBody = SessionModelRequest
+
+// ResetSessionJSONRequestBody defines body for ResetSession for application/json ContentType.
+type ResetSessionJSONRequestBody = SessionResetRequest
 
 // RequestEditorFn is the function signature for the RequestEditor callback function
 type RequestEditorFn func(ctx context.Context, req *http.Request) error
@@ -1643,6 +1838,30 @@ type ClientInterface interface {
 	// Corresponds with POST /projects (the `AddProject` operationId).
 	AddProject(ctx context.Context, body AddProjectJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetSession One project's session status
+	//
+	// The status of the served project's session: whether Pi is live and busy, the model
+	// name, the session workspace's git state, and the context usage from Pi's
+	// `get_session_stats` while live. A project whose session was never used reports
+	// `live: false`, empty git fields and no `context`, without cloning its workspace.
+	//
+	// Corresponds with GET /session (the `GetSession` operationId).
+	GetSession(ctx context.Context, params *GetSessionParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AbortSession Abort the turn in flight
+	//
+	// Asks Pi to stop the current turn; Pi stays alive.
+	//
+	// Corresponds with POST /session/abort (the `AbortSession` operationId).
+	AbortSession(ctx context.Context, params *AbortSessionParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CompactSession Compact the conversation
+	//
+	// Sends Pi `compact`; the tree is unchanged.
+	//
+	// Corresponds with POST /session/compact (the `CompactSession` operationId).
+	CompactSession(ctx context.Context, params *CompactSessionParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetSessionDiff Unified diff of the session workspace against HEAD
 	//
 	// Unified diff of the working tree against `HEAD` for one `path`, or for the whole tree
@@ -1693,6 +1912,88 @@ type ClientInterface interface {
 	//
 	// Corresponds with PUT /session/file (the `PutSessionFile` operationId).
 	PutSessionFile(ctx context.Context, params *PutSessionFileParams, body PutSessionFileJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SendSessionMessageWithBody Send one message to the project session
+	//
+	// Sends a message to the served project's session. With no live Pi it ensures the
+	// session workspace, starts Pi on the dedicated session seat (resuming a saved
+	// conversation when one exists) and sends the prompt. While a turn is in flight the
+	// message is delivered as `steer`, or as `follow_up` when `mode` says so, never queued
+	// silently. `context` prepends a short structured preamble (card id, title and position;
+	// file path) and never inlines card bodies or file contents.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /session/messages (the `SendSessionMessage` operationId).
+	SendSessionMessageWithBody(ctx context.Context, params *SendSessionMessageParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SendSessionMessage Send one message to the project session
+	//
+	// Sends a message to the served project's session. With no live Pi it ensures the
+	// session workspace, starts Pi on the dedicated session seat (resuming a saved
+	// conversation when one exists) and sends the prompt. While a turn is in flight the
+	// message is delivered as `steer`, or as `follow_up` when `mode` says so, never queued
+	// silently. `context` prepends a short structured preamble (card id, title and position;
+	// file path) and never inlines card bodies or file contents.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /session/messages (the `SendSessionMessage` operationId).
+	SendSessionMessage(ctx context.Context, params *SendSessionMessageParams, body SendSessionMessageJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetSessionModelWithBody Switch the session's model
+	//
+	// Resolves `model` through `server.yaml` and sends Pi `set_model`. A name `server.yaml`
+	// does not define is `unknown_model` (400), never a Pi error. The updated status is
+	// returned and a status is emitted on the session stream.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /session/model (the `SetSessionModel` operationId).
+	SetSessionModelWithBody(ctx context.Context, params *SetSessionModelParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetSessionModel Switch the session's model
+	//
+	// Resolves `model` through `server.yaml` and sends Pi `set_model`. A name `server.yaml`
+	// does not define is `unknown_model` (400), never a Pi error. The updated status is
+	// returned and a status is emitted on the session stream.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /session/model (the `SetSessionModel` operationId).
+	SetSessionModel(ctx context.Context, params *SetSessionModelParams, body SetSessionModelJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// NewSession Discard the conversation
+	//
+	// Starts a new Pi conversation (`new_session`) and clears the transcript file. The
+	// workspace is untouched.
+	//
+	// Corresponds with POST /session/new (the `NewSession` operationId).
+	NewSession(ctx context.Context, params *NewSessionParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ResetSessionWithBody Reset the session workspace
+	//
+	// Aborts any turn in flight, then fetches and discards every uncommitted change and
+	// untracked file in the session workspace and checks out `origin/main`, or
+	// `origin/<branch>` when `branch` is given. An unknown branch leaves the tree and HEAD
+	// untouched (`unknown_branch`, 404). A status is emitted on the session stream.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /session/reset (the `ResetSession` operationId).
+	ResetSessionWithBody(ctx context.Context, params *ResetSessionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ResetSession Reset the session workspace
+	//
+	// Aborts any turn in flight, then fetches and discards every uncommitted change and
+	// untracked file in the session workspace and checks out `origin/main`, or
+	// `origin/<branch>` when `branch` is given. An unknown branch leaves the tree and HEAD
+	// untouched (`unknown_branch`, 404). A status is emitted on the session stream.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /session/reset (the `ResetSession` operationId).
+	ResetSession(ctx context.Context, params *ResetSessionParams, body ResetSessionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetSessionStatus Dirty set of the session workspace
 	//
@@ -2232,6 +2533,60 @@ func (c *Client) AddProject(ctx context.Context, body AddProjectJSONRequestBody,
 	return c.Client.Do(req)
 }
 
+// GetSession One project's session status
+//
+// The status of the served project's session: whether Pi is live and busy, the model
+// name, the session workspace's git state, and the context usage from Pi's
+// `get_session_stats` while live. A project whose session was never used reports
+// `live: false`, empty git fields and no `context`, without cloning its workspace.
+//
+// Corresponds with GET /session (the `GetSession` operationId).
+func (c *Client) GetSession(ctx context.Context, params *GetSessionParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetSessionRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// AbortSession Abort the turn in flight
+//
+// Asks Pi to stop the current turn; Pi stays alive.
+//
+// Corresponds with POST /session/abort (the `AbortSession` operationId).
+func (c *Client) AbortSession(ctx context.Context, params *AbortSessionParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAbortSessionRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CompactSession Compact the conversation
+//
+// Sends Pi `compact`; the tree is unchanged.
+//
+// Corresponds with POST /session/compact (the `CompactSession` operationId).
+func (c *Client) CompactSession(ctx context.Context, params *CompactSessionParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCompactSessionRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // GetSessionDiff Unified diff of the session workspace against HEAD
 //
 // Unified diff of the working tree against `HEAD` for one `path`, or for the whole tree
@@ -2313,6 +2668,158 @@ func (c *Client) PutSessionFileWithBody(ctx context.Context, params *PutSessionF
 // Corresponds with PUT /session/file (the `PutSessionFile` operationId).
 func (c *Client) PutSessionFile(ctx context.Context, params *PutSessionFileParams, body PutSessionFileJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewPutSessionFileRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SendSessionMessageWithBody Send one message to the project session
+//
+// Sends a message to the served project's session. With no live Pi it ensures the
+// session workspace, starts Pi on the dedicated session seat (resuming a saved
+// conversation when one exists) and sends the prompt. While a turn is in flight the
+// message is delivered as `steer`, or as `follow_up` when `mode` says so, never queued
+// silently. `context` prepends a short structured preamble (card id, title and position;
+// file path) and never inlines card bodies or file contents.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /session/messages (the `SendSessionMessage` operationId).
+func (c *Client) SendSessionMessageWithBody(ctx context.Context, params *SendSessionMessageParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSendSessionMessageRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SendSessionMessage Send one message to the project session
+//
+// Sends a message to the served project's session. With no live Pi it ensures the
+// session workspace, starts Pi on the dedicated session seat (resuming a saved
+// conversation when one exists) and sends the prompt. While a turn is in flight the
+// message is delivered as `steer`, or as `follow_up` when `mode` says so, never queued
+// silently. `context` prepends a short structured preamble (card id, title and position;
+// file path) and never inlines card bodies or file contents.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /session/messages (the `SendSessionMessage` operationId).
+func (c *Client) SendSessionMessage(ctx context.Context, params *SendSessionMessageParams, body SendSessionMessageJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSendSessionMessageRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetSessionModelWithBody Switch the session's model
+//
+// Resolves `model` through `server.yaml` and sends Pi `set_model`. A name `server.yaml`
+// does not define is `unknown_model` (400), never a Pi error. The updated status is
+// returned and a status is emitted on the session stream.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /session/model (the `SetSessionModel` operationId).
+func (c *Client) SetSessionModelWithBody(ctx context.Context, params *SetSessionModelParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetSessionModelRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetSessionModel Switch the session's model
+//
+// Resolves `model` through `server.yaml` and sends Pi `set_model`. A name `server.yaml`
+// does not define is `unknown_model` (400), never a Pi error. The updated status is
+// returned and a status is emitted on the session stream.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /session/model (the `SetSessionModel` operationId).
+func (c *Client) SetSessionModel(ctx context.Context, params *SetSessionModelParams, body SetSessionModelJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetSessionModelRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// NewSession Discard the conversation
+//
+// Starts a new Pi conversation (`new_session`) and clears the transcript file. The
+// workspace is untouched.
+//
+// Corresponds with POST /session/new (the `NewSession` operationId).
+func (c *Client) NewSession(ctx context.Context, params *NewSessionParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewNewSessionRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ResetSessionWithBody Reset the session workspace
+//
+// Aborts any turn in flight, then fetches and discards every uncommitted change and
+// untracked file in the session workspace and checks out `origin/main`, or
+// `origin/<branch>` when `branch` is given. An unknown branch leaves the tree and HEAD
+// untouched (`unknown_branch`, 404). A status is emitted on the session stream.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /session/reset (the `ResetSession` operationId).
+func (c *Client) ResetSessionWithBody(ctx context.Context, params *ResetSessionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewResetSessionRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ResetSession Reset the session workspace
+//
+// Aborts any turn in flight, then fetches and discards every uncommitted change and
+// untracked file in the session workspace and checks out `origin/main`, or
+// `origin/<branch>` when `branch` is given. An unknown branch leaves the tree and HEAD
+// untouched (`unknown_branch`, 404). A status is emitted on the session stream.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /session/reset (the `ResetSession` operationId).
+func (c *Client) ResetSession(ctx context.Context, params *ResetSessionParams, body ResetSessionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewResetSessionRequest(c.Server, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -3064,6 +3571,156 @@ func NewAddProjectRequestWithBody(server string, contentType string, body io.Rea
 	return req, nil
 }
 
+// NewGetSessionRequest constructs an http.Request for the GetSession method
+func NewGetSessionRequest(server string, params *GetSessionParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/session"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "project", params.Project, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewAbortSessionRequest constructs an http.Request for the AbortSession method
+func NewAbortSessionRequest(server string, params *AbortSessionParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/session/abort"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "project", params.Project, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewCompactSessionRequest constructs an http.Request for the CompactSession method
+func NewCompactSessionRequest(server string, params *CompactSessionParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/session/compact"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "project", params.Project, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewGetSessionDiffRequest constructs an http.Request for the GetSessionDiff method
 func NewGetSessionDiffRequest(server string, params *GetSessionDiffParams) (*http.Request, error) {
 	var err error
@@ -3258,6 +3915,245 @@ func NewPutSessionFileRequestWithBody(server string, params *PutSessionFileParam
 	}
 
 	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewSendSessionMessageRequest calls the generic SendSessionMessage builder with application/json body
+func NewSendSessionMessageRequest(server string, params *SendSessionMessageParams, body SendSessionMessageJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSendSessionMessageRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewSendSessionMessageRequestWithBody constructs an http.Request for the SendSessionMessage method, with any body, and a specified content type
+func NewSendSessionMessageRequestWithBody(server string, params *SendSessionMessageParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/session/messages"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "project", params.Project, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewSetSessionModelRequest calls the generic SetSessionModel builder with application/json body
+func NewSetSessionModelRequest(server string, params *SetSessionModelParams, body SetSessionModelJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetSessionModelRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewSetSessionModelRequestWithBody constructs an http.Request for the SetSessionModel method, with any body, and a specified content type
+func NewSetSessionModelRequestWithBody(server string, params *SetSessionModelParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/session/model"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "project", params.Project, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewNewSessionRequest constructs an http.Request for the NewSession method
+func NewNewSessionRequest(server string, params *NewSessionParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/session/new"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "project", params.Project, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewResetSessionRequest calls the generic ResetSession builder with application/json body
+func NewResetSessionRequest(server string, params *ResetSessionParams, body ResetSessionJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewResetSessionRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewResetSessionRequestWithBody constructs an http.Request for the ResetSession method, with any body, and a specified content type
+func NewResetSessionRequestWithBody(server string, params *ResetSessionParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/session/reset"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "project", params.Project, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
 	if err != nil {
 		return nil, err
 	}
@@ -3720,6 +4616,36 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /projects (the `AddProject` operationId).
 	AddProjectWithResponse(ctx context.Context, body AddProjectJSONRequestBody, reqEditors ...RequestEditorFn) (*AddProjectResponse, error)
 
+	// GetSessionWithResponse One project's session status
+	//
+	// The status of the served project's session: whether Pi is live and busy, the model
+	// name, the session workspace's git state, and the context usage from Pi's
+	// `get_session_stats` while live. A project whose session was never used reports
+	// `live: false`, empty git fields and no `context`, without cloning its workspace.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /session (the `GetSession` operationId).
+	GetSessionWithResponse(ctx context.Context, params *GetSessionParams, reqEditors ...RequestEditorFn) (*GetSessionResponse, error)
+
+	// AbortSessionWithResponse Abort the turn in flight
+	//
+	// Asks Pi to stop the current turn; Pi stays alive.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /session/abort (the `AbortSession` operationId).
+	AbortSessionWithResponse(ctx context.Context, params *AbortSessionParams, reqEditors ...RequestEditorFn) (*AbortSessionResponse, error)
+
+	// CompactSessionWithResponse Compact the conversation
+	//
+	// Sends Pi `compact`; the tree is unchanged.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /session/compact (the `CompactSession` operationId).
+	CompactSessionWithResponse(ctx context.Context, params *CompactSessionParams, reqEditors ...RequestEditorFn) (*CompactSessionResponse, error)
+
 	// GetSessionDiffWithResponse Unified diff of the session workspace against HEAD
 	//
 	// Unified diff of the working tree against `HEAD` for one `path`, or for the whole tree
@@ -3774,6 +4700,90 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PUT /session/file (the `PutSessionFile` operationId).
 	PutSessionFileWithResponse(ctx context.Context, params *PutSessionFileParams, body PutSessionFileJSONRequestBody, reqEditors ...RequestEditorFn) (*PutSessionFileResponse, error)
+
+	// SendSessionMessageWithBodyWithResponse Send one message to the project session
+	//
+	// Sends a message to the served project's session. With no live Pi it ensures the
+	// session workspace, starts Pi on the dedicated session seat (resuming a saved
+	// conversation when one exists) and sends the prompt. While a turn is in flight the
+	// message is delivered as `steer`, or as `follow_up` when `mode` says so, never queued
+	// silently. `context` prepends a short structured preamble (card id, title and position;
+	// file path) and never inlines card bodies or file contents.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /session/messages (the `SendSessionMessage` operationId).
+	SendSessionMessageWithBodyWithResponse(ctx context.Context, params *SendSessionMessageParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SendSessionMessageResponse, error)
+
+	// SendSessionMessageWithResponse Send one message to the project session
+	//
+	// Sends a message to the served project's session. With no live Pi it ensures the
+	// session workspace, starts Pi on the dedicated session seat (resuming a saved
+	// conversation when one exists) and sends the prompt. While a turn is in flight the
+	// message is delivered as `steer`, or as `follow_up` when `mode` says so, never queued
+	// silently. `context` prepends a short structured preamble (card id, title and position;
+	// file path) and never inlines card bodies or file contents.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /session/messages (the `SendSessionMessage` operationId).
+	SendSessionMessageWithResponse(ctx context.Context, params *SendSessionMessageParams, body SendSessionMessageJSONRequestBody, reqEditors ...RequestEditorFn) (*SendSessionMessageResponse, error)
+
+	// SetSessionModelWithBodyWithResponse Switch the session's model
+	//
+	// Resolves `model` through `server.yaml` and sends Pi `set_model`. A name `server.yaml`
+	// does not define is `unknown_model` (400), never a Pi error. The updated status is
+	// returned and a status is emitted on the session stream.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /session/model (the `SetSessionModel` operationId).
+	SetSessionModelWithBodyWithResponse(ctx context.Context, params *SetSessionModelParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetSessionModelResponse, error)
+
+	// SetSessionModelWithResponse Switch the session's model
+	//
+	// Resolves `model` through `server.yaml` and sends Pi `set_model`. A name `server.yaml`
+	// does not define is `unknown_model` (400), never a Pi error. The updated status is
+	// returned and a status is emitted on the session stream.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /session/model (the `SetSessionModel` operationId).
+	SetSessionModelWithResponse(ctx context.Context, params *SetSessionModelParams, body SetSessionModelJSONRequestBody, reqEditors ...RequestEditorFn) (*SetSessionModelResponse, error)
+
+	// NewSessionWithResponse Discard the conversation
+	//
+	// Starts a new Pi conversation (`new_session`) and clears the transcript file. The
+	// workspace is untouched.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /session/new (the `NewSession` operationId).
+	NewSessionWithResponse(ctx context.Context, params *NewSessionParams, reqEditors ...RequestEditorFn) (*NewSessionResponse, error)
+
+	// ResetSessionWithBodyWithResponse Reset the session workspace
+	//
+	// Aborts any turn in flight, then fetches and discards every uncommitted change and
+	// untracked file in the session workspace and checks out `origin/main`, or
+	// `origin/<branch>` when `branch` is given. An unknown branch leaves the tree and HEAD
+	// untouched (`unknown_branch`, 404). A status is emitted on the session stream.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /session/reset (the `ResetSession` operationId).
+	ResetSessionWithBodyWithResponse(ctx context.Context, params *ResetSessionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ResetSessionResponse, error)
+
+	// ResetSessionWithResponse Reset the session workspace
+	//
+	// Aborts any turn in flight, then fetches and discards every uncommitted change and
+	// untracked file in the session workspace and checks out `origin/main`, or
+	// `origin/<branch>` when `branch` is given. An unknown branch leaves the tree and HEAD
+	// untouched (`unknown_branch`, 404). A status is emitted on the session stream.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /session/reset (the `ResetSession` operationId).
+	ResetSessionWithResponse(ctx context.Context, params *ResetSessionParams, body ResetSessionJSONRequestBody, reqEditors ...RequestEditorFn) (*ResetSessionResponse, error)
 
 	// GetSessionStatusWithResponse Dirty set of the session workspace
 	//
@@ -5047,6 +6057,241 @@ func (r AddProjectResponse) ContentType() string {
 	return ""
 }
 
+type GetSessionResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ProjectSessionStatus
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetSessionResponse) GetJSON200() *ProjectSessionStatus {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r GetSessionResponse) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetSessionResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetSessionResponse) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r GetSessionResponse) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r GetSessionResponse) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r GetSessionResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetSessionResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetSessionResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetSessionResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetSessionResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type AbortSessionResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r AbortSessionResponse) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r AbortSessionResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r AbortSessionResponse) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r AbortSessionResponse) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r AbortSessionResponse) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r AbortSessionResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r AbortSessionResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r AbortSessionResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r AbortSessionResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r AbortSessionResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CompactSessionResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r CompactSessionResponse) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r CompactSessionResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r CompactSessionResponse) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r CompactSessionResponse) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r CompactSessionResponse) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r CompactSessionResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r CompactSessionResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CompactSessionResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CompactSessionResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CompactSessionResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetSessionDiffResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -5276,6 +6521,317 @@ func (r PutSessionFileResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r PutSessionFileResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SendSessionMessageResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r SendSessionMessageResponse) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r SendSessionMessageResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r SendSessionMessageResponse) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r SendSessionMessageResponse) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r SendSessionMessageResponse) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r SendSessionMessageResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r SendSessionMessageResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SendSessionMessageResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SendSessionMessageResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SendSessionMessageResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SetSessionModelResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ProjectSessionStatus
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetSessionModelResponse) GetJSON200() *ProjectSessionStatus {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r SetSessionModelResponse) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r SetSessionModelResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r SetSessionModelResponse) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r SetSessionModelResponse) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r SetSessionModelResponse) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r SetSessionModelResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r SetSessionModelResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetSessionModelResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetSessionModelResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetSessionModelResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type NewSessionResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r NewSessionResponse) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r NewSessionResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r NewSessionResponse) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r NewSessionResponse) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r NewSessionResponse) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r NewSessionResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r NewSessionResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r NewSessionResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r NewSessionResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r NewSessionResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ResetSessionResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ResetSessionResponse) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ResetSessionResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ResetSessionResponse) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r ResetSessionResponse) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r ResetSessionResponse) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ResetSessionResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ResetSessionResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ResetSessionResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ResetSessionResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ResetSessionResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -5875,6 +7431,54 @@ func (c *ClientWithResponses) AddProjectWithResponse(ctx context.Context, body A
 	return ParseAddProjectResponse(rsp)
 }
 
+// GetSessionWithResponse One project's session status
+//
+// The status of the served project's session: whether Pi is live and busy, the model
+// name, the session workspace's git state, and the context usage from Pi's
+// `get_session_stats` while live. A project whose session was never used reports
+// `live: false`, empty git fields and no `context`, without cloning its workspace.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /session (the `GetSession` operationId).
+func (c *ClientWithResponses) GetSessionWithResponse(ctx context.Context, params *GetSessionParams, reqEditors ...RequestEditorFn) (*GetSessionResponse, error) {
+	rsp, err := c.GetSession(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetSessionResponse(rsp)
+}
+
+// AbortSessionWithResponse Abort the turn in flight
+//
+// Asks Pi to stop the current turn; Pi stays alive.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /session/abort (the `AbortSession` operationId).
+func (c *ClientWithResponses) AbortSessionWithResponse(ctx context.Context, params *AbortSessionParams, reqEditors ...RequestEditorFn) (*AbortSessionResponse, error) {
+	rsp, err := c.AbortSession(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAbortSessionResponse(rsp)
+}
+
+// CompactSessionWithResponse Compact the conversation
+//
+// Sends Pi `compact`; the tree is unchanged.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /session/compact (the `CompactSession` operationId).
+func (c *ClientWithResponses) CompactSessionWithResponse(ctx context.Context, params *CompactSessionParams, reqEditors ...RequestEditorFn) (*CompactSessionResponse, error) {
+	rsp, err := c.CompactSession(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCompactSessionResponse(rsp)
+}
+
 // GetSessionDiffWithResponse Unified diff of the session workspace against HEAD
 //
 // Unified diff of the working tree against `HEAD` for one `path`, or for the whole tree
@@ -5952,6 +7556,132 @@ func (c *ClientWithResponses) PutSessionFileWithResponse(ctx context.Context, pa
 		return nil, err
 	}
 	return ParsePutSessionFileResponse(rsp)
+}
+
+// SendSessionMessageWithBodyWithResponse Send one message to the project session
+//
+// Sends a message to the served project's session. With no live Pi it ensures the
+// session workspace, starts Pi on the dedicated session seat (resuming a saved
+// conversation when one exists) and sends the prompt. While a turn is in flight the
+// message is delivered as `steer`, or as `follow_up` when `mode` says so, never queued
+// silently. `context` prepends a short structured preamble (card id, title and position;
+// file path) and never inlines card bodies or file contents.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /session/messages (the `SendSessionMessage` operationId).
+func (c *ClientWithResponses) SendSessionMessageWithBodyWithResponse(ctx context.Context, params *SendSessionMessageParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SendSessionMessageResponse, error) {
+	rsp, err := c.SendSessionMessageWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSendSessionMessageResponse(rsp)
+}
+
+// SendSessionMessageWithResponse Send one message to the project session
+//
+// Sends a message to the served project's session. With no live Pi it ensures the
+// session workspace, starts Pi on the dedicated session seat (resuming a saved
+// conversation when one exists) and sends the prompt. While a turn is in flight the
+// message is delivered as `steer`, or as `follow_up` when `mode` says so, never queued
+// silently. `context` prepends a short structured preamble (card id, title and position;
+// file path) and never inlines card bodies or file contents.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /session/messages (the `SendSessionMessage` operationId).
+func (c *ClientWithResponses) SendSessionMessageWithResponse(ctx context.Context, params *SendSessionMessageParams, body SendSessionMessageJSONRequestBody, reqEditors ...RequestEditorFn) (*SendSessionMessageResponse, error) {
+	rsp, err := c.SendSessionMessage(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSendSessionMessageResponse(rsp)
+}
+
+// SetSessionModelWithBodyWithResponse Switch the session's model
+//
+// Resolves `model` through `server.yaml` and sends Pi `set_model`. A name `server.yaml`
+// does not define is `unknown_model` (400), never a Pi error. The updated status is
+// returned and a status is emitted on the session stream.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /session/model (the `SetSessionModel` operationId).
+func (c *ClientWithResponses) SetSessionModelWithBodyWithResponse(ctx context.Context, params *SetSessionModelParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetSessionModelResponse, error) {
+	rsp, err := c.SetSessionModelWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetSessionModelResponse(rsp)
+}
+
+// SetSessionModelWithResponse Switch the session's model
+//
+// Resolves `model` through `server.yaml` and sends Pi `set_model`. A name `server.yaml`
+// does not define is `unknown_model` (400), never a Pi error. The updated status is
+// returned and a status is emitted on the session stream.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /session/model (the `SetSessionModel` operationId).
+func (c *ClientWithResponses) SetSessionModelWithResponse(ctx context.Context, params *SetSessionModelParams, body SetSessionModelJSONRequestBody, reqEditors ...RequestEditorFn) (*SetSessionModelResponse, error) {
+	rsp, err := c.SetSessionModel(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetSessionModelResponse(rsp)
+}
+
+// NewSessionWithResponse Discard the conversation
+//
+// Starts a new Pi conversation (`new_session`) and clears the transcript file. The
+// workspace is untouched.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /session/new (the `NewSession` operationId).
+func (c *ClientWithResponses) NewSessionWithResponse(ctx context.Context, params *NewSessionParams, reqEditors ...RequestEditorFn) (*NewSessionResponse, error) {
+	rsp, err := c.NewSession(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseNewSessionResponse(rsp)
+}
+
+// ResetSessionWithBodyWithResponse Reset the session workspace
+//
+// Aborts any turn in flight, then fetches and discards every uncommitted change and
+// untracked file in the session workspace and checks out `origin/main`, or
+// `origin/<branch>` when `branch` is given. An unknown branch leaves the tree and HEAD
+// untouched (`unknown_branch`, 404). A status is emitted on the session stream.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /session/reset (the `ResetSession` operationId).
+func (c *ClientWithResponses) ResetSessionWithBodyWithResponse(ctx context.Context, params *ResetSessionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ResetSessionResponse, error) {
+	rsp, err := c.ResetSessionWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseResetSessionResponse(rsp)
+}
+
+// ResetSessionWithResponse Reset the session workspace
+//
+// Aborts any turn in flight, then fetches and discards every uncommitted change and
+// untracked file in the session workspace and checks out `origin/main`, or
+// `origin/<branch>` when `branch` is given. An unknown branch leaves the tree and HEAD
+// untouched (`unknown_branch`, 404). A status is emitted on the session stream.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /session/reset (the `ResetSession` operationId).
+func (c *ClientWithResponses) ResetSessionWithResponse(ctx context.Context, params *ResetSessionParams, body ResetSessionJSONRequestBody, reqEditors ...RequestEditorFn) (*ResetSessionResponse, error) {
+	rsp, err := c.ResetSession(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseResetSessionResponse(rsp)
 }
 
 // GetSessionStatusWithResponse Dirty set of the session workspace
@@ -7000,6 +8730,202 @@ func ParseAddProjectResponse(rsp *http.Response) (*AddProjectResponse, error) {
 	return response, nil
 }
 
+// ParseGetSessionResponse parses an HTTP response from a GetSessionWithResponse call
+func ParseGetSessionResponse(rsp *http.Response) (*GetSessionResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetSessionResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ProjectSessionStatus
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseAbortSessionResponse parses an HTTP response from a AbortSessionWithResponse call
+func ParseAbortSessionResponse(rsp *http.Response) (*AbortSessionResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &AbortSessionResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 202:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCompactSessionResponse parses an HTTP response from a CompactSessionWithResponse call
+func ParseCompactSessionResponse(rsp *http.Response) (*CompactSessionResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CompactSessionResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 202:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetSessionDiffResponse parses an HTTP response from a GetSessionDiffWithResponse call
 func ParseGetSessionDiffResponse(rsp *http.Response) (*GetSessionDiffResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -7155,6 +9081,266 @@ func ParsePutSessionFileResponse(rsp *http.Response) (*PutSessionFileResponse, e
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
 		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSendSessionMessageResponse parses an HTTP response from a SendSessionMessageWithResponse call
+func ParseSendSessionMessageResponse(rsp *http.Response) (*SendSessionMessageResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SendSessionMessageResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 202:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSetSessionModelResponse parses an HTTP response from a SetSessionModelWithResponse call
+func ParseSetSessionModelResponse(rsp *http.Response) (*SetSessionModelResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetSessionModelResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ProjectSessionStatus
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseNewSessionResponse parses an HTTP response from a NewSessionWithResponse call
+func ParseNewSessionResponse(rsp *http.Response) (*NewSessionResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &NewSessionResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 202:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseResetSessionResponse parses an HTTP response from a ResetSessionWithResponse call
+func ParseResetSessionResponse(rsp *http.Response) (*ResetSessionResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ResetSessionResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 202:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}
