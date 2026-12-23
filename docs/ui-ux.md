@@ -681,9 +681,9 @@ The pool is the heartbeat. It is a presence strip, not a GitHub label row.
   if N ≤ 4) the card title truncated. Click opens the card as a tab in the
   project panel (today: the studio sheet) on the live log.
 - The **session seat** (when Pi is live) sits beside the pool, visually
-  distinct (not numbered with N). Clicking it opens the panel on Chat. When
-  the panel is closed, a small session mark in the header carries the same
-  breath / "replied" cue.
+  distinct (not numbered with N; `sparkles` icon). Clicking it opens the panel on Chat. When
+  the panel is closed, the session mark in the header carries the same
+  idle outline, working breath, and ochre "replied" cue.
 - The occupied seat and the hero card on the board are the same object
   visually (same breath, same elapsed). Do not repeat the UUID in both.
 - Model is on the card, not on the seat.
@@ -742,8 +742,11 @@ and `ui/src/session.js` while `main.js` stays wiring.
     steering mid-turn, slash commands (`/new`, `/reset` [`branch`], `/model`,
     `/compact`). A context chip above the composer names the selected card
     and the active file tab; either can be removed. `@file` and `@card`
-    mentions still work. While Chat is in the background, its tab shows pine
-    breath while Pi is working and an ochre mark when it has replied or
+    mentions autocomplete via `@` dropdown and render as interactive chips in
+    user bubbles; card chips open the card tab and file chips open the file tab.
+    Assistant responses linkify full card IDs and unique prefixes (`#card/<id>`).
+    Tool touches pulse affected cards on the board. While Chat is in the background,
+    its tab shows pine breath while Pi is working and an ochre mark when it has replied or
     needs the operator.
   - **Files** — the session workspace tree, dirty marks from git status.
     Opening a file opens another tab.
@@ -1079,6 +1082,16 @@ Out of scope for this document to land; constraints for whoever does:
   history, inline slash menu, and draft storage in `localStorage`.
   `chat.test.ts`, `session.test.ts`, `keys.test.ts`, `palette.test.ts` and
   `tabs.test.ts` pin the behaviour at 100% lines and functions.
+- **Session seat, composer mentions, and card pulses shipped.**
+  `ui/src/session.js` adds `sessionSeatState` and `ui/src/html.js` renders `sessionSeatHTML`
+  with the `sparkles` icon, idle outline, pine working breath, and ochre replied dot.
+  `ui/src/mentions.js` provides `mentionCandidates`, `mentionToken`, `parseMentions`,
+  `contextFromMentions`, and `mentionChipHTML`. `ui/src/links.js` linkifies card IDs
+  in assistant text and transcript rows (`linkifyCardIds`), and `ui/src/transcript.js`
+  exposes `textTransform` and `toolLinks` hooks. `ui/src/pulse.js` detects harness tool
+  touches (`harnessTouch`, `touchesWithin`, `resolveTouch`, `pulseClass`), triggering a
+  card pulse or outline under `prefers-reduced-motion: reduce`. Delegated handlers open
+  card tabs and file tabs from chips and `#card/` links.
 - **Card prose is ours.** `ui/public/prose.css` styles `.prose` in the same
   tokens, replacing `github-markdown-css`; keep DOMPurify + strict Mermaid
   (`ui/src/main.js`). Mermaid on the *board* (thumbnails) uses the same
