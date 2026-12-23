@@ -1,0 +1,37 @@
+// A bundled Lucide subset for the web UI. Inner SVG markup hand-vendored from
+// lucide-static v1.96.0 (ISC licence, https://lucide.dev). No runtime dependency and no CDN.
+export const ICONS = Object.freeze({
+  circle: '<circle cx="12" cy="12" r="10" />',
+  "circle-dot": '<circle cx="12" cy="12" r="1" />\n  <circle cx="12" cy="12" r="10" />',
+  check: '<path d="M20 6 9 17l-5-5" />',
+  upload:
+    '<path d="M12 3v12" />\n  <path d="m17 8-5-5-5 5" />\n  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />',
+  sparkles:
+    '<path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z" />\n  <path d="M20 2v4" />\n  <path d="M22 4h-4" />\n  <circle cx="4" cy="20" r="2" />',
+  hand:
+    '<path d="M18 11V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2" />\n  <path d="M14 10V4a2 2 0 0 0-2-2 2 2 0 0 0-2 2v2" />\n  <path d="M10 10.5V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2v8" />\n  <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" />',
+  terminal: '<path d="M12 19h8" />\n  <path d="m4 17 6-6-6-6" />',
+  "git-merge":
+    '<circle cx="18" cy="18" r="3" />\n  <circle cx="6" cy="6" r="3" />\n  <path d="M6 21V9a9 9 0 0 0 9 9" />',
+  "git-branch":
+    '<path d="M15 6a9 9 0 0 0-9 9V3" />\n  <circle cx="18" cy="6" r="3" />\n  <circle cx="6" cy="18" r="3" />',
+  unplug:
+    '<path d="m19 5 3-3" />\n  <path d="m2 22 3-3" />\n  <path d="M6.3 20.3a2.4 2.4 0 0 0 3.4 0L12 18l-6-6-2.3 2.3a2.4 2.4 0 0 0 0 3.4Z" />\n  <path d="M7.5 13.5 10 11" />\n  <path d="M10.5 16.5 13 14" />\n  <path d="m12 6 6 6 2.3-2.3a2.4 2.4 0 0 0 0-3.4l-2.6-2.6a2.4 2.4 0 0 0-3.4 0Z" />',
+  x: '<path d="M18 6 6 18" />\n  <path d="m6 6 12 12" />',
+  "refresh-cw":
+    '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />\n  <path d="M21 3v5h-5" />\n  <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />\n  <path d="M8 16H3v5" />',
+  settings:
+    '<path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915" />\n  <circle cx="12" cy="12" r="3" />',
+  bell:
+    '<path d="M10.268 21a2 2 0 0 0 3.464 0" />\n  <path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326" />',
+});
+
+export function icon(name, { size = 16, cls = "" } = {}) {
+  if (!Object.hasOwn(ICONS, name)) throw new Error("unknown icon: " + name);
+  const classes = cls ? `lucide lucide-${name} ${cls}` : `lucide lucide-${name}`;
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 24 24"` +
+    ` fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"` +
+    ` class="${classes}" aria-hidden="true">${ICONS[name]}</svg>`
+  );
+}
