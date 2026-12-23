@@ -20,6 +20,16 @@ export async function api(method, path, body, { fetch: doFetch = fetch, origin =
   return json;
 }
 
+export async function saveCard(ref, content, revision, opts) {
+  const body = { content };
+  if (revision !== undefined && revision !== null) body.revision = revision;
+  return api("PUT", `/cards/${ref}/content`, body, opts);
+}
+
+export function isStale(err) {
+  return err instanceof Error && err.message.startsWith("stale_revision:");
+}
+
 export function wsURL(path, loc = location) {
   return `${loc.protocol === "https:" ? "wss" : "ws"}://${loc.host}${path}`;
 }

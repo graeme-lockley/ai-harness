@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { api, wsURL } from "../src/api";
+import { api, isStale, saveCard, wsURL } from "../src/api";
 
 let server: ReturnType<typeof Bun.serve>;
 let origin: string;
@@ -15,6 +15,15 @@ beforeAll(() => {
           JSON.stringify({ type: req.headers.get("content-type"), body: await req.json() }),
           { headers: { "content-type": "application/json" } },
         );
+      }
+      if (url.pathname === "/api/cards/74b3/content" && req.method === "PUT") {
+        return new Response(JSON.stringify(await req.json()), { headers: { "content-type": "application/json" } });
+      }
+      if (url.pathname === "/api/cards/stale/content" && req.method === "PUT") {
+        return new Response(JSON.stringify({ error: { code: "stale_revision", message: "card changed" } }), {
+          status: 409,
+          headers: { "content-type": "application/json" },
+        });
       }
       if (url.pathname === "/api/boards") {
         return new Response(JSON.stringify({ boards: [] }), { headers: { "content-type": "application/json" } });
@@ -63,6 +72,35 @@ describe("api", () => {
   test("a non-JSON success body and an empty body both return null", async () => {
     expect(await api("GET", "/text", undefined, { origin })).toBeNull();
     expect(await api("GET", "/empty", undefined, { origin })).toBeNull();
+  });
+});
+
+describe("saveCard", () => {
+  test("sends content and revision", async () => {
+    expect(await saveCard("74b3", "new body", 2, { origin })).toEqual({ content: "new body", revision: 2 });
+  });
+
+  test("omits revision when it is undefined or null", async () => {
+    expect(await saveCard("74b3", "new body", undefined, { origin })).toEqual({ content: "new body" });
+    expect(await saveCard("74b3", "new body", null, { origin })).toEqual({ content: "new body" });
+  });
+
+  test("a stale refusal rejects and isStale detects it", async () => {
+    let err: unknown;
+    try {
+      await saveCard("stale", "new body", 1, { origin });
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).toBe("stale_revision: card changed");
+    expect(isStale(err)).toBe(true);
+  });
+
+  test("isStale is false for another error and for a non-Error value", () => {
+    expect(isStale(new Error("running: busy"))).toBe(false);
+    expect(isStale("stale_revision: card changed")).toBe(false);
+    expect(isStale(null)).toBe(false);
   });
 });
 
