@@ -14,14 +14,6 @@ export function where(card) {
   return p.sub_column ? `${p.column} / ${p.sub_column}` : p.column;
 }
 
-export function metaBits(card) {
-  const bits = [short(card.id), where(card), card.priority, `rev ${card.revision}`];
-  if (card.running) bits.push(`running ${card.running}`);
-  if (card.awaiting) bits.push(`awaits ${card.awaiting}`);
-  if (card.failed) bits.push(`FAILED after ${card.attempts}`);
-  return bits.join(" · ");
-}
-
 const blocksIndex = new WeakMap();
 
 // depMatch resolves a declared dependency (a full id or unique prefix) against index.

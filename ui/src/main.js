@@ -2,15 +2,15 @@
 //
 // Card markdown rule: card bodies are agent-written and agents read steerable repo content,
 // so any HTML derived from markdown is sanitised with DOMPurify (see src/markdown.js) before it reaches
-// the DOM, and the on-demand Mermaid chunk runs with securityLevel "strict". `#tab-card` is
-// the only markdown sink; the raw edit textarea shows `c.file` untouched. There is no UI design
-// document for this rule to live in (docs/README.md says UI presentation is outside the docs spine).
+// the DOM, and the on-demand Mermaid chunk runs with securityLevel "strict". `#tab-plan` and
+// `#tab-body` are the only markdown sinks; the raw edit textarea shows `c.file` untouched.
 import { renderMarkdown } from "./markdown";
 import { makeDiagrams } from "./diagrams";
-import { actionsHTML, blocksHTML, boardHTML, dependsHTML, depIndex, esc, metaBits, seatsHTML, short, waitingHTML } from "./html";
+import { actionsHTML, blocksHTML, boardHTML, dependsHTML, depIndex, esc, seatsHTML, short, waitingHTML } from "./html";
+import { drawerMeta, drawerTitle, evidenceHTML, nowStrip, planHTML, tailLines } from "./drawer";
 import { threadEdges, threadsSVG } from "./threads";
 import { cardIndex, poolStep } from "./seats";
-import { elapsedText } from "./elapsed";
+import { elapsedText, timedRun } from "./elapsed";
 import { api, isStale, saveCard, wsURL } from "./api";
 import { guard } from "./edits";
 import { showNotice } from "./notice";
@@ -33,9 +33,10 @@ const state = {
   boardWS: null,
   selected: null, // card id
   card: null, // full card
-  tab: "card",
+  tab: "plan",
   editedRevision: null, // revision the edit box was loaded from
   logWS: null,
+  logText: "",
   positions: new Map(), // card id -> "column/sub" for flash on move
   agents: null, // latest agents snapshot
   index: new Map(), // card id -> { title, column, sub_column, last_run }
@@ -231,6 +232,11 @@ function paintCardElapsed() {
   }
 }
 
+function paintLogTail() {
+  const el = $("d-now").querySelector(".now-log");
+  if (el) el.textContent = tailLines(state.logText, 3);
+}
+
 function renderAgents(a) {
   state.agents = a;
   paintAgents();
@@ -261,6 +267,7 @@ async function openCard(id, tab) {
   state.editing = false;
   $("d-reload").hidden = true;
   $("drawer").hidden = false;
+  $("scrim").hidden = false;
   showMessage("");
   renderBoard();
   await refreshCard();
@@ -272,7 +279,9 @@ function closeCard() {
   state.card = null;
   hoverCard = null;
   stopLog();
+  state.logText = "";
   $("drawer").hidden = true;
+  $("scrim").hidden = true;
   renderBoard();
 }
 
@@ -284,7 +293,11 @@ async function refreshCard() {
     const runChanged = state.card?.last_run?.id !== card.last_run?.id;
     state.card = card;
     renderCard();
-    if (state.tab === "log" && runChanged) startLog();
+    if (state.tab === "log" || timedRun(card)) {
+      if (runChanged || !state.logWS) startLog();
+    } else {
+      stopLog();
+    }
   } catch (e) {
     showMessage(e.message, true);
   }
@@ -292,15 +305,17 @@ async function refreshCard() {
 
 function renderCard() {
   const c = state.card;
-  $("d-title").textContent = c.title;
-  $("d-meta").textContent = metaBits(c);
+  $("d-title").innerHTML = drawerTitle(c);
+  $("d-meta").innerHTML = drawerMeta(c);
   const index = depIndex(state.data || {});
   $("d-deps").innerHTML = waitingHTML(c, index) + dependsHTML(c, index) + blocksHTML(c, index);
-
-  const fm = Object.entries(c.fields || {}).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(typeof v === "string" ? v : JSON.stringify(v))}</td></tr>`);
-  const facts = Object.entries(c.facts || {}).map(([k, v]) => `<tr><td>fact: ${esc(k)}</td><td><code>${esc(typeof v === "string" ? v : JSON.stringify(v))}</code></td></tr>`);
-  $("tab-card").innerHTML = `<table class="fm">${fm.join("")}${facts.join("")}</table>${renderMarkdown(c.body)}`;
-  renderDiagrams($("tab-card"));
+  $("d-now").innerHTML = nowStrip(c, Date.now());
+  $("d-evidence").innerHTML = evidenceHTML(c);
+  $("d-plan").innerHTML = planHTML(c.body);
+  renderDiagrams($("tab-plan"));
+  $("tab-body").innerHTML = renderMarkdown(c.body);
+  renderDiagrams($("tab-body"));
+  paintLogTail();
 
   if (!state.editing) {
     $("d-edit").value = c.file;
@@ -315,7 +330,7 @@ function renderActions() {
   $("d-actions").innerHTML = actionsHTML(state.card);
 }
 
-$("d-actions").addEventListener("click", async (e) => {
+async function onActionClick(e) {
   const act = e.target.closest("button")?.dataset.act;
   if (!act) return;
   const id = state.selected;
@@ -336,6 +351,19 @@ $("d-actions").addEventListener("click", async (e) => {
       case "refresh": break;
     }
     await refreshCard();
+  } catch (err) {
+    showMessage(err.message, true);
+  }
+}
+$("d-actions").addEventListener("click", onActionClick);
+$("d-now").addEventListener("click", onActionClick);
+
+$("drawer").addEventListener("click", async (e) => {
+  const copy = e.target.closest("[data-copy]");
+  if (!copy) return;
+  try {
+    await navigator.clipboard.writeText(copy.dataset.copy || "");
+    showMessage("Copied.");
   } catch (err) {
     showMessage(err.message, true);
   }
@@ -401,13 +429,18 @@ document.querySelector(".tabs").addEventListener("click", (e) => {
 function switchTab(tab) {
   state.tab = tab;
   for (const b of document.querySelectorAll(".tabs button")) b.classList.toggle("active", b.dataset.tab === tab);
-  for (const t of ["card", "edit", "log", "raw"]) $(`tab-${t}`).hidden = t !== tab;
-  if (tab === "log") startLog(); else stopLog();
+  for (const t of ["plan", "body", "edit", "log", "raw"]) $(`tab-${t}`).hidden = t !== tab;
+  if (tab === "log") startLog();
+  else if (timedRun(state.card)) { if (!state.logWS) startLog(); }
+  else stopLog();
 }
 
 $("d-close").addEventListener("click", () => {
   if (!mayLeave()) return;
   closeCard();
+});
+$("scrim").addEventListener("click", () => {
+  if (mayLeave()) closeCard();
 });
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !document.querySelector("dialog[open]") && mayLeave()) closeCard();
@@ -424,6 +457,8 @@ function startLog() {
   const id = state.selected;
   const pre = $("d-log");
   pre.textContent = "";
+  state.logText = "";
+  paintLogTail();
   $("log-status").textContent = "connecting…";
   let got = false;
   let ended = false;
@@ -436,7 +471,9 @@ function startLog() {
     if (msg.type === "log") {
       if (!got) $("log-status").textContent = `following run ${short(msg.data.run)} (live)`;
       got = true;
-      pre.textContent += msg.data.text;
+      state.logText += msg.data.text;
+      pre.textContent = state.logText;
+      paintLogTail();
     } else if (msg.type === "end") {
       ended = true;
       $("log-status").textContent = `run ${short(msg.data.run)} ended: ${msg.data.outcome}`;
@@ -448,7 +485,9 @@ function startLog() {
     if (got || ended) return;
     try {
       const r = await api("GET", `/logs?card=${encodeURIComponent(id)}`);
+      state.logText = r.content;
       pre.textContent = r.content;
+      paintLogTail();
       $("log-status").textContent = `run ${short(r.run)} (${r.step})${r.truncated ? " · truncated" : ""}`;
     } catch (err) {
       $("log-status").textContent = err.message;

@@ -11,7 +11,6 @@ import {
   esc,
   holdingHTML,
   listHTML,
-  metaBits,
   seatsHTML,
   short,
   subHTML,
@@ -46,7 +45,7 @@ const ctx = (selected: string | null = null, prev: Record<string, string> = {}, 
   now,
 });
 
-describe("esc, short, where, metaBits", () => {
+describe("esc, short, where", () => {
   test("esc ends a hostile title harmless and short keeps eight characters", () => {
     expect(esc(`<img src=x onerror="alert('x')"> & co`)).toBe("&lt;img src=x onerror=&quot;alert('x')&quot;&gt; &amp; co");
     expect(esc(undefined)).toBe("");
@@ -56,13 +55,6 @@ describe("esc, short, where, metaBits", () => {
   test("where names the column and the sub-column when there is one", () => {
     expect(where(card())).toBe("build / doing");
     expect(where(card({ position: { column: "draft" } }))).toBe("draft");
-  });
-
-  test("metaBits lists the failing and active state of a card", () => {
-    expect(metaBits(card())).toBe("386573dd · build / doing · normal · rev 3");
-    expect(metaBits(card({ running: "build", awaiting: "review", failed: true, attempts: 2 }))).toBe(
-      "386573dd · build / doing · normal · rev 3 · running build · awaits review · FAILED after 2",
-    );
   });
 });
 

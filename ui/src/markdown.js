@@ -1,6 +1,6 @@
 // Card markdown rule: card bodies are agent-written and agents read steerable repo content,
 // so any HTML derived from markdown is sanitised with DOMPurify before it reaches the DOM.
-// `#tab-card` is the only markdown sink; the raw edit textarea shows `c.file` untouched.
+// `#tab-plan` and `#tab-body` are the markdown sinks; the raw edit textarea shows `c.file` untouched.
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 
@@ -8,7 +8,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 
 // Sanitiser policy for rendered card markdown, in one place. `class` is listed explicitly
 // because the Mermaid renderer override emits `<pre class="mermaid">` and `mermaid.run`
-// selects it via `#tab-card pre.mermaid`.
+// selects them via `#tab-plan pre.mermaid` and `#tab-body pre.mermaid`.
 export const PURIFY = {
   USE_PROFILES: { html: true },
   ADD_ATTR: ["class"],

@@ -20,24 +20,33 @@
 
   <main id="board"></main>
 
-  <aside id="drawer" hidden>
+  <div id="scrim" hidden></div>
+  <aside id="drawer" hidden aria-label="Card">
     <div class="drawer-head">
-      <div>
+      <div class="drawer-title">
         <div id="d-title" class="d-title"></div>
         <div id="d-meta" class="d-meta"></div>
       </div>
-      <button id="d-close" class="ghost" title="Close">✕</button>
+      <div class="drawer-head-actions">
+        <div id="d-actions" class="actions"></div>
+        <button id="d-close" class="ghost" title="Close" aria-label="Close">✕</button>
+      </div>
     </div>
-    <div id="d-actions" class="actions"></div>
-    <div id="d-deps" class="d-deps"></div>
+    <div id="d-now" class="d-now"></div>
+    <div id="d-evidence" class="d-evidence"></div>
     <div id="d-message" class="message" hidden></div>
     <nav class="tabs">
-      <button data-tab="card" class="active">Card</button>
+      <button data-tab="plan" class="active">Plan</button>
+      <button data-tab="body">Body</button>
       <button data-tab="edit">Edit</button>
       <button data-tab="log">Log</button>
-      <button data-tab="raw">Facts &amp; run</button>
+      <button data-tab="raw">Raw</button>
     </nav>
-    <section id="tab-card" class="tab prose"></section>
+    <section id="tab-plan" class="tab prose">
+      <div id="d-deps" class="d-deps"></div>
+      <div id="d-plan"></div>
+    </section>
+    <section id="tab-body" class="tab prose" hidden></section>
     <section id="tab-edit" class="tab" hidden>
       <textarea id="d-edit" spellcheck="false"></textarea>
       <button id="d-save">Save content</button>

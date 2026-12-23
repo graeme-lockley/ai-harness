@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import {
   drawerMeta,
   drawerTitle,
@@ -262,5 +263,21 @@ Not part of the plan.`;
     expect(planHTML("")).toContain(`class="empty"`);
     expect(planHTML("## Context\n\nOnly context.")).toContain(`class="empty"`);
     expect(planHTML("## Tasks\n\n")).toContain(`class="empty"`);
+  });
+});
+
+
+describe("index.html studio sheet", () => {
+  const indexHTML = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
+
+  test("carries the scrim, the now strip and five tabs", () => {
+    expect(indexHTML).toContain(`id="scrim"`);
+    expect(indexHTML).toContain(`id="d-now"`);
+    expect(indexHTML).toContain(`id="d-evidence"`);
+    expect(indexHTML.match(/data-tab=/g)?.length).toBe(5);
+    for (const tab of ["plan", "body", "edit", "log", "raw"]) {
+      expect(indexHTML).toContain(`data-tab="${tab}"`);
+      expect(indexHTML).toContain(`id="tab-${tab}"`);
+    }
   });
 });
