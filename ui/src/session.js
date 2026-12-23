@@ -1,0 +1,79 @@
+import { api } from "./api.js";
+
+// tree returns the SessionTree for a project and relative directory path.
+export async function tree(project, path = "", opts) {
+  const q = new URLSearchParams({ project, path });
+  return api("GET", `/session/tree?${q.toString()}`, null, opts);
+}
+
+// file returns the SessionFile for a project and relative file path,
+// or the raw URL when raw: true is requested.
+export async function file(project, path, { raw = false, ...opts } = {}) {
+  const q = new URLSearchParams({ project, path });
+  if (raw) {
+    q.set("raw", "1");
+  }
+  return api("GET", `/session/file?${q.toString()}`, null, opts);
+}
+
+// rawFileURL returns the URL string for raw file retrieval.
+export function rawFileURL(project, path, origin = "") {
+  const q = new URLSearchParams({ project, path, raw: "1" });
+  return `${origin}/api/session/file?${q.toString()}`;
+}
+
+// status returns the SessionStatus for a project.
+export async function status(project, opts) {
+  const q = new URLSearchParams({ project });
+  return api("GET", `/session/status?${q.toString()}`, null, opts);
+}
+
+// diff returns the SessionDiff for a project and optional relative path.
+export async function diff(project, path = "", opts) {
+  const q = new URLSearchParams({ project, path });
+  return api("GET", `/session/diff?${q.toString()}`, null, opts);
+}
+
+// writeFile sends PUT /session/file { content, base_version }.
+export async function writeFile(project, path, content, baseVersion = "", opts) {
+  const q = new URLSearchParams({ project, path });
+  return api("PUT", `/session/file?${q.toString()}`, {
+    content,
+    base_version: baseVersion,
+  }, opts);
+}
+
+// statusReduce handles WS /ws/session status messages into a compact state.
+// Status messages have format { type: "status", status: ProjectSessionStatus }
+// where status contains { live, model, branch, files: [...], dirty, ... }.
+// Non-status messages or unknown types are ignored, returning prev.
+export function statusReduce(prev = null, msg = null) {
+  if (!msg || msg.type !== "status" || !msg.status) {
+    return prev;
+  }
+  const s = msg.status;
+  const porcelain = Array.isArray(s.files)
+    ? s.files.map((f) => ({
+        path: f.path || "",
+        codes: f.codes || "",
+        renamed_from: f.renamed_from || "",
+      }))
+    : [];
+  return {
+    live: Boolean(s.live),
+    model: s.model || "",
+    branch: s.branch || "",
+    porcelain,
+  };
+}
+
+// recheckPaths filters openPaths to only those that appear in porcelain dirty entries.
+export function recheckPaths(openPaths = [], porcelain = []) {
+  if (!Array.isArray(openPaths) || !Array.isArray(porcelain) || porcelain.length === 0) {
+    return [];
+  }
+  const dirtySet = new Set(
+    porcelain.map((p) => (typeof p === "string" ? p : p?.path)).filter(Boolean)
+  );
+  return openPaths.filter((path) => dirtySet.has(path));
+}

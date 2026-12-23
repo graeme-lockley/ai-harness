@@ -68,6 +68,7 @@ two-word command name (hyphenate it as `harness-server`) — a docs guard reject
 | `ui/src/palette.js` | Command palette model, matching and row markup | palette model, row builders | `bun test` pure | `main.js` owns input and dispatch |
 | `ui/src/runs.js` | Log tab run picker and timed run header vocabulary | run/picker builders | `bun test` pure | `main.js` owns sockets and timers |
 | `ui/src/seats.js` | Agent pool seat rules and stepper | `seatModel`, stepper helpers | `bun test` pure with injected clock/board | no per-card fetches |
+| `ui/src/session.js` | Session files API client and status reducer | `tree`, `file`, `status`, `diff`, `writeFile`, `statusReduce`, `recheckPaths` | `bun test` pure with mock fetch | pure adapter over `/session/*` and `/ws/session` |
 | `ui/src/tabs.js` | Tab-list model, kind registry and strip markup | `tabModel`, `openTab`, `closeTab`, `focusTab`, `reorderTabs`, `restoreTabs`, `tabStripHTML` | `bun test` pure | kinds registry leaves room for Chat/Files/file tabs |
 | `ui/src/threads.js` | Dependency-edge SVG geometry for the board overlay | `blocksOf`, edge/overlay helpers | `bun test` pure | `main.js` measures rects |
 | `ui/src/transcript.js` | Transcript entry rendering vocabulary | entry renderers | `bun test` pure | `main.js` appends incrementally |
