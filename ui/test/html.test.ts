@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
   actionsHTML,
-  agentsHTML,
   blocksHTML,
   boardHTML,
   cardHTML,
@@ -11,6 +10,7 @@ import {
   holdingHTML,
   listHTML,
   metaBits,
+  seatsHTML,
   short,
   subHTML,
   waitingHTML,
@@ -607,76 +607,90 @@ describe("actionsHTML", () => {
   });
 });
 
-describe("agentsHTML", () => {
-  test("free and held slots are named with the slot card's state", () => {
-    const html = agentsHTML({
-      held: 1,
-      slots: 2,
-      running: [{ slot: 0, cardId: ID, piStatus: "running" }],
-    });
-    expect(html).toContain("agents 1/2");
-    expect(html).toContain(`<span class="slot running" data-id="${ID}" title="${ID}">#0 386573dd running</span>`);
-    expect(html).toContain(`<span class="slot" title="free">#1 free</span>`);
+describe("seatsHTML", () => {
+  const run = {
+    started_at: "2026-12-21T19:47:46Z",
+    ended_at: "",
+    column: "build",
+    step: "action",
+    model: "pi/claude-sonnet",
+  };
+  const now = Date.parse("2026-12-21T19:59:50Z");
+  const index = new Map([
+    [ID, { title: "Make the web UI testable", column: "build", sub_column: "doing", last_run: run }],
+    ["11111111-aaaa-bbbb-cccc-000000000002", { title: "Other card", column: "review", sub_column: "ready", last_run: null }],
+  ]);
+
+  test("a free slot is a quiet seat with no card id", () => {
+    const html = seatsHTML({ held: 0, slots: 1 }, { index, now });
+    expect(html).toContain(`<button class="seat free" aria-label="slot 0 free">`);
+    expect(html).toContain("lucide-circle");
+    expect(html).not.toContain("data-id");
   });
 
-  test("the resize button takes its colour from the sheet, not an inline white", () => {
-    const html = agentsHTML({ held: 0, slots: 1 });
-    expect(html).toContain(`<button class="ghost" id="resize" title="Resize pool" style="padding:0 4px">⚙</button>`);
-    expect(html).not.toContain("color:#fff");
-  });
-
-  test("a pool with no running entries shows every slot free", () => {
-    const html = agentsHTML({ held: 0, slots: 1 });
-    expect(html).toContain(`<span class="slot" title="free">#0 free</span>`);
-  });
-
-  test("a running slot shows its elapsed time and run tooltip", () => {
-    const run = {
-      started_at: "2026-12-21T19:47:46Z",
-      ended_at: "",
-      column: "build",
-      step: "action",
-      model: "pi/claude-sonnet",
-    };
-    const now = Date.parse("2026-12-21T19:59:50Z");
-    const html = agentsHTML(
+  test("a held seat shows the truncated title, column and live elapsed and opens its card", () => {
+    const html = seatsHTML(
       { held: 1, slots: 1, running: [{ slot: 0, cardId: ID, piStatus: "running" }] },
-      { runs: new Map([[ID, run]]), now },
+      { index, now },
     );
+    expect(html).toContain(
+      `<button class="seat held running" data-id="${ID}" title="Make the web UI testable · build / doing · 12m 04s">`,
+    );
+    expect(html).toContain(`<span class="seat-title">Make the web UI testable</span>`);
+    expect(html).toContain(`<span class="seat-where">build / doing</span>`);
     expect(html).toContain(`<span class="elapsed">12m 04s</span>`);
-    expect(html).toContain(`title="${ID} · build / action · pi/claude-sonnet"`);
-    expect(html).toContain("#0 386573dd running <span class=\"elapsed\">12m 04s</span></span>");
   });
 
-  test("an idle slot and a free slot show no timer", () => {
-    const OTHER = "11111111-aaaa-bbbb-cccc-000000000002";
-    const finished = {
-      started_at: "2026-12-21T19:47:46Z",
-      ended_at: "2026-12-21T19:49:00Z",
-      column: "build",
-      step: "action",
-      model: "pi/claude-sonnet",
-    };
-    const html = agentsHTML(
-      {
-        held: 2,
-        slots: 3,
-        running: [
-          { slot: 0, cardId: ID, piStatus: "idle" },
-          { slot: 1, cardId: OTHER, piStatus: "running" },
-        ],
-      },
-      { runs: new Map([[ID, finished]]), now: Date.parse("2026-12-21T19:59:50Z") },
+  test("a held seat truncates a long title and omits an ended elapsed span", () => {
+    const long = new Map([[ID, { title: "A very long card title that will not fit on a seat", column: "build", sub_column: null, last_run: null }]]);
+    const html = seatsHTML(
+      { held: 1, slots: 1, running: [{ slot: 0, cardId: ID, piStatus: "idle" }] },
+      { index: long, now },
     );
+    expect(html).toContain(`<span class="seat-title">${"A very long card title that will not fit on a seat".slice(0, 28)}…</span>`);
+    expect(html).toContain(`<span class="seat-where">build</span>`);
     expect(html).not.toContain("elapsed");
-    expect(html).toContain(`<span class="slot idle" data-id="${ID}" title="${ID}">#0 386573dd idle</span>`);
-    expect(html).toContain(`<span class="slot running" data-id="${OTHER}" title="${OTHER}">#1 11111111 running</span>`);
-    expect(html).toContain(`<span class="slot" title="free">#2 free</span>`);
   });
 
-  test("agentsHTML defaults to no runs and the current clock", () => {
-    const html = agentsHTML({ held: 1, slots: 1, running: [{ slot: 0, cardId: ID, piStatus: "running" }] });
-    expect(html).toContain(`<span class="slot running" data-id="${ID}" title="${ID}">#0 386573dd running</span>`);
+  test("the pool count reads held / slots and the stepper carries its deltas", () => {
+    const html = seatsHTML(
+      { held: 1, slots: 3, running: [{ slot: 0, cardId: ID, piStatus: "running" }] },
+      { index, now },
+    );
+    expect(html).toContain(`<span class="seats-count">1 / 3</span>`);
+    expect(html).toContain(`data-pool="-1"`);
+    expect(html).toContain(`data-pool="1"`);
+    expect(html).toContain(`>−</button>`);
+    expect(html).toContain(`>+</button>`);
+  });
+
+  test("a pool of four or fewer marks the seats wide", () => {
+    expect(seatsHTML({ held: 0, slots: 4 }, { index, now })).toContain(`data-wide="1"`);
+    expect(seatsHTML({ held: 0, slots: 5 }, { index, now })).not.toContain(`data-wide="1"`);
+  });
+
+  test("the seat escapes a card title containing markup", () => {
+    const hostile = new Map([[ID, { title: `<img src=x>`, column: "build", sub_column: "ready", last_run: null }]]);
+    const html = seatsHTML(
+      { held: 1, slots: 1, running: [{ slot: 0, cardId: ID, piStatus: "running" }] },
+      { index: hostile, now },
+    );
+    expect(html).not.toContain("<img");
+    expect(html).toContain("&lt;img src=x&gt;");
+  });
+
+  test("no seat prints the card UUID", () => {
+    const html = seatsHTML(
+      { held: 1, slots: 1, running: [{ slot: 0, cardId: ID, piStatus: "running" }] },
+      { index, now },
+    );
+    const stripped = html.replace(/data-id="[^"]*"/g, "").replace(/title="[^"]*"/g, "");
+    expect(stripped).not.toContain(ID);
+  });
+
+  test("seatsHTML defaults to an empty index and the current clock", () => {
+    const html = seatsHTML({ held: 1, slots: 1, running: [{ slot: 0, cardId: ID, piStatus: "running" }] });
+    expect(html).toContain(`<span class="seat-title">386573dd</span>`);
     expect(html).not.toContain("elapsed");
   });
 });

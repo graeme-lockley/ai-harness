@@ -1,6 +1,6 @@
 // Pure HTML builders for the board page. They take the state they need as an argument
 // instead of closing over the module-level state, so `bun test` can drive them without a DOM.
-import { elapsedText, runTitle, timedRun } from "./elapsed";
+import { seatModel, truncate } from "./seats";
 import { actionMark, displayName, fill, gateSummary, wipText } from "./column";
 import { icon } from "./icons";
 
@@ -219,20 +219,19 @@ export function actionsHTML(c) {
   return html.join("");
 }
 
-export function agentsHTML(a, { runs = new Map(), now = Date.now() } = {}) {
-  const byslot = new Map((a.running || []).map((r) => [r.slot, r]));
-  const slots = [];
-  for (let i = 0; i < a.slots; i++) {
-    const r = byslot.get(i);
-    if (!r) {
-      slots.push(`<span class="slot" title="free">#${i} free</span>`);
-      continue;
-    }
-    const live = timedRun({ last_run: runs.get(r.cardId) });
-    const elapsed = elapsedText(live, now);
-    const title = live ? runTitle(r.cardId, live) : r.cardId;
-    const timer = elapsed ? ` <span class="elapsed">${esc(elapsed)}</span>` : "";
-    slots.push(`<span class="slot ${esc(r.piStatus)}" data-id="${esc(r.cardId)}" title="${esc(title)}">#${i} ${short(r.cardId || "")} ${esc(r.piStatus)}${timer}</span>`);
-  }
-  return `agents ${a.held}/${a.slots} <button class="ghost" id="resize" title="Resize pool" style="padding:0 4px">⚙</button> ${slots.join("")}`;
+export function seatsHTML(agents, { index = new Map(), now = Date.now() } = {}) {
+  const model = seatModel(agents, { index, now });
+  const seats = model.seats
+    .map((s) => {
+      if (!s.held) {
+        return `<button class="seat free" aria-label="slot ${s.i} free">${icon("circle")}</button>`;
+      }
+      const title = truncate(s.title);
+      const bits = [title, s.column, s.elapsed].filter(Boolean);
+      const elapsed = s.elapsed ? `<span class="elapsed">${esc(s.elapsed)}</span>` : "";
+      return `<button class="seat held ${esc(s.piStatus)}" data-id="${esc(s.cardId)}" title="${esc(bits.join(" · "))}"><span class="seat-title">${esc(title)}</span><span class="seat-where">${esc(s.column)}</span>${elapsed}</button>`;
+    })
+    .join("");
+  const wide = model.slots <= 4 ? ' data-wide="1"' : "";
+  return `<span class="seats"${wide}><span class="seats-count">${esc(model.held)} / ${esc(model.slots)}</span>${seats}<button class="pool-step" data-pool="-1" title="Remove seat" aria-label="Remove seat">−</button><button class="pool-step" data-pool="1" title="Add seat" aria-label="Add seat">+</button></span>`;
 }

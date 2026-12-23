@@ -7,7 +7,8 @@
 // document for this rule to live in (docs/README.md says UI presentation is outside the docs spine).
 import { renderMarkdown } from "./markdown";
 import { makeDiagrams } from "./diagrams";
-import { actionsHTML, agentsHTML, blocksHTML, boardHTML, dependsHTML, depIndex, esc, metaBits, short, waitingHTML } from "./html";
+import { actionsHTML, blocksHTML, boardHTML, dependsHTML, depIndex, esc, metaBits, seatsHTML, short, waitingHTML } from "./html";
+import { poolStep } from "./seats";
 import { api, isStale, saveCard, wsURL } from "./api";
 import { guard } from "./edits";
 
@@ -169,7 +170,7 @@ function connectAgents() {
 
 function paintAgents() {
   if (!state.agents) return;
-  $("agents").innerHTML = agentsHTML(state.agents, { runs: state.runs, now: Date.now() });
+  $("agents").innerHTML = seatsHTML(state.agents, { now: Date.now() });
 }
 
 function renderAgents(a) {
@@ -202,13 +203,14 @@ function renderAgents(a) {
 }
 
 $("agents").addEventListener("click", async (e) => {
-  if (e.target.id === "resize") {
-    const n = prompt("Agent slots:");
+  const step = e.target.closest("button[data-pool]");
+  if (step) {
+    const n = poolStep(state.agents.slots, Number(step.dataset.pool));
     if (n === null) return;
-    try { await api("PUT", "/agents", { agents: Number(n) }); } catch (err) { alert(err.message); }
+    try { await api("PUT", "/agents", { agents: n }); } catch (err) { alert(err.message); }
     return;
   }
-  const s = e.target.closest(".slot[data-id]");
+  const s = e.target.closest(".seat[data-id]");
   if (s) openCard(s.dataset.id, "log");
 });
 
