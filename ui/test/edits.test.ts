@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { DISCARD, dirty, guard, setAsk } from "../src/edits";
+import { DISCARD, dirty, editView, guard, setAsk } from "../src/edits";
 
 describe("dirty", () => {
   test("only an editing editor whose text differs from the saved card is dirty", () => {
@@ -7,6 +7,29 @@ describe("dirty", () => {
     expect(dirty({ editing: true, text: "a", saved: "a" })).toBe(false);
     expect(dirty({ editing: true, text: "b", saved: "a" })).toBe(true);
     expect(dirty({ editing: true, text: "x", saved: undefined })).toBe(true);
+  });
+});
+
+describe("editView", () => {
+  test("restores an editing tab's own buffer after switching away and back", () => {
+    const a = { editing: true, editText: "draft A", editedRevision: 3 };
+    const b = { editing: false, editText: null, editedRevision: 4 };
+    const cardA = { file: "saved A", revision: 3 };
+    const cardB = { file: "saved B", revision: 4 };
+    expect(editView(a, cardA)).toEqual({ value: "draft A", revision: 3 });
+    // the shared textarea now holds B's text; returning to A must still restore A's draft
+    expect(editView(b, cardB)).toEqual({ value: "saved B", revision: 4 });
+    expect(editView(a, cardA)).toEqual({ value: "draft A", revision: 3 });
+  });
+
+  test("falls back to the saved file and handles missing state", () => {
+    expect(editView({ editing: true, editText: null, editedRevision: null }, { file: "saved", revision: 2 }))
+      .toEqual({ value: "saved", revision: null });
+    expect(editView({ editing: false, editText: null }, { file: "saved", revision: 2 }))
+      .toEqual({ value: "saved", revision: 2 });
+    expect(editView(undefined, undefined)).toEqual({ value: "", revision: null });
+    expect(editView({ editing: false, editText: null }, { file: undefined, revision: 1 }))
+      .toEqual({ value: "", revision: 1 });
   });
 });
 

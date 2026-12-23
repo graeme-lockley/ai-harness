@@ -52,7 +52,7 @@ two-word command name (hyphenate it as `harness-server`) — a docs guard reject
 | `ui/src/covers.js` | Extraction for the doing-card cover and live log ribbon | cover/status helpers | `bun test` pure | no DOM |
 | `ui/src/diagrams.js` | Lazy Mermaid loading and rendering | `makeDiagrams` | injected loader in `bun test` | memoises the library; strict security level |
 | `ui/src/drawer.js` | DOM-free builders for the card drawer studio sheet | drawer string builders | `bun test` pure | `main.js` injects and wires |
-| `ui/src/edits.js` | Unsaved-edit guard decision | `DISCARD`, edit helpers | `bun test` pure | decision lives here, not in DOM wiring |
+| `ui/src/edits.js` | Unsaved-edit guard and per-tab editor view | `DISCARD`, `dirty`, `guard`, `editView` | `bun test` pure | decision lives here, not in DOM wiring |
 | `ui/src/elapsed.js` | Elapsed-time rules and formatting with explicit clock | `timedRun`, `elapsedText`, `formatElapsed` | `bun test` pure | pass the clock, never `Date.now` in logic |
 | `ui/src/focus.js` | Board focus traversal (j/k/h/l clamping) | `boardCards`, focus movement | `bun test` pure | `main.js` only applies classes and scrolls |
 | `ui/src/html.js` | Pure HTML builders for the board page | `esc`, `short`, `depIndex`, `depMatch`, `blocksOf`, board builders | `bun test` pure | takes state as arguments |

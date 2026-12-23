@@ -13,7 +13,7 @@ import { overlayRect, threadEdges, threadsSVG } from "./threads";
 import { cardIndex, poolStep } from "./seats";
 import { elapsedText, timedRun } from "./elapsed";
 import { api, isStale, saveCard, wsURL } from "./api";
-import { guard, setAsk } from "./edits";
+import { editView, guard, setAsk } from "./edits";
 import { confirmHTML, confirmSpec } from "./confirm";
 import { showNotice } from "./notice";
 import { actionTarget, paletteHTML, paletteItems } from "./palette";
@@ -746,10 +746,9 @@ function renderCard() {
   renderDiagrams($("tab-body"));
   paintLogTail();
 
-  if (!t.editing) {
-    $("d-edit").value = t.editText ?? c.file;
-    t.editedRevision = c.revision;
-  }
+  const edit = editView(t, c);
+  $("d-edit").value = edit.value;
+  t.editedRevision = edit.revision;
   const run = c.last_run;
   $("d-raw").textContent = JSON.stringify({ position: c.position, facts: c.facts, last_run: run, notes: c.notes }, null, 2);
   renderActions();
