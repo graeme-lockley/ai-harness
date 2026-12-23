@@ -26,6 +26,8 @@ tags:
     description: Creating, reading and submitting cards
   - name: agents
     description: The agent slot pool and run logs
+  - name: session
+    description: Files and git state of the project's session workspace
 
 paths:
   /health:
@@ -874,6 +876,321 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /session/tree:
+    get:
+      tags: [session]
+      operationId: getSessionTree
+      summary: List one directory of the session workspace
+      description: |
+        One directory level of the session workspace of the served project named by `project`
+        (`owner/repo`). `path` is relative to the clone root and defaults to the root. `.git` is
+        never listed. Entries are sorted directories first, then by name.
+      parameters:
+        - name: project
+          in: query
+          required: true
+          description: The served project (`owner/repo`)
+          schema:
+            type: string
+        - name: path
+          in: query
+          x-go-type-skip-optional-pointer: false
+          description: Directory path relative to the session clone root; empty means the root
+          schema:
+            type: string
+      responses:
+        "403":
+          description: "`forbidden_origin` (Host or Origin refused) or `forbidden_path` (the path escapes the session workspace)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionTree"
+        "400":
+          description: "`invalid_request` — missing project"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "`unknown_project` (project not served) or `not_found` (path absent, or not a directory)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "`store_unavailable` (the session files service is not wired)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /session/file:
+    get:
+      tags: [session]
+      operationId: getSessionFile
+      summary: Read a file from the session workspace
+      description: |
+        Reads one file of the session workspace (`path` relative to the clone root, required).
+        The JSON form reports the file's size, the lowercase hex SHA-256 of its bytes as
+        `version`, whether a NUL byte appears in the first 8 KiB (`binary`), whether the content
+        is capped (`truncated`) and at most 1 MiB of UTF-8 text (`content`, empty when binary).
+
+        With `raw=1` the handler streams the bytes instead of JSON: the response carries a
+        sniffed content type, `X-Content-Type-Options: nosniff`, HTML and SVG forced to
+        `text/plain`, and `Content-Disposition: inline` for images.
+      parameters:
+        - name: project
+          in: query
+          required: true
+          description: The served project (`owner/repo`)
+          schema:
+            type: string
+        - name: path
+          in: query
+          required: true
+          description: File path relative to the session clone root
+          schema:
+            type: string
+        - name: raw
+          in: query
+          x-go-type-skip-optional-pointer: false
+          description: "When `1`, stream the bytes with a sniffed content type instead of JSON"
+          schema:
+            type: string
+      responses:
+        "403":
+          description: "`forbidden_origin` (Host or Origin refused) or `forbidden_path` (the path escapes the session workspace)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "200":
+          description: "The file as JSON, or its bytes when `raw=1` (sniffed content type, `X-Content-Type-Options: nosniff`, HTML/SVG as `text/plain`, `Content-Disposition: inline` for images)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionFile"
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "400":
+          description: "`invalid_request` — missing project or path"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "`unknown_project` (project not served) or `not_found` (path absent, or a directory)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "`store_unavailable` (the session files service is not wired)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+    put:
+      tags: [session]
+      operationId: putSessionFile
+      summary: Write a file in the session workspace
+      description: |
+        Writes `content` atomically (a temp file in the same directory renamed into place, keeping
+        the existing mode) and returns the new SHA-256 `version`. Parent directories are created.
+        `base_version: ""` means create and is refused with `file_exists` when the file already
+        exists; otherwise `base_version` must match the current file's version, else `stale_file`
+        with the current `version` in `error.details.version`. Writing through a symlink or into
+        `.git` is refused with `forbidden_path`.
+      parameters:
+        - name: project
+          in: query
+          required: true
+          description: The served project (`owner/repo`)
+          schema:
+            type: string
+        - name: path
+          in: query
+          required: true
+          description: File path relative to the session clone root
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SessionFileWriteRequest"
+      responses:
+        "403":
+          description: "`forbidden_origin` (Host or Origin refused) or `forbidden_path` (the path escapes the session workspace, is a symlink, or touches `.git`)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "200":
+          description: Written
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionFileWriteResult"
+        "400":
+          description: "`invalid_request` — missing project or path, or a malformed body"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "`unknown_project` (project not served) or `not_found` (path is a directory)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "`stale_file` (base version mismatch; `error.details.version` carries the current version) or `file_exists` (create over an existing file)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "`store_unavailable` (the session files service is not wired)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /session/status:
+    get:
+      tags: [session]
+      operationId: getSessionStatus
+      summary: Dirty set of the session workspace
+      description: The porcelain status entries of the session workspace's working tree against HEAD.
+      parameters:
+        - name: project
+          in: query
+          required: true
+          description: The served project (`owner/repo`)
+          schema:
+            type: string
+      responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionStatus"
+        "400":
+          description: "`invalid_request` — missing project"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "`unknown_project` — project not served"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "`store_unavailable` (the session files service is not wired)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /session/diff:
+    get:
+      tags: [session]
+      operationId: getSessionDiff
+      summary: Unified diff of the session workspace against HEAD
+      description: |
+        Unified diff of the working tree against `HEAD` for one `path`, or for the whole tree
+        when `path` is absent. An untracked file diffs against empty. Output is capped at 1 MiB
+        and `truncated` is true when the cap cut it.
+      parameters:
+        - name: project
+          in: query
+          required: true
+          description: The served project (`owner/repo`)
+          schema:
+            type: string
+        - name: path
+          in: query
+          x-go-type-skip-optional-pointer: false
+          description: Path relative to the session clone root; empty means the whole tree
+          schema:
+            type: string
+      responses:
+        "403":
+          description: "`forbidden_origin` (Host or Origin refused) or `forbidden_path` (the path escapes the session workspace)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionDiff"
+        "400":
+          description: "`invalid_request` — missing project"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "`unknown_project` (project not served) or `not_found` (path absent)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "`store_unavailable` (the session files service is not wired)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
 components:
   parameters:
     CardRefParam:
@@ -1668,6 +1985,118 @@ components:
         path:
           type: string
           description: Filesystem path (or file URL) to the slot log
+
+    SessionTree:
+      type: object
+      required: [entries]
+      properties:
+        entries:
+          type: array
+          description: Entries of one directory level, directories first then by name; never null
+          items:
+            $ref: "#/components/schemas/SessionTreeEntry"
+
+    SessionTreeEntry:
+      type: object
+      required: [name, path, kind, size, git, ignored]
+      properties:
+        name:
+          type: string
+          description: File name within the directory
+        path:
+          type: string
+          description: Path relative to the session clone root
+        kind:
+          type: string
+          enum: [file, dir, symlink]
+        size:
+          type: integer
+          format: int64
+          description: Entry size in bytes; 0 for directories
+        git:
+          type: string
+          description: "Porcelain status codes for this path (`??` untracked, else `<index><worktree>`); empty when clean"
+        ignored:
+          type: boolean
+          description: The path is ignored by git
+
+    SessionFile:
+      type: object
+      required: [path, size, version, binary, truncated, content]
+      properties:
+        path:
+          type: string
+          description: Path relative to the session clone root
+        size:
+          type: integer
+          format: int64
+          description: File size in bytes
+        version:
+          type: string
+          description: Lowercase hex SHA-256 of the file's bytes
+        binary:
+          type: boolean
+          description: A NUL byte appears in the first 8 KiB
+        truncated:
+          type: boolean
+          description: The file is larger than 1 MiB and `content` was capped
+        content:
+          type: string
+          description: UTF-8 text content (at most 1 MiB); empty when binary
+
+    SessionFileWriteRequest:
+      type: object
+      required: [content, base_version]
+      properties:
+        content:
+          type: string
+          description: The full new text content
+        base_version:
+          type: string
+          description: "SHA-256 the write is based on; empty means create"
+
+    SessionFileWriteResult:
+      type: object
+      required: [version]
+      properties:
+        version:
+          type: string
+          description: Lowercase hex SHA-256 of the written bytes
+
+    SessionStatus:
+      type: object
+      required: [entries]
+      properties:
+        entries:
+          type: array
+          description: Dirty entries in porcelain v2 order; never null
+          items:
+            $ref: "#/components/schemas/SessionStatusEntry"
+
+    SessionStatusEntry:
+      type: object
+      required: [path, codes, renamed_from]
+      properties:
+        path:
+          type: string
+          description: Path relative to the session clone root
+        codes:
+          type: string
+          description: "Two-character porcelain code (`??` untracked, else `<index><worktree>` such as `.M`, `M.`, `MM`, `A `)"
+        renamed_from:
+          type: string
+          description: Original path of a rename; empty otherwise
+
+    SessionDiff:
+      type: object
+      required: [content, truncated]
+      properties:
+        content:
+          type: string
+          description: Unified diff text, at most 1 MiB
+        truncated:
+          type: boolean
+          description: The diff was capped at 1 MiB
 
     Error:
       type: object

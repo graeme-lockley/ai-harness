@@ -378,6 +378,27 @@ func (e RunLogReadFormat) Valid() bool {
 	}
 }
 
+// Defines values for SessionTreeEntryKind.
+const (
+	SessionTreeEntryKindDir     SessionTreeEntryKind = "dir"
+	SessionTreeEntryKindFile    SessionTreeEntryKind = "file"
+	SessionTreeEntryKindSymlink SessionTreeEntryKind = "symlink"
+)
+
+// Valid indicates whether the value is a known member of the SessionTreeEntryKind enum.
+func (e SessionTreeEntryKind) Valid() bool {
+	switch e {
+	case SessionTreeEntryKindDir:
+		return true
+	case SessionTreeEntryKindFile:
+		return true
+	case SessionTreeEntryKindSymlink:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for TranscriptEntryKind.
 const (
 	TranscriptEntryKindError    TranscriptEntryKind = "error"
@@ -1015,6 +1036,97 @@ type RunLogRead struct {
 // RunLogReadFormat The format actually returned (`text` also when a transcript read fell back)
 type RunLogReadFormat string
 
+// SessionDiff defines model for SessionDiff.
+type SessionDiff struct {
+	// Content Unified diff text, at most 1 MiB
+	Content string `json:"content"`
+
+	// Truncated The diff was capped at 1 MiB
+	Truncated bool `json:"truncated"`
+}
+
+// SessionFile defines model for SessionFile.
+type SessionFile struct {
+	// Binary A NUL byte appears in the first 8 KiB
+	Binary bool `json:"binary"`
+
+	// Content UTF-8 text content (at most 1 MiB); empty when binary
+	Content string `json:"content"`
+
+	// Path Path relative to the session clone root
+	Path string `json:"path"`
+
+	// Size File size in bytes
+	Size int64 `json:"size"`
+
+	// Truncated The file is larger than 1 MiB and `content` was capped
+	Truncated bool `json:"truncated"`
+
+	// Version Lowercase hex SHA-256 of the file's bytes
+	Version string `json:"version"`
+}
+
+// SessionFileWriteRequest defines model for SessionFileWriteRequest.
+type SessionFileWriteRequest struct {
+	// BaseVersion SHA-256 the write is based on; empty means create
+	BaseVersion string `json:"base_version"`
+
+	// Content The full new text content
+	Content string `json:"content"`
+}
+
+// SessionFileWriteResult defines model for SessionFileWriteResult.
+type SessionFileWriteResult struct {
+	// Version Lowercase hex SHA-256 of the written bytes
+	Version string `json:"version"`
+}
+
+// SessionStatus defines model for SessionStatus.
+type SessionStatus struct {
+	// Entries Dirty entries in porcelain v2 order; never null
+	Entries []SessionStatusEntry `json:"entries"`
+}
+
+// SessionStatusEntry defines model for SessionStatusEntry.
+type SessionStatusEntry struct {
+	// Codes Two-character porcelain code (`??` untracked, else `<index><worktree>` such as `.M`, `M.`, `MM`, `A `)
+	Codes string `json:"codes"`
+
+	// Path Path relative to the session clone root
+	Path string `json:"path"`
+
+	// RenamedFrom Original path of a rename; empty otherwise
+	RenamedFrom string `json:"renamed_from"`
+}
+
+// SessionTree defines model for SessionTree.
+type SessionTree struct {
+	// Entries Entries of one directory level, directories first then by name; never null
+	Entries []SessionTreeEntry `json:"entries"`
+}
+
+// SessionTreeEntry defines model for SessionTreeEntry.
+type SessionTreeEntry struct {
+	// Git Porcelain status codes for this path (`??` untracked, else `<index><worktree>`); empty when clean
+	Git string `json:"git"`
+
+	// Ignored The path is ignored by git
+	Ignored bool                 `json:"ignored"`
+	Kind    SessionTreeEntryKind `json:"kind"`
+
+	// Name File name within the directory
+	Name string `json:"name"`
+
+	// Path Path relative to the session clone root
+	Path string `json:"path"`
+
+	// Size Entry size in bytes; 0 for directories
+	Size int64 `json:"size"`
+}
+
+// SessionTreeEntryKind defines model for SessionTreeEntry.Kind.
+type SessionTreeEntryKind string
+
 // TranscriptEntry One finished element of an agent run's transcript (`<run>.transcript.jsonl`): a line
 // of the file and one entry served by `GET /logs?format=transcript` or
 // `GET /ws/logs?format=transcript`. Per-kind fields are absent when they do not apply.
@@ -1104,6 +1216,51 @@ type ReadRunLogParams struct {
 // ReadRunLogParamsFormat defines parameters for ReadRunLog.
 type ReadRunLogParamsFormat string
 
+// GetSessionDiffParams defines parameters for GetSessionDiff.
+type GetSessionDiffParams struct {
+	// Project The served project (`owner/repo`)
+	Project string `form:"project" json:"project"`
+
+	// Path Path relative to the session clone root; empty means the whole tree
+	Path *string `form:"path,omitempty" json:"path,omitempty"`
+}
+
+// GetSessionFileParams defines parameters for GetSessionFile.
+type GetSessionFileParams struct {
+	// Project The served project (`owner/repo`)
+	Project string `form:"project" json:"project"`
+
+	// Path File path relative to the session clone root
+	Path string `form:"path" json:"path"`
+
+	// Raw When `1`, stream the bytes with a sniffed content type instead of JSON
+	Raw *string `form:"raw,omitempty" json:"raw,omitempty"`
+}
+
+// PutSessionFileParams defines parameters for PutSessionFile.
+type PutSessionFileParams struct {
+	// Project The served project (`owner/repo`)
+	Project string `form:"project" json:"project"`
+
+	// Path File path relative to the session clone root
+	Path string `form:"path" json:"path"`
+}
+
+// GetSessionStatusParams defines parameters for GetSessionStatus.
+type GetSessionStatusParams struct {
+	// Project The served project (`owner/repo`)
+	Project string `form:"project" json:"project"`
+}
+
+// GetSessionTreeParams defines parameters for GetSessionTree.
+type GetSessionTreeParams struct {
+	// Project The served project (`owner/repo`)
+	Project string `form:"project" json:"project"`
+
+	// Path Directory path relative to the session clone root; empty means the root
+	Path *string `form:"path,omitempty" json:"path,omitempty"`
+}
+
 // SetAgentsJSONRequestBody defines body for SetAgents for application/json ContentType.
 type SetAgentsJSONRequestBody = AgentsSetRequest
 
@@ -1127,6 +1284,9 @@ type RestartCardJSONRequestBody = CardRestartRequest
 
 // AddProjectJSONRequestBody defines body for AddProject for application/json ContentType.
 type AddProjectJSONRequestBody = ProjectAddRequest
+
+// PutSessionFileJSONRequestBody defines body for PutSessionFile for application/json ContentType.
+type PutSessionFileJSONRequestBody = SessionFileWriteRequest
 
 // RequestEditorFn is the function signature for the RequestEditor callback function
 type RequestEditorFn func(ctx context.Context, req *http.Request) error
@@ -1482,6 +1642,73 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /projects (the `AddProject` operationId).
 	AddProject(ctx context.Context, body AddProjectJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetSessionDiff Unified diff of the session workspace against HEAD
+	//
+	// Unified diff of the working tree against `HEAD` for one `path`, or for the whole tree
+	// when `path` is absent. An untracked file diffs against empty. Output is capped at 1 MiB
+	// and `truncated` is true when the cap cut it.
+	//
+	// Corresponds with GET /session/diff (the `GetSessionDiff` operationId).
+	GetSessionDiff(ctx context.Context, params *GetSessionDiffParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetSessionFile Read a file from the session workspace
+	//
+	// Reads one file of the session workspace (`path` relative to the clone root, required).
+	// The JSON form reports the file's size, the lowercase hex SHA-256 of its bytes as
+	// `version`, whether a NUL byte appears in the first 8 KiB (`binary`), whether the content
+	// is capped (`truncated`) and at most 1 MiB of UTF-8 text (`content`, empty when binary).
+	//
+	// With `raw=1` the handler streams the bytes instead of JSON: the response carries a
+	// sniffed content type, `X-Content-Type-Options: nosniff`, HTML and SVG forced to
+	// `text/plain`, and `Content-Disposition: inline` for images.
+	//
+	// Corresponds with GET /session/file (the `GetSessionFile` operationId).
+	GetSessionFile(ctx context.Context, params *GetSessionFileParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PutSessionFileWithBody Write a file in the session workspace
+	//
+	// Writes `content` atomically (a temp file in the same directory renamed into place, keeping
+	// the existing mode) and returns the new SHA-256 `version`. Parent directories are created.
+	// `base_version: ""` means create and is refused with `file_exists` when the file already
+	// exists; otherwise `base_version` must match the current file's version, else `stale_file`
+	// with the current `version` in `error.details.version`. Writing through a symlink or into
+	// `.git` is refused with `forbidden_path`.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /session/file (the `PutSessionFile` operationId).
+	PutSessionFileWithBody(ctx context.Context, params *PutSessionFileParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PutSessionFile Write a file in the session workspace
+	//
+	// Writes `content` atomically (a temp file in the same directory renamed into place, keeping
+	// the existing mode) and returns the new SHA-256 `version`. Parent directories are created.
+	// `base_version: ""` means create and is refused with `file_exists` when the file already
+	// exists; otherwise `base_version` must match the current file's version, else `stale_file`
+	// with the current `version` in `error.details.version`. Writing through a symlink or into
+	// `.git` is refused with `forbidden_path`.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /session/file (the `PutSessionFile` operationId).
+	PutSessionFile(ctx context.Context, params *PutSessionFileParams, body PutSessionFileJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetSessionStatus Dirty set of the session workspace
+	//
+	// The porcelain status entries of the session workspace's working tree against HEAD.
+	//
+	// Corresponds with GET /session/status (the `GetSessionStatus` operationId).
+	GetSessionStatus(ctx context.Context, params *GetSessionStatusParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetSessionTree List one directory of the session workspace
+	//
+	// One directory level of the session workspace of the served project named by `project`
+	// (`owner/repo`). `path` is relative to the clone root and defaults to the root. `.git` is
+	// never listed. Entries are sorted directories first, then by name.
+	//
+	// Corresponds with GET /session/tree (the `GetSessionTree` operationId).
+	GetSessionTree(ctx context.Context, params *GetSessionTreeParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 }
 
 // GetAgents The agent slot pool and the card holding each slot
@@ -1995,6 +2222,133 @@ func (c *Client) AddProjectWithBody(ctx context.Context, contentType string, bod
 // Corresponds with POST /projects (the `AddProject` operationId).
 func (c *Client) AddProject(ctx context.Context, body AddProjectJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewAddProjectRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetSessionDiff Unified diff of the session workspace against HEAD
+//
+// Unified diff of the working tree against `HEAD` for one `path`, or for the whole tree
+// when `path` is absent. An untracked file diffs against empty. Output is capped at 1 MiB
+// and `truncated` is true when the cap cut it.
+//
+// Corresponds with GET /session/diff (the `GetSessionDiff` operationId).
+func (c *Client) GetSessionDiff(ctx context.Context, params *GetSessionDiffParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetSessionDiffRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetSessionFile Read a file from the session workspace
+//
+// Reads one file of the session workspace (`path` relative to the clone root, required).
+// The JSON form reports the file's size, the lowercase hex SHA-256 of its bytes as
+// `version`, whether a NUL byte appears in the first 8 KiB (`binary`), whether the content
+// is capped (`truncated`) and at most 1 MiB of UTF-8 text (`content`, empty when binary).
+//
+// With `raw=1` the handler streams the bytes instead of JSON: the response carries a
+// sniffed content type, `X-Content-Type-Options: nosniff`, HTML and SVG forced to
+// `text/plain`, and `Content-Disposition: inline` for images.
+//
+// Corresponds with GET /session/file (the `GetSessionFile` operationId).
+func (c *Client) GetSessionFile(ctx context.Context, params *GetSessionFileParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetSessionFileRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PutSessionFileWithBody Write a file in the session workspace
+//
+// Writes `content` atomically (a temp file in the same directory renamed into place, keeping
+// the existing mode) and returns the new SHA-256 `version`. Parent directories are created.
+// `base_version: ""` means create and is refused with `file_exists` when the file already
+// exists; otherwise `base_version` must match the current file's version, else `stale_file`
+// with the current `version` in `error.details.version`. Writing through a symlink or into
+// `.git` is refused with `forbidden_path`.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /session/file (the `PutSessionFile` operationId).
+func (c *Client) PutSessionFileWithBody(ctx context.Context, params *PutSessionFileParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPutSessionFileRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PutSessionFile Write a file in the session workspace
+//
+// Writes `content` atomically (a temp file in the same directory renamed into place, keeping
+// the existing mode) and returns the new SHA-256 `version`. Parent directories are created.
+// `base_version: ""` means create and is refused with `file_exists` when the file already
+// exists; otherwise `base_version` must match the current file's version, else `stale_file`
+// with the current `version` in `error.details.version`. Writing through a symlink or into
+// `.git` is refused with `forbidden_path`.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /session/file (the `PutSessionFile` operationId).
+func (c *Client) PutSessionFile(ctx context.Context, params *PutSessionFileParams, body PutSessionFileJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPutSessionFileRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetSessionStatus Dirty set of the session workspace
+//
+// The porcelain status entries of the session workspace's working tree against HEAD.
+//
+// Corresponds with GET /session/status (the `GetSessionStatus` operationId).
+func (c *Client) GetSessionStatus(ctx context.Context, params *GetSessionStatusParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetSessionStatusRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetSessionTree List one directory of the session workspace
+//
+// One directory level of the session workspace of the served project named by `project`
+// (`owner/repo`). `path` is relative to the clone root and defaults to the root. `.git` is
+// never listed. Entries are sorted directories first, then by name.
+//
+// Corresponds with GET /session/tree (the `GetSessionTree` operationId).
+func (c *Client) GetSessionTree(ctx context.Context, params *GetSessionTreeParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetSessionTreeRequest(c.Server, params)
 	if err != nil {
 		return nil, err
 	}
@@ -2710,6 +3064,321 @@ func NewAddProjectRequestWithBody(server string, contentType string, body io.Rea
 	return req, nil
 }
 
+// NewGetSessionDiffRequest constructs an http.Request for the GetSessionDiff method
+func NewGetSessionDiffRequest(server string, params *GetSessionDiffParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/session/diff"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "project", params.Project, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if params.Path != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "path", *params.Path, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetSessionFileRequest constructs an http.Request for the GetSessionFile method
+func NewGetSessionFileRequest(server string, params *GetSessionFileParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/session/file"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "project", params.Project, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "path", params.Path, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if params.Raw != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "raw", *params.Raw, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewPutSessionFileRequest calls the generic PutSessionFile builder with application/json body
+func NewPutSessionFileRequest(server string, params *PutSessionFileParams, body PutSessionFileJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPutSessionFileRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewPutSessionFileRequestWithBody constructs an http.Request for the PutSessionFile method, with any body, and a specified content type
+func NewPutSessionFileRequestWithBody(server string, params *PutSessionFileParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/session/file"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "project", params.Project, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "path", params.Path, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewGetSessionStatusRequest constructs an http.Request for the GetSessionStatus method
+func NewGetSessionStatusRequest(server string, params *GetSessionStatusParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/session/status"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "project", params.Project, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetSessionTreeRequest constructs an http.Request for the GetSessionTree method
+func NewGetSessionTreeRequest(server string, params *GetSessionTreeParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/session/tree"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "project", params.Project, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if params.Path != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "path", *params.Path, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 func (c *Client) applyEditors(ctx context.Context, req *http.Request, additionalEditors []RequestEditorFn) error {
 	for _, r := range c.RequestEditors {
 		if err := r(ctx, req); err != nil {
@@ -3050,6 +3719,81 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /projects (the `AddProject` operationId).
 	AddProjectWithResponse(ctx context.Context, body AddProjectJSONRequestBody, reqEditors ...RequestEditorFn) (*AddProjectResponse, error)
+
+	// GetSessionDiffWithResponse Unified diff of the session workspace against HEAD
+	//
+	// Unified diff of the working tree against `HEAD` for one `path`, or for the whole tree
+	// when `path` is absent. An untracked file diffs against empty. Output is capped at 1 MiB
+	// and `truncated` is true when the cap cut it.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /session/diff (the `GetSessionDiff` operationId).
+	GetSessionDiffWithResponse(ctx context.Context, params *GetSessionDiffParams, reqEditors ...RequestEditorFn) (*GetSessionDiffResponse, error)
+
+	// GetSessionFileWithResponse Read a file from the session workspace
+	//
+	// Reads one file of the session workspace (`path` relative to the clone root, required).
+	// The JSON form reports the file's size, the lowercase hex SHA-256 of its bytes as
+	// `version`, whether a NUL byte appears in the first 8 KiB (`binary`), whether the content
+	// is capped (`truncated`) and at most 1 MiB of UTF-8 text (`content`, empty when binary).
+	//
+	// With `raw=1` the handler streams the bytes instead of JSON: the response carries a
+	// sniffed content type, `X-Content-Type-Options: nosniff`, HTML and SVG forced to
+	// `text/plain`, and `Content-Disposition: inline` for images.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /session/file (the `GetSessionFile` operationId).
+	GetSessionFileWithResponse(ctx context.Context, params *GetSessionFileParams, reqEditors ...RequestEditorFn) (*GetSessionFileResponse, error)
+
+	// PutSessionFileWithBodyWithResponse Write a file in the session workspace
+	//
+	// Writes `content` atomically (a temp file in the same directory renamed into place, keeping
+	// the existing mode) and returns the new SHA-256 `version`. Parent directories are created.
+	// `base_version: ""` means create and is refused with `file_exists` when the file already
+	// exists; otherwise `base_version` must match the current file's version, else `stale_file`
+	// with the current `version` in `error.details.version`. Writing through a symlink or into
+	// `.git` is refused with `forbidden_path`.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /session/file (the `PutSessionFile` operationId).
+	PutSessionFileWithBodyWithResponse(ctx context.Context, params *PutSessionFileParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutSessionFileResponse, error)
+
+	// PutSessionFileWithResponse Write a file in the session workspace
+	//
+	// Writes `content` atomically (a temp file in the same directory renamed into place, keeping
+	// the existing mode) and returns the new SHA-256 `version`. Parent directories are created.
+	// `base_version: ""` means create and is refused with `file_exists` when the file already
+	// exists; otherwise `base_version` must match the current file's version, else `stale_file`
+	// with the current `version` in `error.details.version`. Writing through a symlink or into
+	// `.git` is refused with `forbidden_path`.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /session/file (the `PutSessionFile` operationId).
+	PutSessionFileWithResponse(ctx context.Context, params *PutSessionFileParams, body PutSessionFileJSONRequestBody, reqEditors ...RequestEditorFn) (*PutSessionFileResponse, error)
+
+	// GetSessionStatusWithResponse Dirty set of the session workspace
+	//
+	// The porcelain status entries of the session workspace's working tree against HEAD.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /session/status (the `GetSessionStatus` operationId).
+	GetSessionStatusWithResponse(ctx context.Context, params *GetSessionStatusParams, reqEditors ...RequestEditorFn) (*GetSessionStatusResponse, error)
+
+	// GetSessionTreeWithResponse List one directory of the session workspace
+	//
+	// One directory level of the session workspace of the served project named by `project`
+	// (`owner/repo`). `path` is relative to the clone root and defaults to the root. `.git` is
+	// never listed. Entries are sorted directories first, then by name.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /session/tree (the `GetSessionTree` operationId).
+	GetSessionTreeWithResponse(ctx context.Context, params *GetSessionTreeParams, reqEditors ...RequestEditorFn) (*GetSessionTreeResponse, error)
 }
 
 type GetAgentsResponse struct {
@@ -4303,6 +5047,393 @@ func (r AddProjectResponse) ContentType() string {
 	return ""
 }
 
+type GetSessionDiffResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *SessionDiff
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetSessionDiffResponse) GetJSON200() *SessionDiff {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r GetSessionDiffResponse) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetSessionDiffResponse) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetSessionDiffResponse) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r GetSessionDiffResponse) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r GetSessionDiffResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetSessionDiffResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetSessionDiffResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetSessionDiffResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetSessionDiffResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetSessionFileResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *SessionFile
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetSessionFileResponse) GetJSON200() *SessionFile {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r GetSessionFileResponse) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetSessionFileResponse) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetSessionFileResponse) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r GetSessionFileResponse) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r GetSessionFileResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetSessionFileResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetSessionFileResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetSessionFileResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetSessionFileResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type PutSessionFileResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *SessionFileWriteResult
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r PutSessionFileResponse) GetJSON200() *SessionFileWriteResult {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r PutSessionFileResponse) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r PutSessionFileResponse) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r PutSessionFileResponse) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r PutSessionFileResponse) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r PutSessionFileResponse) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r PutSessionFileResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r PutSessionFileResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r PutSessionFileResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PutSessionFileResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r PutSessionFileResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetSessionStatusResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *SessionStatus
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetSessionStatusResponse) GetJSON200() *SessionStatus {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r GetSessionStatusResponse) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetSessionStatusResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetSessionStatusResponse) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r GetSessionStatusResponse) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r GetSessionStatusResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetSessionStatusResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetSessionStatusResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetSessionStatusResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetSessionStatusResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetSessionTreeResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *SessionTree
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetSessionTreeResponse) GetJSON200() *SessionTree {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r GetSessionTreeResponse) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetSessionTreeResponse) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetSessionTreeResponse) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r GetSessionTreeResponse) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r GetSessionTreeResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetSessionTreeResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetSessionTreeResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetSessionTreeResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetSessionTreeResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 // GetAgentsWithResponse The agent slot pool and the card holding each slot
 //
 // The same view as `agents` in `GET /health`: the live pool size N, how many slots are
@@ -4742,6 +5873,117 @@ func (c *ClientWithResponses) AddProjectWithResponse(ctx context.Context, body A
 		return nil, err
 	}
 	return ParseAddProjectResponse(rsp)
+}
+
+// GetSessionDiffWithResponse Unified diff of the session workspace against HEAD
+//
+// Unified diff of the working tree against `HEAD` for one `path`, or for the whole tree
+// when `path` is absent. An untracked file diffs against empty. Output is capped at 1 MiB
+// and `truncated` is true when the cap cut it.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /session/diff (the `GetSessionDiff` operationId).
+func (c *ClientWithResponses) GetSessionDiffWithResponse(ctx context.Context, params *GetSessionDiffParams, reqEditors ...RequestEditorFn) (*GetSessionDiffResponse, error) {
+	rsp, err := c.GetSessionDiff(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetSessionDiffResponse(rsp)
+}
+
+// GetSessionFileWithResponse Read a file from the session workspace
+//
+// Reads one file of the session workspace (`path` relative to the clone root, required).
+// The JSON form reports the file's size, the lowercase hex SHA-256 of its bytes as
+// `version`, whether a NUL byte appears in the first 8 KiB (`binary`), whether the content
+// is capped (`truncated`) and at most 1 MiB of UTF-8 text (`content`, empty when binary).
+//
+// With `raw=1` the handler streams the bytes instead of JSON: the response carries a
+// sniffed content type, `X-Content-Type-Options: nosniff`, HTML and SVG forced to
+// `text/plain`, and `Content-Disposition: inline` for images.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /session/file (the `GetSessionFile` operationId).
+func (c *ClientWithResponses) GetSessionFileWithResponse(ctx context.Context, params *GetSessionFileParams, reqEditors ...RequestEditorFn) (*GetSessionFileResponse, error) {
+	rsp, err := c.GetSessionFile(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetSessionFileResponse(rsp)
+}
+
+// PutSessionFileWithBodyWithResponse Write a file in the session workspace
+//
+// Writes `content` atomically (a temp file in the same directory renamed into place, keeping
+// the existing mode) and returns the new SHA-256 `version`. Parent directories are created.
+// `base_version: ""` means create and is refused with `file_exists` when the file already
+// exists; otherwise `base_version` must match the current file's version, else `stale_file`
+// with the current `version` in `error.details.version`. Writing through a symlink or into
+// `.git` is refused with `forbidden_path`.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /session/file (the `PutSessionFile` operationId).
+func (c *ClientWithResponses) PutSessionFileWithBodyWithResponse(ctx context.Context, params *PutSessionFileParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutSessionFileResponse, error) {
+	rsp, err := c.PutSessionFileWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutSessionFileResponse(rsp)
+}
+
+// PutSessionFileWithResponse Write a file in the session workspace
+//
+// Writes `content` atomically (a temp file in the same directory renamed into place, keeping
+// the existing mode) and returns the new SHA-256 `version`. Parent directories are created.
+// `base_version: ""` means create and is refused with `file_exists` when the file already
+// exists; otherwise `base_version` must match the current file's version, else `stale_file`
+// with the current `version` in `error.details.version`. Writing through a symlink or into
+// `.git` is refused with `forbidden_path`.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /session/file (the `PutSessionFile` operationId).
+func (c *ClientWithResponses) PutSessionFileWithResponse(ctx context.Context, params *PutSessionFileParams, body PutSessionFileJSONRequestBody, reqEditors ...RequestEditorFn) (*PutSessionFileResponse, error) {
+	rsp, err := c.PutSessionFile(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePutSessionFileResponse(rsp)
+}
+
+// GetSessionStatusWithResponse Dirty set of the session workspace
+//
+// The porcelain status entries of the session workspace's working tree against HEAD.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /session/status (the `GetSessionStatus` operationId).
+func (c *ClientWithResponses) GetSessionStatusWithResponse(ctx context.Context, params *GetSessionStatusParams, reqEditors ...RequestEditorFn) (*GetSessionStatusResponse, error) {
+	rsp, err := c.GetSessionStatus(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetSessionStatusResponse(rsp)
+}
+
+// GetSessionTreeWithResponse List one directory of the session workspace
+//
+// One directory level of the session workspace of the served project named by `project`
+// (`owner/repo`). `path` is relative to the clone root and defaults to the root. `.git` is
+// never listed. Entries are sorted directories first, then by name.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /session/tree (the `GetSessionTree` operationId).
+func (c *ClientWithResponses) GetSessionTreeWithResponse(ctx context.Context, params *GetSessionTreeParams, reqEditors ...RequestEditorFn) (*GetSessionTreeResponse, error) {
+	rsp, err := c.GetSessionTree(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetSessionTreeResponse(rsp)
 }
 
 // ParseGetAgentsResponse parses an HTTP response from a GetAgentsWithResponse call
@@ -5738,6 +6980,321 @@ func ParseAddProjectResponse(rsp *http.Response) (*AddProjectResponse, error) {
 			return nil, err
 		}
 		response.JSON502 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetSessionDiffResponse parses an HTTP response from a GetSessionDiffWithResponse call
+func ParseGetSessionDiffResponse(rsp *http.Response) (*GetSessionDiffResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetSessionDiffResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SessionDiff
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetSessionFileResponse parses an HTTP response from a GetSessionFileWithResponse call
+func ParseGetSessionFileResponse(rsp *http.Response) (*GetSessionFileResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetSessionFileResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SessionFile
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	case rsp.StatusCode == 200:
+		// Content-type (application/octet-stream) unsupported
+
+	}
+
+	return response, nil
+}
+
+// ParsePutSessionFileResponse parses an HTTP response from a PutSessionFileWithResponse call
+func ParsePutSessionFileResponse(rsp *http.Response) (*PutSessionFileResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PutSessionFileResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SessionFileWriteResult
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetSessionStatusResponse parses an HTTP response from a GetSessionStatusWithResponse call
+func ParseGetSessionStatusResponse(rsp *http.Response) (*GetSessionStatusResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetSessionStatusResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SessionStatus
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetSessionTreeResponse parses an HTTP response from a GetSessionTreeWithResponse call
+func ParseGetSessionTreeResponse(rsp *http.Response) (*GetSessionTreeResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetSessionTreeResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SessionTree
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
 		var dest Error
