@@ -121,6 +121,12 @@ describe("column header", () => {
     expect(decl(".cwip.limit", "color")).toBe("var(--rust)");
     expect(decl(".column.at-limit", "background")).toBe("var(--hairline)");
   });
+
+  test("the gate popover is hidden until hover or focus", () => {
+    expect(decl(".cpop", "display")).toBe("none");
+    expect(decl(".chead:hover .cpop", "display")).toBe("block");
+    expect(decl(".chead:focus-within .cpop", "display")).toBe("block");
+  });
 });
 
 describe("centring", () => {

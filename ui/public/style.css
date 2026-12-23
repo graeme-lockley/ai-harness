@@ -58,6 +58,8 @@ main { flex: 1; overflow: auto; display: flex; gap: 12px; padding: var(--space-4
 .cwip { font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); }
 .cwip.limit { color: var(--rust); }
 .cstep { display: flex; flex-basis: 100%; align-items: center; gap: var(--space-2); font-size: 11px; font-variant-numeric: tabular-nums; color: var(--muted); }
+.cpop { display: none; position: absolute; top: 100%; left: 0; z-index: 10; margin-top: var(--space-1); padding: var(--space-2); border: 1px solid var(--hairline); border-radius: var(--r-ctl); background: var(--card); box-shadow: var(--shadow-overlay); font-size: 11px; color: var(--muted); white-space: nowrap; }
+.chead:hover .cpop, .chead:focus-within .cpop { display: block; }
 .step { display: inline-flex; align-items: center; gap: 2px; }
 .step-ready { color: var(--faint); }
 .step-doing { color: var(--pine); }

@@ -312,6 +312,25 @@ describe("boardHTML", () => {
     expect(land).toContain(`<span class="step step-published" title="published 0">`);
   });
 
+  test("the hover popover carries the gate count, names and publish rule", () => {
+    const html = boardHTML(
+      {
+        draft: [],
+        entry: "build",
+        columns: [
+          column({ wip: 2, gates: ["go", "ui-test"], publish: "keep" }),
+          column({ id: "land", action: "command", wip: null, gates: [], publish: "land" }),
+        ],
+        closed: [],
+      },
+      ctx(),
+    );
+    expect(html).toContain(
+      `<div class="cpop" role="tooltip">agent · wip 2 · gates 2: go, ui-test · publish: keep</div>`,
+    );
+    expect(html).toContain(`<div class="cpop" role="tooltip">command · wip ∞ · no gates · publish: land</div>`);
+  });
+
   test("a board with no stranded cards omits the stranded column", () => {
     const html = boardHTML({ draft: [], entry: "build", columns: [column({ wip: 0, gates: [] })], closed: [] }, ctx());
     expect(html).not.toContain("stranded");

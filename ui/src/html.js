@@ -1,7 +1,7 @@
 // Pure HTML builders for the board page. They take the state they need as an argument
 // instead of closing over the module-level state, so `bun test` can drive them without a DOM.
 import { elapsedText, runTitle, timedRun } from "./elapsed";
-import { actionMark, displayName, fill, wipText } from "./column";
+import { actionMark, displayName, fill, gateSummary, wipText } from "./column";
 import { icon } from "./icons";
 
 export const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
@@ -177,7 +177,8 @@ function columnHeadHTML(col, board) {
       return `<span class="step step-${sub}" title="${sub} ${count}">${icon(SUB_STATES[sub].icon)}<span class="step-count">${count}</span></span>`;
     })
     .join("");
-  return `<div class="chead" tabindex="0">${actionMark(col)}<span class="cname">${esc(displayName(col.id))}</span>${entry}${publish}<span class="cwip${col.full ? " limit" : ""}">${esc(wipText(col))}</span><div class="cstep">${steps}</div></div>`;
+  const bits = [col.action, col.wip ? `wip ${col.wip}` : "wip ∞", gateSummary(col), col.publish ? `publish: ${col.publish}` : ""].filter(Boolean);
+  return `<div class="chead" tabindex="0">${actionMark(col)}<span class="cname">${esc(displayName(col.id))}</span>${entry}${publish}<span class="cwip${col.full ? " limit" : ""}">${esc(wipText(col))}</span><div class="cstep">${steps}</div><div class="cpop" role="tooltip">${esc(bits.join(" · "))}</div></div>`;
 }
 
 export function boardHTML(b, ctx) {
