@@ -2101,6 +2101,11 @@ components:
           items:
             $ref: "#/components/schemas/HealthSession"
           description: Live project sessions; empty when none is live
+        models:
+          type: array
+          items:
+            type: string
+          description: Sorted server-defined model names; empty when none
 
     HealthStore:
       type: object

@@ -48,6 +48,7 @@ type Snapshot struct {
 	projects  ProjectLister
 	agents    AgentsView
 	sessions  SessionsView
+	models    []string
 }
 
 // New returns a snapshot with idle defaults. Until SetStore is called the store is unavailable.
@@ -102,6 +103,17 @@ func (s *Snapshot) SetSessions(sessions SessionsView) {
 	s.sessions = sessions
 }
 
+// SetModels sets the configured server model names reported in /health.
+func (s *Snapshot) SetModels(models []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if models == nil {
+		s.models = nil
+		return
+	}
+	s.models = append([]string(nil), models...)
+}
+
 // Health builds the wire Health payload.
 func (s *Snapshot) Health(ctx context.Context) api.Health {
 	s.mu.RLock()
@@ -111,6 +123,11 @@ func (s *Snapshot) Health(ctx context.Context) api.Health {
 	if s.LogRoot != "" {
 		r := s.LogRoot
 		root = &r
+	}
+
+	models := []string{}
+	if s.models != nil {
+		models = append(models, s.models...)
 	}
 
 	h := api.Health{
@@ -127,6 +144,7 @@ func (s *Snapshot) Health(ctx context.Context) api.Health {
 		Store:    api.HealthStore{State: api.HealthStoreStateOpen, Path: s.storePath},
 		Projects: []api.HealthProject{},
 		Sessions: []api.HealthSession{},
+		Models:   models,
 	}
 
 	storeErr := s.storeErr

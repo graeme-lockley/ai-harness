@@ -207,3 +207,30 @@ func TestHealth_ProjectMirror(t *testing.T) {
 		t.Errorf("healthy mirror = %+v", healthy)
 	}
 }
+
+func TestHealth_Models(t *testing.T) {
+	s := New("127.0.0.1:1", 1, "", "")
+	s.SetStore("/db", nil, stubLister{})
+	if h := s.Health(context.Background()); h.Models == nil || len(h.Models) != 0 {
+		t.Errorf("unset models = %v, want empty non-nil slice", h.Models)
+	}
+
+	models := []string{"fast", "reasoning"}
+	s.SetModels(models)
+	if h := s.Health(context.Background()); !reflect.DeepEqual(h.Models, models) {
+		t.Errorf("models = %v, want %v", h.Models, models)
+	}
+
+	// Mutating caller's slice does not mutate snapshot
+	models[0] = "mutated"
+	if h := s.Health(context.Background()); h.Models[0] != "fast" {
+		t.Errorf("snapshot mutated from caller slice: %v", h.Models)
+	}
+
+	// SetModels(nil) resets to empty slice
+	s.SetModels(nil)
+	if h := s.Health(context.Background()); h.Models == nil || len(h.Models) != 0 {
+		t.Errorf("nil models = %v, want empty non-nil slice", h.Models)
+	}
+}
+

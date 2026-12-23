@@ -866,7 +866,10 @@ type Health struct {
 	// Listen Address the HTTP server is bound to (e.g. 127.0.0.1:8741)
 	Listen string     `json:"listen"`
 	Logs   HealthLogs `json:"logs"`
-	Pi     HealthPi   `json:"pi"`
+
+	// Models Sorted server-defined model names; empty when none
+	Models []string `json:"models,omitempty"`
+	Pi     HealthPi `json:"pi"`
 
 	// Projects Registered projects in serving order; empty when none or the store is unavailable
 	Projects []HealthProject `json:"projects"`

@@ -154,6 +154,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 
 	snap := runtime.New(*listenAddr, *agents, layout.RunsDir(), layout.ServerLog())
 	snap.SetAgents(pool)
+	snap.SetModels(cfg.ModelNames())
 	pi := d.probePi()
 	piPath := ""
 	if pi.Available {

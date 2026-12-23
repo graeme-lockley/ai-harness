@@ -190,6 +190,9 @@ func TestRun_ReposRegisteredAndServed(t *testing.T) {
 	if !reflect.DeepEqual(got, []string{"other/tools", "acme/tools"}) {
 		t.Fatalf("projects = %v", got)
 	}
+	if len(h.Models) != 0 {
+		t.Errorf("health models = %v, want empty", h.Models)
+	}
 
 	bresp, err := http.Get("http://" + r.addr + "/boards")
 	if err != nil {
@@ -728,14 +731,15 @@ func TestRun_PullFailureWarnsAndKeepsServing(t *testing.T) {
 
 func TestRun_SessionIdlePrecedenceAndHealthSessions(t *testing.T) {
 	cases := []struct {
-		name   string
-		config string
-		args   []string
-		want   string
+		name       string
+		config     string
+		args       []string
+		want       string
+		wantModels []string
 	}{
-		{"default", "", nil, "15m0s"},
-		{"config", "session_idle: 30m\n", nil, "30m0s"},
-		{"flag overrides config", "session_idle: 30m\n", []string{"-session-idle", "5m"}, "5m0s"},
+		{"default", "", nil, "15m0s", []string{}},
+		{"config", "session_idle: 30m\nmodels:\n  fast: litellm/haiku\n", nil, "30m0s", []string{"fast"}},
+		{"flag overrides config", "session_idle: 30m\n", []string{"-session-idle", "5m"}, "5m0s", []string{}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -751,6 +755,9 @@ func TestRun_SessionIdlePrecedenceAndHealthSessions(t *testing.T) {
 			code, h := health(t, r.addr)
 			if code != http.StatusOK || h.Sessions == nil || len(h.Sessions) != 0 {
 				t.Errorf("health = %d sessions=%v, want 200 empty non-nil", code, h.Sessions)
+			}
+			if len(h.Models) != len(tc.wantModels) || (len(tc.wantModels) > 0 && !reflect.DeepEqual(h.Models, tc.wantModels)) {
+				t.Errorf("health models = %v, want %v", h.Models, tc.wantModels)
 			}
 			r.stop(t)
 			recs := jsonRecords(t, r.stderr.String())
