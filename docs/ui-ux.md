@@ -686,15 +686,17 @@ Out of scope for this document to land; constraints for whoever does:
 
 - **Presentation may need snapshot fields the board face visualises.**
   `CardRef` already carries `facts`, `depends_on`, `waiting_on`, `running`,
-  `awaiting`, `failed`, `attempts`. It does **not** carry `last_run`, body
-  / diagram, checklist progress, or the column step index. Hero cards
-  cannot be honest without some of that. Options, in order of preference:
-  1. Enrich `CardRef` (API package first) with a small `last_run` summary
-     (`model`, `outcome`, `summary`, `started_at`, `ended_at`, `step`,
-     `kind`) and a `diagram: boolean` or similar.
-  2. Lazy `GET /cards/{id}` for cards in `doing` only (WIP keeps N small)
-     and cache against the board `seq`.
-  3. Do not scrape markdown on the client to fake evidence the snapshot
+  `awaiting`, `failed`, `attempts` and an optional compact `last_run` (`id`,
+  `column`, `step`, `kind`, `attempt`, `started_at`, `ended_at`, `outcome`,
+  `model`; absent when the card has never run, and no `summary`, `log` or
+  `exit_code`). It does **not** carry body / diagram, checklist progress,
+  or the column step index. Hero cards cannot be honest without some of
+  that. The snapshot half is settled: option 1 enriched `CardRef` with
+  `last_run`. Remaining options for the body / diagram, in order of
+  preference:
+  1. Lazy `GET /cards/{id}` for the body/diagram of cards in `doing` only
+     (WIP keeps N small) and cache against the board `seq`.
+  2. Do not scrape markdown on the client to fake evidence the snapshot
      omitted.
 - **100% UI coverage remains.** `ui/test/style.test.ts` currently pins Primer
   hexes, 248px columns, 44px header, and Unicode sub-icons. Those tests
@@ -724,9 +726,9 @@ Out of scope for this document to land; constraints for whoever does:
   face.
 - Command palette: v1 or v1.1. Recommended: v1, because it replaces
   `prompt` / `alert` and is the AI-native home for interrupt / pass.
-- How hero cards get `last_run` and diagrams: enrich `CardRef` vs lazy
-  fetch. Recommended: enrich `CardRef` with a short run summary; lazy-fetch
-  the body only when a diagram thumbnail is needed.
+- Hero-card diagrams: lazy-fetch the card body only when a diagram
+  thumbnail is needed. (`CardRef.last_run` is settled: the snapshot
+  carries the compact run summary.)
 - Dependency threads as SVG across the scroller vs highlight-only. Threads
   are the visually rich default; fall back to rings if the scroller makes
   edges unreadable.
