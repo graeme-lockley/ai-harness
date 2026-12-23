@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -34,6 +35,10 @@ type fakeGit struct {
 	cloneErr error
 	clones   []string
 	setup    func(tmp string)
+
+	status    Status
+	statusErr error
+	statuses  []string
 }
 
 func (f *fakeGit) Clone(_ context.Context, remote, dir string) (string, error) {
@@ -48,6 +53,11 @@ func (f *fakeGit) Clone(_ context.Context, remote, dir string) (string, error) {
 		f.setup(dir)
 	}
 	return "c0", nil
+}
+
+func (f *fakeGit) Status(_ context.Context, dir string) (Status, error) {
+	f.statuses = append(f.statuses, dir)
+	return f.status, f.statusErr
 }
 
 func TestEnsure_ClonesOnFirstUse(t *testing.T) {
@@ -253,4 +263,74 @@ func TestExec_Clone(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, ".ai-harness", "harness.yaml")); err != nil {
 		t.Fatalf("clone missing files: %v", err)
 	}
+}
+
+func TestSession_Status(t *testing.T) {
+	want := Status{
+		Branch: "main", Commit: "c1", Upstream: "origin/main", Ahead: 1, Behind: 2,
+		Files: []File{{Path: "a.txt", XY: ".M"}, {Path: "b.txt", XY: "R.", RenamedFrom: "c.txt"}},
+	}
+	g := &fakeGit{status: want}
+	s := &Session{dir: "/ws/session", git: g, spec: Spec{Name: "acme/tools"}}
+	got, err := s.Status(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("status = %+v, want %+v", got, want)
+	}
+	if len(g.statuses) != 1 || g.statuses[0] != "/ws/session" {
+		t.Errorf("status calls = %v", g.statuses)
+	}
+}
+
+func TestSession_StatusError(t *testing.T) {
+	s := &Session{dir: "/ws/session", git: &fakeGit{statusErr: errors.New("status failed")}}
+	if _, err := s.Status(context.Background()); err == nil || err.Error() != "status failed" {
+		t.Fatalf("err = %v, want status failed", err)
+	}
+}
+
+func TestExec_Status(t *testing.T) {
+	ctx := context.Background()
+	bare := testgit.Bare(t, "main", map[string]string{"a.txt": "a\n", "ren.txt": "r\n"})
+	dir := filepath.Join(t.TempDir(), "session")
+	if _, err := (Exec{}).Clone(ctx, bare, dir); err != nil {
+		t.Fatal(err)
+	}
+	testgit.Commit(t, bare, "main", "REMOTE.md", "r\n")
+	testgit.Run(t, dir, "fetch", "origin")
+	testgit.Write(t, filepath.Join(dir, "LOCAL.md"), "l\n")
+	testgit.Run(t, dir, "add", "LOCAL.md")
+	testgit.Run(t, dir, "-c", "commit.gpgsign=false", "commit", "-m", "local")
+	testgit.Write(t, filepath.Join(dir, "a.txt"), "changed\n")
+	testgit.Run(t, dir, "mv", "ren.txt", "renamed.txt")
+	testgit.Write(t, filepath.Join(dir, "new.txt"), "new\n")
+
+	got, err := (Exec{}).Status(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Status{
+		Branch: "main", Commit: rev(t, dir, "HEAD"), Upstream: "origin/main", Ahead: 1, Behind: 1,
+		Files: []File{
+			{Path: "a.txt", XY: ".M"},
+			{Path: "renamed.txt", XY: "R.", RenamedFrom: "ren.txt"},
+			{Path: "new.txt", XY: "??"},
+		},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("status = %+v, want %+v", got, want)
+	}
+}
+
+func TestExec_StatusError(t *testing.T) {
+	if _, err := (Exec{}).Status(context.Background(), t.TempDir()); err == nil {
+		t.Fatal("expected status outside a repo to fail")
+	}
+}
+
+func rev(t *testing.T, dir, ref string) string {
+	t.Helper()
+	return strings.TrimSpace(testgit.Run(t, dir, "rev-parse", ref))
 }

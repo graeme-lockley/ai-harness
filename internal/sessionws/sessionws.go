@@ -27,6 +27,7 @@ type Spec struct {
 // Git is the git subset the session workspace uses.
 type Git interface {
 	Clone(ctx context.Context, remote, dir string) (commit string, err error)
+	Status(ctx context.Context, dir string) (Status, error)
 }
 
 // Projects looks a served project up by name.
@@ -57,8 +58,33 @@ type Session struct {
 	log  *slog.Logger
 }
 
+// File is one dirty path of the session clone, in git's porcelain v2 order.
+type File struct {
+	Path        string
+	XY          string // index/worktree code: ".M", "M.", "R.", "??" for untracked, …
+	RenamedFrom string // the original path of a rename or copy; empty otherwise
+}
+
+// Status is the session clone's checked-out branch (or detached HEAD), commit, upstream and
+// ahead/behind counts, and dirty set.
+type Status struct {
+	Branch   string
+	Detached bool // Branch is empty exactly when Detached
+	Commit   string
+	Upstream string // empty when the branch has no upstream
+	Ahead    int    // 0 when there is no upstream
+	Behind   int    // 0 when there is no upstream
+	Files    []File
+}
+
 // Dir is the session clone's directory.
 func (s *Session) Dir() string { return s.dir }
+
+// Status reads the session clone's branch, commit, upstream and dirty set. It is read-only and
+// cheap enough to call after every Pi tool call.
+func (s *Session) Status(ctx context.Context) (Status, error) {
+	return s.git.Status(ctx, s.dir)
+}
 
 // Ensure returns the served project's session workspace, cloning it on first use. Later calls
 // reuse the clone exactly as it is: nothing is fetched, reset or logged.
