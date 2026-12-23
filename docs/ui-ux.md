@@ -171,7 +171,9 @@ red danger, and the issue-page drawer.
   (`branch`/`sha`/`url`/`kv` with full values and copy for branch/sha), the
   last-run outcome and `×N` attempts. Tabs: Plan (default: Task graph, Tasks,
   Acceptance criteria, Risks, with dependencies at the top), Body (full
-  markdown + Mermaid), Edit (raw file), Log (full follow), Raw
+  markdown + Mermaid), Edit (raw file), Log (full follow of the selected run:
+  structured transcript for agent runs, ANSI terminal text for command/land
+  runs, thinking/tool-result filters, follow / jump-to-live), Raw
   (`JSON.stringify`). The frontmatter table is gone. New card is a modal that
   asks for a template name and a markdown body.
 
@@ -741,7 +743,10 @@ decision as pure DOM-free builders (`drawerTitle`, `drawerMeta`, `nowStrip`,
 `tailLines`, `factList`, `runOutcome`, `evidenceHTML`, `sections`,
 `planHTML`); `ui/src/runs.js` owns the Log tab's run picker and timed run
 header as pure builders (`runState`, `runMark`, `runLabel`, `runPickerHTML`,
-`pickRun`, `formatStamp`, `runHeaderHTML`); `main.js` only injects them and
+`pickRun`, `formatStamp`, `runHeaderHTML`); `ui/src/transcript.js` owns the
+transcript builders (`toolIcon`, `keyArg`, `durationText`, `gutterLabel`,
+`nearBottom`, `exitCodeText`, `entryHTML`, `transcriptHTML`) and
+`ui/src/ansi.js` owns chunk-safe `ansiHTML`; `main.js` only injects them and
 owns sockets and clipboard.
 
 1. **Sheet.** Full-height sheet over the board with a `#scrim`: `top: 0`,
@@ -770,21 +775,35 @@ owns sockets and clipboard.
    lists sit at the top of this tab. The default stays Plan even while running.
 6. **Secondary tabs.** Body renders the full markdown + Mermaid; Edit keeps
    the raw YAML+markdown textarea and stale-revision banner; Log keeps the
-   full live follow of the selected run behind the run picker (`#run-picker`)
-   and timed header (`#run-head`). The picker lists every run newest-first,
-   labelled `Column · Step [· Kind] · attempt N` with a live/ok/bad state
-   mark, defaults to the run in flight else the latest, and keeps the
-   operator's selection when a new run appears. The header shows
+   full live follow of the selected run behind the run picker (`#run-picker`),
+   timed header (`#run-head`) and filter/follow controls. The picker lists
+   every run newest-first, labelled `Column · Step [· Kind] · attempt N` with
+   a live/ok/bad state mark, defaults to the run in flight else the latest,
+   and keeps the operator's selection when a new run appears. The header shows
    `column · step`, model (agent runs only), `×N` past attempt 1 and
    `started <local time>`, ticking a live elapsed while in flight or showing
-   `ended <local time> · took <duration>` and the outcome mark once ended.
-   Selecting a row loads that run's log — the live run over
-   `WS /ws/logs?run=`, an ended run once from `GET /logs?run=`, and a run
-   with no log as `no_run_log` in `#log-status` with the header still
-   visible. `ui/src/runs.js` holds the picker and header decisions
-   (`runState`, `runMark`, `runLabel`, `runPickerHTML`, `pickRun`,
-   `formatStamp`, `runHeaderHTML`); Raw keeps `JSON.stringify` until a
-   designed Run timeline lands. Fields are no longer a frontmatter table.
+   `ended <local time> · took <duration>` and the outcome mark once ended;
+   command and land runs also show their exit code.
+   Selecting a row requests `format=transcript` — the live run over
+   `WS /ws/logs?run=…&format=transcript`, an ended run once from
+   `GET /logs?run=…&format=transcript`, and a run with no log as
+   `no_run_log` in `#log-status` with the header still visible. Agent runs
+   render entries as they land: assistant text as sanitised markdown,
+   thinking muted and collapsed to its first line, tool calls as compact rows
+   (icon, name, key argument, duration, ok/failed mark, collapsed result with
+   a truncation notice; failed calls rust and open by default, a running call
+   spins), and retry/error/settled/stderr/note as quiet system rows (errors
+   rust). A time gutter offsets each entry from the run's start with local time
+   on hover. Filters hide/show thinking and tool results; follow sticks to the
+   bottom while live and a `jump to live` control appears when scrolled up.
+   Command and land runs fall back to terminal text with ANSI colours mapped
+   to the token palette, `harness:` lines styled as quiet notes, rendered
+   incrementally as chunks arrive. `ui/src/runs.js` holds the picker and
+   header decisions (`runState`, `runMark`, `runLabel`, `runPickerHTML`,
+   `pickRun`, `formatStamp`, `runHeaderHTML`),
+   `ui/src/transcript.js` holds the transcript builders, and `ui/src/ansi.js`
+   holds `ansiHTML`. Raw keeps `JSON.stringify`. Fields are no longer a
+   frontmatter table.
 
 Pine marks the active tab; the Primer coral underline is gone.
 
@@ -964,13 +983,25 @@ Out of scope for this document to land; constraints for whoever does:
   tab's pure vocabulary (`runState`, `runMark`, `runLabel`, `runPickerHTML`,
   `pickRun`, `formatStamp`, `runHeaderHTML`); `main.js` fetches
   `GET /cards/{id}/runs` in `refreshCard()`, resolves the sticky selection
-  with `pickRun`, follows the selected live run over `WS /ws/logs?run=`,
-  reads an ended run once from `GET /logs?run=`, re-fetches the list on an
-  `end` message so the picker flips to the ended state, and repaints the live
-  `#run-head` elapsed on the existing tick timer. `ui/test/runs.test.ts` pins
-  the state, mark, label, picker, selection, stamp and header branches and
-  `style.test.ts` pins the empty collapse, run-state tokens, active row and
-  tabular header elapsed.
+  with `pickRun`, re-fetches the list on an `end` message so the picker flips
+  to the ended state, and repaints the live `#run-head` elapsed on the
+  existing tick timer. `ui/test/runs.test.ts` pins the state, mark, label,
+  picker, selection, stamp and header branches and `style.test.ts` pins the
+  empty collapse, run-state tokens, active row and tabular header elapsed.
+- **Run timeline shipped.** `ui/src/transcript.js` owns the Log tab's
+  transcript vocabulary (`toolIcon`, `keyArg`, `durationText`, `gutterLabel`,
+  `nearBottom`, `exitCodeText`, `entryHTML`, `transcriptHTML`); `entryHTML`
+  renders exactly one entry so `main.js` appends per entry and merges a tool
+  end onto its start row instead of re-rendering. `ui/src/ansi.js` owns
+  chunk-safe `ansiHTML`, carrying open SGR styles and a dangling escape across
+  text-log chunks. `main.js` requests `format=transcript`, renders agent runs
+  as transcript entries and command/land runs as terminal text, owns the
+  thinking/tool-result filters, follow scroll and `jump to live` control, and
+  styles `harness:` terminal lines as notes while `#run-head` carries the exit
+  code. `ui/test/transcript.test.ts` and `ui/test/ansi.test.ts` cover every
+  builder and edge case; `style.test.ts` pins the `.run-*`/`.terminal` tokens,
+  the ANSI token classes, the extended no-raw-colour scan and the static
+  spinner under reduced motion.
 - **Card prose is ours.** `ui/public/prose.css` styles `.prose` in the same
   tokens, replacing `github-markdown-css`; keep DOMPurify + strict Mermaid
   (`ui/src/main.js`). Mermaid on the *board* (thumbnails) uses the same
