@@ -620,7 +620,8 @@ The pool is the heartbeat. It is a presence strip, not a GitHub label row.
 - The occupied seat and the hero card on the board are the same object
   visually (same breath, same elapsed). Do not repeat the UUID in both.
 - Model is on the card, not on the seat.
-- Resize is a command (`a` then a number) or a stepper, never `prompt()`.
+- Resize is a command (`a` then a number) or a stepper, never `prompt()`;
+  a rejected resize shows an inline notice that fades, never `alert()`.
 - Interrupt, if the API allows it, is on the hero card and in the
   palette, not a hidden slot menu.
 
@@ -726,6 +727,17 @@ Out of scope for this document to land; constraints for whoever does:
   unchanged for the follow-up cards. Schibsted Grotesk ships as
   `font.woff2`, card prose is `ui/public/prose.css`, and the first Lucide
   subset is behind `icon()` in `ui/src/icons.js`.
+- **Agent pool ships as seats, a stepper and an inline notice.**
+  `ui/src/seats.js` owns the pool rules (`truncate`, `cardIndex`,
+  `seatModel`, `poolStep`) and `ui/src/html.js` renders one seat per slot
+  from the board snapshot's `CardRef` (including `last_run`) with no
+  per-card fetch. The header carries a − / + stepper that only sends a
+  real pool change and a `#pool-notice` span that fades resize failures
+  inline (`ui/src/notice.js`) instead of `prompt()` / `alert()`. Held
+  seats widen to show the truncated title and column when the pool is
+  four or fewer; otherwise the title stays in the tooltip and below 900px
+  the seats collapse to a `held / slots` count. A held card that is not on
+  the selected board's snapshot falls back to its short id.
 - **100% UI coverage remains.** `ui/test/style.test.ts` asserts the token
   palette, the no-raw-colour scan, the canvas header, the self-hosted font
   and the retargeted rails/spacing decisions; `icons.test.ts`,
@@ -749,8 +761,10 @@ Out of scope for this document to land; constraints for whoever does:
 
 - Peek (`Space`) vs only the drawer. Recommended: both, with peek = hero
   face.
-- Command palette: v1 or v1.1. Recommended: v1, because it replaces
-  `prompt` / `alert` and is the AI-native home for interrupt / pass.
+- Command palette: v1 or v1.1. Recommended: v1, as the AI-native home
+  for interrupt / pass and the remaining `confirm()` delete/restart
+  dialogs. The agent-pool stepper and inline notice already replaced
+  `prompt()` / `alert()` for resize, so the palette no longer owns that.
 - Hero-card diagrams: lazy-fetch the card body only when a diagram
   thumbnail is needed. (`CardRef.last_run` is settled: the snapshot
   carries the compact run summary.)
