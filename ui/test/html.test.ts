@@ -107,25 +107,33 @@ describe("cardHTML, listHTML, holdingHTML", () => {
 });
 
 describe("subHTML", () => {
-  test("subHTML labels, counts and marks each state", () => {
+  test("subHTML renders the cards and drops the band chrome", () => {
     const col = { id: "build", doing: [card(), card({ id: "386573dd-aaaa-bbbb-cccc-000000000002" })] };
     const html = subHTML(col, "doing", ctx());
     expect(html).toContain(`class="sub sub-doing"`);
-    expect(html).toContain(`<span class="sub-icon" aria-hidden="true">◐</span>`);
-    expect(html).toContain(`<span class="sub-label">doing</span>`);
-    expect(html).toContain(`<span class="sub-count">2</span>`);
     expect(html).toContain(`data-id="${ID}"`);
-    expect(subHTML({ id: "build" }, "ready", ctx())).toContain(`class="sub sub-ready"`);
-    expect(subHTML({ id: "build", done: [card()] }, "done", ctx())).toContain(`<span class="sub-count">1</span>`);
-    expect(subHTML({ id: "build", published: [] }, "published", ctx())).toContain(`<span class="sub-count">0</span>`);
+    expect(html).not.toContain("sub-name");
+    expect(html).not.toContain("sub-icon");
+    expect(html).not.toContain("sub-label");
+    expect(html).not.toContain("sub-count");
   });
 
-  test("an empty band states what is missing instead of a dash", () => {
-    const empties = { ready: "nothing waiting", doing: "nothing in progress", done: "nothing done", published: "nothing published" };
-    for (const [sub, sentence] of Object.entries(empties)) {
-      const html = subHTML({ id: "build", [sub]: [] }, sub, ctx());
-      expect(html).toContain(`<div class="empty">${sentence}</div>`);
-      expect(html).not.toContain("\u2014");
+  test("empty sub-columns do not render", () => {
+    expect(subHTML({ id: "build", ready: [] }, "ready", ctx())).toBe("");
+    expect(subHTML({ id: "build" }, "done", ctx())).toBe("");
+    const html = boardHTML(
+      {
+        draft: [],
+        entry: "build",
+        columns: [{ id: "build", action: "agent", wip: 2, gates: [], publish: "keep", full: false, ready: [], doing: [ref()], done: [], published: [] }],
+        closed: [],
+      },
+      ctx(),
+    );
+    expect(html.match(/class="sub /g)?.length).toBe(1);
+    expect(html).toContain(`class="sub sub-doing"`);
+    for (const sentence of ["nothing waiting", "nothing in progress", "nothing done", "nothing published"]) {
+      expect(html).not.toContain(sentence);
     }
   });
 
@@ -214,6 +222,62 @@ describe("boardHTML", () => {
     expect(html).not.toContain("cmeta");
     expect(html).not.toContain("wip 2 · gates:");
     expect(html).not.toContain("build · wip 2 · gates: go, ui-test · publish: keep");
+  });
+
+  test("the stepper counts every shown state", () => {
+    const html = boardHTML(
+      {
+        draft: [],
+        entry: "build",
+        columns: [
+          column({
+            wip: 3,
+            ready: [ref()],
+            doing: [ref({ id: "11111111-aaaa-bbbb-cccc-000000000002" })],
+            done: [],
+            published: [ref({ id: "22222222-aaaa-bbbb-cccc-000000000002" })],
+          }),
+        ],
+        closed: [],
+      },
+      ctx(),
+    );
+    expect(html).toContain(`<div class="cstep">`);
+    for (const [sub, count, iconName] of [
+      ["ready", 1, "circle"],
+      ["doing", 1, "circle-dot"],
+      ["done", 0, "check"],
+      ["published", 1, "upload"],
+    ] as const) {
+      expect(html).toContain(`<span class="step step-${sub}" title="${sub} ${count}">`);
+      expect(html).toContain(`class="lucide lucide-${iconName}"`);
+      expect(html).toContain(`<span class="step-count">${count}</span>`);
+    }
+  });
+
+  test("a keep column with no published cards has no published step", () => {
+    const keep = boardHTML(
+      {
+        draft: [],
+        entry: "build",
+        columns: [column({ id: "review", action: "human", publish: "keep", ready: [ref()], published: [] })],
+        closed: [],
+      },
+      ctx(),
+    );
+    expect(keep).not.toContain("step-published");
+    expect(keep).not.toContain("sub-published");
+
+    const land = boardHTML(
+      {
+        draft: [],
+        entry: "build",
+        columns: [column({ id: "land", action: "command", publish: "land", published: [] })],
+        closed: [],
+      },
+      ctx(),
+    );
+    expect(land).toContain(`<span class="step step-published" title="published 0">`);
   });
 
   test("a board with no stranded cards omits the stranded column", () => {

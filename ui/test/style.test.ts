@@ -114,8 +114,8 @@ describe("state colour", () => {
 });
 
 describe("centring", () => {
-  test("pills, slot chips, tags, deps and sub-column counts sit on their line's centre", () => {
-    for (const selector of [".pill", ".slot", ".tag", ".dep", ".sub-count"]) {
+  test("pills, slot chips, tags and deps sit on their line's centre", () => {
+    for (const selector of [".pill", ".slot", ".tag", ".dep"]) {
       expect(decl(selector, "display")).toBe("inline-flex");
       expect(decl(selector, "align-items")).toBe("center");
       expect(decl(selector, "line-height")).toBe("18px");
@@ -138,7 +138,8 @@ describe("type", () => {
   });
 
   test("counts, elapsed and ids use tabular figures", () => {
-    expect(decl(".sub-count", "font-variant-numeric")).toBe("tabular-nums");
+    expect(decl(".cwip", "font-variant-numeric")).toBe("tabular-nums");
+    expect(decl(".cstep", "font-variant-numeric")).toBe("tabular-nums");
     expect(decl(".slot", "font-variant-numeric")).toBe("tabular-nums");
     expect(decl(".slot .elapsed", "font-variant-numeric")).toBe("tabular-nums");
     expect(decl(".card .m", "font-variant-numeric")).toBe("tabular-nums");
@@ -176,11 +177,16 @@ describe("rails and spacing", () => {
     for (const colour of rails) expect(["var(--rust)", "var(--ochre)", "var(--pine)"]).not.toContain(colour);
   });
 
-  test("the band label centres its icon and pushes the count right", () => {
-    expect(decl(".sub-name", "display")).toBe("flex");
-    expect(decl(".sub-name", "align-items")).toBe("center");
-    expect(decl(".sub-name", "gap")).toBe("var(--space-1)");
-    expect(decl(".sub-count", "margin-left")).toBe("auto");
+  test("the header stepper centres its icons and counts", () => {
+    expect(decl(".cstep", "display")).toBe("flex");
+    expect(decl(".cstep", "align-items")).toBe("center");
+    expect(decl(".cstep", "gap")).toBe("var(--space-2)");
+    expect(decl(".step", "display")).toBe("inline-flex");
+    expect(decl(".step", "align-items")).toBe("center");
+  });
+
+  test("groups are separated by a hairline", () => {
+    expect(decl(".sub + .sub", "border-top")).toBe("1px solid var(--hairline)");
   });
 
   test("the board spacing is the tuned one", () => {

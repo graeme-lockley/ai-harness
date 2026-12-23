@@ -139,19 +139,25 @@ export function cardHTML(c, where, { selected, positions, index = new Map() }) {
   return `<div class="${cls.join(" ")}" data-id="${c.id}"><div class="t">${esc(c.title)}</div><div class="m">${tags.join("")}</div></div>`;
 }
 
-// The per-state table for a sub-column: its icon and the sentence an empty band shows. Colour is
-// never the only cue, so every band carries an icon, a label and a count in the markup.
+// The per-state icon table. The header stepper carries the icons and counts; the body shows
+// only non-empty groups, in flow order, with their per-state left rail.
 const SUB_STATES = {
-  ready: { icon: "○", empty: "nothing waiting" },
-  doing: { icon: "◐", empty: "nothing in progress" },
-  done: { icon: "✓", empty: "nothing done" },
-  published: { icon: "⇪", empty: "nothing published" },
+  ready: { icon: "circle" },
+  doing: { icon: "circle-dot" },
+  done: { icon: "check" },
+  published: { icon: "upload" },
 };
 
+function shownStates(col) {
+  const subs = ["ready", "doing", "done"];
+  if (col.publish !== "keep" || col.published?.length) subs.push("published");
+  return subs;
+}
+
 export function subHTML(col, sub, ctx) {
-  const state = SUB_STATES[sub];
   const cards = col[sub] || [];
-  return `<div class="sub sub-${sub}"><div class="sub-name"><span class="sub-icon" aria-hidden="true">${state.icon}</span><span class="sub-label">${sub}</span><span class="sub-count">${cards.length}</span></div>${listHTML(cards, `${col.id}/${sub}`, ctx, state.empty)}</div>`;
+  if (!cards.length) return "";
+  return `<div class="sub sub-${sub}">${listHTML(cards, `${col.id}/${sub}`, ctx)}</div>`;
 }
 
 export function listHTML(cards, where, ctx, empty = "nothing here") {
@@ -165,15 +171,20 @@ export function holdingHTML(name, cards, ctx) {
 function columnHeadHTML(col, board) {
   const entry = col.id === board.entry ? `<span class="centry" aria-label="entry">${icon("log-in")}</span>` : "";
   const publish = col.publish === "land" ? `<span class="cpub" aria-label="land">${icon("git-merge")}</span>` : "";
-  return `<div class="chead" tabindex="0">${actionMark(col)}<span class="cname">${esc(displayName(col.id))}</span>${entry}${publish}<span class="cwip${col.full ? " limit" : ""}">${esc(wipText(col))}</span></div>`;
+  const steps = shownStates(col)
+    .map((sub) => {
+      const count = col[sub]?.length || 0;
+      return `<span class="step step-${sub}" title="${sub} ${count}">${icon(SUB_STATES[sub].icon)}<span class="step-count">${count}</span></span>`;
+    })
+    .join("");
+  return `<div class="chead" tabindex="0">${actionMark(col)}<span class="cname">${esc(displayName(col.id))}</span>${entry}${publish}<span class="cwip${col.full ? " limit" : ""}">${esc(wipText(col))}</span><div class="cstep">${steps}</div></div>`;
 }
 
 export function boardHTML(b, ctx) {
   const indexed = { ...ctx, index: ctx.index || depIndex(b) };
   const parts = [holdingHTML("draft", b.draft, indexed)];
   for (const col of b.columns) {
-    const subs = ["ready", "doing", "done"];
-    if (col.publish !== "keep" || col.published?.length) subs.push("published");
+    const subs = shownStates(col);
     parts.push(`<div class="column${col.full ? " at-limit" : ""}">
       ${columnHeadHTML(col, b)}
       ${subs.map((s) => subHTML(col, s, indexed)).join("")}
