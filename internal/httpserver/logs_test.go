@@ -21,18 +21,21 @@ import (
 	"github.com/graeme-lockley/ai-harness/api"
 	"github.com/graeme-lockley/ai-harness/internal/boardstream"
 	"github.com/graeme-lockley/ai-harness/internal/cards"
+	"github.com/graeme-lockley/ai-harness/internal/execute"
 	"github.com/graeme-lockley/ai-harness/internal/httpserver"
 	"github.com/graeme-lockley/ai-harness/internal/runtime"
 )
 
 // stubLogs finds run for every query it is asked, recording them, and ends it when ended is set.
 type stubLogs struct {
-	mu    sync.Mutex
-	run   cards.LogRun
-	byID  cards.LogRun
-	err   error
-	asked []string
-	ended bool
+	mu       sync.Mutex
+	run      cards.LogRun
+	byID     cards.LogRun
+	err      error
+	asked    []string
+	ended    bool
+	record   func(id, path string) error
+	recorded []string
 }
 
 func (l *stubLogs) RunLog(_ context.Context, ref string, slot *int) (cards.LogRun, error) {
@@ -56,6 +59,17 @@ func (l *stubLogs) RunEnded(_ context.Context, id string) (string, bool, error) 
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return "ok", l.ended, nil
+}
+
+func (l *stubLogs) RecordTranscript(_ context.Context, id, path string) error {
+	l.mu.Lock()
+	l.recorded = append(l.recorded, id+" "+path)
+	hook := l.record
+	l.mu.Unlock()
+	if hook != nil {
+		return hook(id, path)
+	}
+	return nil
 }
 
 func (l *stubLogs) end() {
@@ -466,5 +480,151 @@ func TestLogStreamTranscriptFallback(t *testing.T) {
 	}
 	if _, _, err := c.Read(ctx); websocket.CloseStatus(err) != websocket.StatusNormalClosure {
 		t.Errorf("close = %v", err)
+	}
+}
+
+func TestReadLog_RebuildTranscript(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "r1.log")
+	if err := os.WriteFile(path, []byte("plain log\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	events := `{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"hello"}]}}` + "\n" +
+		`not json` + "\n" +
+		`{"type":"agent_settled"}` + "\n"
+	if err := os.WriteFile(execute.EventsFile(path), []byte(events), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	started, ended := "2026-01-02T03:04:05Z", "2026-01-02T03:04:15Z"
+	run := cards.LogRun{Card: "c1", Run: "r1", Step: "action", Path: path, StartedAt: started, EndedAt: ended}
+	logs := &stubLogs{run: run, byID: run}
+	logs.record = func(id, p string) error {
+		logs.mu.Lock()
+		logs.run.Transcript = p
+		logs.byID.Transcript = p
+		logs.mu.Unlock()
+		return nil
+	}
+	buf := &syncLogs{}
+	log := slog.New(slog.NewJSONHandler(buf, nil))
+	srv := httpserver.New(runtime.New("", 1, "", ""), nil, nil, &stubCards{}, log)
+	srv.SetLogs(logs)
+
+	target := execute.TranscriptFile(path)
+	got := readLog(t, srv, "run=r1&format=transcript")
+	info, err := os.Stat(target)
+	if err != nil {
+		t.Fatalf("transcript not cached: %v", err)
+	}
+	want := api.RunLogRead{Card: "c1", Run: "r1", Step: "action", Format: api.RunLogReadFormatTranscript,
+		Size: info.Size(),
+		Entries: []api.TranscriptEntry{
+			{At: started, Kind: api.TranscriptEntryKindText, Text: "hello"},
+			{At: ended, Kind: api.TranscriptEntryKindSettled},
+		}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("rebuilt = %+v, want %+v", got, want)
+	}
+	if fmt.Sprint(logs.recorded) != "[r1 "+target+"]" {
+		t.Errorf("recorded = %v", logs.recorded)
+	}
+	rebuilt := records(buf, "transcript rebuilt")
+	if len(rebuilt) != 1 || rebuilt[0]["run"] != "r1" || rebuilt[0]["card"] != "c1" || rebuilt[0]["entries"] != float64(2) {
+		t.Errorf("transcript rebuilt records = %v", rebuilt)
+	}
+
+	if err := os.Remove(execute.EventsFile(path)); err != nil {
+		t.Fatal(err)
+	}
+	if got := readLog(t, srv, "run=r1&format=transcript"); !reflect.DeepEqual(got, want) {
+		t.Errorf("cached = %+v, want %+v", got, want)
+	}
+	if len(logs.recorded) != 1 {
+		t.Errorf("recorded %d times, want once", len(logs.recorded))
+	}
+}
+
+func TestReadLog_RebuildTranscript_EmptyOrMalformedEvents(t *testing.T) {
+	for name, content := range map[string]string{
+		"empty":     "",
+		"malformed": "not json\n{bad}\n",
+	} {
+		path := writeLog(t, "plain log\n")
+		if err := os.WriteFile(execute.EventsFile(path), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		run := cards.LogRun{Card: "c1", Run: "r1", Step: "action", Path: path,
+			StartedAt: "2026-01-02T03:04:05Z", EndedAt: "2026-01-02T03:04:15Z"}
+		logs := &stubLogs{run: run, byID: run}
+		srv := logsServer(logs)
+		got := readLog(t, srv, "run=r1&format=transcript")
+		if got.Format != api.RunLogReadFormatTranscript || got.Entries == nil || len(got.Entries) != 0 || got.Content != "" {
+			t.Errorf("%s: got %+v", name, got)
+		}
+		if len(logs.recorded) != 1 {
+			t.Errorf("%s: recorded %d times", name, len(logs.recorded))
+		}
+	}
+}
+
+func TestReadLog_RebuildTranscript_LiveUntouched(t *testing.T) {
+	path := writeLog(t, "live log\n")
+	if err := os.WriteFile(execute.EventsFile(path), []byte(`{"type":"agent_settled"}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run := cards.LogRun{Card: "c1", Run: "r1", Step: "action", Path: path, Running: true}
+	logs := &stubLogs{run: run, byID: run}
+	srv := logsServer(logs)
+	got := readLog(t, srv, "run=r1&format=transcript")
+	if got.Format != api.RunLogReadFormatText || got.Content != "live log\n" {
+		t.Errorf("live run = %+v", got)
+	}
+	if len(logs.recorded) != 0 {
+		t.Errorf("live run was recorded: %v", logs.recorded)
+	}
+	if _, err := os.Stat(execute.TranscriptFile(path)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("live run wrote a transcript: %v", err)
+	}
+}
+
+func TestReadLog_RebuildTranscript_Errors(t *testing.T) {
+	validEvents := []byte(`{"type":"agent_settled"}` + "\n")
+	for _, tc := range []struct {
+		name  string
+		setup func(t *testing.T, path string) cards.LogRun
+	}{
+		{"bad started_at", func(t *testing.T, path string) cards.LogRun {
+			os.WriteFile(execute.EventsFile(path), validEvents, 0o644)
+			return cards.LogRun{Card: "c1", Run: "r1", Path: path, StartedAt: "bad", EndedAt: "2026-01-02T03:04:15Z"}
+		}},
+		{"bad ended_at", func(t *testing.T, path string) cards.LogRun {
+			os.WriteFile(execute.EventsFile(path), validEvents, 0o644)
+			return cards.LogRun{Card: "c1", Run: "r1", Path: path, StartedAt: "2026-01-02T03:04:05Z", EndedAt: "bad"}
+		}},
+		{"unreadable events", func(t *testing.T, path string) cards.LogRun {
+			events := execute.EventsFile(path)
+			os.WriteFile(events, validEvents, 0o644)
+			os.Chmod(events, 0)
+			return cards.LogRun{Card: "c1", Run: "r1", Path: path, StartedAt: "2026-01-02T03:04:05Z", EndedAt: "2026-01-02T03:04:15Z"}
+		}},
+		{"events is a directory", func(t *testing.T, path string) cards.LogRun {
+			os.Mkdir(execute.EventsFile(path), 0o755)
+			return cards.LogRun{Card: "c1", Run: "r1", Path: path, StartedAt: "2026-01-02T03:04:05Z", EndedAt: "2026-01-02T03:04:15Z"}
+		}},
+		{"record fails", func(t *testing.T, path string) cards.LogRun {
+			os.WriteFile(execute.EventsFile(path), validEvents, 0o644)
+			return cards.LogRun{Card: "c1", Run: "r1", Path: path, StartedAt: "2026-01-02T03:04:05Z", EndedAt: "2026-01-02T03:04:15Z"}
+		}},
+	} {
+		path := filepath.Join(t.TempDir(), "r1.log")
+		os.WriteFile(path, []byte("plain\n"), 0o644)
+		run := tc.setup(t, path)
+		logs := &stubLogs{run: run, byID: run}
+		if tc.name == "record fails" {
+			logs.record = func(string, string) error { return errors.New("db locked") }
+		}
+		if got := errorCode(get(t, logsServer(logs), "/logs?run=r1&format=transcript")); got != "500 internal" {
+			t.Errorf("%s: got %q, want 500 internal", tc.name, got)
+		}
 	}
 }

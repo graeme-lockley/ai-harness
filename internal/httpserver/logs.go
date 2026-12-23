@@ -9,26 +9,35 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
+	"time"
 
 	"github.com/coder/websocket"
 
 	"github.com/graeme-lockley/ai-harness/api"
 	"github.com/graeme-lockley/ai-harness/internal/boardstream"
 	"github.com/graeme-lockley/ai-harness/internal/cards"
+	"github.com/graeme-lockley/ai-harness/internal/execute"
+	"github.com/graeme-lockley/ai-harness/internal/runner"
 )
 
 // MaxLogRead is the most bytes GET /logs returns, and its default.
 const MaxLogRead = 1 << 20
 
-// Test seam — overridden in tests only.
-var statFile = (*os.File).Stat
+// Test seams — overridden in tests only.
+var (
+	statFile       = (*os.File).Stat
+	createTempFile = os.CreateTemp
+	renameFile     = os.Rename
+)
 
 // RunLogs finds run logs and how their runs ended.
 type RunLogs interface {
 	RunLog(ctx context.Context, ref string, slot *int) (cards.LogRun, error)
 	RunLogByID(ctx context.Context, id string) (cards.LogRun, error)
 	RunEnded(ctx context.Context, id string) (outcome string, ended bool, err error)
+	RecordTranscript(ctx context.Context, id, path string) error
 }
 
 // SetLogs serves GET /logs and the log stream through l; until it is called they are
@@ -110,17 +119,74 @@ func (s *Server) handleReadLog(w http.ResponseWriter, r *http.Request) {
 	}
 	out := api.RunLogRead{Card: run.Card, Run: run.Run, Step: run.Step, Running: run.Running,
 		Format: api.RunLogReadFormatText, Entries: []api.TranscriptEntry{}}
-	if format == api.RunLogReadFormatTranscript && run.Transcript != "" {
-		out.Format = api.RunLogReadFormatTranscript
-		if err := readTranscript(run.Transcript, &out); err != nil {
-			writeError(w, http.StatusInternalServerError, "internal", err.Error())
+	if format == api.RunLogReadFormatTranscript {
+		if run.Transcript == "" && !run.Running {
+			path, ok, err := s.transcriptPath(r.Context(), run)
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "internal", err.Error())
+				return
+			}
+			if ok {
+				run.Transcript = path
+			}
+		}
+		if run.Transcript != "" {
+			out.Format = api.RunLogReadFormatTranscript
+			if err := readTranscript(run.Transcript, &out); err != nil {
+				writeError(w, http.StatusInternalServerError, "internal", err.Error())
+				return
+			}
+			writeJSON(w, http.StatusOK, out)
 			return
 		}
-	} else if err := readTail(run.Path, int64(limit), &out); err != nil {
+	}
+	if err := readTail(run.Path, int64(limit), &out); err != nil {
 		writeError(w, http.StatusInternalServerError, "internal", err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// transcriptPath rebuilds run's transcript from its saved events on first read, caches it beside
+// the log and records it on the run. An absent events file means the run has no transcript: ok
+// is false and the caller falls back to the text log.
+func (s *Server) transcriptPath(ctx context.Context, run cards.LogRun) (path string, ok bool, err error) {
+	events, err := os.Open(execute.EventsFile(run.Path))
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	defer events.Close()
+	start, err := time.Parse(time.RFC3339Nano, run.StartedAt)
+	if err != nil {
+		return "", false, err
+	}
+	end, err := time.Parse(time.RFC3339Nano, run.EndedAt)
+	if err != nil {
+		return "", false, err
+	}
+	target := execute.TranscriptFile(run.Path)
+	tmp, err := createTempFile(filepath.Dir(target), ".transcript-*")
+	if err != nil {
+		return "", false, err
+	}
+	defer os.Remove(tmp.Name())
+	n, err := runner.RebuildTranscript(events, tmp, start, end)
+	if err != nil {
+		_ = tmp.Close()
+		return "", false, err
+	}
+	_ = tmp.Close()
+	if err := renameFile(tmp.Name(), target); err != nil {
+		return "", false, err
+	}
+	if err := s.logs.RecordTranscript(ctx, run.Run, target); err != nil {
+		return "", false, err
+	}
+	s.log.InfoContext(ctx, "transcript rebuilt", "run", run.Run, "card", run.Card, "entries", n)
+	return target, true, nil
 }
 
 // readTranscript reads the whole transcript at path into out. A transcript not yet created is
