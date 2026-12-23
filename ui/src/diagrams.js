@@ -1,7 +1,7 @@
 // Mermaid rendering for card diagrams. The loader is injected so tests can drive parse,
 // render and failure paths without the 3.5 MB library; makeDiagrams memoises the promise so
 // Mermaid is loaded at most once and only when the root actually contains a pre.mermaid.
-export function makeDiagrams(load) {
+export function makeDiagrams(load, { quiet = false } = {}) {
   let loading;
   const loadOnce = () => {
     if (!loading) loading = Promise.resolve().then(load);
@@ -13,6 +13,10 @@ export function makeDiagrams(load) {
     if (!pres.length) return;
 
     const showError = (pre, heading, why) => {
+      if (quiet) {
+        pre.remove();
+        return;
+      }
       const box = document.createElement("div");
       box.className = "mermaid-error";
       const msg = document.createElement("strong");

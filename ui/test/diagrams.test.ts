@@ -100,3 +100,65 @@ describe("makeDiagrams", () => {
     expect(el.querySelector(".mermaid-error")).toBeNull();
   });
 });
+
+describe("makeDiagrams quiet cover mode", () => {
+  test("quiet mode renders parseable diagrams", async () => {
+    const seen: unknown[] = [];
+    const renderDiagrams = makeDiagrams(
+      async () => ({
+        parse: async () => true,
+        run: async (opts: { nodes: unknown[] }) => {
+          seen.push(...opts.nodes);
+        },
+      }),
+      { quiet: true },
+    );
+    const el = root('<pre class="mermaid">graph TD\n  A-->B</pre>');
+    await renderDiagrams(el);
+    expect(seen).toHaveLength(1);
+    expect(el.querySelectorAll("pre.mermaid")).toHaveLength(1);
+    expect(el.querySelector(".mermaid-error")).toBeNull();
+  });
+
+  test("quiet mode removes an unparseable diagram and adds no error box", async () => {
+    const renderDiagrams = makeDiagrams(
+      async () => ({
+        parse: async () => {
+          throw new Error("Parse error on line 2");
+        },
+        run: async () => {},
+      }),
+      { quiet: true },
+    );
+    const el = root('<pre class="mermaid">bad diagram</pre>');
+    await renderDiagrams(el);
+    expect(el.querySelector("pre.mermaid")).toBeNull();
+    expect(el.querySelector(".mermaid-error")).toBeNull();
+  });
+
+  test("quiet mode removes the diagram silently when the renderer cannot be loaded", async () => {
+    const renderDiagrams = makeDiagrams(
+      async () => {
+        throw new Error("chunk 404");
+      },
+      { quiet: true },
+    );
+    const el = root('<pre class="mermaid">graph TD\n  A-->B</pre>');
+    await renderDiagrams(el);
+    expect(el.querySelector("pre.mermaid")).toBeNull();
+    expect(el.querySelector(".mermaid-error")).toBeNull();
+  });
+
+  test("quiet mode still skips loading with no diagram", async () => {
+    let loads = 0;
+    const renderDiagrams = makeDiagrams(
+      async () => {
+        loads++;
+        return { parse: async () => true, run: async () => {} };
+      },
+      { quiet: true },
+    );
+    await renderDiagrams(root("<p>no diagrams here</p>"));
+    expect(loads).toBe(0);
+  });
+});
