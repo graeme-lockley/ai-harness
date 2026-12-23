@@ -281,11 +281,15 @@ describe("index.html studio sheet", () => {
     }
   });
 
-  test("the log tab carries the run picker and timed header between the head and the log", () => {
+  test("the log tab keeps the run switch and controls in a fixed top bar above the log", () => {
     const logTab = indexHTML.slice(indexHTML.indexOf(`id="tab-log"`), indexHTML.indexOf("</section>", indexHTML.indexOf(`id="tab-log"`)));
+    expect(logTab).toContain(`<details id="run-switch" class="run-switch">`);
+    expect(logTab).toContain(`<summary id="run-head" class="run-head" title="Switch run"></summary>`);
     expect(logTab).toContain(`<div id="run-picker" class="run-picker"></div>`);
-    expect(logTab).toContain(`<div id="run-head" class="run-head"></div>`);
-    expect(logTab.indexOf("log-head")).toBeLessThan(logTab.indexOf("run-picker"));
-    expect(logTab.indexOf("run-head")).toBeLessThan(logTab.indexOf(`id="d-log"`));
+    expect(logTab.indexOf("log-top")).toBeLessThan(logTab.indexOf("run-switch"));
+    expect(logTab.indexOf("run-head")).toBeLessThan(logTab.indexOf("run-picker"));
+    expect(logTab.indexOf(`id="log-status"`)).toBeGreaterThan(logTab.indexOf("log-controls"));
+    expect(logTab.indexOf("log-controls")).toBeLessThan(logTab.indexOf(`id="d-log"`));
+    expect(logTab).not.toContain("log-head");
   });
 });

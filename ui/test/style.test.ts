@@ -207,6 +207,33 @@ describe("run timeline and terminal", () => {
     expect(decl(".run-head .exit.bad", "color")).toBe("var(--rust)");
   });
 
+  test("only the log body scrolls; the top bar, run switch and results never trap the wheel", () => {
+    expect(decl("#tab-log", "display")).toBe("flex");
+    expect(decl("#tab-log", "overflow")).toBe("hidden");
+    expect(decl(".tab", "min-height")).toBe("0");
+    expect(decl(".log-top", "flex-shrink")).toBe("0");
+    expect(decl(".log-body", "flex")).toBe("1");
+    expect(decl(".log-body", "overflow")).toBe("auto");
+    expect(decl(".log-body", "overscroll-behavior")).toBe("contain");
+    expect(decl(".tool-output", "max-height")).toBeUndefined();
+    expect(decl(".tool-output", "overflow")).toBeUndefined();
+    expect(decl(".run-switch[open] > .run-picker", "position")).toBe("absolute");
+    expect(decl(".run-switch[open] > .run-picker", "overflow")).toBe("auto");
+    expect(decl("#log-follow[hidden]", "display")).toBe("none");
+    expect(decl(".log-filter[hidden]", "display")).toBe("none");
+  });
+
+  test("tool rows and thinking stay on one line until expanded", () => {
+    expect(decl(".tool-row", "white-space")).toBe("nowrap");
+    expect(decl(".tool-row", "flex-wrap")).toBeUndefined();
+    expect(decl(".tool-arg", "flex")).toBe("1");
+    expect(decl(".tool-arg", "text-overflow")).toBe("ellipsis");
+    expect(decl("summary.tool-row", "cursor")).toBe("pointer");
+    expect(decl("summary.tool-row:hover", "background")).toBe("var(--well)");
+    expect(decl(".thinking-details summary", "text-overflow")).toBe("ellipsis");
+    expect(decl(".thinking-details[open] summary", "white-space")).toBe("normal");
+  });
+
   test("terminal output and ANSI classes map to tokens, never literals", () => {
     expect(decl(".log-body.terminal", "background")).toBe("var(--well)");
     expect(decl(".log-body.terminal", "font")).toContain("ui-monospace");

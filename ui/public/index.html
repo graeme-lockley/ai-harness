@@ -54,15 +54,20 @@
       <button id="d-reload" hidden>Reload</button>
     </section>
     <section id="tab-log" class="tab" hidden>
-      <div class="log-head"><span id="log-status"></span><button id="log-refresh" class="ghost">Reload</button></div>
-      <div id="run-picker" class="run-picker"></div>
-      <div id="run-head" class="run-head"></div>
-      <div class="log-controls">
-        <label class="log-filter"><input type="checkbox" id="log-thinking" checked /> Thinking</label>
-        <label class="log-filter"><input type="checkbox" id="log-tool-results" checked /> Tool results</label>
-        <span class="log-spacer"></span>
-        <button id="log-follow" class="ghost" aria-pressed="true">Follow</button>
-        <button id="log-jump" class="ghost" hidden>Jump to live</button>
+      <div class="log-top">
+        <details id="run-switch" class="run-switch">
+          <summary id="run-head" class="run-head" title="Switch run"></summary>
+          <div id="run-picker" class="run-picker"></div>
+        </details>
+        <div class="log-controls">
+          <label class="log-filter"><input type="checkbox" id="log-thinking" checked /> Thinking</label>
+          <label class="log-filter"><input type="checkbox" id="log-tool-results" checked /> Tool results</label>
+          <span class="log-spacer"></span>
+          <span id="log-status" class="log-status"></span>
+          <button id="log-refresh" class="ghost">Reload</button>
+          <button id="log-follow" class="ghost" aria-pressed="true">Follow</button>
+          <button id="log-jump" class="ghost" hidden>Jump to live</button>
+        </div>
       </div>
       <div id="d-log" class="log-body" aria-live="polite"></div>
     </section>

@@ -5,7 +5,9 @@ import {
   exitCodeText,
   gutterLabel,
   keyArg,
+  logBodyClass,
   nearBottom,
+  relPath,
   toolIcon,
   transcriptHTML,
 } from "../src/transcript";
@@ -40,6 +42,30 @@ describe("keyArg", () => {
     expect(keyArg(null)).toBe("");
     expect(keyArg(undefined)).toBe("");
     expect(keyArg("nope")).toBe("");
+  });
+});
+
+describe("relPath", () => {
+  test("shortens paths inside a card or session workspace and leaves the rest alone", () => {
+    const ws = "/Users/me/.ai-harness/workspaces/owner/repo/ws1/";
+    expect(relPath(`${ws}ui/src/main.js`)).toBe("ui/src/main.js");
+    expect(relPath("cat /h/workspaces/o/r/session/a.md /h/workspaces/o/r/ws12/b.md")).toBe("cat a.md b.md");
+    expect(relPath("/etc/hosts")).toBe("/etc/hosts");
+    expect(relPath(undefined)).toBe("");
+  });
+
+  test("keyArg shows workspace paths relative to the clone", () => {
+    expect(keyArg({ path: "/h/workspaces/o/r/ws1/.harness/card.md" })).toBe(".harness/card.md");
+    expect(keyArg({ query: "/h/workspaces/o/r/ws1/x" })).toBe("x");
+  });
+});
+
+describe("logBodyClass", () => {
+  test("maps the log format to the timeline or terminal body class", () => {
+    expect(logBodyClass("transcript")).toBe("log-body transcript");
+    expect(logBodyClass("text")).toBe("log-body terminal");
+    expect(logBodyClass("")).toBe("log-body");
+    expect(logBodyClass(undefined)).toBe("log-body");
   });
 });
 
@@ -123,7 +149,9 @@ describe("entryHTML", () => {
     expect(html).toContain("<details");
     expect(html).not.toContain("<details open");
     expect(html).toContain("<summary>first line</summary>");
-    expect(html).toContain("second &lt;line&gt;");
+    expect(html).toContain(`<div class="thinking-full">second &lt;line&gt;</div>`);
+    expect(html).not.toContain("first line</div>");
+    expect(entryHTML({ kind: "thinking", text: "one paragraph" }, opts)).not.toContain("thinking-full");
     expect(entryHTML({ kind: "thinking", text: "x" }, { showThinking: false })).toBe("");
     expect(entryHTML({ kind: "thinking", text: "" }, opts)).toContain("<summary>Thinking</summary>");
   });
@@ -139,6 +167,8 @@ describe("entryHTML", () => {
     expect(html).toContain("tool-name");
     expect(html).toContain("ls -la");
     expect(html).toContain("spinner");
+    expect(html).toContain(`<div class="tool-row">`);
+    expect(html).toContain(`<span class="tool-arg" title="ls -la">ls -la</span>`);
     expect(html).not.toContain("tool-result");
   });
 
@@ -161,7 +191,8 @@ describe("entryHTML", () => {
     expect(html).toContain("12m 20s");
     expect(html).toContain("tool-state ok");
     expect(html).toContain("lucide-check");
-    expect(html).toContain(`<details class="tool-result"><summary>Result</summary>`);
+    expect(html).toContain(`<details class="tool-result"><summary class="tool-row">`);
+    expect(html).not.toContain("Result</summary>");
     expect(html).toContain("<pre class=\"tool-output\">out &lt;tag&gt;</pre>");
     expect(html).not.toContain("truncation");
   });
@@ -196,6 +227,7 @@ describe("entryHTML", () => {
     );
     expect(endOnly).toContain("only result");
     expect(endOnly).toContain("tool-name");
+    expect(endOnly).toContain(`<span class="tool-arg" title=""></span>`);
 
     const hostile = entryHTML(
       {

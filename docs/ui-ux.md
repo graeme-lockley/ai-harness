@@ -775,9 +775,13 @@ owns sockets and clipboard.
    lists sit at the top of this tab. The default stays Plan even while running.
 6. **Secondary tabs.** Body renders the full markdown + Mermaid; Edit keeps
    the raw YAML+markdown textarea and stale-revision banner; Log keeps the
-   full live follow of the selected run behind the run picker (`#run-picker`),
-   timed header (`#run-head`) and filter/follow controls. The picker lists
-   every run newest-first, labelled `Column · Step [· Kind] · attempt N` with
+   full live follow of the selected run. A fixed top bar holds the timed
+   header (`#run-head`), which is also the run switch (`#run-switch`: click
+   to drop down the run picker `#run-picker`; choosing a run, clicking away
+   or `Escape` closes it), and the filter/status/follow controls; only the log
+   body (`#d-log`) scrolls, and nothing inside it scrolls on its own. The
+   filters show only for transcripts and Follow only while the run is live.
+   The picker lists every run newest-first, labelled `Column · Step [· Kind] · attempt N` with
    a live/ok/bad state mark, defaults to the run in flight else the latest,
    and keeps the operator's selection when a new run appears. The header shows
    `column · step`, model (agent runs only), `×N` past attempt 1 and
@@ -789,14 +793,16 @@ owns sockets and clipboard.
    `GET /logs?run=…&format=transcript`, and a run with no log as
    `no_run_log` in `#log-status` with the header still visible. Agent runs
    render entries as they land: assistant text as sanitised markdown,
-   thinking muted and collapsed to its first line, tool calls as compact rows
-   (icon, name, key argument, duration, ok/failed mark, collapsed result with
-   a truncation notice; failed calls rust and open by default, a running call
-   spins), and retry/error/settled/stderr/note as quiet system rows (errors
+   thinking muted and clamped to one line of its first line, tool calls as
+   one-line rows (icon, name, key argument with workspace paths relative to
+   the clone and ellipsised, duration and ok/failed mark at the right; the
+   row itself expands the result inline, with a truncation notice; failed
+   calls rust and open by default, a running call spins), and retry/error/settled/stderr/note as quiet system rows (errors
    rust). A time gutter offsets each entry from the run's start with local time
    on hover. Filters hide/show thinking and tool results; follow sticks to the
    bottom while live and a `jump to live` control appears when scrolled up.
-   Command and land runs fall back to terminal text with ANSI colours mapped
+   Command and land runs, and agent runs recorded before transcripts existed,
+   fall back to monospaced terminal text (`.log-body.terminal`) with ANSI colours mapped
    to the token palette, `harness:` lines styled as quiet notes, rendered
    incrementally as chunks arrive. `ui/src/runs.js` holds the picker and
    header decisions (`runState`, `runMark`, `runLabel`, `runPickerHTML`,

@@ -36,17 +36,31 @@ export function toolIcon(name) {
 
 const ARG_KEYS = ["command", "path", "file_path", "pattern", "url"];
 
+const WORKSPACE_PREFIX = /\S*\/workspaces\/[^/\s]+\/[^/\s]+\/(?:ws\d+|session)\//g;
+
+// relPath shortens absolute paths inside a harness workspace to paths relative to its clone.
+export function relPath(text) {
+  return String(text ?? "").replace(WORKSPACE_PREFIX, "");
+}
+
 // keyArg picks the one argument a compact tool row shows: a familiar path/command key first,
 // then the first non-empty string value, else nothing.
 export function keyArg(args) {
   if (!args || typeof args !== "object") return "";
   for (const key of ARG_KEYS) {
-    if (typeof args[key] === "string" && args[key] !== "") return args[key];
+    if (typeof args[key] === "string" && args[key] !== "") return relPath(args[key]);
   }
   for (const value of Object.values(args)) {
-    if (typeof value === "string" && value !== "") return value;
+    if (typeof value === "string" && value !== "") return relPath(value);
   }
   return "";
+}
+
+// logBodyClass is #d-log's class for a log format: a transcript timeline or terminal text.
+export function logBodyClass(format) {
+  if (format === "transcript") return "log-body transcript";
+  if (format === "text") return "log-body terminal";
+  return "log-body";
 }
 
 // durationText formats a finished tool call's span with formatElapsed; empty while running.
@@ -105,8 +119,11 @@ export function entryHTML(entry, opts = {}) {
   if (kind === "thinking") {
     if (!showThinking) return "";
     const text = String(entry.text ?? "");
-    const first = text.split("\n")[0] || "Thinking";
-    return `<div class="entry thinking">${gutter}<details class="thinking-details"><summary>${esc(first)}</summary><pre class="thinking-full">${esc(text)}</pre></details></div>`;
+    const nl = text.indexOf("\n");
+    const first = (nl < 0 ? text : text.slice(0, nl)) || "Thinking";
+    const rest = nl < 0 ? "" : text.slice(nl + 1).trim();
+    const more = rest ? `<div class="thinking-full">${esc(rest)}</div>` : "";
+    return `<div class="entry thinking">${gutter}<details class="thinking-details"><summary>${esc(first)}</summary>${more}</details></div>`;
   }
 
   if (kind === "tool") {
@@ -116,20 +133,21 @@ export function entryHTML(entry, opts = {}) {
     const arg = keyArg(entry.args);
     const duration = durationText(entry.started_at, entry.ended_at);
     const bits = [toolIcon(name), `<span class="tool-name">${esc(name || "tool")}</span>`];
-    if (arg) bits.push(`<span class="tool-arg">${esc(arg)}</span>`);
+    bits.push(`<span class="tool-arg" title="${esc(arg)}">${esc(arg)}</span>`);
     if (duration) bits.push(`<span class="tool-duration">${esc(duration)}</span>`);
     if (running) bits.push(`<span class="spinner" title="running" aria-label="running"></span>`);
     else bits.push(`<span class="tool-state ${failed ? "bad" : "ok"}">${icon(failed ? "x" : "check", { size: 12 })}</span>`);
 
-    let result = "";
+    const row = bits.join("");
+    let main = `<div class="tool-row">${row}</div>`;
     if (showToolResults && !running) {
       const text = String(entry.result ?? "");
       const notice = entry.truncated ? `<p class="truncation">Result truncated.</p>` : "";
-      result = `<details class="tool-result"${failed ? " open" : ""}><summary>Result</summary>${notice}<pre class="tool-output">${esc(text)}</pre></details>`;
+      main = `<details class="tool-result"${failed ? " open" : ""}><summary class="tool-row">${row}</summary>${notice}<pre class="tool-output">${esc(text)}</pre></details>`;
     }
     const cls = ["entry", "tool", running ? "running" : failed ? "failed" : "ok"].join(" ");
     const callAttr = entry.call_id ? ` data-call-id="${esc(entry.call_id)}"` : "";
-    return `<div class="${cls}"${callAttr}>${gutter}<div class="entry-main"><div class="tool-row">${bits.join("")}</div>${result}</div></div>`;
+    return `<div class="${cls}"${callAttr}>${gutter}<div class="entry-main">${main}</div></div>`;
   }
 
   if (kind === "retry") {

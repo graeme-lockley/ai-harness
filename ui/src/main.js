@@ -21,7 +21,7 @@ import { boardCards, moveColumn, moveFocus } from "./focus";
 import { keyAction, shortcutHTML } from "./keys";
 import { pickRun, runHeaderHTML, runPickerHTML, runState } from "./runs";
 import { ansiHTML } from "./ansi";
-import { entryHTML, exitCodeText, nearBottom } from "./transcript";
+import { entryHTML, exitCodeText, logBodyClass, nearBottom } from "./transcript";
 
 // Card bodies are agent-written and agents read steerable repo content, so Mermaid is loaded
 // only when a card has a diagram, from the fixed /mermaid.js chunk configured with strict
@@ -467,6 +467,7 @@ function closeCard() {
   state.logToolEls = new Map();
   state.logAnsi = null;
   state.logPendingLine = "";
+  $("run-switch").open = false;
   $("run-picker").innerHTML = "";
   $("run-head").innerHTML = "";
   $("drawer").hidden = true;
@@ -725,22 +726,24 @@ function transcriptOpts(run = selectedRun()) {
 
 function setLogFormat(format) {
   state.logFormat = format;
-  $("d-log").className = format ? `log-body ${format}` : "log-body";
+  $("d-log").className = logBodyClass(format);
+  for (const f of document.querySelectorAll(".log-filter")) f.hidden = format !== "transcript";
 }
 
 function paintLogControls() {
-  const tab = $("tab-log");
+  const log = $("d-log");
   const live = runState(selectedRun()) === "live";
-  const atBottom = nearBottom(tab.scrollTop, tab.scrollHeight, tab.clientHeight);
+  const atBottom = nearBottom(log.scrollTop, log.scrollHeight, log.clientHeight);
   const follow = $("log-follow");
+  follow.hidden = !live;
   follow.setAttribute("aria-pressed", state.logFollow ? "true" : "false");
   follow.classList.toggle("active", state.logFollow);
   $("log-jump").hidden = !(live && !atBottom);
 }
 
 function followLog() {
-  const tab = $("tab-log");
-  tab.scrollTop = tab.scrollHeight;
+  const log = $("d-log");
+  log.scrollTop = log.scrollHeight;
 }
 
 function afterAppend() {
@@ -928,9 +931,15 @@ function startLog() {
 $("run-picker").addEventListener("click", (e) => {
   const btn = e.target.closest("button[data-run]");
   if (!btn) return;
+  $("run-switch").open = false;
   state.runId = btn.dataset.run;
   renderRuns();
   startLog();
+});
+
+document.addEventListener("click", (e) => {
+  const sw = $("run-switch");
+  if (sw.open && !sw.contains(e.target)) sw.open = false;
 });
 
 $("log-refresh").addEventListener("click", startLog);
@@ -957,10 +966,10 @@ $("log-jump").addEventListener("click", () => {
   paintLogControls();
 });
 
-$("tab-log").addEventListener("scroll", () => {
-  const tab = $("tab-log");
+$("d-log").addEventListener("scroll", () => {
+  const log = $("d-log");
   if (runState(selectedRun()) === "live") {
-    state.logFollow = nearBottom(tab.scrollTop, tab.scrollHeight, tab.clientHeight);
+    state.logFollow = nearBottom(log.scrollTop, log.scrollHeight, log.clientHeight);
   }
   paintLogControls();
 });
@@ -1161,6 +1170,10 @@ document.addEventListener("keydown", async (e) => {
   if (action === "escape") {
     if (!$("keys").hidden) {
       $("keys").hidden = true;
+      return;
+    }
+    if ($("run-switch").open) {
+      $("run-switch").open = false;
       return;
     }
     if (state.selected && (await mayLeave())) closeCard();
