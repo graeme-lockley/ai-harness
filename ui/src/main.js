@@ -15,6 +15,9 @@ import { api, isStale, saveCard, wsURL } from "./api";
 import { guard, setAsk } from "./edits";
 import { confirmHTML, confirmSpec } from "./confirm";
 import { showNotice } from "./notice";
+import { paletteHTML, paletteItems } from "./palette";
+import { boardCards, moveColumn, moveFocus } from "./focus";
+import { keyAction, shortcutHTML } from "./keys";
 
 // Card bodies are agent-written and agents read steerable repo content, so Mermaid is loaded
 // only when a card has a diagram, from the fixed /mermaid.js chunk configured with strict
@@ -42,6 +45,10 @@ const state = {
   agents: null, // latest agents snapshot
   index: new Map(), // card id -> { title, column, sub_column, last_run }
   tickTimer: null,
+  focus: null, // { column, cardId }
+  paletteOpen: false,
+  paletteHits: [],
+  paletteActive: 0,
 };
 
 let hoverCard = null;
@@ -116,7 +123,36 @@ function applyBoard(board) {
 
 function renderBoard() {
   $("board").innerHTML = boardHTML(state.data, { selected: state.selected, positions: state.positions });
+  paintFocus(false);
   paintThreads();
+}
+
+function paintFocus(scroll = false) {
+  const id = state.focus?.cardId;
+  for (const el of $("board").querySelectorAll(".card")) {
+    const on = !!id && el.dataset.id === id;
+    el.classList.toggle("focus", on);
+    if (on && scroll) el.scrollIntoView({ block: "nearest" });
+  }
+}
+
+function moveFocusBy(dir) {
+  const cards = boardCards(state.data || {});
+  if (!cards.length) return;
+  const cursor = state.focus || { column: cards[0].column, cardId: null };
+  state.focus = moveFocus(cards, cursor, dir);
+  paintFocus(true);
+}
+
+function moveColumnBy(dir) {
+  const board = state.data || {};
+  const cards = boardCards(board);
+  const col = moveColumn(board, state.focus?.column || null, dir);
+  if (col == null) return;
+  const inCol = cards.filter((c) => c.column === col);
+  const cardId = inCol.length ? (dir > 0 ? inCol[0].id : inCol[inCol.length - 1].id) : null;
+  state.focus = { column: col, cardId };
+  paintFocus(true);
 }
 
 // paintThreads draws the focus card's dependency threads in a viewport overlay on main#board.
@@ -342,30 +378,49 @@ function confirmInApp(spec) {
 }
 setAsk(() => confirmInApp(confirmSpec("discard")));
 
+async function runAction(act, id, card) {
+  if (!id) return;
+  const selected = id === state.selected;
+  const titleCard = card || { title: state.index.get(id)?.title || short(id) };
+  try {
+    switch (act) {
+      case "submit":
+        await api("POST", `/cards/${id}/submit`);
+        if (selected) showMessage("Submitted.");
+        break;
+      case "delete":
+        if (!(await confirmInApp(confirmSpec("delete", titleCard)))) return;
+        await api("DELETE", `/cards/${id}`);
+        if (selected) {
+          closeCard();
+          showMessage("Deleted.");
+        }
+        return;
+      case "pass": case "fail":
+        if (selected) answer(act);
+        return;
+      case "restart":
+        if (!(await confirmInApp(confirmSpec("restart", titleCard)))) return;
+        await api("POST", `/cards/${id}/restart`);
+        if (selected) showMessage("Restarted.");
+        break;
+      case "top": case "up": case "down":
+        await api("POST", `/cards/${id}/reorder`, { to: act });
+        break;
+      case "refresh":
+        break;
+    }
+    if (selected) await refreshCard();
+  } catch (err) {
+    if (selected) showMessage(err.message, true);
+    else showNotice($("notice"), err.message);
+  }
+}
+
 async function onActionClick(e) {
   const act = e.target.closest("button")?.dataset.act;
   if (!act) return;
-  const id = state.selected;
-  try {
-    switch (act) {
-      case "submit": await api("POST", `/cards/${id}/submit`); showMessage("Submitted."); break;
-      case "delete":
-        if (!(await confirmInApp(confirmSpec("delete", state.card)))) return;
-        await api("DELETE", `/cards/${id}`);
-        closeCard();
-        showMessage("Deleted.");
-        return;
-      case "pass": case "fail": return answer(act);
-      case "restart":
-        if (!(await confirmInApp(confirmSpec("restart", state.card)))) return;
-        await api("POST", `/cards/${id}/restart`); showMessage("Restarted."); break;
-      case "top": case "up": case "down": await api("POST", `/cards/${id}/reorder`, { to: act }); break;
-      case "refresh": break;
-    }
-    await refreshCard();
-  } catch (err) {
-    showMessage(err.message, true);
-  }
+  await runAction(act, state.selected, state.card);
 }
 $("d-actions").addEventListener("click", onActionClick);
 $("d-now").addEventListener("click", onActionClick);
@@ -454,9 +509,7 @@ $("d-close").addEventListener("click", async () => {
 $("scrim").addEventListener("click", async () => {
   if (await mayLeave()) closeCard();
 });
-document.addEventListener("keydown", async (e) => {
-  if (e.key === "Escape" && !document.querySelector("dialog[open]") && (await mayLeave())) closeCard();
-});
+
 
 // ---------- log follow ----------
 
@@ -511,8 +564,9 @@ $("log-refresh").addEventListener("click", startLog);
 
 // ---------- new card ----------
 
-$("new-card").addEventListener("click", () => {
+function openNewCardDialog() {
   const dlg = $("dlg-new");
+  dlg.returnValue = "";
   dlg.onclose = async () => {
     if (dlg.returnValue !== "ok") return;
     const body = { project: state.project, board: state.board, template: $("new-template").value.trim() || "story" };
@@ -528,7 +582,8 @@ $("new-card").addEventListener("click", () => {
     }
   };
   dlg.showModal();
-});
+}
+$("new-card").addEventListener("click", openNewCardDialog);
 
 $("board-select").addEventListener("change", async (e) => {
   if (!(await mayLeave())) {
@@ -537,6 +592,206 @@ $("board-select").addEventListener("change", async (e) => {
     return;
   }
   await selectBoard(state.boards[Number(e.target.value)]);
+});
+
+// ---------- command palette and keyboard flow ----------
+
+function paletteSource() {
+  return {
+    cards: state.index,
+    boards: state.boards,
+    agents: state.agents,
+    focused: state.focus?.cardId || state.selected,
+  };
+}
+
+function renderPalette() {
+  const hits = paletteItems(paletteSource(), $("palette-input").value);
+  state.paletteHits = hits;
+  if (state.paletteActive >= hits.length) state.paletteActive = Math.max(0, hits.length - 1);
+  $("palette-list").innerHTML = paletteHTML(hits, state.paletteActive);
+}
+
+function openPalette() {
+  state.paletteOpen = true;
+  state.paletteActive = 0;
+  $("palette").hidden = false;
+  $("palette-list").hidden = false;
+  $("palette-slots").hidden = true;
+  const input = $("palette-input");
+  input.value = "";
+  renderPalette();
+  input.focus();
+}
+
+function closePalette() {
+  state.paletteOpen = false;
+  state.paletteHits = [];
+  $("palette").hidden = true;
+}
+
+function movePaletteActive(dir) {
+  const hits = state.paletteHits || [];
+  if (!hits.length) return;
+  state.paletteActive = (state.paletteActive + dir + hits.length) % hits.length;
+  $("palette-list").innerHTML = paletteHTML(hits, state.paletteActive);
+}
+
+function showPaletteSlots() {
+  $("palette-list").hidden = true;
+  const form = $("palette-slots");
+  form.hidden = false;
+  const input = $("palette-slots-input");
+  input.value = String(state.agents?.slots ?? 0);
+  input.focus();
+}
+
+async function choosePaletteItem(item) {
+  if (!item) return;
+  if (item.kind === "card") {
+    closePalette();
+    await openCard(item.data.id);
+    return;
+  }
+  if (item.kind === "board") {
+    closePalette();
+    if (!(await mayLeave())) return;
+    await selectBoard(item.data);
+    return;
+  }
+  if (item.kind !== "action") return;
+  const targetId = state.focus?.cardId || state.selected;
+  switch (item.data.action) {
+    case "new-card":
+      closePalette();
+      openNewCardDialog();
+      return;
+    case "submit":
+      closePalette();
+      await runAction("submit", targetId, state.card);
+      return;
+    case "restart":
+      closePalette();
+      await runAction("restart", targetId, state.card);
+      return;
+    case "delete":
+      closePalette();
+      await runAction("delete", targetId, state.card);
+      return;
+    case "resize-pool":
+      showPaletteSlots();
+      return;
+  }
+}
+
+function toggleKeys() {
+  const el = $("keys");
+  if (el.hidden) {
+    el.innerHTML = shortcutHTML();
+    el.hidden = false;
+  } else {
+    el.hidden = true;
+  }
+}
+
+$("palette-input").addEventListener("input", () => {
+  state.paletteActive = 0;
+  renderPalette();
+});
+
+$("palette-list").addEventListener("click", async (e) => {
+  const btn = e.target.closest(".palette-item");
+  if (!btn) return;
+  const item = state.paletteHits[Number(btn.dataset.index)];
+  await choosePaletteItem(item);
+});
+
+$("palette-slots").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const raw = Number($("palette-slots-input").value);
+  const n = Math.min(64, Math.max(0, Number.isFinite(raw) ? Math.trunc(raw) : 0));
+  try {
+    await api("PUT", "/agents", { agents: n });
+    closePalette();
+  } catch (err) {
+    showNotice($("pool-notice"), err.message);
+  }
+});
+
+document.addEventListener("keydown", async (e) => {
+  if (document.querySelector("dialog[open]")) return;
+  const target = e.target;
+  const inField = !!(target && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)));
+  const mode = state.paletteOpen ? "palette" : inField ? "edit" : "board";
+  const action = keyAction(e, { mode });
+  if (!action) return;
+
+  if (action === "palette") {
+    e.preventDefault();
+    if (state.paletteOpen) closePalette();
+    else openPalette();
+    return;
+  }
+
+  if (mode === "palette") {
+    if (action === "next") {
+      e.preventDefault();
+      movePaletteActive(1);
+    } else if (action === "prev") {
+      e.preventDefault();
+      movePaletteActive(-1);
+    } else if (action === "open" && $("palette-slots").hidden) {
+      e.preventDefault();
+      await choosePaletteItem(state.paletteHits[state.paletteActive]);
+    } else if (action === "escape") {
+      e.preventDefault();
+      closePalette();
+    }
+    return;
+  }
+
+  if (action === "escape") {
+    if (!$("keys").hidden) {
+      $("keys").hidden = true;
+      return;
+    }
+    if (state.selected && (await mayLeave())) closeCard();
+    return;
+  }
+
+  if (mode !== "board") return;
+  switch (action) {
+    case "next":
+      e.preventDefault();
+      moveFocusBy(1);
+      break;
+    case "prev":
+      e.preventDefault();
+      moveFocusBy(-1);
+      break;
+    case "next-column":
+      e.preventDefault();
+      moveColumnBy(1);
+      break;
+    case "prev-column":
+      e.preventDefault();
+      moveColumnBy(-1);
+      break;
+    case "open":
+      if (state.focus?.cardId) {
+        e.preventDefault();
+        await openCard(state.focus.cardId);
+      }
+      break;
+    case "new-card":
+      e.preventDefault();
+      openNewCardDialog();
+      break;
+    case "help":
+      e.preventDefault();
+      toggleKeys();
+      break;
+  }
 });
 
 state.tickTimer = setInterval(() => { paintAgents(); paintCardElapsed(); }, 1000);

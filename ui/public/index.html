@@ -60,6 +60,16 @@
     <section id="tab-raw" class="tab" hidden><pre id="d-raw"></pre></section>
   </aside>
 
+  <div id="palette" class="palette" hidden role="dialog" aria-label="Command palette">
+    <input id="palette-input" type="text" placeholder="Search cards, boards or actions…" autocomplete="off" />
+    <div id="palette-list" class="palette-list" role="listbox"></div>
+    <form id="palette-slots" class="palette-slots" hidden>
+      <label>Agent slots <input id="palette-slots-input" type="number" min="0" max="64" /></label>
+      <button type="submit">Apply</button>
+    </form>
+  </div>
+  <div id="keys" class="keys" hidden role="dialog" aria-label="Keyboard shortcuts"></div>
+
   <dialog id="dlg-answer">
     <form method="dialog">
       <h3 id="ans-title">Answer</h3>
