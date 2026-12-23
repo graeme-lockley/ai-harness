@@ -176,6 +176,80 @@ func TestSession_PiExited(t *testing.T) {
 	}
 }
 
+func TestSession_MessagePayload(t *testing.T) {
+	t.Run("full", func(t *testing.T) {
+		h, _ := newHub(t, fake)
+		spec := sessionSpec(t, "sess-ok")
+		s, err := h.Session(context.Background(), spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.End()
+		waitSessionDone(t, s)
+		msgs := sessionMessages(t, spec.Dir)
+		if len(msgs) == 0 || msgs[0].Type != "session" {
+			t.Fatalf("session messages = %+v", msgs)
+		}
+		var payload map[string]any
+		if err := json.Unmarshal(msgs[0].Payload, &payload); err != nil {
+			t.Fatalf("bad session payload %s: %v", msgs[0].Payload, err)
+		}
+		want := map[string]any{
+			"cwd":           spec.Dir,
+			"model":         "litellm/deepseek-v4-flash",
+			"session_dir":   spec.SessionDir,
+			"append_prompt": spec.AppendPrompt,
+			"resume":        true,
+		}
+		if len(payload) != len(want) {
+			t.Errorf("payload = %v, want %v", payload, want)
+		}
+		for k, v := range want {
+			if payload[k] != v {
+				t.Errorf("payload %s = %v, want %v", k, payload[k], v)
+			}
+		}
+	})
+	t.Run("minimal", func(t *testing.T) {
+		h, logs := newHub(t, fake)
+		spec := sessionSpec(t, "sess-ok")
+		spec.Model = ""
+		spec.AppendPrompt = ""
+		spec.Resume = false
+		s, err := h.Session(context.Background(), spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.End()
+		waitSessionDone(t, s)
+		msgs := sessionMessages(t, spec.Dir)
+		if len(msgs) == 0 || msgs[0].Type != "session" {
+			t.Fatalf("session messages = %+v", msgs)
+		}
+		var payload map[string]any
+		if err := json.Unmarshal(msgs[0].Payload, &payload); err != nil {
+			t.Fatalf("bad session payload %s: %v", msgs[0].Payload, err)
+		}
+		want := map[string]any{
+			"cwd":         spec.Dir,
+			"session_dir": spec.SessionDir,
+			"resume":      false,
+		}
+		if len(payload) != len(want) {
+			t.Errorf("payload = %v, want %v", payload, want)
+		}
+		for k, v := range want {
+			if payload[k] != v {
+				t.Errorf("payload %s = %v, want %v", k, payload[k], v)
+			}
+		}
+		started := logs.records(t, "session runner started")
+		if len(started) != 1 || started[0]["resume"] != false || started[0]["model"] != "" {
+			t.Errorf("started records = %v", started)
+		}
+	})
+}
+
 func TestSession_RunnerDisconnected(t *testing.T) {
 	h, logs := newHub(t, fake)
 	spec := sessionSpec(t, "sess-disconnect")
