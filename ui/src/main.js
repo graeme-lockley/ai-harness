@@ -6,7 +6,8 @@
 // `#tab-body` are the only markdown sinks; the raw edit textarea shows `c.file` untouched.
 import { renderMarkdown } from "./markdown";
 import { makeDiagrams } from "./diagrams";
-import { actionsHTML, blocksHTML, boardHTML, dependsHTML, depIndex, esc, seatsHTML, short, waitingHTML } from "./html";
+import { actionsHTML, blocksHTML, boardHTML, coverHTML, dependsHTML, depIndex, esc, seatsHTML, short, waitingHTML } from "./html";
+import { appendTail, lastLogLine, taskGraph, taskProgress } from "./covers";
 import { drawerMeta, drawerTitle, evidenceHTML, nowStrip, planHTML, tailLines } from "./drawer";
 import { threadEdges, threadsSVG } from "./threads";
 import { cardIndex, poolStep } from "./seats";
@@ -22,9 +23,12 @@ import { keyAction, shortcutHTML } from "./keys";
 // Card bodies are agent-written and agents read steerable repo content, so Mermaid is loaded
 // only when a card has a diagram, from the fixed /mermaid.js chunk configured with strict
 // security.
-const renderDiagrams = makeDiagrams(() =>
-  import(new URL("/mermaid.js", location.href).href).then((m) => m.default),
-);
+const loadMermaid = () =>
+  import(new URL("/mermaid.js", location.href).href).then((m) => m.default);
+const renderDiagrams = makeDiagrams(loadMermaid);
+// Covers fail quietly: an unparseable task graph disappears instead of painting the drawer's
+// error box on the board.
+const renderCoverDiagrams = makeDiagrams(loadMermaid, { quiet: true });
 
 const $ = (id) => document.getElementById(id);
 
@@ -49,6 +53,7 @@ const state = {
   paletteOpen: false,
   paletteHits: [],
   paletteActive: 0,
+  covers: new Map(), // card id -> { graph, progress, ribbon, tail, fetched, ws }
 };
 
 let hoverCard = null;
@@ -124,6 +129,7 @@ function applyBoard(board) {
 function renderBoard() {
   $("board").innerHTML = boardHTML(state.data, { selected: state.selected, positions: state.positions });
   paintFocus(false);
+  syncCovers();
   paintThreads();
 }
 
@@ -153,6 +159,130 @@ function moveColumnBy(dir) {
   const cardId = inCol.length ? (dir > 0 ? inCol[0].id : inCol[inCol.length - 1].id) : null;
   state.focus = { column: col, cardId };
   paintFocus(true);
+}
+
+// ---------- doing-card covers and live ribbons ----------
+
+function doingCards() {
+  const out = new Map();
+  for (const col of state.data?.columns || []) {
+    for (const c of col.doing || []) out.set(c.id, c);
+  }
+  return out;
+}
+
+function coverShell(id) {
+  for (const el of document.querySelectorAll("#board .cover")) {
+    if (el.dataset.id === id) return el;
+  }
+  return null;
+}
+
+function stopRibbon(entry) {
+  if (!entry.ws) return;
+  entry.ws.onclose = null;
+  entry.ws.onmessage = null;
+  entry.ws.close();
+  entry.ws = null;
+}
+
+function paintCover(id) {
+  const entry = state.covers.get(id);
+  const el = coverShell(id);
+  if (!entry || !el) return;
+  el.innerHTML = coverHTML({ graph: entry.graph, progress: entry.progress, ribbon: entry.ribbon });
+  if (entry.graph) renderCoverDiagrams(el);
+}
+
+// paintRibbon updates the latest log line in place so a chunk never re-renders the board or
+// re-runs Mermaid on the graph above it.
+function paintRibbon(id) {
+  const entry = state.covers.get(id);
+  const el = coverShell(id);
+  if (!entry || !el) return;
+  let span = el.querySelector(".ribbon");
+  if (!entry.ribbon) {
+    if (span) span.remove();
+    return;
+  }
+  if (!span) {
+    span = document.createElement("span");
+    span.className = "ribbon";
+    el.appendChild(span);
+  }
+  span.textContent = entry.ribbon;
+}
+
+async function loadCover(id) {
+  try {
+    const card = await api("GET", `/cards/${id}`);
+    const entry = state.covers.get(id);
+    if (!entry) return;
+    entry.graph = taskGraph(card.body);
+    entry.progress = taskProgress(card.body);
+    paintCover(id);
+  } catch {
+    /* a cover is best-effort; leave the shell empty */
+  }
+}
+
+function startRibbon(id) {
+  const entry = state.covers.get(id);
+  if (!entry || entry.ws) return;
+  const ws = new WebSocket(wsURL(`/ws/logs?card=${encodeURIComponent(id)}`));
+  entry.ws = ws;
+  ws.onmessage = (ev) => {
+    if (!state.covers.has(id)) return;
+    const msg = JSON.parse(ev.data);
+    if (msg.type === "log") {
+      entry.tail = appendTail(entry.tail, msg.data.text);
+      const line = lastLogLine(entry.tail);
+      if (line !== null && line !== entry.ribbon) {
+        entry.ribbon = line;
+        paintRibbon(id);
+      }
+    } else if (msg.type === "end") {
+      if (entry.ws === ws) {
+        ws.onclose = null;
+        ws.close();
+        entry.ws = null;
+      }
+    }
+  };
+  ws.onclose = () => {
+    if (entry.ws === ws) entry.ws = null;
+  };
+}
+
+// syncCovers diffs the previous doing set against the snapshot after a board render. Leaving
+// doing closes the ribbon stream and drops the cache; entering doing fetches the body once and
+// follows a running log. Re-renders re-apply the cache into the fresh shells.
+function syncCovers() {
+  const doing = doingCards();
+  for (const [id, entry] of state.covers) {
+    if (!doing.has(id)) {
+      stopRibbon(entry);
+      state.covers.delete(id);
+    }
+  }
+  for (const [id, c] of doing) {
+    let entry = state.covers.get(id);
+    if (!entry) {
+      entry = { graph: null, progress: null, ribbon: "", tail: "", fetched: false, ws: null };
+      state.covers.set(id, entry);
+    }
+    if (c.failed) {
+      stopRibbon(entry);
+    } else {
+      if (!entry.fetched) {
+        entry.fetched = true;
+        loadCover(id);
+      }
+      if (c.running) startRibbon(id);
+      else stopRibbon(entry);
+    }
+    paintCover(id);
+  }
 }
 
 // paintThreads draws the focus card's dependency threads in a viewport overlay on main#board.
