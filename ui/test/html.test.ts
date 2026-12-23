@@ -12,6 +12,7 @@ import {
   listHTML,
   metaBits,
   short,
+  subHTML,
   where,
 } from "../src/html";
 
@@ -88,17 +89,46 @@ describe("cardHTML, listHTML, holdingHTML", () => {
   });
 
   test("an empty list renders the placeholder and a non-empty list renders the cards", () => {
-    expect(listHTML([], "draft", ctx())).toContain(`<div class="empty">—</div>`);
-    expect(listHTML(undefined, "draft", ctx())).toContain(`<div class="empty">—</div>`);
+    expect(listHTML([], "draft", ctx())).toContain(`<div class="empty">nothing here</div>`);
+    expect(listHTML(undefined, "draft", ctx())).toContain(`<div class="empty">nothing here</div>`);
     expect(listHTML([card()], "draft", ctx())).toContain(`data-id="${ID}"`);
   });
 
   test("holding columns show their name and count", () => {
     const empty = holdingHTML("draft", [], ctx());
     expect(empty).toContain("<span>draft</span><span>0</span>");
-    expect(empty).toContain(`<div class="empty">—</div>`);
+    expect(empty).toContain(`<div class="empty">nothing here</div>`);
     const held = holdingHTML("closed", [card()], ctx());
     expect(held).toContain("<span>closed</span><span>1</span>");
+  });
+});
+
+describe("subHTML", () => {
+  test("subHTML labels, counts and marks each state", () => {
+    const col = { id: "build", doing: [card(), card({ id: "386573dd-aaaa-bbbb-cccc-000000000002" })] };
+    const html = subHTML(col, "doing", ctx());
+    expect(html).toContain(`class="sub sub-doing"`);
+    expect(html).toContain(`<span class="sub-icon" aria-hidden="true">◐</span>`);
+    expect(html).toContain(`<span class="sub-label">doing</span>`);
+    expect(html).toContain(`<span class="sub-count">2</span>`);
+    expect(html).toContain(`data-id="${ID}"`);
+    expect(subHTML({ id: "build" }, "ready", ctx())).toContain(`class="sub sub-ready"`);
+    expect(subHTML({ id: "build", done: [card()] }, "done", ctx())).toContain(`<span class="sub-count">1</span>`);
+    expect(subHTML({ id: "build", published: [] }, "published", ctx())).toContain(`<span class="sub-count">0</span>`);
+  });
+
+  test("an empty band states what is missing instead of a dash", () => {
+    const empties = { ready: "nothing waiting", doing: "nothing in progress", done: "nothing done", published: "nothing published" };
+    for (const [sub, sentence] of Object.entries(empties)) {
+      const html = subHTML({ id: "build", [sub]: [] }, sub, ctx());
+      expect(html).toContain(`<div class="empty">${sentence}</div>`);
+      expect(html).not.toContain("\u2014");
+    }
+  });
+
+  test("holding columns keep the generic empty sentence", () => {
+    expect(holdingHTML("draft", [], ctx())).toContain(`<div class="empty">nothing here</div>`);
+    expect(holdingHTML("draft", [], ctx())).not.toContain("\u2014");
   });
 });
 
@@ -134,7 +164,7 @@ describe("boardHTML", () => {
     expect(html).toContain(`<span>build ⤵</span><span>3</span>`);
     expect(html).toContain(`<div class="column full">`);
     expect(html).toContain("build · wip 2 · gates: go, ui-test · publish: keep");
-    expect(html).toContain(`<div class="sub"><div class="sub-name">published</div>`);
+    expect(html).toContain(`<div class="sub sub-published">`);
 
     expect(html).toContain(`<span>land</span>`);
     expect(html).not.toContain("land ⤵");

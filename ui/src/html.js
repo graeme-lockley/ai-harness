@@ -107,8 +107,23 @@ export function cardHTML(c, where, { selected, positions, index = new Map() }) {
   return `<div class="${cls.join(" ")}" data-id="${c.id}"><div class="t">${esc(c.title)}</div><div class="m">${tags.join("")}</div></div>`;
 }
 
-export function listHTML(cards, where, ctx) {
-  return cards?.length ? cards.map((c) => cardHTML(c, where, ctx)).join("") : `<div class="empty">—</div>`;
+// The per-state table for a sub-column: its icon and the sentence an empty band shows. Colour is
+// never the only cue, so every band carries an icon, a label and a count in the markup.
+const SUB_STATES = {
+  ready: { icon: "○", empty: "nothing waiting" },
+  doing: { icon: "◐", empty: "nothing in progress" },
+  done: { icon: "✓", empty: "nothing done" },
+  published: { icon: "⇪", empty: "nothing published" },
+};
+
+export function subHTML(col, sub, ctx) {
+  const state = SUB_STATES[sub];
+  const cards = col[sub] || [];
+  return `<div class="sub sub-${sub}"><div class="sub-name"><span class="sub-icon" aria-hidden="true">${state.icon}</span><span class="sub-label">${sub}</span><span class="sub-count">${cards.length}</span></div>${listHTML(cards, `${col.id}/${sub}`, ctx, state.empty)}</div>`;
+}
+
+export function listHTML(cards, where, ctx, empty = "nothing here") {
+  return cards?.length ? cards.map((c) => cardHTML(c, where, ctx)).join("") : `<div class="empty">${empty}</div>`;
 }
 
 export function holdingHTML(name, cards, ctx) {
@@ -127,7 +142,7 @@ export function boardHTML(b, ctx) {
     parts.push(`<div class="column${col.full ? " full" : ""}">
       <h2><span>${esc(col.id)}${col.id === b.entry ? " ⤵" : ""}</span><span>${count}</span></h2>
       <div class="cmeta">${esc(meta)}</div>
-      ${subs.map((s) => `<div class="sub"><div class="sub-name">${s}</div>${listHTML(col[s], `${col.id}/${s}`, indexed)}</div>`).join("")}
+      ${subs.map((s) => subHTML(col, s, indexed)).join("")}
     </div>`);
   }
   parts.push(holdingHTML("closed", b.closed, indexed));

@@ -306,7 +306,7 @@ $("d-actions").addEventListener("click", async (e) => {
 
 function answer(outcome) {
   const dlg = $("dlg-answer");
-  $("ans-title").textContent = `${outcome === "pass" ? "Pass" : "Fail"} ${state.card.awaiting} — ${state.card.title}`;
+  $("ans-title").textContent = `${outcome === "pass" ? "Pass" : "Fail"} ${state.card.awaiting} · ${state.card.title}`;
   $("ans-note").value = "";
   $("ans-facts").value = "";
   dlg.onclose = async () => {
@@ -412,7 +412,7 @@ function startLog() {
     try {
       const r = await api("GET", `/logs?card=${encodeURIComponent(id)}`);
       pre.textContent = r.content;
-      $("log-status").textContent = `run ${short(r.run)} (${r.step})${r.truncated ? " — truncated" : ""}`;
+      $("log-status").textContent = `run ${short(r.run)} (${r.step})${r.truncated ? " · truncated" : ""}`;
     } catch (err) {
       $("log-status").textContent = err.message;
     }
