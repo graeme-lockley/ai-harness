@@ -38,6 +38,7 @@ type Cards interface {
 	Complete(ctx context.Context, res execute.Result) error
 	FreeWorkspaces(ctx context.Context, projectID string) (int, error)
 	FreeSlots(ctx context.Context) (int, error)
+	Strand(ctx context.Context, id string) error
 }
 
 // Executor runs a dispatched job in the background and reports its result through done.
@@ -57,6 +58,7 @@ type Mirror interface {
 
 // Verbs a move can make.
 const (
+	Strand   = "strand"
 	Finish   = "finish"
 	Check    = "check"
 	Dispatch = "dispatch"
@@ -288,6 +290,8 @@ func (l *Loop) apply(ctx context.Context, m Move) error {
 		return l.cards.Publish(ctx, m.Card)
 	case Pull:
 		return l.cards.Pull(ctx, m.Card)
+	case Strand:
+		return l.cards.Strand(ctx, m.Card)
 	default:
 		return l.cards.Start(ctx, m.Card)
 	}
@@ -310,13 +314,21 @@ func NextMove(b board.Board, flow []cards.FlowCard, freeWorkspaces, freeSlots in
 		index[c.ID] = i
 	}
 	var inBoard []cards.FlowCard
+	strand := ""
 	for _, c := range flow {
 		if _, ok := index[c.Position.Column]; ok {
 			totals[c.Position.Column]++
 			if !c.Failed && !c.Running && !c.Waiting {
 				inBoard = append(inBoard, c)
 			}
+			continue
 		}
+		if strand == "" && !c.Running {
+			strand = c.ID
+		}
+	}
+	if strand != "" {
+		return Move{Verb: Strand, Card: strand}, true
 	}
 	sort.SliceStable(inBoard, func(i, j int) bool {
 		a, c := inBoard[i], inBoard[j]

@@ -104,13 +104,33 @@ func TestNextMove(t *testing.T) {
 		{"never start or finish where it cannot run", agent, []cards.FlowCard{
 			fc("r", "normal", "build", "ready", 0, 0), fc("d", "normal", "build", "doing", 0, 0), fc("e", "normal", "build", "done", 1, 0),
 		}, Move{}, false},
-		{"cards in unknown columns are ignored", b, []cards.FlowCard{fc("s", "normal", "gone", "ready", 0, 0)}, Move{}, false},
+		{"a card in an unknown column is stranded", b, []cards.FlowCard{fc("s", "normal", "gone", "ready", 0, 0)}, Move{Strand, "s"}, true},
 	}
+	running := fc("r", "high", "gone", "doing", 0, 0)
+	running.Running = true
+	cases = append(cases, struct {
+		name  string
+		b     board.Board
+		flow  []cards.FlowCard
+		want  Move
+		found bool
+	}{"a running card in an unknown column is left alone", b, []cards.FlowCard{running}, Move{}, false})
 	for _, tc := range cases {
 		got, found := NextMove(tc.b, tc.flow, 1, 1)
 		if got != tc.want || found != tc.found {
 			t.Errorf("%s: got %+v %v, want %+v %v", tc.name, got, found, tc.want, tc.found)
 		}
+	}
+}
+
+func TestNextMove_StrandBeforeEverything(t *testing.T) {
+	b := parse(t, twoHuman)
+	flow := []cards.FlowCard{
+		fc("f", "high", "intake", "doing", 0, 2),
+		fc("s", "normal", "gone", "ready", 0, 0),
+	}
+	if got, found := NextMove(b, flow, 1, 1); got != (Move{Strand, "s"}) || !found {
+		t.Errorf("got %+v %v, want strand s first", got, found)
 	}
 }
 
@@ -281,7 +301,7 @@ func (f *fakeCards) verb(verb, id string, move func(*cards.FlowCard)) error {
 		for i := range list {
 			if list[i].ID == id {
 				move(&list[i])
-				if list[i].Position.Column == cards.Closed {
+				if list[i].Position.Column == cards.Closed || list[i].Position.Column == cards.Stranded {
 					f.flow[p] = append(list[:i], list[i+1:]...)
 				}
 				return nil
@@ -293,6 +313,13 @@ func (f *fakeCards) verb(verb, id string, move func(*cards.FlowCard)) error {
 
 func (f *fakeCards) Start(_ context.Context, id string) error {
 	return f.verb(Start, id, func(c *cards.FlowCard) { c.Position.SubColumn, c.Step, c.Bound = cards.Doing, 0, true })
+}
+
+func (f *fakeCards) Strand(_ context.Context, id string) error {
+	return f.verb(Strand, id, func(c *cards.FlowCard) {
+		c.Position = cards.Position{Column: cards.Stranded}
+		c.Step, c.Attempts, c.Failed, c.Bound, c.Slotted = 0, 0, false, false, false
+	})
 }
 
 func (f *fakeCards) Finish(_ context.Context, id string) error {
@@ -477,6 +504,24 @@ func TestPass_AnswersThroughToClosed(t *testing.T) {
 	}
 }
 
+func TestLoop_Strands(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, "p1")
+	f.cards.flow["p1"] = []cards.FlowCard{fc("s", "normal", "gone", "ready", 0, 0)}
+	f.loop.pass(ctx)
+	if want := []string{"strand s"}; !reflect.DeepEqual(f.cards.calls, want) || len(f.cards.flow["p1"]) != 0 {
+		t.Errorf("calls = %v, flow = %v", f.cards.calls, f.cards.flow["p1"])
+	}
+
+	f.cards.flow["p1"] = []cards.FlowCard{fc("r", "normal", "gone", "ready", 0, 0)}
+	f.cards.fail[Strand] = fmt.Errorf("%w: card r moved", cards.ErrWrongPosition)
+	f.loop.Wake("p1")
+	f.loop.pass(ctx)
+	if want := []string{"strand s", "strand r"}; !reflect.DeepEqual(f.cards.calls, want) || len(f.cards.flow["p1"]) != 1 {
+		t.Errorf("a refusal ends the turn: calls = %v, flow = %v", f.cards.calls, f.cards.flow["p1"])
+	}
+}
+
 func TestPass_CommandColumn(t *testing.T) {
 	f := boardFixture(t, withCheck, "p1")
 	ctx := context.Background()
@@ -648,8 +693,8 @@ columns:
 	if len(m.calls) != 1 {
 		t.Errorf("pull calls = %v, want one", m.calls)
 	}
-	if len(f.cards.calls) != 0 {
-		t.Errorf("a move chosen from the stale board was applied: %v", f.cards.calls)
+	if want := []string{"strand a"}; !reflect.DeepEqual(f.cards.calls, want) {
+		t.Errorf("calls = %v, want %v (a start would mean the stale board was used)", f.cards.calls, want)
 	}
 }
 
