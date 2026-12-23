@@ -14,7 +14,7 @@ two-word command name (hyphenate it as `harness-server`) — a docs guard reject
 | Path | Owns | Entry points | Tested through | Gotcha |
 |---|---|---|---|---|
 | `api` | Wire types, params and enums generated from OpenAPI, plus hand-written ID helper | `api.gen.go` types; `api/id.go` `ID` | table-free pure `Valid()` tests | `api/api.gen.go` is generated — edit the spec, then `go generate ./api` |
-| `cmd/harness` | CLI client: cards, runs, logs, agents, events, depends | `run` (thin `main` wrapper) | `httptest` server stubs, injected `osExit`/`getenv`/HTTP client | keep `main` a wrapper so `run` stays 100%-coverable |
+| `cmd/harness` | CLI client: cards, runs, logs, agents, events, depends, session reads | `run` (thin `main` wrapper) | `httptest` server stubs, injected `osExit`/`getenv`/HTTP client | keep `main` a wrapper so `run` stays 100%-coverable; `session --project` resolves the single project from `/health` |
 | `cmd/server` | Process wiring: flags, store, project registry, coordinator, HTTP/WS server, land | `run(ctx, args, stderr, deps)` | injected `deps` struct fakes; `httptest` | test seams exist only via `deps`; no live Pi in tests |
 | `internal/agents` | Agent slot pool size N, persistence to `server.yaml`, health view | `New`, `(*Pool).Set`, `Agents` | `SlotLister` stub, package config path | writes through `serverconfig.SaveAgents` |
 | `internal/board` | Parses/validates `harness.yaml`, board YAML and column/step semantics | `ParseBoard`, `ParseConfig`, `LoadProject`, `Column` methods | table tests on YAML text | columns carry steps, gates, wip, rework, publish step |

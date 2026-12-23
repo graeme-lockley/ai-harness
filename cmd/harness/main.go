@@ -41,6 +41,9 @@ card. Prints the current or latest run's log; --run reads that run by id. -f fol
 from its start until it ends)`,
 	"runs": `Usage: harness runs <card> [--addr host:port]
 (list every run of the card, newest first)`,
+	"session": `Usage: harness session cat|ls|diff [--project owner/repo] [path] [--addr host:port]
+(cat needs a path; ls lists a directory and diff shows changes against HEAD; an omitted path is
+the session root or the whole tree. Without --project it resolves the single served project)`,
 	"answer":  "Usage: harness answer <card> --pass|--fail --note <text> [--fact k=v]... [--addr host:port]",
 	"reorder": "Usage: harness reorder <card> --top|--up|--down [--addr host:port]",
 	"move":    "Usage: harness move <card> --column <id> [--addr host:port]",
@@ -76,6 +79,7 @@ var commandFlags = map[string]map[string]bool{
 	"agents":        {"--json": false},
 	"logs":          {"-f": false, "--follow": false, "--card": false, "--run": true},
 	"runs":          {},
+	"session":       {"--project": true},
 	"status":        {"--json": false, "--project": true, "--board": true, "--watch": false},
 	"card new":      {"--board": true, "--template": true, "--project": true, "--from": true, "--submit": false},
 	"card delete":   {},
@@ -271,6 +275,21 @@ func run(
 			return 2
 		}
 		err = cmdRuns(stdout, newClient(client, addr), pos[0])
+	case "session":
+		if len(pos) == 0 || len(pos) > 2 {
+			fmt.Fprintln(stderr, commandUsage[cmd])
+			return 2
+		}
+		sub := pos[0]
+		if (sub == "cat" && len(pos) != 2) || (sub != "cat" && sub != "ls" && sub != "diff") {
+			fmt.Fprintln(stderr, commandUsage[cmd])
+			return 2
+		}
+		path := ""
+		if len(pos) == 2 {
+			path = pos[1]
+		}
+		err = cmdSession(stdout, stderr, newClient(client, addr), flags["--project"], sub, path)
 	case "logs":
 		var target api.ReadRunLogParams
 		switch {
@@ -326,6 +345,7 @@ Commands:
   logs <slot|card> [-f] [--card]               print a run log (-f follows the run until it ends)
   logs --run <id> [-f]                         print or follow one run's log by id
   runs <card>                                  list a card's runs, newest first
+  session cat|ls|diff [--project p] [path]     read the session workspace (cat needs a path)
 
 Environment:
   HARNESS_ADDR          default server address (default %s)
@@ -1070,6 +1090,137 @@ func logTarget(arg string, asCard bool) api.ReadRunLogParams {
 // runTarget reads a run's log by its id.
 func runTarget(id string) api.ReadRunLogParams {
 	return api.ReadRunLogParams{Run: &id}
+}
+
+func cmdSession(stdout, stderr io.Writer, c *api.ClientWithResponses, project, sub, path string) error {
+	if project == "" {
+		var err error
+		project, err = resolveSessionProject(c)
+		if err != nil {
+			return err
+		}
+	}
+	if sub == "cat" {
+		return cmdSessionCat(stdout, stderr, c, project, path)
+	}
+	if sub == "ls" {
+		return cmdSessionLs(stdout, c, project, path)
+	}
+	return cmdSessionDiff(stdout, stderr, c, project, path)
+}
+
+// resolveSessionProject picks the only served project from GET /health, or reports why it
+// cannot: no projects or several, in which case the caller must pass --project.
+func resolveSessionProject(c *api.ClientWithResponses) (string, error) {
+	resp, err := c.GetHealthWithResponse(context.Background())
+	if err != nil {
+		return "", fmt.Errorf("GET /health: %w", err)
+	}
+	h := resp.JSON200
+	if h == nil {
+		h = resp.JSON503
+	}
+	if h == nil {
+		return "", apiError("GET /health", resp.StatusCode(), resp.Body)
+	}
+	names := make([]string, 0, len(h.Projects))
+	for _, p := range h.Projects {
+		names = append(names, p.Name)
+	}
+	switch len(names) {
+	case 1:
+		return names[0], nil
+	case 0:
+		return "", errors.New("no served projects: pass --project owner/repo")
+	default:
+		return "", fmt.Errorf("several served projects (%s): pass --project owner/repo", strings.Join(names, ", "))
+	}
+}
+
+func cmdSessionCat(stdout, stderr io.Writer, c *api.ClientWithResponses, project, path string) error {
+	resp, err := c.GetSessionFileWithResponse(context.Background(), &api.GetSessionFileParams{Project: project, Path: path})
+	if err != nil {
+		return fmt.Errorf("GET /session/file: %w", err)
+	}
+	if resp.StatusCode() != http.StatusOK {
+		return apiError("GET /session/file", resp.StatusCode(), resp.Body)
+	}
+	f := resp.JSON200
+	if f == nil {
+		return fmt.Errorf("decode session file: not JSON\n%s", resp.Body)
+	}
+	if f.Truncated {
+		fmt.Fprintf(stderr, "(the first %d of %d bytes)\n", len(f.Content), f.Size)
+	}
+	if f.Binary {
+		return nil
+	}
+	_, err = io.WriteString(stdout, f.Content)
+	return err
+}
+
+func cmdSessionLs(stdout io.Writer, c *api.ClientWithResponses, project, path string) error {
+	params := api.GetSessionTreeParams{Project: project}
+	if path != "" {
+		params.Path = &path
+	}
+	resp, err := c.GetSessionTreeWithResponse(context.Background(), &params)
+	if err != nil {
+		return fmt.Errorf("GET /session/tree: %w", err)
+	}
+	if resp.StatusCode() != http.StatusOK {
+		return apiError("GET /session/tree", resp.StatusCode(), resp.Body)
+	}
+	tree := resp.JSON200
+	if tree == nil {
+		return fmt.Errorf("decode session tree: not JSON\n%s", resp.Body)
+	}
+	_, err = io.WriteString(stdout, sessionTreeTable(tree.Entries))
+	return err
+}
+
+// sessionTreeTable renders one directory level as KIND PATH SIZE GIT IGNORED, using - for an
+// empty git code and yes/- for ignored.
+func sessionTreeTable(entries []api.SessionTreeEntry) string {
+	var b strings.Builder
+	tw := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "KIND\tPATH\tSIZE\tGIT\tIGNORED")
+	for _, e := range entries {
+		git := e.Git
+		if git == "" {
+			git = "-"
+		}
+		ignored := "-"
+		if e.Ignored {
+			ignored = "yes"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s\n", e.Kind, e.Path, e.Size, git, ignored)
+	}
+	tw.Flush()
+	return b.String()
+}
+
+func cmdSessionDiff(stdout, stderr io.Writer, c *api.ClientWithResponses, project, path string) error {
+	params := api.GetSessionDiffParams{Project: project}
+	if path != "" {
+		params.Path = &path
+	}
+	resp, err := c.GetSessionDiffWithResponse(context.Background(), &params)
+	if err != nil {
+		return fmt.Errorf("GET /session/diff: %w", err)
+	}
+	if resp.StatusCode() != http.StatusOK {
+		return apiError("GET /session/diff", resp.StatusCode(), resp.Body)
+	}
+	d := resp.JSON200
+	if d == nil {
+		return fmt.Errorf("decode session diff: not JSON\n%s", resp.Body)
+	}
+	if d.Truncated {
+		fmt.Fprintf(stderr, "(truncated at %d bytes)\n", len(d.Content))
+	}
+	_, err = io.WriteString(stdout, d.Content)
+	return err
 }
 
 func cmdRuns(stdout io.Writer, c *api.ClientWithResponses, ref string) error {
