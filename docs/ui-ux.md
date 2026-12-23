@@ -116,15 +116,19 @@ red danger, and the issue-page drawer.
 - **Header.** 44px, dark, crowded: product name, `<select>` of
   `owner/repo · board`, a `live`/`offline` pill, agent slots as grey/blue
   chips (`#0 d69ee884 running 1m 32s`), a white `New card` button.
-- **Board.** Horizontal row of 248px wells on `#f6f8fa`. Holding columns
-  (draft, closed, stranded) are dashed. Pipeline columns dump the data model
-  into the heading: `agent · wip 3 · gates: not-main, has-commits, clean-tree,
-  coverage, race, golangci, govet, generated, runner-test, ui-test,
-  card-commits, facts-sha, push-branch, done · publish: keep`.
-- **Sub-columns.** Four labelled bands, always, even when empty
-  (`nothing waiting` / `nothing in progress` / `nothing done`), with a 3px
-  coloured rail. Empty bands dominate the viewport when the board is flowing
-  elsewhere.
+- **Board.** Horizontal row of 296px wells on `--canvas`. Holding columns
+  (draft, closed, stranded) are dashed. A pipeline column header is a gauge,
+  not a config dump: a display name derived from the column id, the action
+  mark, entry and land icons, and `occupied / wip` in tabular figures
+  (`2 / ∞` when unlimited). A quiet pine-soft wash behind the header tracks
+  occupancy through `--fill`; at the limit the fraction turns rust and the
+  well darkens a step. Gate count and names, the action word and the publish
+  rule live in a focusable `.cpop` tooltip, not standing copy.
+- **Sub-columns.** Cues, not labelled bands: a compact header stepper carries
+  the state icons with counts (ready `circle`, doing `circle-dot`, done
+  `check`, published `upload`), and only non-empty groups render in the body,
+  in flow order, separated by a hairline and keeping their per-state left
+  rail. Empty groups collapse rather than rendering band sentences.
 - **Cards.** White, 1px `#d0d7de`, 6px radius. Title + a wrap of chips: 8-char
   id, `high`, `failed`, `▶ build`, `awaits review`, `wait N · reason`, dependency
   prefixes, `tries N`. Selected = 2px GitHub-blue outline. Hover = a grey
@@ -149,11 +153,10 @@ fourth tab) instead of drawn.
 
 - Inverse GitHub header on a light board (two products glued together).
 - Every control at the same visual weight: `New card`, `⚙`, `live`, `#1 free`.
-- UUIDs, `rev N`, `wip ∞`, gate id lists, `publish: keep` as standing copy.
+- UUIDs and `rev N` as standing copy on cards (card faces are a later card).
 - Status as a pile of badges instead of one mark.
 - `prompt("Agent slots:")` and `alert(err.message)` for pool resize and
   errors.
-- `full` as a 10px orange chip on the column title.
 - Empty state as italic grey (`nothing here`).
 - No keyboard map beyond Escape; no command palette; no drag.
 - Markdown rendered as GitHub's readme, including Primer link blue `#0969da`.
@@ -580,20 +583,29 @@ here is a task graph and a live run. Those belong on the face.
 ### Column anatomy
 
 ```
-  Plan                         2 / ∞
-  ✦ agent          ○0  ◐2  ✓0  ⇪0
-  ▓▓▓░░░░░░░░░░░░               ← occupancy wash from wip
+  ✦ Build                      1 / 3
+  ○0  ◐2  ✓0  ⇪0
+  ▓▓▓░░░░░░░░░░░░               ← occupancy wash from --fill
   ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
   [hero cards in doing]
   [ready, compact]
 ```
 
-- Title + tabular WIP. Occupancy is a wash in the well (data: count /
-  wip). Unlimited columns have no wash.
-- Action type as the Lucide mark + a single word, derived from
-  `action.type`. Gate *count* in the stepper tooltip; not the id list.
-- **Empty sub-columns collapse.** Doing, when present, is the visual
-  centre and is allowed to take height for hero cards.
+- Display names are derived from the column id (`build` → `Build`,
+  `menard-lang` → `Menard Lang`); the entry column carries a `log-in` icon
+  and `land` a `git-merge` icon, never a Unicode arrow.
+- Title + tabular WIP (`occupied / wip`, `2 / ∞` for unlimited). Occupancy
+  is a pine-soft wash behind the header proportional to occupancy from
+  `--fill`; unlimited columns have no wash. At the limit the fraction turns
+  rust and the well darkens a step; there is no `full` badge.
+- Action type is the Lucide mark from `action.type`. The action word, gate
+  count and names (`gates 2: go, ui-test`) and publish rule live in a `.cpop`
+  tooltip revealed by hover or focus, not printed as a config line.
+- **Empty sub-columns collapse.** The header stepper carries the state icons
+  and counts; only non-empty groups render in flow order, separated by a
+  hairline. Doing, when present, is the visual centre and is allowed to take
+  height for hero cards.
+- Columns are 296px, inside the 280–320px range.
 - Holding columns stay quiet. Closed collapses toward a count + recent
   titles; 28 stacked Primer cards is a filing cabinet.
 
@@ -708,8 +720,10 @@ Out of scope for this document to land; constraints for whoever does:
   linen-and-pine palette and the spacing, radius and shadow tokens on `:root`;
   no colour literal survives outside `:root`, the header sits on the canvas,
   and colour carries pipeline meaning only (pine/ochre/rust/moss/fjord).
-  Board structure — 248px columns, sub-columns, card faces, drawer tabs — is
-  unchanged for the follow-up face cards. Schibsted Grotesk ships as
+  Column width is 296px, the header carries the action mark, derived display
+  name, `occupied / wip` fraction and occupancy wash, empty sub-columns
+  collapse into the header stepper, and card faces and drawer tabs stay
+  unchanged for the follow-up cards. Schibsted Grotesk ships as
   `font.woff2`, card prose is `ui/public/prose.css`, and the first Lucide
   subset is behind `icon()` in `ui/src/icons.js`.
 - **100% UI coverage remains.** `ui/test/style.test.ts` asserts the token
@@ -726,17 +740,13 @@ Out of scope for this document to land; constraints for whoever does:
   (`--pine`, `--well`), not by Primer (`--bgColor-accent-emphasis`).
 - **Lucide** via a bundled subset behind `icon()`, not a CDN, not the whole
   set in RAM; later cards rewire call sites instead of text glyphs.
-- **Column width** may grow for hero cards (something like 280–320px) so
-  a diagram and a log ribbon can exist. The current 248px is Primer-issue
-  sized and is too tight for this language.
+- **Column width** is 296px, inside the 280–320px range, leaving room for the
+  header gauge now and a diagram or log ribbon on hero cards later.
 - Light is v1. Dark is a later generation from the same three knobs, not a
   second hand-authored sheet.
 
 ## Open decisions
 
-- Collapse-empty-sub-columns: yes for v1 of this language (recommended),
-  or keep always-visible bands for teaching the model. The CSS tests today
-  assume always-visible bands.
 - Peek (`Space`) vs only the drawer. Recommended: both, with peek = hero
   face.
 - Command palette: v1 or v1.1. Recommended: v1, because it replaces
