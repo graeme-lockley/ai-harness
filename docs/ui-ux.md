@@ -129,10 +129,14 @@ red danger, and the issue-page drawer.
   `check`, published `upload`), and only non-empty groups render in the body,
   in flow order, separated by a hairline and keeping their per-state left
   rail. Empty groups collapse rather than rendering band sentences.
-- **Cards.** White, 1px `#d0d7de`, 6px radius. Title + a wrap of chips: 8-char
-  id, `high`, `failed`, `▶ build`, `awaits review`, `wait N · reason`, dependency
-  prefixes, `tries N`. Selected = 2px GitHub-blue outline. Hover = a grey
-  shadow. Move = yellow flash.
+- **Cards.** Derived faces per sub-column (`ui/src/card.js` + `html.js`):
+  ready/holding compact (title, ochre priority dot iff high, dependency count);
+  doing hero (pine edge, model · step · live elapsed, `×n` past attempt 1);
+  done/published evidence (state icon + fact gems); failed (rust edge,
+  `outcome · step`, `×n` past attempts 1, facts); awaiting (ochre edge, hand
+  icon + step display name). The short UUID and tag pile are gone; id stays in
+  the drawer and on `data-id`. Selected = 2px pine outline. Hover = a grey
+  shadow. Move = flash.
 - **Drawer.** Up to 62vw / 900px, GitHub-issue layout: title, `id · column ·
   priority · rev N` meta line, a row of action buttons, a frontmatter HTML
   table, then markdown. Tabs: Card / Edit / Log / Facts & run. Edit is a raw
@@ -153,7 +157,7 @@ fourth tab) instead of drawn.
 
 - Inverse GitHub header on a light board (two products glued together).
 - Every control at the same visual weight: `New card`, `⚙`, `live`, `#1 free`.
-- UUIDs and `rev N` as standing copy on cards (card faces are a later card).
+- UUIDs and `rev N` as standing copy on cards (fixed: faces derive by state and sub-column; id and rev stay in the drawer).
 - Status as a pile of badges instead of one mark.
 - `prompt("Agent slots:")` and `alert(err.message)` for pool resize and
   errors.
@@ -722,11 +726,24 @@ Out of scope for this document to land; constraints for whoever does:
   no colour literal survives outside `:root`, the header sits on the canvas,
   and colour carries pipeline meaning only (pine/ochre/rust/moss/fjord).
   Column width is 296px, the header carries the action mark, derived display
-  name, `occupied / wip` fraction and occupancy wash, empty sub-columns
-  collapse into the header stepper, and card faces and drawer tabs stay
-  unchanged for the follow-up cards. Schibsted Grotesk ships as
-  `font.woff2`, card prose is `ui/public/prose.css`, and the first Lucide
-  subset is behind `icon()` in `ui/src/icons.js`.
+  name, `occupied / wip` fraction and occupancy wash, and empty sub-columns
+  collapse into the header stepper. **Card faces shipped.** `ui/src/card.js`
+  holds the pure card-face vocabulary (`subOf`, `face`, `shortBranch`,
+  `hostPath`, `truncate`, `factEntries`) with no DOM or markup; `html.js`
+  composes the five faces (`compact`, `hero`, `evidence`, `failed`,
+  `awaiting`) and the fact gems (`branch`, `sha`, `url`, `kv`) and no longer
+  emits the short UUID or tag pile. Ready and holding cards are compact; doing
+  with a live `last_run` is the pine hero with model · step · live elapsed
+  (ticked in place, no re-render) and `×n` when `attempt > 1`; done/published
+  show the state icon and facts; failed shows rust `outcome · step`, `×n` when
+  `attempts > 1` and facts; awaiting shows ochre hand + step display name.
+  The wire has no column attempt budget and no human action `prompt`, so the
+  hero shows `×n` rather than `n of m` and awaiting shows the step name rather
+  than the question; `CardRefRun` has no summary either, so a failed card
+  degrades to `outcome · step` or the rust mark when there is no run.
+  Schibsted Grotesk ships as `font.woff2`, card prose is
+  `ui/public/prose.css`, and the Lucide subset (including `link`) is behind
+  `icon()` in `ui/src/icons.js`.
 - **Agent pool ships as seats, a stepper and an inline notice.**
   `ui/src/seats.js` owns the pool rules (`truncate`, `cardIndex`,
   `seatModel`, `poolStep`) and `ui/src/html.js` renders one seat per slot
@@ -738,12 +755,15 @@ Out of scope for this document to land; constraints for whoever does:
   four or fewer; otherwise the title stays in the tooltip and below 900px
   the seats collapse to a `held / slots` count. A held card that is not on
   the selected board's snapshot falls back to its short id.
-- **100% UI coverage remains.** `ui/test/style.test.ts` asserts the token
+- **100% UI coverage holds.** `ui/test/style.test.ts` asserts the token
   palette, the no-raw-colour scan, the canvas header, the self-hosted font
-  and the retargeted rails/spacing decisions; `icons.test.ts`,
-  `prose.test.ts`, the binary-asset handler test and `bundle.test.ts` cover
-  the new modules. Hero-card HTML needs tests for each face
-  (ready / doing / done / failed / awaiting).
+  and the retargeted rails/spacing decisions; `card.test.ts` exercises the
+  face vocabulary and `html.test.ts` pins each face (ready / doing / done /
+  failed / awaiting) and the fact gems; `icons.test.ts`, `prose.test.ts`, the
+  binary-asset handler test and `bundle.test.ts` cover the new modules. The
+  hero elapsed tick lives in coverage-exempt `ui/src/main.js`, with
+  `elapsed.test.ts` and the `data-started-at` markup test proving the timer
+  can recompute it without a board re-render.
 - **Card prose is ours.** `ui/public/prose.css` styles `.prose` in the same
   tokens, replacing `github-markdown-css`; keep DOMPurify + strict Mermaid
   (`ui/src/main.js`). Mermaid on the *board* (thumbnails) uses the same
