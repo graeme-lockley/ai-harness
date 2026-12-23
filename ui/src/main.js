@@ -7,12 +7,15 @@
 // this rule to live in (docs/README.md says UI presentation is outside the docs spine).
 import mermaid from "mermaid";
 import { renderMarkdown } from "./markdown";
+import { makeDiagrams } from "./diagrams";
 import { actionsHTML, agentsHTML, blocksHTML, boardHTML, dependsHTML, depIndex, esc, metaBits, short } from "./html";
 import { api, isStale, saveCard, wsURL } from "./api";
 
 // Card bodies are agent-written and agents read steerable repo content, so Mermaid must not
 // wire interactive handlers (click directives) or inject HTML labels.
 mermaid.initialize({ startOnLoad: false, securityLevel: "strict" });
+
+const renderDiagrams = makeDiagrams(async () => mermaid);
 
 const $ = (id) => document.getElementById(id);
 
@@ -262,31 +265,6 @@ function renderCard() {
   const run = c.last_run;
   $("d-raw").textContent = JSON.stringify({ position: c.position, facts: c.facts, last_run: run, notes: c.notes }, null, 2);
   renderActions();
-}
-
-// A diagram Mermaid cannot parse shows its error and source instead of Mermaid's error image,
-// so the plan stays readable.
-async function renderDiagrams(root) {
-  const ok = [];
-  for (const pre of root.querySelectorAll("pre.mermaid")) {
-    const src = pre.textContent;
-    try {
-      await mermaid.parse(src);
-      ok.push(pre);
-    } catch (e) {
-      const box = document.createElement("div");
-      box.className = "mermaid-error";
-      const msg = document.createElement("strong");
-      msg.textContent = "Diagram does not parse";
-      const why = document.createElement("pre");
-      why.textContent = String(e?.message || e);
-      const code = document.createElement("pre");
-      code.textContent = src;
-      box.append(msg, why, code);
-      pre.replaceWith(box);
-    }
-  }
-  if (ok.length) mermaid.run({ nodes: ok }).catch(() => {});
 }
 
 function renderActions() {
