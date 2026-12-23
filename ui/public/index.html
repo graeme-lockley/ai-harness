@@ -26,6 +26,39 @@
       <div id="panel-resize" class="panel-resize" role="separator" aria-orientation="vertical" aria-label="Resize panel"></div>
       <div id="tabstrip" class="tabstrip" role="tablist"></div>
       <div id="panel-body">
+        <div id="chat-tab" class="chat-tab" hidden>
+          <div class="chat-header">
+            <div class="chat-status-strip">
+              <span id="chat-model" class="chat-meta-pill" title="Configured model"></span>
+              <span id="chat-branch" class="chat-meta-pill" title="Git branch"></span>
+              <span id="chat-dirty" class="chat-meta-pill" title="Working tree changes"></span>
+              <span id="chat-context" class="chat-meta-pill" title="Context window usage"></span>
+              <span class="chat-spacer"></span>
+              <span id="chat-conn" class="pill" title="Session connection status">offline</span>
+            </div>
+            <div class="chat-controls">
+              <label class="log-filter"><input type="checkbox" id="chat-thinking" checked /> Thinking</label>
+              <label class="log-filter"><input type="checkbox" id="chat-tool-results" checked /> Tool results</label>
+              <span class="chat-spacer"></span>
+              <button id="chat-follow" class="ghost" aria-pressed="true">Follow</button>
+              <button id="chat-jump" class="ghost" hidden>Jump to live</button>
+            </div>
+          </div>
+          <div id="chat-transcript" class="log-body transcript" aria-live="polite"></div>
+          <div class="chat-composer-area">
+            <div id="chat-context-chips" class="chat-context-chips"></div>
+            <div id="chat-slash-menu" class="chat-slash-menu" hidden></div>
+            <div id="chat-error" class="chat-error" hidden></div>
+            <div class="chat-input-row">
+              <textarea id="chat-input" placeholder="Ask Pi anything… (Enter to send, Shift-Enter for newline, / for commands)" rows="1" spellcheck="false"></textarea>
+              <div class="chat-actions">
+                <button id="chat-queue-toggle" class="ghost" type="button" hidden title="Queue follow-up message instead of steering immediately">Queue</button>
+                <button id="chat-send" class="chat-btn-primary" type="button">Send</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <div id="card-tab" class="card-tab" hidden>
           <div class="drawer-head">
             <div class="drawer-title">

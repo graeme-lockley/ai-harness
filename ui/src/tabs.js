@@ -94,7 +94,7 @@ export function tabsToIds(tabs) {
   return (tabs || []).map((t) => t.id);
 }
 
-export function tabStripHTML(tabs, active = null) {
+export function tabStripHTML(tabs, active = null, cues = {}) {
   return (tabs || [])
     .map((t) => {
       const spec = KINDS[t.kind];
@@ -106,7 +106,8 @@ export function tabStripHTML(tabs, active = null) {
         ? `<button class="tab-close" data-close="${esc(t.id)}" title="Close" aria-label="Close ${esc(label)}">×</button>`
         : "";
       const draggable = spec ? !spec.pinned : true;
-      const cls = `tab-item${on ? " active" : ""}${spec?.pinned ? " pinned" : ""}`;
+      const cue = !on && cues[t.id] ? ` cue-${cues[t.id]}` : "";
+      const cls = `tab-item${on ? " active" : ""}${spec?.pinned ? " pinned" : ""}${cue}`;
       return `<div class="${cls}" data-id="${esc(t.id)}" title="${esc(label)}" role="tab" draggable="${draggable}" aria-selected="${on}">${mark}<span class="tab-label">${esc(label)}</span>${closeBtn}</div>`;
     })
     .join("");

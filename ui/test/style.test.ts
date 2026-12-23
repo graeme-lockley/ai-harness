@@ -578,4 +578,16 @@ describe("focus, palette and confirmations", () => {
     expect(raw).toContain(".notice {");
     expect(indexHTML).toContain(`id="notice" class="notice"`);
   });
+
+  test("chat styling uses tokens for bubbles, composer and cues", () => {
+    expect(decl(".chat-tab", "display")).toBe("flex");
+    expect(decl(".chat-bubble", "background")).toBe("var(--well)");
+    expect(decl(".chat-bubble", "color")).toBe("var(--ink)");
+    expect(decl(".chat-bubble", "border-radius")).toBe("var(--r-ctl)");
+    expect(decl(".chat-btn-primary", "background")).toBe("var(--pine)");
+    expect(decl(".chat-btn-stop", "background")).toBe("var(--rust)");
+    expect(decl(".chat-slash-menu", "background")).toBe("var(--card)");
+    expect(decl(".chat-slash-menu", "box-shadow")).toBe("var(--shadow-raised)");
+    expect(decl(".slash-item .slash-name", "color")).toBe("var(--pine)");
+  });
 });

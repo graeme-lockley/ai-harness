@@ -168,8 +168,8 @@ describe("restoreTabs", () => {
 describe("tabStripHTML", () => {
   test("renders icon, label, close button, active class and data-id", () => {
     const chat = chatTab();
-    const html = tabStripHTML([chat, cardTab(ID, "Rework"), cardTab(OTHER, "Seats")], OTHER);
-    expect(html).toContain(`class="tab-item pinned" data-id="chat"`);
+    const html = tabStripHTML([chat, cardTab(ID, "Rework"), cardTab(OTHER, "Seats")], OTHER, { chat: "replied" });
+    expect(html).toContain(`class="tab-item pinned cue-replied" data-id="chat"`);
     expect(html).not.toContain(`data-close="chat"`);
     expect(html).toContain(`class="tab-item" data-id="${ID}"`);
     expect(html).toContain(`class="tab-item active" data-id="${OTHER}"`);

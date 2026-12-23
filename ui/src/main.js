@@ -12,7 +12,7 @@ import { drawerMeta, drawerTitle, evidenceHTML, nowStrip, planHTML, tailLines } 
 import { overlayRect, threadEdges, threadsSVG } from "./threads";
 import { cardIndex, poolStep } from "./seats";
 import { elapsedText, timedRun } from "./elapsed";
-import { api, isStale, saveCard, wsURL } from "./api";
+import { api, health, isStale, saveCard, sessionAbort, sessionCompact, sessionModel, sessionNew, sessionReset, sessionSend, sessionStatus, wsURL } from "./api";
 import { editView, guard, setAsk } from "./edits";
 import { confirmHTML, confirmSpec } from "./confirm";
 import { showNotice } from "./notice";
@@ -30,6 +30,10 @@ import { defaultTabState, extOf, fileTabHTML, isRasterImage, languageFor, modeFo
 import { matchAndSort, quickopenHTML, rank, walk } from "./quickopen";
 import { makeEditor, editorSpec } from "./editor";
 import { tree as apiTree, file as apiFile, diff as apiDiff, writeFile as apiWriteFile, status as apiStatus, statusReduce, recheckPaths } from "./session";
+import { closeTab as closeTabModel, openTab, reorderTabs, restoreTabs, tabModel, tabStripHTML, tabsToIds } from "./tabs";
+import { chatTab, closeTab as closeTabModel, openTab, reorderTabs, restoreTabs, tabModel, tabStripHTML, tabsToIds } from "./tabs";
+import { chatEntryHTML, composerMode, historyPush, historyRecall, loadDraft, messageBody, parseSlash, saveDraft, slashCompletions, truncatedRow, unreadCue } from "./chat";
+import { sessionModels, sessionViewModel } from "./session";
 
 // Card bodies are agent-written and agents read steerable repo content, so Mermaid is loaded
 // only when a card has a diagram, from the fixed /mermaid.js chunk configured with strict
@@ -75,6 +79,24 @@ const state = {
   quickopenPaths: [],
   quickopenHits: [],
   quickopenActive: 0,
+  chat: {
+    ws: null,
+    status: null,
+    entries: [],
+    toolEls: new Map(),
+    follow: true,
+    showThinking: true,
+    showToolResults: true,
+    models: [],
+    history: [],
+    historyCursor: -1,
+    queueMode: false,
+    cue: null, // "working" | "replied" | null
+    contextChip: null, // { card: string } | null
+    slashMatches: [],
+    slashActive: 0,
+    reconnectTimer: null,
+  },
 };
 
 const loadEditor = () =>
@@ -141,10 +163,27 @@ async function selectBoard({ project, board }) {
   $("card-tab").hidden = true;
   $("files-tab").hidden = true;
   $("file-tab").hidden = true;
+  $("chat-tab").hidden = true;
+  // Restore draft for this project
+  const input = $("chat-input");
+  if (input) input.value = loadDraft(project, localStorage);
+  state.chat.contextChip = null;
+  renderChatContextChips();
   renderStrip();
   syncPanelChrome();
   openSessionWS();
+  connectChatSocket();
+  fetchModels();
   await snapshotAndStream();
+}
+
+async function fetchModels() {
+  try {
+    const h = await health();
+    state.chat.models = sessionModels(h);
+  } catch {
+    state.chat.models = [];
+  }
 }
 
 let reconnectTimer = null;
@@ -225,6 +264,7 @@ function paintFocus(scroll = false) {
     el.classList.toggle("focus", on);
     if (on && scroll) el.scrollIntoView({ block: "nearest" });
   }
+  renderChatContextChips();
 }
 
 function moveFocusBy(dir) {
@@ -532,13 +572,30 @@ function tabModels() {
         const mark = ft?.dirty ? `${name} •` : name;
         return tabModel(id, "file", mark);
       }
+  return state.panel.tabIds
+    .filter((id) => state.tabs.has(id))
+    .map((id) => {
+  const models = [chatTab()];
+  for (const id of state.panel.tabIds) {
+    if (id === "chat") continue;
+    if (state.tabs.has(id)) {
       const t = state.tabs.get(id);
-      return tabModel(id, "card", t.title || state.index.get(id)?.title || "");
-    });
+      models.push(tabModel(id, "card", t.title || state.index.get(id)?.title || ""));
+    }
+  }
+  return models;
+}
+
+function tabCues() {
+  const cues = {};
+  if (state.activeTab !== "chat" && state.chat.cue) {
+    cues["chat"] = state.chat.cue;
+  }
+  return cues;
 }
 
 function renderStrip() {
-  $("tabstrip").innerHTML = tabStripHTML(tabModels(), state.activeTab);
+  $("tabstrip").innerHTML = tabStripHTML(tabModels(), state.activeTab, tabCues());
 }
 
 function applyPanelWidth() {
@@ -584,9 +641,18 @@ function renderActiveTab() {
     return;
   }
 
+  const isChat = state.activeTab === "chat";
+  $("chat-tab").hidden = !isChat;
   const t = activeState();
-  $("card-tab").hidden = !t;
+  $("card-tab").hidden = isChat || !t;
   renderStrip();
+  if (isChat) {
+    state.chat.cue = null;
+    renderStrip();
+    paintChatControls();
+    if (state.chat.follow) followChat();
+    return;
+  }
   if (!t) return;
   renderRuns();
   renderCard();
@@ -611,6 +677,48 @@ function activateTab(toId) {
   $("run-switch").open = false;
 
   renderActiveTab();
+  const next = activeState();
+  $("card-tab").hidden = !next;
+  if (!next) {
+    showMessage("");
+    renderStrip();
+    persistPanel();
+    return;
+  }
+  if (prevId !== toId) {
+    showMessage("");
+    $("d-reload").hidden = !next.stale;
+    renderStrip();
+    renderRuns();
+    renderCard();
+  }
+  if (state.panel.open) switchTab(state.tab);
+  const isChat = state.activeTab === "chat";
+  $("chat-tab").hidden = !isChat;
+  const next = activeState();
+  $("card-tab").hidden = isChat || !next;
+  if (isChat) {
+    state.chat.cue = null;
+    renderStrip();
+    paintChatControls();
+    if (state.chat.follow) followChat();
+    persistPanel();
+    return;
+  }
+  if (!next) {
+    showMessage("");
+    renderStrip();
+    persistPanel();
+    return;
+  }
+  if (prevId !== toId) {
+    showMessage("");
+    $("d-reload").hidden = !next.stale;
+    renderStrip();
+    renderRuns();
+    renderCard();
+  }
+  if (state.panel.open) switchTab(state.tab);
   persistPanel();
 }
 
@@ -1054,6 +1162,17 @@ $("tabstrip").addEventListener("click", async (e) => {
     }
     await openCard(id);
   }
+  if (item) await openCard(item.dataset.id);
+  if (!item) return;
+  const id = item.dataset.id;
+  if (id === "chat") {
+    state.panel.open = true;
+    syncPanelChrome();
+    activateTab("chat");
+    persistPanel();
+    return;
+  }
+  await openCard(id);
 });
 
 $("tabstrip").addEventListener("auxclick", async (e) => {
@@ -1675,7 +1794,536 @@ $("d-log").addEventListener("scroll", () => {
   paintLogControls();
 });
 
-// ---------- new card ----------
+function focusChat() {
+  state.panel.open = true;
+  syncPanelChrome();
+  activateTab("chat");
+  persistPanel();
+  $("chat-input")?.focus();
+}
+
+// ---------- chat tab and session stream ----------
+
+function chatTranscriptOpts() {
+  return {
+    showThinking: state.chat.showThinking,
+    showToolResults: state.chat.showToolResults,
+  };
+}
+
+function followChat() {
+  const el = $("chat-transcript");
+  if (el) el.scrollTop = el.scrollHeight;
+}
+
+function paintChatControls() {
+  const el = $("chat-transcript");
+  if (!el) return;
+  const atBottom = nearBottom(el.scrollTop, el.scrollHeight, el.clientHeight);
+  const follow = $("chat-follow");
+  if (follow) {
+    follow.setAttribute("aria-pressed", state.chat.follow ? "true" : "false");
+    follow.classList.toggle("active", state.chat.follow);
+  }
+  const jump = $("chat-jump");
+  if (jump) {
+    jump.hidden = atBottom;
+  }
+}
+
+function rebuildChatToolEls() {
+  const el = $("chat-transcript");
+  state.chat.toolEls = new Map();
+  if (!el) return;
+  for (const node of el.querySelectorAll("[data-call-id]")) {
+    if (node.dataset.callId) state.chat.toolEls.set(node.dataset.callId, node);
+  }
+}
+
+function repaintChatTranscript() {
+  const el = $("chat-transcript");
+  if (!el) return;
+  el.innerHTML = state.chat.entries
+    .map((e) => (e.truncated ? truncatedRow() : chatEntryHTML(e, chatTranscriptOpts())))
+    .join("");
+  rebuildChatToolEls();
+  if (state.chat.follow) followChat();
+  paintChatControls();
+}
+
+function appendChatEntry(entry) {
+  const el = $("chat-transcript");
+  if (!entry || !el) return;
+
+  if (entry.kind === "tool" && entry.ended_at && entry.call_id) {
+    const idx = state.chat.entries.findIndex(
+      (e) => e.kind === "tool" && e.call_id === entry.call_id && !e.ended_at,
+    );
+    if (idx >= 0) {
+      const start = state.chat.entries[idx];
+      const merged = { ...start, ...entry, at: start.at };
+      state.chat.entries[idx] = merged;
+      const node = state.chat.toolEls.get(entry.call_id);
+      const html = chatEntryHTML(merged, chatTranscriptOpts());
+      if (node && html) {
+        const tmp = document.createElement("template");
+        tmp.innerHTML = html;
+        const fresh = tmp.content.firstElementChild;
+        if (fresh) {
+          node.replaceWith(fresh);
+          state.chat.toolEls.set(entry.call_id, fresh);
+        }
+      }
+      if (state.chat.follow) followChat();
+      paintChatControls();
+      return;
+    }
+  }
+
+  state.chat.entries.push(entry);
+  const html = entry.truncated ? truncatedRow() : chatEntryHTML(entry, chatTranscriptOpts());
+  if (html) {
+    el.insertAdjacentHTML("beforeend", html);
+    if (entry.kind === "tool" && entry.call_id) {
+      const node = el.lastElementChild;
+      if (node) state.chat.toolEls.set(entry.call_id, node);
+    }
+  }
+
+  if (entry.kind === "text" || entry.kind === "user") {
+    // When Pi responds, if Chat is not active, set cue
+    if (entry.kind === "text" && state.activeTab !== "chat") {
+      state.chat.cue = "replied";
+      renderStrip();
+    }
+  }
+
+  if (state.chat.follow) followChat();
+  paintChatControls();
+}
+
+function renderChatStatus(rawStatus) {
+  state.chat.status = rawStatus;
+  const vm = sessionViewModel(rawStatus);
+
+  const modelEl = $("chat-model");
+  if (modelEl) {
+    modelEl.textContent = vm.model || "no model";
+    modelEl.hidden = !vm.model;
+  }
+
+  const branchEl = $("chat-branch");
+  if (branchEl) {
+    branchEl.textContent = vm.branch || "";
+    branchEl.hidden = !vm.branch;
+  }
+
+  const dirtyEl = $("chat-dirty");
+  if (dirtyEl) {
+    dirtyEl.textContent = vm.dirty > 0 ? `+${vm.dirty} dirty` : "clean";
+  }
+
+  const ctxEl = $("chat-context");
+  if (ctxEl) {
+    if (vm.context && vm.context.tokens > 0) {
+      const pct = Math.round(vm.context.percent * 100);
+      ctxEl.textContent = `${vm.context.tokens.toLocaleString()} tok (${pct}%)`;
+      ctxEl.hidden = false;
+    } else {
+      ctxEl.hidden = true;
+    }
+  }
+
+  const connEl = $("chat-conn");
+  if (connEl) {
+    connEl.className = `pill ${vm.live ? "ok" : "bad"}`;
+    connEl.textContent = vm.live ? (vm.busy ? "busy" : "live") : "offline";
+  }
+
+  // Update cue if Pi is busy and Chat is not active
+  if (state.activeTab !== "chat") {
+    if (vm.busy) {
+      state.chat.cue = "working";
+      renderStrip();
+    } else if (state.chat.cue === "working") {
+      state.chat.cue = "replied";
+      renderStrip();
+    }
+  }
+
+  // Composer buttons and mode
+  updateComposerButtons(vm.busy);
+}
+
+function updateComposerButtons(busy) {
+  const mode = composerMode(busy);
+  const sendBtn = $("chat-send");
+  const queueToggle = $("chat-queue-toggle");
+
+  if (!sendBtn || !queueToggle) return;
+
+  if (mode.primary === "stop") {
+    sendBtn.textContent = "Stop";
+    sendBtn.classList.add("danger");
+    queueToggle.hidden = false;
+    queueToggle.setAttribute("aria-pressed", state.chat.queueMode ? "true" : "false");
+    queueToggle.classList.toggle("active", state.chat.queueMode);
+  } else {
+    sendBtn.textContent = "Send";
+    sendBtn.classList.remove("danger");
+    queueToggle.hidden = true;
+  }
+}
+
+function setChatConn(ok, why = "") {
+  const el = $("chat-conn");
+  if (el) {
+    el.className = `pill ${ok ? "ok" : "bad"}`;
+    el.textContent = ok ? (state.chat.status?.busy ? "busy" : "live") : "offline";
+    el.title = why;
+  }
+}
+
+function connectChatSocket() {
+  clearTimeout(state.chat.reconnectTimer);
+  if (state.chat.ws) {
+    state.chat.ws.onclose = null;
+    state.chat.ws.close();
+    state.chat.ws = null;
+  }
+  if (!state.project) return;
+
+  const url = wsURL(`/ws/session?project=${encodeURIComponent(state.project)}`);
+  const ws = new WebSocket(url);
+  state.chat.ws = ws;
+
+  ws.onopen = () => {
+    setChatConn(true);
+  };
+
+  ws.onmessage = (ev) => {
+    try {
+      const msg = JSON.parse(ev.data);
+      if (msg.type === "status") {
+        renderChatStatus(msg.data);
+      } else if (msg.type === "entry") {
+        appendChatEntry(msg.data);
+      }
+    } catch {
+      /* ignore invalid JSON */
+    }
+  };
+
+  ws.onclose = () => {
+    setChatConn(false, "session socket closed; reconnecting");
+    state.chat.reconnectTimer = setTimeout(connectChatSocket, 2000);
+  };
+}
+
+function renderChatContextChips() {
+  const el = $("chat-context-chips");
+  if (!el) return;
+  // If no manual context chip was selected, default to currently focused/active card
+  const cardId = state.chat.contextChip?.card ?? state.focus?.cardId ?? (state.activeTab !== "chat" ? state.activeTab : null);
+  if (cardId && state.index.has(cardId)) {
+    const info = state.index.get(cardId);
+    el.innerHTML = `
+      <div class="chat-context-chip" data-card="${esc(cardId)}">
+        <span class="chat-chip-label">Card: ${esc(info?.title || short(cardId))}</span>
+        <button class="chat-chip-remove" type="button" aria-label="Remove card context">×</button>
+      </div>`;
+    el.hidden = false;
+  } else {
+    el.innerHTML = "";
+    el.hidden = true;
+  }
+}
+
+function showChatError(msg) {
+  const el = $("chat-error");
+  if (!el) return;
+  if (!msg) {
+    el.hidden = true;
+    el.textContent = "";
+  } else {
+    el.textContent = msg;
+    el.hidden = false;
+  }
+}
+
+function renderSlashMenu() {
+  const el = $("chat-slash-menu");
+  if (!el) return;
+  const hits = state.chat.slashMatches || [];
+  if (!hits.length) {
+    el.hidden = true;
+    el.innerHTML = "";
+    return;
+  }
+  el.hidden = false;
+  el.innerHTML = hits
+    .map(
+      (item, i) => `
+      <div class="slash-item ${i === state.chat.slashActive ? "active" : ""}" data-index="${i}">
+        <span class="slash-name">${esc(item.name)}</span>
+        <span class="slash-desc">${esc(item.description)}</span>
+      </div>`,
+    )
+    .join("");
+}
+
+function hideSlashMenu() {
+  state.chat.slashMatches = [];
+  state.chat.slashActive = 0;
+  renderSlashMenu();
+}
+
+async function sendChatMessage() {
+  const input = $("chat-input");
+  if (!input) return;
+  const raw = input.value;
+  const text = raw.trim();
+
+  // If in stop mode and user clicked stop button (or text is empty while busy)
+  if (state.chat.status?.busy && !text) {
+    try {
+      await sessionAbort(state.project);
+    } catch (e) {
+      showChatError(e.message);
+    }
+    return;
+  }
+
+  if (!text) return;
+
+  // Slash command check
+  const slash = parseSlash(text);
+  if (slash) {
+    if (slash.unknown) {
+      showChatError(`Unknown command: /${slash.unknown}. Try /new, /reset, /model, /compact`);
+      return;
+    }
+
+    try {
+      showChatError("");
+      if (slash.command === "new") {
+        await sessionNew(state.project);
+        state.chat.entries = [];
+        const el = $("chat-transcript");
+        if (el) el.innerHTML = "";
+      } else if (slash.command === "compact") {
+        await sessionCompact(state.project);
+      } else if (slash.command === "reset") {
+        const dirty = state.chat.status?.dirty || 0;
+        const msg = dirty > 0 ? `Reset session workspace? You have ${dirty} uncommitted change(s).` : "Reset session workspace?";
+        if (!window.confirm(msg)) return;
+        await sessionReset(state.project, slash.arg || undefined);
+      } else if (slash.command === "model") {
+        if (!slash.arg) {
+          showChatError("Usage: /model <name>");
+          return;
+        }
+        await sessionModel(state.project, slash.arg);
+      }
+      input.value = "";
+      saveDraft(state.project, "", localStorage);
+      hideSlashMenu();
+      return;
+    } catch (e) {
+      showChatError(e.message);
+      return;
+    }
+  }
+
+  // Regular user message
+  const mode = state.chat.status?.busy ? (state.chat.queueMode ? "queue" : "steer") : undefined;
+  const cardId = state.chat.contextChip?.card ?? state.focus?.cardId ?? (state.activeTab !== "chat" ? state.activeTab : null);
+  const context = cardId ? { card: cardId } : undefined;
+  const body = messageBody(text, { mode, context });
+
+  try {
+    showChatError("");
+    await sessionSend(state.project, body);
+    // Render local user bubble
+    appendChatEntry({ kind: "user", text });
+    // Update history
+    state.chat.history = historyPush(state.chat.history, text);
+    state.chat.historyCursor = state.chat.history.length;
+    // Clear composer and draft
+    input.value = "";
+    saveDraft(state.project, "", localStorage);
+    hideSlashMenu();
+  } catch (e) {
+    showChatError(e.message);
+  }
+}
+
+// Wire Chat event listeners
+function wireChat() {
+  const input = $("chat-input");
+  const sendBtn = $("chat-send");
+  const queueToggle = $("chat-queue-toggle");
+  const slashMenu = $("chat-slash-menu");
+  const chips = $("chat-context-chips");
+  const followBtn = $("chat-follow");
+  const jumpBtn = $("chat-jump");
+  const transcriptEl = $("chat-transcript");
+
+  if (input) {
+    input.addEventListener("input", () => {
+      saveDraft(state.project, input.value, localStorage);
+      showChatError("");
+      const val = input.value;
+      if (val.startsWith("/")) {
+        state.chat.slashMatches = slashCompletions(val, state.chat.models);
+        state.chat.slashActive = 0;
+        renderSlashMenu();
+      } else {
+        hideSlashMenu();
+      }
+    });
+
+    input.addEventListener("keydown", (e) => {
+      // Slash menu navigation
+      if (!slashMenu.hidden && state.chat.slashMatches.length > 0) {
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          state.chat.slashActive = (state.chat.slashActive + 1) % state.chat.slashMatches.length;
+          renderSlashMenu();
+          return;
+        }
+        if (e.key === "ArrowUp") {
+          e.preventDefault();
+          state.chat.slashActive = (state.chat.slashActive - 1 + state.chat.slashMatches.length) % state.chat.slashMatches.length;
+          renderSlashMenu();
+          return;
+        }
+        if (e.key === "Enter" || e.key === "Tab") {
+          e.preventDefault();
+          const chosen = state.chat.slashMatches[state.chat.slashActive];
+          if (chosen) {
+            input.value = chosen.name + " ";
+            hideSlashMenu();
+          }
+          return;
+        }
+        if (e.key === "Escape") {
+          e.preventDefault();
+          hideSlashMenu();
+          return;
+        }
+      }
+
+      // History recall on ArrowUp / ArrowDown when empty
+      if (e.key === "ArrowUp" && !input.value.trim()) {
+        e.preventDefault();
+        const nextCursor = state.chat.historyCursor - 1;
+        const res = historyRecall(state.chat.history, nextCursor);
+        if (res.text) {
+          state.chat.historyCursor = res.cursor;
+          input.value = res.text;
+        }
+        return;
+      }
+      if (e.key === "ArrowDown" && state.chat.historyCursor >= 0 && state.chat.historyCursor < state.chat.history.length) {
+        e.preventDefault();
+        const nextCursor = state.chat.historyCursor + 1;
+        if (nextCursor >= state.chat.history.length) {
+          state.chat.historyCursor = state.chat.history.length;
+          input.value = "";
+        } else {
+          const res = historyRecall(state.chat.history, nextCursor);
+          state.chat.historyCursor = res.cursor;
+          input.value = res.text;
+        }
+        return;
+      }
+
+      // Send on Enter (Shift-Enter for newline)
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        sendChatMessage();
+      }
+    });
+  }
+
+  if (slashMenu) {
+    slashMenu.addEventListener("click", (e) => {
+      const item = e.target.closest(".slash-item");
+      if (!item) return;
+      const idx = Number(item.dataset.index);
+      const chosen = state.chat.slashMatches[idx];
+      if (chosen && input) {
+        input.value = chosen.name + " ";
+        hideSlashMenu();
+        input.focus();
+      }
+    });
+  }
+
+  if (sendBtn) {
+    sendBtn.addEventListener("click", () => {
+      sendChatMessage();
+    });
+  }
+
+  if (queueToggle) {
+    queueToggle.addEventListener("click", () => {
+      state.chat.queueMode = !state.chat.queueMode;
+      updateComposerButtons(state.chat.status?.busy);
+    });
+  }
+
+  if (chips) {
+    chips.addEventListener("click", (e) => {
+      if (e.target.closest(".chat-chip-remove")) {
+        state.chat.contextChip = { card: null };
+        renderChatContextChips();
+      }
+    });
+  }
+
+  if (followBtn) {
+    followBtn.addEventListener("click", () => {
+      state.chat.follow = !state.chat.follow;
+      if (state.chat.follow) followChat();
+      paintChatControls();
+    });
+  }
+
+  if (jumpBtn) {
+    jumpBtn.addEventListener("click", () => {
+      state.chat.follow = true;
+      followChat();
+      paintChatControls();
+    });
+  }
+
+  if (transcriptEl) {
+    transcriptEl.addEventListener("scroll", () => {
+      state.chat.follow = nearBottom(transcriptEl.scrollTop, transcriptEl.scrollHeight, transcriptEl.clientHeight);
+      paintChatControls();
+    });
+  }
+
+  const thinkingCheckbox = $("chat-thinking");
+  if (thinkingCheckbox) {
+    thinkingCheckbox.addEventListener("change", (e) => {
+      state.chat.showThinking = e.target.checked;
+      repaintChatTranscript();
+    });
+  }
+
+  const toolResultsCheckbox = $("chat-tool-results");
+  if (toolResultsCheckbox) {
+    toolResultsCheckbox.addEventListener("change", (e) => {
+      state.chat.showToolResults = e.target.checked;
+      repaintChatTranscript();
+    });
+  }
+}
+
+// ---------- board selection + stream ----------
 
 function openNewCardDialog() {
   const dlg = $("dlg-new");
@@ -1816,6 +2464,10 @@ async function choosePaletteItem(item) {
       closePalette();
       await openQuickopen();
       return;
+    case "focus-chat":
+      closePalette();
+      focusChat();
+      return;
   }
 }
 
@@ -1921,6 +2573,12 @@ document.addEventListener("keydown", async (e) => {
     return;
   }
 
+  if (action === "focus-chat") {
+    e.preventDefault();
+    focusChat();
+    return;
+  }
+
   if (action === "escape") {
     if (!$("keys").hidden) {
       $("keys").hidden = true;
@@ -1973,6 +2631,8 @@ document.addEventListener("keydown", async (e) => {
 });
 
 $("panel-toggle").innerHTML = icon("panel-left");
+
+wireChat();
 
 state.tickTimer = setInterval(() => { paintAgents(); paintCardElapsed(); paintRunElapsed(); }, 1000);
 loadBoards().catch((e) => { setConn(false, e.message); $("board").innerHTML = `<p class="message err">${esc(e.message)}</p>`; });
