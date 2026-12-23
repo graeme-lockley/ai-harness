@@ -308,10 +308,11 @@ func (e *Executor) runLand(ctx context.Context, job Job, logf io.Writer, res *Re
 	tctx, cancel := context.WithTimeout(ctx, job.Timeout)
 	defer cancel()
 	landing, err := e.land(ctx, tctx, job, logf)
+	var pe pushError
 	switch {
 	case ctx.Err() != nil:
 		return false
-	case err != nil && tctx.Err() != nil:
+	case err != nil && tctx.Err() != nil && errors.As(err, &pe):
 		res.Summary = fmt.Sprintf("timed out after %s", job.Timeout)
 		fmt.Fprintf(logf, "harness: %s\n", res.Summary)
 		e.log.WarnContext(ctx, "land failed", "project", job.Project, "card", job.Card, "run_id", job.RunID,
@@ -336,12 +337,18 @@ func (e *Executor) runLand(ctx context.Context, job Job, logf io.Writer, res *Re
 	return true
 }
 
+// pushError marks an error from the git land step, the only step bounded by the land's
+// timeout. Its message is the underlying error's, so summaries are unchanged.
+type pushError struct{ err error }
+
+func (e pushError) Error() string { return e.err.Error() }
+
 // land does runLand's git work and checks its evidence. tctx bounds the push; ctx, with its
 // own MirrorPullTimeout, bounds the pull and the ancestry check that follow the push.
 func (e *Executor) land(ctx, tctx context.Context, job Job, logf io.Writer) (gitclient.Landing, error) {
 	landing, err := e.git.Land(tctx, job.Dir, job.Branch, logf)
 	if err != nil {
-		return landing, err
+		return landing, pushError{err}
 	}
 	if e.mirror == nil {
 		return landing, errors.New("no project mirror is configured to confirm the land")

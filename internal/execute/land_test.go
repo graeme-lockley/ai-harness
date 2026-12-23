@@ -234,6 +234,54 @@ func (m *slowMirror) Refresh(ctx context.Context, _ string) (string, error) {
 	}
 }
 
+// lateMirror lets the land's own timeout expire before Refresh returns, so any later failure
+// arrives with tctx already expired.
+type lateMirror struct {
+	dir   string
+	delay time.Duration
+	err   error
+}
+
+func (m lateMirror) Refresh(context.Context, string) (string, error) {
+	time.Sleep(m.delay)
+	return m.dir, m.err
+}
+
+func TestRun_LandPullFailsAfterLandTimeout(t *testing.T) {
+	log, buf := logger()
+	g := &fakeGit{landing: gitclient.Landing{Commit: "c9"}, onMain: true}
+	e := New(g, "/h", log)
+	e.SetMirror(lateMirror{delay: 150 * time.Millisecond, err: errors.New("offline")})
+	j := landJob(t)
+	j.Timeout = 50 * time.Millisecond
+	res, ok := e.run(context.Background(), j)
+	if !ok || res.Outcome != Stuck || res.ExitCode != -1 || res.Summary != "pull repos/acme/tools: offline" {
+		t.Fatalf("result = %+v", res)
+	}
+	if out := readLog(t, j); !strings.Contains(out, "harness: land failed: pull repos/acme/tools: offline\n") {
+		t.Errorf("log =\n%s", out)
+	}
+	if !strings.Contains(buf.String(), `"msg":"land failed","project":"acme/tools","card":"card-1","run_id":"r1","branch":"card","err":`) {
+		t.Errorf("server log =\n%s", buf.String())
+	}
+}
+
+func TestRun_LandAncestryFailsAfterLandTimeout(t *testing.T) {
+	log, _ := logger()
+	g := &fakeGit{landing: gitclient.Landing{Commit: "c9"}, ancestorErr: errors.New("bad object")}
+	e := New(g, "/h", log)
+	e.SetMirror(lateMirror{dir: "/repos/acme/tools", delay: 150 * time.Millisecond})
+	j := landJob(t)
+	j.Timeout = 50 * time.Millisecond
+	res, ok := e.run(context.Background(), j)
+	if !ok || res.Outcome != Stuck || res.ExitCode != -1 || res.Summary != "bad object" {
+		t.Fatalf("result = %+v", res)
+	}
+	if out := readLog(t, j); !strings.Contains(out, "harness: land failed: bad object\n") {
+		t.Errorf("log =\n%s", out)
+	}
+}
+
 // stubMirror answers Refresh from m without touching git: its error, or "/repos/<project>".
 type stubMirror struct{ m *mirror }
 

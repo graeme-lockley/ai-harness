@@ -50,6 +50,11 @@ type Boards interface {
 	Boards(ctx context.Context) ([]project.ProjectBoards, error)
 }
 
+// Mirror refreshes a project's definition mirror and returns its boards by priority.
+type Mirror interface {
+	Pull(ctx context.Context, projectID string) ([]board.Loaded, error)
+}
+
 // Verbs a move can make.
 const (
 	Finish   = "finish"
@@ -77,6 +82,7 @@ type Loop struct {
 	cards  Cards
 	boards Boards
 	exec   Executor
+	mirror Mirror
 	log    *slog.Logger
 	now    func() time.Time
 	after  func(time.Duration) <-chan time.Time
@@ -101,6 +107,9 @@ func New(c Cards, b Boards, x Executor, log *slog.Logger) *Loop {
 		wake: make(chan struct{}, 1), woken: map[string]bool{}, pace: map[string]*pace{},
 	}
 }
+
+// SetMirror gives the loop the mirror it pulls before the first move of a project's pass.
+func (l *Loop) SetMirror(m Mirror) { l.mirror = m }
 
 // Wake asks for the project to be visited now; a pass is run as soon as the loop is free.
 func (l *Loop) Wake(projectID string) {
@@ -181,29 +190,34 @@ func (l *Loop) pass(ctx context.Context) time.Duration {
 	return next.Sub(now)
 }
 
-// project makes every move its valid boards allow and returns how many it made. A move the
-// card resource refuses because the board changed under it, or because no workspace or agent
-// slot is free, ends that board's turn.
+// project makes every move its valid boards allow and returns how many it made. It decides
+// whether the cached boards offer a move first; if so, it pulls the project's mirror once and
+// re-decides from the reloaded boards before applying anything. A move the card resource
+// refuses because the board changed under it, or because no workspace or agent slot is free,
+// ends that board's turn.
 func (l *Loop) project(ctx context.Context, pb project.ProjectBoards) (int, error) {
+	ready, err := l.hasMove(ctx, pb)
+	if err != nil || !ready {
+		return 0, err
+	}
+	if l.mirror != nil {
+		boards, err := l.mirror.Pull(ctx, pb.Project.ID)
+		if err != nil {
+			l.log.WarnContext(ctx, "mirror pull failed", "project", pb.Project.Name, "err", err)
+		} else {
+			pb.Boards = boards
+		}
+	}
 	moved := 0
 	for _, b := range pb.Boards {
 		if !b.Valid() {
 			continue
 		}
 		for {
-			flow, err := l.cards.Flow(ctx, pb.Project.ID, b.Ref.ID)
+			m, ok, err := l.nextBoardMove(ctx, pb.Project.ID, b)
 			if err != nil {
 				return moved, err
 			}
-			free, err := l.cards.FreeWorkspaces(ctx, pb.Project.ID)
-			if err != nil {
-				return moved, err
-			}
-			slots, err := l.cards.FreeSlots(ctx)
-			if err != nil {
-				return moved, err
-			}
-			m, ok := NextMove(b.Board, flow, free, slots)
 			if !ok {
 				break
 			}
@@ -218,6 +232,38 @@ func (l *Loop) project(ctx context.Context, pb project.ProjectBoards) (int, erro
 		}
 	}
 	return moved, nil
+}
+
+// hasMove reports whether any valid cached board offers a move right now.
+func (l *Loop) hasMove(ctx context.Context, pb project.ProjectBoards) (bool, error) {
+	for _, b := range pb.Boards {
+		if !b.Valid() {
+			continue
+		}
+		_, ok, err := l.nextBoardMove(ctx, pb.Project.ID, b)
+		if err != nil || ok {
+			return ok, err
+		}
+	}
+	return false, nil
+}
+
+// nextBoardMove picks the next move for one valid board, if any.
+func (l *Loop) nextBoardMove(ctx context.Context, projectID string, b board.Loaded) (Move, bool, error) {
+	flow, err := l.cards.Flow(ctx, projectID, b.Ref.ID)
+	if err != nil {
+		return Move{}, false, err
+	}
+	free, err := l.cards.FreeWorkspaces(ctx, projectID)
+	if err != nil {
+		return Move{}, false, err
+	}
+	slots, err := l.cards.FreeSlots(ctx)
+	if err != nil {
+		return Move{}, false, err
+	}
+	m, ok := NextMove(b.Board, flow, free, slots)
+	return m, ok, nil
 }
 
 func (l *Loop) apply(ctx context.Context, m Move) error {

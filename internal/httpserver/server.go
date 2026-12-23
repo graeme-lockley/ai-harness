@@ -36,6 +36,7 @@ type CardService interface {
 	Get(ctx context.Context, ref string) (cards.Card, error)
 	Edit(ctx context.Context, ref, content string) (cards.Card, error)
 	Submit(ctx context.Context, ref string) (cards.Card, error)
+	Delete(ctx context.Context, ref string) error
 	Answer(ctx context.Context, ref string, req cards.AnswerRequest) (cards.Card, error)
 	Reorder(ctx context.Context, ref, dir string) (cards.Card, error)
 	Restart(ctx context.Context, ref string, req cards.RestartRequest) (cards.Card, error)
@@ -69,6 +70,7 @@ func New(snap *runtime.Snapshot, projects ProjectRegistrar, boards BoardLister, 
 	s.mux.HandleFunc("GET /ws/board", s.handleBoardStream)
 	s.mux.HandleFunc("POST /cards", s.handleNewCard)
 	s.mux.HandleFunc("GET /cards/{ref}", s.handleGetCard)
+	s.mux.HandleFunc("DELETE /cards/{ref}", s.handleDeleteCard)
 	s.mux.HandleFunc("PUT /cards/{ref}/content", s.handleEditCard)
 	s.mux.HandleFunc("POST /cards/{ref}/submit", s.handleSubmitCard)
 	s.mux.HandleFunc("POST /cards/{ref}/answer", s.handleAnswerCard)
@@ -207,6 +209,17 @@ func (s *Server) handleSubmitCard(w http.ResponseWriter, r *http.Request) {
 	writeCard(w, http.StatusOK, c, err)
 }
 
+func (s *Server) handleDeleteCard(w http.ResponseWriter, r *http.Request) {
+	if s.cards == nil {
+		writeError(w, http.StatusServiceUnavailable, "store_unavailable", "the store is not open")
+		return
+	}
+	if cardError(w, s.cards.Delete(r.Context(), r.PathValue("ref"))) {
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (s *Server) handleAnswerCard(w http.ResponseWriter, r *http.Request) {
 	if s.cards == nil {
 		writeError(w, http.StatusServiceUnavailable, "store_unavailable", "the store is not open")
@@ -263,6 +276,14 @@ func (s *Server) handleRestartCard(w http.ResponseWriter, r *http.Request) {
 
 // writeCard writes c with status, or maps err to its error response.
 func writeCard(w http.ResponseWriter, status int, c cards.Card, err error) {
+	if cardError(w, err) {
+		return
+	}
+	writeJSON(w, status, toCard(c))
+}
+
+// cardError writes the error response for a card verb and reports whether err was one.
+func cardError(w http.ResponseWriter, err error) bool {
 	var syntax *cardfile.SyntaxError
 	switch {
 	case errors.As(err, &syntax):
@@ -281,6 +302,8 @@ func writeCard(w http.ResponseWriter, status int, c cards.Card, err error) {
 		writeError(w, http.StatusConflict, "card_exists", err.Error())
 	case errors.Is(err, cards.ErrNotDraft):
 		writeError(w, http.StatusConflict, "not_draft", err.Error())
+	case errors.Is(err, cards.ErrDependedOn):
+		writeError(w, http.StatusConflict, "depended_on", err.Error())
 	case errors.Is(err, cards.ErrRunning):
 		writeError(w, http.StatusConflict, "running", err.Error())
 	case errors.Is(err, cards.ErrInvalidBoard):
@@ -294,8 +317,9 @@ func writeCard(w http.ResponseWriter, status int, c cards.Card, err error) {
 	case err != nil:
 		writeError(w, http.StatusInternalServerError, "internal", err.Error())
 	default:
-		writeJSON(w, status, toCard(c))
+		return false
 	}
+	return true
 }
 
 func toCard(c cards.Card) api.Card {

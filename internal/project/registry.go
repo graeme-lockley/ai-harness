@@ -194,16 +194,40 @@ func (r *Registry) Refresh(ctx context.Context, projectName string) (string, err
 	if !found {
 		return "", fmt.Errorf("%w: %s is not registered", ErrUnknownProject, projectName)
 	}
+	_, pullErr := r.pullAndReload(ctx, p)
+	r.notify(p.ID)
+	repo, _ := githubrepo.Parse(p.URL)
+	return r.dir(repo), pullErr
+}
+
+// Pull refreshes the project's definition clone by id and returns its boards in priority
+// order as reloaded. A pull failure is returned to the caller only: the project stays
+// serving. It does not notify, so a coordinator-driven pull cannot wake the loop it runs in.
+func (r *Registry) Pull(ctx context.Context, projectID string) ([]board.Loaded, error) {
+	r.mu.Lock()
+	p, found, err := r.findByID(ctx, projectID)
+	r.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, fmt.Errorf("%w: %s is not registered", ErrUnknownProject, projectID)
+	}
+	return r.pullAndReload(ctx, p)
+}
+
+// pullAndReload holds the project's pull lock for the clone and pull, then reloads its boards
+// and templates under r.mu as Refresh does, returning the reloaded boards and the pull's error.
+func (r *Registry) pullAndReload(ctx context.Context, p Project) ([]board.Loaded, error) {
 	repo, _ := githubrepo.Parse(p.URL)
 	pull := r.pullLock(p.ID)
 	pull.Lock()
 	pullErr := r.ensureClone(ctx, repo)
 	pull.Unlock()
 	r.mu.Lock()
-	dir := r.reload(ctx, p, repo, pullErr, false)
-	r.mu.Unlock()
-	r.notify(p.ID)
-	return dir, pullErr
+	defer r.mu.Unlock()
+	r.reload(ctx, p, repo, pullErr, false)
+	return r.boards[p.ID], pullErr
 }
 
 // pullLock returns the mutex that serializes git work for the project with id. It takes r.mu
@@ -472,6 +496,20 @@ func (r *Registry) find(ctx context.Context, name string) (Project, bool, error)
 	var p Project
 	err := r.store.DB().QueryRowContext(ctx,
 		`SELECT id, name, url, position, state FROM projects WHERE name = ?`, name).
+		Scan(&p.ID, &p.Name, &p.URL, &p.Position, &p.State)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Project{}, false, nil
+	}
+	if err != nil {
+		return Project{}, false, err
+	}
+	return p, true, nil
+}
+
+func (r *Registry) findByID(ctx context.Context, id string) (Project, bool, error) {
+	var p Project
+	err := r.store.DB().QueryRowContext(ctx,
+		`SELECT id, name, url, position, state FROM projects WHERE id = ?`, id).
 		Scan(&p.ID, &p.Name, &p.URL, &p.Position, &p.State)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Project{}, false, nil

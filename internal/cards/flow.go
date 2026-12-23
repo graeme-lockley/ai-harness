@@ -147,7 +147,7 @@ func (s *Service) Finish(ctx context.Context, id string) error {
 		return nil
 	})
 	if err == nil {
-		s.logSlot(ctx, "slot released", c, c.Slot)
+		s.releasedSlot(ctx, c, c.Slot)
 	}
 	return err
 }
@@ -168,7 +168,7 @@ func (s *Service) Publish(ctx context.Context, id string) error {
 		return err
 	})
 	if err == nil {
-		s.logSlot(ctx, "slot released", c, c.Slot)
+		s.releasedSlot(ctx, c, c.Slot)
 		s.logWorkspace(ctx, "workspace released", c, ws)
 	}
 	return err
@@ -469,7 +469,7 @@ func (s *Service) logRework(ctx context.Context, c Card, from Position, to, ws s
 	moved.Position = Position{Column: to, SubColumn: Ready}
 	s.log.InfoContext(ctx, "card moved", "card", c.ID, "from", label(from), "to", label(moved.Position))
 	s.log.InfoContext(ctx, "card reworked", "card", c.ID, "column", from.Column, "to", to, "count", reworkCount(c))
-	s.logSlot(ctx, "slot released", c, c.Slot)
+	s.releasedSlot(ctx, c, c.Slot)
 	s.logWorkspace(ctx, "workspace released", c, ws)
 }
 

@@ -193,6 +193,73 @@ func TestRun_AgentSlotLimit(t *testing.T) {
 	waitCard(t, r.addr, b, closed)
 }
 
+func TestRun_FreedSlotWakesTheOtherProject(t *testing.T) {
+	t.Setenv("FAKE_RUNNER", "slow")
+	t.Setenv("FAKE_RUNNER_DELAY", "2500ms")
+	files := map[string]string{"prompts/implement.md": "Implement the card.\n"}
+	for k, v := range testgit.HarnessFiles {
+		files[k] = v
+	}
+	files[".ai-harness/boards/build.board.yaml"] = agentBoard
+	home := homeWith(t, "server.yaml", "models:\n  cheap: litellm/deepseek-v4-flash\n")
+	remotes := map[string]string{
+		"acme/tools":  testgit.Bare(t, "main", files),
+		"other/tools": testgit.Bare(t, "main", files),
+	}
+	d, addrs := testDeps(remotes)
+	r := start(t, []string{"-home", home, "-agents", "1", "-log-format", "json", "-runner", fakeRunner(t),
+		"-repos", "https://github.com/other/tools, https://github.com/acme/tools"}, d, addrs)
+	defer r.stop(t)
+
+	submit := func(project string) string {
+		id := postCard(t, r.addr, "/cards", `{"project":"`+project+`","board":"build","template":"story","submit":true,"content":"---\ntitle: t\n---\n## Scope\n\nDo it.\n"}`, http.StatusCreated).Id
+		waitCard(t, r.addr, id, func(c api.Card) bool { return c.Awaiting == "action" })
+		postCard(t, r.addr, "/cards/"+id+"/answer", `{"outcome":"pass","note":"go"}`, http.StatusOK)
+		return id
+	}
+
+	first := submit("acme/tools")
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		_, h := health(t, r.addr)
+		if h.Agents.Held == 1 && len(h.Agents.Running) == 1 && h.Agents.Running[0].CardId == first {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("first project never took the slot: %+v", h.Agents)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	second := submit("other/tools")
+	waitBoards(t, r.addr, func(s api.BoardsSnapshot) bool {
+		return containsCard(s.Projects[0].Boards[0].Columns[1].Ready, second)
+	})
+	waitCard(t, r.addr, first, closed)
+	waitCard(t, r.addr, second, closed)
+	r.stop(t)
+
+	recs := jsonRecords(t, r.stderr.String())
+	released := byMsg(recs, "slot released")
+	taken := byMsg(recs, "slot taken")
+	var at, bt time.Time
+	for _, rec := range released {
+		if rec["card"] == first {
+			at, _ = time.Parse(time.RFC3339Nano, rec["time"].(string))
+		}
+	}
+	for _, rec := range taken {
+		if rec["card"] == second {
+			bt, _ = time.Parse(time.RFC3339Nano, rec["time"].(string))
+		}
+	}
+	if at.IsZero() || bt.IsZero() {
+		t.Fatalf("slot records missing: released %v taken %v", released, taken)
+	}
+	if gap := bt.Sub(at); gap < 0 || gap > time.Second {
+		t.Errorf("second project took the slot %v after the first released it, want within 1s", gap)
+	}
+}
+
 func TestRun_AgentRetryCarriesEvidence(t *testing.T) {
 	t.Setenv("FAKE_RUNNER_STATE", filepath.Join(t.TempDir(), "count"))
 	r, home := agentServer(t, "stuck,ok", "1")
@@ -248,8 +315,14 @@ func TestRun_AgentLadderExhausted(t *testing.T) {
 	}
 	r.stop(t)
 	recs := jsonRecords(t, r.stderr.String())
-	if w := byMsg(recs, "board model undefined"); len(w) != 1 || w[0]["level"] != "WARN" || w[0]["column"] != "build" || w[0]["model"] != "cheap" {
-		t.Errorf("board model undefined = %v", w)
+	w, loads := byMsg(recs, "board model undefined"), byMsg(recs, "board loaded")
+	if len(w) == 0 || len(w) != len(loads) {
+		t.Errorf("board model undefined = %v (board loads = %v)", w, loads)
+	}
+	for _, rec := range w {
+		if rec["level"] != "WARN" || rec["column"] != "build" || rec["model"] != "cheap" {
+			t.Errorf("board model undefined = %v", rec)
+		}
 	}
 	if started := byMsg(recs, "agent started"); len(started) != 1 || started[0]["model"] != "litellm/smart" {
 		t.Errorf("only the defined rung starts an agent: %v", started)

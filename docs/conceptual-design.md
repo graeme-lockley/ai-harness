@@ -82,6 +82,7 @@ Commands:
 - `card new`, `card edit` — create a card in `draft`, or replace its content (rematerializes the
   workspace);
 - `card submit` — the author's "this card is finished": move it from `draft` into the board;
+- `card delete` — remove a draft card and its events;
 - `answer` (optional facts), `reorder`, `restart`, `park`, `interrupt`, `move`;
 - `project add`, soft `project remove` (drain then mark removed; purge later); set the agent count;
 - `pause`, `resume`, `stop`, `terminate` — server lifecycle (see **Server lifecycle**).
@@ -289,7 +290,8 @@ project's integration — a card branch the coordinator `land`s **in the card wo
 agent that pushes `main` from that workspace. The coordinator does not commit cards or state to
 the project repo, and it does not mutate `repos/<project>/` except by pull. After product or
 definitions move on the remote, it pulls `repos/<project>/`. It pulls (or fetches) before each
-pass so board edits and on-`main` evidence are visible.
+pass that has work to dispatch — not on a pass whose cached boards offer no move — so board edits
+and on-`main` evidence are visible to the move it is about to apply.
 
 Board **shape** (columns, WIP, `next`, gates, publish) is what the coordinator reads from
 `repos/<project>/` on every pass — not from the card workspace. Prompt files and product code
@@ -828,6 +830,12 @@ fails it waits in that column's `doing` for the author to fix it. `card new --su
 submits in one write, for cards that are finished when written. Cards emitted by a publish action
 skip `draft`: they go straight to their target's `ready`.
 
+A draft may also be deleted — `harness card delete <card>` or the detail pane's **Delete** —
+because it is the author's and never entered the flow. Nothing in the flow, in `closed` or in
+`stranded` can be deleted, so evidence of delivered work is never lost, and a draft that another
+open card depends on cannot be deleted either, because its dependant would wait in the deps
+column forever.
+
 ### Working with requirements
 
 An agent should know the target before it starts, not only after a gate fails. When a column has
@@ -1307,6 +1315,7 @@ harness reorder <card> --top|--up|--down           # change rank inside a sub-co
 harness restart <card> [--to-action] [--fact k=v]...  # clear failed and attempts; in done retry only publish unless --to-action (back to ready, discards workspace); --fact merges facts
 harness card new --board <id> --template <name> [--from <file|->] [--submit]   # create a card in draft
 harness card submit <card>                         # draft → entry column's ready: the card is finished
+harness card delete <card>                         # delete a draft card and its events
 harness card edit <card> [--from <file|->]         # write store + rematerialize workspace
 harness card show <card>                           # card file (header, fields, facts, body) and position
 harness card check [--file <path>]                 # check a card file against $HARNESS_REQUIREMENTS; local, no server

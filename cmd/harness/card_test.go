@@ -116,6 +116,30 @@ func TestCardSubmitEditShow(t *testing.T) {
 	}
 }
 
+func TestCardDelete(t *testing.T) {
+	s := newCardServer(t, http.StatusNoContent, "")
+	if code, out, errOut := runCard(s, nil, "card", "delete", "74b3"); code != 0 || out != "74b3 deleted\n" {
+		t.Errorf("delete: code=%d stdout=%q stderr=%q", code, out, errOut)
+	}
+	if len(s.got) != 1 || s.got[0] != "DELETE /cards/74b3 " {
+		t.Errorf("requests = %q", s.got)
+	}
+	s = newCardServer(t, http.StatusConflict, `{"error":{"code":"depended_on","message":"card is depended on"}}`)
+	if code, _, errOut := runCard(s, nil, "card", "delete", "74b3"); code != 1 || errOut != "depended_on: card is depended on\n" {
+		t.Errorf("refusal: %d %q", code, errOut)
+	}
+	var stderr bytes.Buffer
+	down := &http.Client{Timeout: 50 * time.Millisecond}
+	if code := run([]string{"card", "delete", "74b3", "--addr", "127.0.0.1:1"}, nil, io.Discard, &stderr, getenvEmpty, down); code != 1 || !strings.Contains(stderr.String(), "/cards") {
+		t.Errorf("unreachable: %d %q", code, stderr.String())
+	}
+	s = newCardServer(t, http.StatusNoContent, "")
+	stderr.Reset()
+	if code := run([]string{"card", "delete", "74b3", "--addr", s.URL}, nil, errWriter{}, &stderr, getenvEmpty, s.Client()); code != 1 || !strings.Contains(stderr.String(), "write fail") {
+		t.Errorf("write error: %d %q", code, stderr.String())
+	}
+}
+
 func TestCard_Errors(t *testing.T) {
 	commands := [][]string{
 		{"card", "new", "--board", "build", "--template", "story"},
@@ -176,6 +200,8 @@ func TestCard_Usage(t *testing.T) {
 		{[]string{"card", "new", "--board", "build"}, "Usage: harness card new"},
 		{[]string{"card", "new", "extra", "--board", "b", "--template", "t"}, "Usage: harness card new"},
 		{[]string{"card", "submit"}, "Usage: harness card new"},
+		{[]string{"card", "delete"}, "Usage: harness card new"},
+		{[]string{"card", "delete", "a", "--json"}, "unknown argument: --json"},
 		{[]string{"card", "show", "a", "b"}, "Usage: harness card new"},
 		{[]string{"card", "new", "--board"}, "--board requires a value"},
 		{[]string{"card", "submit", "a", "--json"}, "unknown argument: --json"},
@@ -190,5 +216,9 @@ func TestCard_Usage(t *testing.T) {
 	var stdout bytes.Buffer
 	if code := run([]string{"card", "new", "-h"}, nil, &stdout, io.Discard, getenvEmpty, nil); code != 0 || !strings.Contains(stdout.String(), "harness card show <card>") {
 		t.Errorf("card -h: %d %q", code, stdout.String())
+	}
+	stdout.Reset()
+	if code := run([]string{"card", "--help"}, nil, &stdout, io.Discard, getenvEmpty, nil); code != 0 || !strings.Contains(stdout.String(), "harness card delete <card>") {
+		t.Errorf("card --help: %d %q", code, stdout.String())
 	}
 }

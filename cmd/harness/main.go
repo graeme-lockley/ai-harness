@@ -44,6 +44,7 @@ card. Prints the current or latest run's log; -f follows the run from its start 
 sends it back to its column's ready and discards its workspace; --fact merges facts)`,
 	"card": `Usage: harness card new --board <id> --template <id> [--project owner/repo] [--from <file|->] [--submit]
        harness card submit <card>
+       harness card delete <card>
        harness card edit <card> [--from <file|->]
        harness card show <card> [--json]
        harness card check [--file <card.md>]
@@ -71,6 +72,7 @@ var commandFlags = map[string]map[string]bool{
 	"logs":          {"-f": false, "--follow": false, "--card": false},
 	"status":        {"--json": false, "--project": true, "--board": true, "--watch": false},
 	"card new":      {"--board": true, "--template": true, "--project": true, "--from": true, "--submit": false},
+	"card delete":   {},
 	"card edit":     {"--from": true},
 	"card show":     {"--json": false},
 	"card check":    {"--file": true},
@@ -187,6 +189,8 @@ func run(
 			err = cmdCardNew(stdout, stdin, c, flags)
 		case key == "card submit" && len(pos) == 2:
 			err = cmdCardSubmit(stdout, c, pos[1])
+		case key == "card delete" && len(pos) == 2:
+			err = cmdCardDelete(stdout, c, pos[1])
 		case key == "card edit" && len(pos) == 2:
 			err = cmdCardEdit(stdout, stdin, c, pos[1], flags["--from"])
 		case key == "card show" && len(pos) == 2:
@@ -279,6 +283,7 @@ Commands:
                                                (--project, --board filter; --watch follows one board)
   card new --board <id> --template <id>        create a draft card (--submit to send it to ready)
   card submit <card>                           move a draft to its board's entry column
+  card delete <card>                           delete a draft card and its events
   card edit <card> [--from <file|->]           replace a draft's content (default stdin)
   card show <card> [--json]                    print a card file and its position
   card check [--file <card.md>]                in a command step, check the card against its column's card gates
@@ -637,6 +642,18 @@ func cmdCardSubmit(stdout io.Writer, c *api.ClientWithResponses, ref string) err
 	return printCardSummary(stdout, card)
 }
 
+func cmdCardDelete(stdout io.Writer, c *api.ClientWithResponses, ref string) error {
+	resp, err := c.DeleteCardWithResponse(context.Background(), ref)
+	if err != nil {
+		return fmt.Errorf("DELETE /cards/%s: %w", ref, err)
+	}
+	if err := statusError("DELETE /cards/"+ref, resp.StatusCode(), http.StatusNoContent, resp.Body); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(stdout, "%s deleted\n", ref)
+	return err
+}
+
 func cmdCardEdit(stdout io.Writer, stdin io.Reader, c *api.ClientWithResponses, ref, from string) error {
 	if from == "" {
 		from = "-"
@@ -839,13 +856,22 @@ func readContent(stdin io.Reader, from string) (string, error) {
 }
 
 func cardResult(op string, status, want int, body []byte, card *api.Card) (*api.Card, error) {
-	if status != want {
-		return nil, apiError(op, status, body)
+	if err := statusError(op, status, want, body); err != nil {
+		return nil, err
 	}
 	if card == nil {
 		return nil, fmt.Errorf("decode card: not JSON\n%s", body)
 	}
 	return card, nil
+}
+
+// statusError reports a status other than want the way every card verb does: the API error
+// when the body carries one, else the operation, status and raw body.
+func statusError(op string, status, want int, body []byte) error {
+	if status != want {
+		return apiError(op, status, body)
+	}
+	return nil
 }
 
 func printCardSummary(w io.Writer, card *api.Card) error {

@@ -51,6 +51,8 @@ var (
 	ErrLadderExhausted = errors.New("escalation ladder exhausted")
 	// ErrNotFailed: restart is only for failed cards.
 	ErrNotFailed = errors.New("not failed")
+	// ErrDependedOn: an open card depends on this one.
+	ErrDependedOn = errors.New("depended on")
 	// ErrRunning: a command is running for the card.
 	ErrRunning = errors.New("running")
 	// ErrWaiting: the card is waiting at a dependency gate; nothing was recorded.
@@ -164,14 +166,15 @@ type NewRequest struct {
 // Service is the card resource.
 // State changes run one at a time under mu; reads do not take it.
 type Service struct {
-	mu     sync.Mutex
-	notify func(projectID string)
-	store  *store.Store
-	defs   Definitions
-	log    *slog.Logger
-	newID  func() string
-	now    func() time.Time
-	ws     Workspaces
+	mu      sync.Mutex
+	notify  func(projectID string)
+	wakeAll func()
+	store   *store.Store
+	defs    Definitions
+	log     *slog.Logger
+	newID   func() string
+	now     func() time.Time
+	ws      Workspaces
 	// agents is N, changed live by SetAgents; it shadows ws.Agents.
 	agents atomic.Int64
 	cfg    serverconfig.Config
@@ -179,12 +182,17 @@ type Service struct {
 
 // New builds the card resource.
 func New(st *store.Store, defs Definitions, log *slog.Logger) *Service {
-	return &Service{store: st, defs: defs, log: log, newID: uuid.NewString, now: time.Now, notify: func(string) {}}
+	return &Service{store: st, defs: defs, log: log, newID: uuid.NewString, now: time.Now,
+		notify: func(string) {}, wakeAll: func() {}}
 }
 
 // SetNotifier registers fn to be told, after commit, which project a client change touched:
 // a submit, an answer or a reorder.
 func (s *Service) SetNotifier(fn func(projectID string)) { s.notify = fn }
+
+// SetSlotNotifier registers fn to be told, after commit, that an agent slot was released so
+// every project may now be able to move.
+func (s *Service) SetSlotNotifier(fn func()) { s.wakeAll = fn }
 
 // New creates a card in draft, or at the entry column's ready when Submit is set.
 func (s *Service) New(ctx context.Context, req NewRequest) (Card, error) {
@@ -369,6 +377,46 @@ func (s *Service) Edit(ctx context.Context, ref, content string) (Card, error) {
 	return c, nil
 }
 
+// Delete removes a draft card and its events. A card outside draft, or one a non-closed
+// card depends on, is refused and nothing is written.
+func (s *Service) Delete(ctx context.Context, ref string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, err := s.draft(ctx, ref)
+	if err != nil {
+		return err
+	}
+	deps, err := s.dependants(ctx, c)
+	if err != nil {
+		return err
+	}
+	if len(deps) > 0 {
+		return fmt.Errorf("%w: card %s is depended on by %s", ErrDependedOn, c.ID, strings.Join(deps, ", "))
+	}
+	if _, err := s.store.Mutate(ctx, func(tx *sql.Tx, _ int64) error {
+		var runs, workspaces int
+		if err := tx.QueryRowContext(ctx,
+			`SELECT (SELECT COUNT(*) FROM runs WHERE card_id = ?),
+			        (SELECT COUNT(*) FROM workspaces WHERE card_id = ?)`, c.ID, c.ID).Scan(&runs, &workspaces); err != nil {
+			return err
+		}
+		if runs > 0 || workspaces > 0 {
+			return fmt.Errorf("%w: card %s has run history", ErrNotDraft, c.ID)
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM card_events WHERE card_id = ?`, c.ID); err != nil {
+			return err
+		}
+		err := tx.QueryRowContext(ctx,
+			`DELETE FROM cards WHERE id = ? AND column_id = 'draft' RETURNING id`, c.ID).Scan(new(string))
+		return notDraft(err, c.ID)
+	}); err != nil {
+		return err
+	}
+	s.log.InfoContext(ctx, "card deleted", "project", c.ProjectName, "board", c.Board, "card", c.ID, "column", Draft)
+	s.notify(c.ProjectID)
+	return nil
+}
+
 // Get reads one card by its id or any unique prefix of it.
 func (s *Service) Get(ctx context.Context, ref string) (Card, error) {
 	ref = strings.ToLower(strings.TrimSpace(ref))
@@ -524,14 +572,13 @@ func (s *Service) waitingOn(ctx context.Context, c Card) []string {
 	return st.WaitingOn
 }
 
-// depState resolves c's dependency state against every card on its board, holding cards
-// included, so prefixes resolve.
-func (s *Service) depState(ctx context.Context, c Card) (depends.State, error) {
+// boardCards reads every card on a board, holding columns included, so prefixes resolve.
+func (s *Service) boardCards(ctx context.Context, projectID, board string) ([]depends.Card, error) {
 	rows, err := s.store.DB().QueryContext(ctx,
 		`SELECT id, title, column_id, COALESCE(sub_column, ''), fields FROM cards
-		 WHERE project_id = ? AND board = ?`, c.ProjectID, c.Board)
+		 WHERE project_id = ? AND board = ?`, projectID, board)
 	if err != nil {
-		return depends.State{}, err
+		return nil, err
 	}
 	defer rows.Close()
 	var all []depends.Card
@@ -539,17 +586,45 @@ func (s *Service) depState(ctx context.Context, c Card) (depends.State, error) {
 		var d depends.Card
 		var fields string
 		if err := rows.Scan(&d.ID, &d.Title, &d.Column, &d.SubColumn, &fields); err != nil {
-			return depends.State{}, err
+			return nil, err
 		}
 		var f map[string]any
 		if err := json.Unmarshal([]byte(fields), &f); err != nil {
-			return depends.State{}, fmt.Errorf("card %s fields: %w", d.ID, err)
+			return nil, fmt.Errorf("card %s fields: %w", d.ID, err)
 		}
 		d.DependsOn = depends.Declared(f)
 		all = append(all, d)
 	}
-	states := depends.Resolve(all)
-	return states[c.ID], rows.Err()
+	return all, rows.Err()
+}
+
+// dependants lists the ids of cards on c's board that name c and are not closed.
+func (s *Service) dependants(ctx context.Context, c Card) ([]string, error) {
+	all, err := s.boardCards(ctx, c.ProjectID, c.Board)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[string]depends.Card, len(all))
+	for _, d := range all {
+		byID[d.ID] = d
+	}
+	var out []string
+	for _, id := range depends.Blocks(depends.Resolve(all))[c.ID] {
+		if byID[id].Column != Closed {
+			out = append(out, id)
+		}
+	}
+	return out, nil
+}
+
+// depState resolves c's dependency state against every card on its board, holding cards
+// included, so prefixes resolve.
+func (s *Service) depState(ctx context.Context, c Card) (depends.State, error) {
+	all, err := s.boardCards(ctx, c.ProjectID, c.Board)
+	if err != nil {
+		return depends.State{}, err
+	}
+	return depends.Resolve(all)[c.ID], nil
 }
 
 // awaiting is the human step c waits on, or "" when it is not in doing of a workable column

@@ -150,6 +150,16 @@ func (s *Service) logSlot(ctx context.Context, msg string, c Card, slot *int) {
 	}
 }
 
+// releasedSlot records that c gave up slot, if it held one, and tells the coordinator that
+// capacity is free for every project.
+func (s *Service) releasedSlot(ctx context.Context, c Card, slot *int) {
+	if slot == nil {
+		return
+	}
+	s.logSlot(ctx, "slot released", c, slot)
+	s.wakeAll()
+}
+
 // release frees the workspace bound to a card, returning its name, or "" when it had none.
 func release(ctx context.Context, tx *sql.Tx, cardID string) (string, error) {
 	var name string
@@ -425,7 +435,7 @@ func (s *Service) Complete(ctx context.Context, res execute.Result) error {
 	}
 	if moved {
 		s.log.InfoContext(ctx, "card moved", "card", c.ID, "from", label(from), "to", label(c.Position))
-		s.logSlot(ctx, "slot released", c, c.Slot)
+		s.releasedSlot(ctx, c, c.Slot)
 		s.logWorkspace(ctx, "workspace released", c, ws)
 	}
 	s.logRework(ctx, c, from, rework, ws, reworked)
@@ -557,7 +567,7 @@ func (s *Service) Restart(ctx context.Context, ref string, req RestartRequest) (
 	s.log.InfoContext(ctx, "card restarted", "card", c.ID, "column", c.Position.Column, "sub_column", c.Position.SubColumn,
 		"to", to, "fact_keys", keys)
 	if !retryPublish {
-		s.logSlot(ctx, "slot released", c, c.Slot)
+		s.releasedSlot(ctx, c, c.Slot)
 	}
 	s.logWorkspace(ctx, "workspace released", c, ws)
 	s.notify(c.ProjectID)
@@ -633,7 +643,7 @@ func (s *Service) Requeue(ctx context.Context) error {
 			to := f.c.Position
 			to.SubColumn = Ready
 			s.log.InfoContext(ctx, "card moved", "card", f.c.ID, "from", label(f.c.Position), "to", label(to))
-			s.logSlot(ctx, "slot released", f.c, f.c.Slot)
+			s.releasedSlot(ctx, f.c, f.c.Slot)
 			s.logWorkspace(ctx, "workspace released", f.c, ws)
 		}
 		s.notify(f.c.ProjectID)

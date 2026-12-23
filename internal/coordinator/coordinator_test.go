@@ -385,6 +385,22 @@ type stubBoards struct {
 
 func (s stubBoards) Boards(context.Context) ([]project.ProjectBoards, error) { return s.pbs, s.err }
 
+// fakeMirror records pulls and returns configured boards or an error.
+type fakeMirror struct {
+	calls  []string
+	boards []board.Loaded
+	err    error
+	onPull func()
+}
+
+func (m *fakeMirror) Pull(_ context.Context, projectID string) ([]board.Loaded, error) {
+	m.calls = append(m.calls, projectID)
+	if m.onPull != nil {
+		m.onPull()
+	}
+	return m.boards, m.err
+}
+
 type fixture struct {
 	loop  *Loop
 	exec  *fakeExec
@@ -553,6 +569,101 @@ func TestPass_BackoffAndWake(t *testing.T) {
 	}
 }
 
+func TestPass_PullsBeforeDispatchingProject(t *testing.T) {
+	f := newFixture(t, "p1")
+	m := &fakeMirror{boards: []board.Loaded{
+		{Ref: board.BoardRef{ID: "build"}, Board: parse(t, twoHuman)},
+	}}
+	m.onPull = func() {
+		if len(f.cards.calls) != 0 {
+			t.Errorf("pull happened after moves: %v", f.cards.calls)
+		}
+	}
+	f.loop.SetMirror(m)
+	f.cards.flow["p1"] = []cards.FlowCard{
+		fc("a", "normal", "intake", "ready", 0, 0),
+		fc("b", "normal", "intake", "ready", 1, 0),
+	}
+	f.loop.pass(context.Background())
+	if !reflect.DeepEqual(m.calls, []string{"p1"}) {
+		t.Errorf("pull calls = %v, want one for p1", m.calls)
+	}
+	if want := []string{"start a", "start b"}; !reflect.DeepEqual(f.cards.calls, want) {
+		t.Errorf("calls = %v, want %v", f.cards.calls, want)
+	}
+}
+
+func TestPass_IdleProjectDoesNotPull(t *testing.T) {
+	f := newFixture(t, "p1")
+	m := &fakeMirror{err: errors.New("must not be called")}
+	f.loop.SetMirror(m)
+	ctx := context.Background()
+	wait := f.loop.pass(ctx)
+	if wait != 2*Base {
+		t.Errorf("first idle wait = %v, want %v", wait, 2*Base)
+	}
+	f.now = f.now.Add(wait)
+	if wait2 := f.loop.pass(ctx); wait2 != 4*Base {
+		t.Errorf("second idle wait = %v, want %v", wait2, 4*Base)
+	}
+	if len(m.calls) != 0 || len(f.cards.calls) != 0 {
+		t.Errorf("idle pass pulled %v or called %v", m.calls, f.cards.calls)
+	}
+}
+
+func TestPass_PullFailureUsesCachedBoards(t *testing.T) {
+	f := newFixture(t, "p1")
+	m := &fakeMirror{err: errors.New("offline")}
+	f.loop.SetMirror(m)
+	f.cards.flow["p1"] = []cards.FlowCard{fc("a", "normal", "intake", "ready", 0, 0)}
+	f.loop.pass(context.Background())
+	if !reflect.DeepEqual(f.cards.calls, []string{"start a"}) {
+		t.Errorf("calls = %v, want cached-board start", f.cards.calls)
+	}
+	if len(m.calls) != 1 {
+		t.Errorf("pull calls = %v, want one", m.calls)
+	}
+	recs := f.records(t, "mirror pull failed")
+	if len(recs) != 1 || recs[0]["level"] != "WARN" || recs[0]["project"] != "acme/p1" || recs[0]["err"] != "offline" {
+		t.Errorf("mirror pull failed = %v", recs)
+	}
+}
+
+func TestPass_PulledBoardReplacesCachedBoard(t *testing.T) {
+	f := newFixture(t, "p1")
+	nowBoard := parse(t, `id: build
+version: 1
+entry: review
+columns:
+  - id: review
+    wip: unlimited
+    action: { type: human }
+`)
+	m := &fakeMirror{boards: []board.Loaded{
+		{Ref: board.BoardRef{ID: "build"}, Board: nowBoard},
+	}}
+	f.loop.SetMirror(m)
+	f.cards.flow["p1"] = []cards.FlowCard{fc("a", "normal", "intake", "ready", 0, 0)}
+	f.loop.pass(context.Background())
+	if len(m.calls) != 1 {
+		t.Errorf("pull calls = %v, want one", m.calls)
+	}
+	if len(f.cards.calls) != 0 {
+		t.Errorf("a move chosen from the stale board was applied: %v", f.cards.calls)
+	}
+}
+
+func TestPass_NoMirrorConfigured(t *testing.T) {
+	f := newFixture(t, "p1")
+	f.cards.flow["p1"] = []cards.FlowCard{fc("a", "normal", "intake", "ready", 0, 0)}
+	if wait := f.loop.pass(context.Background()); wait != Base {
+		t.Errorf("wait after a move = %v, want %v", wait, Base)
+	}
+	if !reflect.DeepEqual(f.cards.calls, []string{"start a"}) {
+		t.Errorf("calls = %v, want start a", f.cards.calls)
+	}
+}
+
 func TestPass_Errors(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t, "p1")
@@ -586,6 +697,16 @@ func TestPass_Errors(t *testing.T) {
 	f.loop.pass(ctx)
 	if recs := f.records(t, "coordinator pass failed"); len(recs) != 1 || len(f.exec.jobs) != 0 {
 		t.Errorf("dispatch failure records = %v", recs)
+	}
+
+	f = newFixture(t, "p1")
+	f.cards.flow["p1"] = []cards.FlowCard{fc("a", "normal", "intake", "ready", 0, 0)}
+	m := &fakeMirror{boards: []board.Loaded{{Ref: board.BoardRef{ID: "build"}, Board: parse(t, twoHuman)}}}
+	m.onPull = func() { f.cards.flowErr = errors.New("locked after pull") }
+	f.loop.SetMirror(m)
+	f.loop.pass(ctx)
+	if recs := f.records(t, "coordinator pass failed"); len(recs) != 1 || recs[0]["err"] != "locked after pull" {
+		t.Errorf("post-pull flow failure records = %v", recs)
 	}
 
 	f = newFixture(t, "p1")

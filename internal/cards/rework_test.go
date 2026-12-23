@@ -54,6 +54,8 @@ func reworkFixture(t *testing.T) *fixture {
 func TestAnswer_FailReworksToEarlierColumn(t *testing.T) {
 	ctx := context.Background()
 	f := reworkFixture(t)
+	var all int
+	f.svc.SetSlotNotifier(func() { all++ })
 	id := f.at(t, "release")
 	must(t, f.svc.Start(ctx, id))
 	job := f.dispatch(t, id)
@@ -92,8 +94,8 @@ func TestAnswer_FailReworksToEarlierColumn(t *testing.T) {
 	if r := f.records(t, "card moved"); len(r) == 0 || r[len(r)-1]["from"] != "release/doing" || r[len(r)-1]["to"] != "plan/ready" {
 		t.Errorf("card moved = %v", r)
 	}
-	if r := f.records(t, "slot released"); len(r) != 1 || r[0]["slot"] != float64(0) {
-		t.Errorf("slot released = %v", r)
+	if r := f.records(t, "slot released"); len(r) != 1 || r[0]["slot"] != float64(0) || all != 1 {
+		t.Errorf("slot released = %v wakeAll = %d", r, all)
 	}
 	if r := f.records(t, "workspace released"); len(r) != 1 || r[0]["card"] != id || r[0]["workspace"] != "ws1" {
 		t.Errorf("workspace released = %v", r)

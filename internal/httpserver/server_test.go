@@ -429,6 +429,11 @@ func (s *stubCards) Submit(_ context.Context, ref string) (cards.Card, error) {
 	return s.card, s.err
 }
 
+func (s *stubCards) Delete(_ context.Context, ref string) error {
+	s.got = append(s.got, "delete "+ref)
+	return s.err
+}
+
 func (s *stubCards) Answer(_ context.Context, ref string, req cards.AnswerRequest) (cards.Card, error) {
 	s.got = append(s.got, fmt.Sprintf("answer %s %v %s %v", ref, req.Pass, req.Note, req.Facts))
 	return s.card, s.err
@@ -720,10 +725,41 @@ func TestCardRuns(t *testing.T) {
 	}
 }
 
+func TestDeleteCard(t *testing.T) {
+	cs := &stubCards{}
+	rec := do(t, cardServer(cs), "DELETE", "/cards/74b3", "")
+	if rec.Code != http.StatusNoContent || rec.Body.Len() != 0 {
+		t.Fatalf("status = %d body = %q, want 204 with an empty body", rec.Code, rec.Body.String())
+	}
+	if len(cs.got) != 1 || cs.got[0] != "delete 74b3" {
+		t.Errorf("calls = %q", cs.got)
+	}
+}
+
+func TestDeleteCard_Errors(t *testing.T) {
+	for _, tc := range []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{cards.ErrNotDraft, http.StatusConflict, "not_draft"},
+		{cards.ErrDependedOn, http.StatusConflict, "depended_on"},
+		{cards.ErrCardNotFound, http.StatusNotFound, "card_not_found"},
+		{cards.ErrAmbiguousCard, http.StatusConflict, "ambiguous_card"},
+		{errors.New("disk full"), http.StatusInternalServerError, "internal"},
+	} {
+		rec := do(t, cardServer(&stubCards{err: fmt.Errorf("wrapped: %w", tc.err)}), "DELETE", "/cards/a", "")
+		var e api.Error
+		if rec.Code != tc.status || json.Unmarshal(rec.Body.Bytes(), &e) != nil || e.Error.Code != tc.code {
+			t.Errorf("%v: %d %s", tc.err, rec.Code, rec.Body.String())
+		}
+	}
+}
+
 func TestCardRoutes_StoreUnavailable(t *testing.T) {
 	srv := cardServer(nil)
 	for _, tc := range []struct{ method, path string }{
-		{"POST", "/cards"}, {"GET", "/cards/a"}, {"PUT", "/cards/a/content"}, {"POST", "/cards/a/submit"},
+		{"POST", "/cards"}, {"GET", "/cards/a"}, {"DELETE", "/cards/a"}, {"PUT", "/cards/a/content"}, {"POST", "/cards/a/submit"},
 		{"POST", "/cards/a/answer"}, {"POST", "/cards/a/reorder"}, {"POST", "/cards/a/restart"},
 	} {
 		if rec := do(t, srv, tc.method, tc.path, "{}"); rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "store_unavailable") {
@@ -746,6 +782,7 @@ func TestCardErrors(t *testing.T) {
 		{cards.ErrAmbiguousCard, http.StatusConflict, "ambiguous_card"},
 		{cards.ErrCardExists, http.StatusConflict, "card_exists"},
 		{cards.ErrNotDraft, http.StatusConflict, "not_draft"},
+		{cards.ErrDependedOn, http.StatusConflict, "depended_on"},
 		{cards.ErrRunning, http.StatusConflict, "running"},
 		{cards.ErrInvalidBoard, http.StatusConflict, "invalid_board"},
 		{cards.ErrColumnFull, http.StatusConflict, "column_full"},

@@ -185,9 +185,11 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 		executor.SetMirror(reg)
 		pool.SetSlots(svc, agentHub.Status)
 		loop := coordinator.New(svc, reg, executor, log)
+		loop.SetMirror(reg)
 		pool.SetHooks(svc.SetAgents, loop.WakeAll, hub.Changed)
 		agentHub.SetOnStatus(hub.Changed)
 		svc.SetNotifier(loop.Wake)
+		svc.SetSlotNotifier(loop.WakeAll)
 		st.SetCommitted(func(int64) { hub.Changed() })
 		reg.SetNotifier(func(projectID string) {
 			loop.Wake(projectID)

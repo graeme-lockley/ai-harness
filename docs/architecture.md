@@ -68,6 +68,7 @@ Per-card workspace purge (disk housekeeping) stays separate from project purge.
 | **Who counts** | Slots held by columns that run an agent (action, `llm` gate, or agent publish), from `ready → doing` until `done`, including `failed` and `awaiting_human` holds in `doing`; the slot is released at `doing → done`, and an exhausted column's `rework` hop or `restart` releases it earlier. A card in `done` holds its workspace, not a slot. Columns made only of command, human and card steps do not consume N. |
 | **Raise N** | Effective on the next `start`. |
 | **Lower N** | **Burn-down.** Do not kill Pi to meet N. Refuse new starts while held slots exceed N; capacity returns as work reaches `done`, a `rework` hop sends the card back, or `restart` clears a hold in `doing`. |
+| **Freed capacity** | A committed release of a held agent slot wakes **every** waiting project on the coordinator's next pass, not only the card's own project, so a slot freed in one project can start work in another without waiting out its backoff. Raising N offers the new capacity the same way. |
 | **Not this** | `terminate` kills for shutdown; pool resize does not. |
 
 Detail and selection interaction stay Conceptual **Agent pool** / **Selection**.
@@ -239,7 +240,7 @@ file is gitignored. `land` merges **product** code only.
 | Actor | Responsibility |
 |---|---|
 | Agent (workspace clone) | Prepares product work on the card branch, and/or opens a PR, and/or pushes — according to the project’s `integration` mode and the column’s actions. Always in the workspace. |
-| Coordinator | Runs `land` in the **card workspace** when integration is `branch`; pulls `repos/<project>/` after product arrives on the remote; decides completion from **on-`main` evidence** read from that mirror (and forge metadata when a fact points there). |
+| Coordinator | Runs `land` in the **card workspace** when integration is `branch`; pulls `repos/<project>/` after product arrives on the remote and before each pass that has work to dispatch; decides completion from **on-`main` evidence** read from that mirror (and forge metadata when a fact points there). |
 | Harness | Does **not** serialize agents behind a global lock on `main`. Does **not** use `repos/<project>/` as a land working tree. |
 
 ### Agents collide like people
