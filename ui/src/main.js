@@ -12,7 +12,8 @@ import { threadEdges, threadsSVG } from "./threads";
 import { cardIndex, poolStep } from "./seats";
 import { elapsedText, timedRun } from "./elapsed";
 import { api, isStale, saveCard, wsURL } from "./api";
-import { guard } from "./edits";
+import { guard, setAsk } from "./edits";
+import { confirmHTML, confirmSpec } from "./confirm";
 import { showNotice } from "./notice";
 
 // Card bodies are agent-written and agents read steerable repo content, so Mermaid is loaded
@@ -330,6 +331,17 @@ function renderActions() {
   $("d-actions").innerHTML = actionsHTML(state.card);
 }
 
+function confirmInApp(spec) {
+  const dlg = $("dlg-confirm");
+  $("confirm-form").innerHTML = confirmHTML(spec);
+  dlg.returnValue = "";
+  return new Promise((resolve) => {
+    dlg.onclose = () => resolve(dlg.returnValue === "ok");
+    dlg.showModal();
+  });
+}
+setAsk(() => confirmInApp(confirmSpec("discard")));
+
 async function onActionClick(e) {
   const act = e.target.closest("button")?.dataset.act;
   if (!act) return;
@@ -338,14 +350,14 @@ async function onActionClick(e) {
     switch (act) {
       case "submit": await api("POST", `/cards/${id}/submit`); showMessage("Submitted."); break;
       case "delete":
-        if (!confirm("Delete this draft? This cannot be undone.")) return;
+        if (!(await confirmInApp(confirmSpec("delete", state.card)))) return;
         await api("DELETE", `/cards/${id}`);
         closeCard();
         showMessage("Deleted.");
         return;
       case "pass": case "fail": return answer(act);
       case "restart":
-        if (!confirm("Restart this card in its column?")) return;
+        if (!(await confirmInApp(confirmSpec("restart", state.card)))) return;
         await api("POST", `/cards/${id}/restart`); showMessage("Restarted."); break;
       case "top": case "up": case "down": await api("POST", `/cards/${id}/reorder`, { to: act }); break;
       case "refresh": break;
@@ -512,7 +524,7 @@ $("new-card").addEventListener("click", () => {
       $("new-content").value = "";
       openCard(card.id, "edit");
     } catch (err) {
-      alert(err.message);
+      showNotice($("notice"), err.message);
     }
   };
   dlg.showModal();
