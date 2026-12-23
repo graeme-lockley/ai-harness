@@ -1,0 +1,351 @@
+package runner
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/graeme-lockley/ai-harness/api"
+)
+
+func sessionSpec(t *testing.T, script string) SessionSpec {
+	t.Helper()
+	t.Setenv("FAKE_RUNNER", script)
+	dir := t.TempDir()
+	harness := filepath.Join(dir, ".harness")
+	if err := os.MkdirAll(harness, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	logf, err := os.Create(filepath.Join(dir, "session.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { logf.Close() })
+	transcriptf, err := os.Create(filepath.Join(dir, "session.transcript.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { transcriptf.Close() })
+	return SessionSpec{
+		Project: "acme/tools", Dir: dir, Model: "litellm/deepseek-v4-flash",
+		SessionDir:   filepath.Join(harness, "session", "pi"),
+		AppendPrompt: filepath.Join(harness, "append.md"),
+		Resume:       true,
+		Log:          logf,
+		Events:       filepath.Join(dir, "session.events.jsonl"),
+		Transcript:   transcriptf,
+		Env:          []string{"PROJECT_HOME=" + dir, "SYSTEM_HOME=" + filepath.Join(dir, "system")},
+	}
+}
+
+func sessionLog(t *testing.T, s SessionSpec) string {
+	t.Helper()
+	b, _ := os.ReadFile(filepath.Join(s.Dir, "session.log"))
+	return string(b)
+}
+
+func sessionTranscript(t *testing.T, s SessionSpec) string {
+	t.Helper()
+	b, _ := os.ReadFile(filepath.Join(s.Dir, "session.transcript.jsonl"))
+	return string(b)
+}
+
+func waitSessionDone(t *testing.T, s *Session) {
+	t.Helper()
+	select {
+	case <-s.Done():
+	case <-time.After(3 * time.Second):
+		t.Fatal("session did not finish")
+	}
+}
+
+func collectSessionEvents(s *Session) (<-chan []SessionEvent, func() []SessionEvent) {
+	var mu sync.Mutex
+	done := make(chan []SessionEvent, 1)
+	go func() {
+		var evs []SessionEvent
+		for ev := range s.Events() {
+			evs = append(evs, ev)
+		}
+		done <- evs
+	}()
+	return done, func() []SessionEvent {
+		mu.Lock()
+		defer mu.Unlock()
+		select {
+		case evs := <-done:
+			return evs
+		case <-time.After(3 * time.Second):
+			return nil
+		}
+	}
+}
+
+func TestSession_Lifecycle(t *testing.T) {
+	h, logs := newHub(t, fake)
+	spec := sessionSpec(t, "sess-ok")
+	s, err := h.Session(context.Background(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, gotEvents := collectSessionEvents(s)
+	if err := s.r.send("prompt", "probe", map[string]any{"text": "hi", "mode": "prompt"}); err != nil {
+		t.Fatal(err)
+	}
+	s.End()
+	waitSessionDone(t, s)
+	s.End() // idempotent after the session ended
+	evs := gotEvents()
+	if len(evs) != 5 {
+		t.Fatalf("events = %d: %+v", len(evs), evs)
+	}
+	if evs[0].Kind != SessionEventPiEvent || !strings.Contains(string(evs[0].Raw), "agent_start") {
+		t.Errorf("first event = %+v", evs[0])
+	}
+	if evs[3].Kind != SessionEventPiStderr || evs[3].Line != "session ready" {
+		t.Errorf("stderr event = %+v", evs[3])
+	}
+	if evs[4].Kind != SessionEventPiEvent || !strings.Contains(string(evs[4].Raw), "agent_settled") {
+		t.Errorf("last event = %+v", evs[4])
+	}
+	events, _ := os.ReadFile(spec.Events)
+	lines := strings.Split(strings.TrimSpace(string(events)), "\n")
+	if len(lines) != 4 || !strings.Contains(lines[0], "agent_start") || !strings.Contains(lines[3], "agent_settled") {
+		t.Errorf("events file =\n%s", events)
+	}
+	entries := decodeEntries(t, sessionTranscript(t, spec))
+	want := []api.TranscriptEntry{
+		{At: entries[0].At, Kind: api.TranscriptEntryKindText, Text: "Working on it."},
+		{At: entries[1].At, Kind: api.TranscriptEntryKindStderr, Text: "session ready"},
+		{At: entries[2].At, Kind: api.TranscriptEntryKindSettled},
+	}
+	if len(entries) != len(want) {
+		t.Fatalf("transcript entries = %d, want %d:\n%s", len(entries), len(want), sessionTranscript(t, spec))
+	}
+	for i := range want {
+		got, _ := json.Marshal(entries[i])
+		w, _ := json.Marshal(want[i])
+		if string(got) != string(w) {
+			t.Errorf("entry %d = %s, want %s", i, got, w)
+		}
+	}
+	log := sessionLog(t, spec)
+	if !strings.Contains(log, "assistant: Working on it.\npi: session ready\npi: settled\n") {
+		t.Errorf("log =\n%s", log)
+	}
+	started := logs.records(t, "session runner started")
+	if len(started) != 1 || started[0]["project"] != "acme/tools" || started[0]["model"] != "litellm/deepseek-v4-flash" ||
+		started[0]["resume"] != true || started[0]["pid"] == nil {
+		t.Errorf("started records = %v", started)
+	}
+	if strings.Contains(logs.String(), "HARNESS_RUNNER_TOKEN") || strings.Contains(logs.String(), spec.AppendPrompt) {
+		t.Errorf("logs leak secrets or paths: %s", logs.String())
+	}
+	fin := logs.records(t, "session runner exited")
+	if len(fin) != 1 || fin[0]["project"] != "acme/tools" || fin[0]["reason"] != "ended by server" || fin[0]["code"] != float64(0) {
+		t.Errorf("finished records = %v", fin)
+	}
+}
+
+func TestSession_PiExited(t *testing.T) {
+	h, logs := newHub(t, fake)
+	spec := sessionSpec(t, "sess-exited")
+	s, err := h.Session(context.Background(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, gotEvents := collectSessionEvents(s)
+	waitSessionDone(t, s)
+	evs := gotEvents()
+	if len(evs) != 6 {
+		t.Fatalf("events = %d: %+v", len(evs), evs)
+	}
+	last := evs[len(evs)-1]
+	if last.Kind != SessionEventExited || last.Code != 7 || last.Signal != "SIGTERM" {
+		t.Errorf("exited event = %+v", last)
+	}
+	fin := logs.records(t, "session runner exited")
+	if len(fin) != 1 || fin[0]["reason"] != "pi exited" || fin[0]["code"] != float64(7) {
+		t.Errorf("finished records = %v", fin)
+	}
+}
+
+func TestSession_RunnerDisconnected(t *testing.T) {
+	h, logs := newHub(t, fake)
+	spec := sessionSpec(t, "sess-disconnect")
+	s, err := h.Session(context.Background(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitSessionDone(t, s)
+	fin := logs.records(t, "session runner exited")
+	if len(fin) != 1 || fin[0]["reason"] != "runner disconnected" || fin[0]["code"] != float64(1) {
+		t.Errorf("finished records = %v", fin)
+	}
+}
+
+func TestSession_Env(t *testing.T) {
+	h, _ := newHub(t, fake)
+	spec := sessionSpec(t, "sess-env")
+	for _, k := range []string{"HARNESS_CARD", "HARNESS_FACTS", "HARNESS_REQUIREMENTS", "HARNESS_OUTPUT", "HARNESS_RUN_ID"} {
+		t.Setenv(k, "leak")
+	}
+	t.Setenv("HARNESS_ADDR", "127.0.0.1:9999")
+	s, err := h.Session(context.Background(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.End()
+	waitSessionDone(t, s)
+	log := sessionLog(t, spec)
+	for _, want := range []string{
+		"env PROJECT_HOME=" + spec.Dir + " set=true",
+		"env SYSTEM_HOME=" + filepath.Join(spec.Dir, "system") + " set=true",
+		"env HARNESS_ADDR=127.0.0.1:9999 set=true",
+		"env HARNESS_CARD= set=false",
+		"env HARNESS_FACTS= set=false",
+		"env HARNESS_REQUIREMENTS= set=false",
+		"env HARNESS_OUTPUT= set=false",
+		"env HARNESS_RUNNER_MODE=session set=true",
+		"env HARNESS_RUN_ID= set=false",
+	} {
+		if !strings.Contains(log, want) {
+			t.Errorf("log lacks %q:\n%s", want, log)
+		}
+	}
+}
+
+func TestSession_ConnectFailure(t *testing.T) {
+	h, logs := newHub(t, fake)
+	h.connect = 80 * time.Millisecond
+	spec := sessionSpec(t, "silent")
+	_, err := h.Session(context.Background(), spec)
+	if err == nil || !strings.Contains(err.Error(), "runner did not connect within 80ms") {
+		t.Fatalf("err = %v", err)
+	}
+	warn := logs.records(t, "session runner failed to connect")
+	if len(warn) != 1 || warn[0]["level"] != "WARN" || warn[0]["project"] != "acme/tools" || warn[0]["after"] != "80ms" {
+		t.Errorf("warn records = %v", warn)
+	}
+	if len(logs.records(t, "session runner started")) != 0 || len(logs.records(t, "session runner exited")) != 0 {
+		t.Errorf("unexpected lifecycle records: %s", logs.String())
+	}
+}
+
+func TestSession_ExitBeforeConnect(t *testing.T) {
+	h, _ := newHub(t, fake)
+	spec := sessionSpec(t, "sess-exit")
+	_, err := h.Session(context.Background(), spec)
+	if err == nil || err.Error() != "runner exited before it connected" {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestSession_SetupFailures(t *testing.T) {
+	t.Run("missing binary", func(t *testing.T) {
+		h, _ := newHub(t, filepath.Join(t.TempDir(), "nope"))
+		spec := sessionSpec(t, "sess-ok")
+		_, err := h.Session(context.Background(), spec)
+		if err == nil || !strings.Contains(err.Error(), "runner did not start") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("events file", func(t *testing.T) {
+		h, _ := newHub(t, fake)
+		spec := sessionSpec(t, "sess-ok")
+		spec.Events = filepath.Join(spec.Dir, "missing", "events.jsonl")
+		_, err := h.Session(context.Background(), spec)
+		if err == nil || !strings.Contains(err.Error(), "events file") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("handshake", func(t *testing.T) {
+		h, logs := newHub(t, fake)
+		spec := sessionSpec(t, "badtoken")
+		_, err := h.Session(context.Background(), spec)
+		if err == nil || !strings.Contains(err.Error(), "session handshake") {
+			t.Fatalf("err = %v", err)
+		}
+		if len(logs.records(t, "session runner started")) != 0 || len(logs.records(t, "session runner exited")) != 0 {
+			t.Errorf("unexpected lifecycle records: %s", logs.String())
+		}
+	})
+	t.Run("hub closed during handshake", func(t *testing.T) {
+		h, logs := newHub(t, fake)
+		spec := sessionSpec(t, "sess-noack")
+		errCh := make(chan error, 1)
+		go func() {
+			_, err := h.Session(context.Background(), spec)
+			errCh <- err
+		}()
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			b, _ := os.ReadFile(filepath.Join(spec.Dir, "session-commands.jsonl"))
+			if strings.Contains(string(b), `"type":"session"`) {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("runner did not receive session")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		h.Close()
+		if err := <-errCh; err == nil || !strings.Contains(err.Error(), "session handshake") {
+			t.Fatalf("err = %v", err)
+		}
+		if len(logs.records(t, "session runner started")) != 0 || len(logs.records(t, "session runner exited")) != 0 {
+			t.Errorf("unexpected lifecycle records: %s", logs.String())
+		}
+	})
+	t.Run("ctx cancelled before connect", func(t *testing.T) {
+		h, _ := newHub(t, fake)
+		spec := sessionSpec(t, "silent")
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		_, err := h.Session(ctx, spec)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("hub closed before connect", func(t *testing.T) {
+		h, _ := newHub(t, fake)
+		spec := sessionSpec(t, "silent")
+		h.Close()
+		_, err := h.Session(context.Background(), spec)
+		if err == nil || err.Error() != "hub closed" {
+			t.Fatalf("err = %v", err)
+		}
+	})
+}
+
+func TestSession_Stopped(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		stop func(*Hub, context.CancelFunc)
+	}{
+		{"ctx", func(_ *Hub, cancel context.CancelFunc) { cancel() }},
+		{"hub", func(h *Hub, _ context.CancelFunc) { h.Close() }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, logs := newHub(t, fake)
+			spec := sessionSpec(t, "sess-hang")
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			s, err := h.Session(ctx, spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.stop(h, cancel)
+			waitSessionDone(t, s)
+			if len(logs.records(t, "session runner exited")) != 0 {
+				t.Errorf("stopped session logged a finished record: %s", logs.String())
+			}
+		})
+	}
+}

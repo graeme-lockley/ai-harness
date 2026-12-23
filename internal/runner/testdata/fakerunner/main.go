@@ -20,6 +20,14 @@
 //	silent      never connects
 //	plainget    makes a plain HTTP request with its token, then never connects
 //	badtoken    dials with the wrong token, then with its own token twice
+//	sess-ok     session: acks session, sends a short event stream, waits for end
+//	sess-command session: acks session, answers prompt/abort/command, waits for end
+//	sess-exited session: acks session, sends events, then exited {code: 7, signal: SIGTERM}
+//	sess-hang   session: acks session and waits until the connection closes (ignores end)
+//	sess-disconnect session: acks session, closes the connection and exits 1
+//	sess-exit   exits 3 without connecting
+//	sess-noack  session: receives session, never acks it
+//	sess-env    session: prints the session environment, then waits for end
 package main
 
 import (
@@ -70,7 +78,7 @@ func run() int {
 	mode := script()
 	token := os.Getenv("HARNESS_RUNNER_TOKEN")
 	switch mode {
-	case "exit":
+	case "exit", "sess-exit":
 		return 3
 	case "silent":
 		time.Sleep(time.Hour)
@@ -127,7 +135,13 @@ func run() int {
 
 	send("ready", "", map[string]int{"pid": os.Getpid()})
 	m, ok := read()
-	if !ok || m.Type != "run" {
+	if !ok {
+		return 1
+	}
+	if strings.HasPrefix(mode, "sess-") {
+		return serveSession(ctx, c, mode, m, send, read)
+	}
+	if m.Type != "run" {
 		return 1
 	}
 	var p struct{ Prompt, Model, Cwd string }
@@ -195,6 +209,98 @@ func run() int {
 		m, ok := read()
 		if !ok || m.Type == "ack" {
 			return 0
+		}
+	}
+}
+
+// serveSession plays a project session: ack `session`, then answer prompts, aborts, commands
+// and end as the script says. It records every message as JSONL under PROJECT_HOME.
+func serveSession(ctx context.Context, c *websocket.Conn, mode string, sessionMsg message,
+	send func(typ, id string, payload any), read func() (message, bool)) int {
+	if sessionMsg.Type != "session" {
+		return 1
+	}
+	if home := os.Getenv("PROJECT_HOME"); home != "" {
+		if f, err := os.OpenFile(filepath.Join(home, "session-commands.jsonl"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); err == nil {
+			json.NewEncoder(f).Encode(sessionMsg)
+			f.Close()
+		}
+	}
+	if mode == "sess-noack" {
+		time.Sleep(time.Hour)
+		return 1
+	}
+	send("ack", sessionMsg.ID, nil)
+	event := func(e any) { send("pi_event", "", e) }
+	announce := func() {
+		event(map[string]any{"type": "agent_start"})
+		event(map[string]any{"type": "message_update", "assistantMessageEvent": map[string]any{"type": "text_delta", "delta": "Working on it.\n"}})
+		event(map[string]any{"type": "message_end", "message": map[string]any{"role": "assistant", "stopReason": "stop"}})
+		send("pi_stderr", "", map[string]string{"line": "session ready"})
+		event(map[string]any{"type": "agent_settled", "aborted": false})
+	}
+	switch mode {
+	case "sess-disconnect":
+		c.Close(websocket.StatusNormalClosure, "")
+		return 1
+	case "sess-exited":
+		announce()
+		send("exited", "", map[string]any{"code": 7, "signal": "SIGTERM"})
+		c.Close(websocket.StatusNormalClosure, "")
+		return 0
+	case "sess-env":
+		for _, k := range []string{"PROJECT_HOME", "SYSTEM_HOME", "HARNESS_ADDR", "HARNESS_CARD", "HARNESS_FACTS",
+			"HARNESS_REQUIREMENTS", "HARNESS_OUTPUT", "HARNESS_RUNNER_MODE", "HARNESS_RUN_ID"} {
+			v, ok := os.LookupEnv(k)
+			fmt.Printf("env %s=%s set=%v\n", k, v, ok)
+		}
+	case "sess-ok":
+		announce()
+	}
+	for {
+		m, ok := read()
+		if !ok {
+			return 1
+		}
+		if home := os.Getenv("PROJECT_HOME"); home != "" {
+			if f, err := os.OpenFile(filepath.Join(home, "session-commands.jsonl"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); err == nil {
+				json.NewEncoder(f).Encode(m)
+				f.Close()
+			}
+		}
+		switch m.Type {
+		case "end":
+			send("ack", m.ID, nil)
+			if mode == "sess-hang" {
+				continue
+			}
+			c.Close(websocket.StatusNormalClosure, "")
+			return 0
+		case "prompt", "steer", "follow_up":
+			send("ack", m.ID, nil)
+			if mode == "sess-command" && m.Type == "prompt" {
+				event(map[string]any{"type": "agent_start"})
+				event(map[string]any{"type": "agent_settled", "aborted": false})
+			}
+		case "abort":
+			send("ack", m.ID, nil)
+			if mode == "sess-command" {
+				event(map[string]any{"type": "agent_settled", "aborted": true})
+			}
+		case "command":
+			send("ack", m.ID, nil)
+			var cp struct {
+				Name string
+				Args map[string]any
+			}
+			json.Unmarshal(m.Payload, &cp)
+			if cp.Name == "compact" {
+				send("command_result", m.ID, map[string]any{"id": m.ID, "success": false, "error": "compact refused"})
+			} else {
+				send("command_result", m.ID, map[string]any{
+					"id": m.ID, "success": true, "data": map[string]any{"name": cp.Name, "args": cp.Args},
+				})
+			}
 		}
 	}
 }
