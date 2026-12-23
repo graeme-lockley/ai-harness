@@ -89,8 +89,9 @@ otherwise), **`GET /agents`** (the agent slot pool, as `agents` in `/health`),
 **`PUT /agents`** (resize the pool live and save it to `server.yaml`; lowering it burns down)
 and **`GET /logs?card=|slot=|run=[&limit=][&format=]`** (the end of a card's current or latest
 run log, or one run's log by id, at most 1 MiB; `format=transcript` returns an agent run's
-`entries` with `format: "transcript"`, and falls back to the text log with `format: "text"` on a
-command, gate or land run).
+`entries` with `format: "transcript"`, rebuilding an ended run's missing transcript from its saved
+Pi events on first read and caching it on the run, and falls back to the text log with
+`format: "text"` on a command, gate or land run).
 
 Shipped AsyncAPI channels: **`/ws/board?project=&board=&since=`** (one board: a full snapshot,
 stamped with the store `seq`, whenever it changes after the client's `GET /boards` snapshot at

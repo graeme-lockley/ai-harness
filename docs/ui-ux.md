@@ -802,10 +802,11 @@ owns sockets and clipboard.
    rust). A time gutter offsets each entry from the run's start with local time
    on hover. Filters hide/show thinking and tool results; follow sticks to the
    bottom while live and a `jump to live` control appears when scrolled up.
-   Command and land runs, and agent runs recorded before transcripts existed,
+   Command and land runs, and runs with neither a transcript nor saved events,
    fall back to monospaced terminal text (`.log-body.terminal`) with ANSI colours mapped
    to the token palette, `harness:` lines styled as quiet notes, rendered
-   incrementally as chunks arrive. `ui/src/runs.js` holds the picker and
+   incrementally as chunks arrive. Agent runs recorded before transcripts existed
+   rebuild their transcript from saved events on first read and show the timeline. `ui/src/runs.js` holds the picker and
    header decisions (`runState`, `runMark`, `runLabel`, `runPickerHTML`,
    `pickRun`, `formatStamp`, `runHeaderHTML`),
    `ui/src/transcript.js` holds the transcript builders, and `ui/src/ansi.js`
