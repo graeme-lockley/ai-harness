@@ -14,6 +14,17 @@ ALTER TABLE card_events_new RENAME TO card_events;
 CREATE INDEX card_events_card ON card_events (card_id, id);
 
 -- +goose Down
+-- +goose StatementBegin
+CREATE TEMP TABLE harness_downgrade_guard (reason TEXT);
+-- +goose StatementEnd
+-- +goose StatementBegin
+CREATE TEMP TRIGGER harness_downgrade_refuse BEFORE INSERT ON harness_downgrade_guard
+BEGIN
+    SELECT RAISE(ABORT, 'goose down from 7 would delete rework card_events rows: export or delete them, then retry');
+END;
+-- +goose StatementEnd
+INSERT INTO harness_downgrade_guard (reason) SELECT 'rework' FROM card_events WHERE kind = 'rework' LIMIT 1;
+DROP TABLE harness_downgrade_guard;
 CREATE TABLE card_events_old (
     id      INTEGER PRIMARY KEY AUTOINCREMENT,
     card_id TEXT NOT NULL REFERENCES cards (id),

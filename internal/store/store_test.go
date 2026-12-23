@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io/fs"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -79,6 +80,59 @@ func TestMigration07_AllowsReworkEvents(t *testing.T) {
 	if _, err := s.DB().ExecContext(ctx,
 		`INSERT INTO card_events (card_id, seq, kind, at, detail) VALUES ('c1', 2, 'bogus', 't', '{}')`); err == nil {
 		t.Fatal("unknown event kind accepted")
+	}
+}
+
+func downProvider(t *testing.T, s *Store) *goose.Provider {
+	t.Helper()
+	p, err := goose.NewProvider(goose.DialectSQLite3, s.DB(), migrationFS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func insertProjectAndCard(t *testing.T, s *Store) {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := s.DB().ExecContext(ctx,
+		`INSERT INTO projects (id, name, url, position, state, created_at) VALUES ('u1','a/b','u',0,'serving','t')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB().ExecContext(ctx,
+		`INSERT INTO cards (id, project_id, board, template, title, priority, created_by, created_at, fields, body, column_id, sub_column, rank, revision)
+		 VALUES ('c1','u1','build','story','t','normal','human','t','{}','','plan','ready',0,1)`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMigrationDown_RefusedWithReworkEvents(t *testing.T) {
+	ctx := context.Background()
+	s := openTemp(t)
+	insertProjectAndCard(t, s)
+	if _, err := s.DB().ExecContext(ctx,
+		`INSERT INTO card_events (card_id, seq, kind, at, detail) VALUES ('c1', 1, 'rework', 't', '{}')`); err != nil {
+		t.Fatal(err)
+	}
+	p := downProvider(t, s)
+	_, err := p.DownTo(ctx, 5)
+	if err == nil || !strings.Contains(err.Error(), "goose down from 7 would delete rework card_events rows: export or delete them, then retry") {
+		t.Fatalf("DownTo(5) = %v; want the rework refusal", err)
+	}
+	if v, err := p.GetDBVersion(ctx); err != nil || v != 7 {
+		t.Fatalf("version = %d, %v; want 7 after a refused downgrade", v, err)
+	}
+}
+
+func TestMigrationDown_7To5(t *testing.T) {
+	ctx := context.Background()
+	s := openTemp(t)
+	p := downProvider(t, s)
+	if _, err := p.DownTo(ctx, 5); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := p.GetDBVersion(ctx); err != nil || v != 5 {
+		t.Fatalf("version = %d, %v; want 5", v, err)
 	}
 }
 
