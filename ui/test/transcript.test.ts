@@ -1,0 +1,258 @@
+import { describe, expect, test } from "bun:test";
+import {
+  durationText,
+  entryHTML,
+  exitCodeText,
+  gutterLabel,
+  keyArg,
+  nearBottom,
+  toolIcon,
+  transcriptHTML,
+} from "../src/transcript";
+
+const START = "2026-12-21T19:47:46Z";
+const opts = { runStartedAt: START, showThinking: true, showToolResults: true };
+
+describe("toolIcon", () => {
+  test("maps known tool names and falls back to the terminal glyph", () => {
+    expect(toolIcon("bash")).toContain("lucide-terminal");
+    expect(toolIcon("read")).toContain("lucide-log-in");
+    expect(toolIcon("write_file")).toContain("lucide-send");
+    expect(toolIcon("web_fetch")).toContain("lucide-link");
+    expect(toolIcon("something-new")).toContain("lucide-terminal");
+    expect(toolIcon(undefined)).toContain("lucide-terminal");
+  });
+});
+
+describe("keyArg", () => {
+  test("prefers command, path, file_path, pattern and url in order", () => {
+    expect(keyArg({ command: "ls -la", path: "/x" })).toBe("ls -la");
+    expect(keyArg({ path: "/tmp/x", url: "https://x" })).toBe("/tmp/x");
+    expect(keyArg({ file_path: "a.ts", pattern: "foo" })).toBe("a.ts");
+    expect(keyArg({ pattern: "TODO", url: "https://x" })).toBe("TODO");
+    expect(keyArg({ url: "https://example.com" })).toBe("https://example.com");
+  });
+
+  test("falls back to the first string value, then empty for hostile or absent args", () => {
+    expect(keyArg({ query: "needle", count: 2 })).toBe("needle");
+    expect(keyArg({ command: "", path: "" })).toBe("");
+    expect(keyArg({ count: 2, flag: true })).toBe("");
+    expect(keyArg(null)).toBe("");
+    expect(keyArg(undefined)).toBe("");
+    expect(keyArg("nope")).toBe("");
+  });
+});
+
+describe("durationText", () => {
+  test("formats a finished span and stays empty while running or unparseable", () => {
+    expect(durationText(START, "2026-12-21T20:00:06Z")).toBe("12m 20s");
+    expect(durationText(START, "")).toBe("");
+    expect(durationText(START, undefined)).toBe("");
+    expect(durationText("nope", START)).toBe("");
+    expect(durationText(START, "nope")).toBe("");
+  });
+});
+
+describe("gutterLabel", () => {
+  test("shows the offset from the run start and null when either time is unparseable", () => {
+    expect(gutterLabel(START, START)).toBe("+0s");
+    expect(gutterLabel("2026-12-21T19:59:50Z", START)).toBe("+12m 04s");
+    expect(gutterLabel(START, "2026-12-21T19:59:50Z")).toBe("+0s");
+    expect(gutterLabel("nope", START)).toBeNull();
+    expect(gutterLabel(START, "nope")).toBeNull();
+    expect(gutterLabel(undefined, START)).toBeNull();
+  });
+});
+
+describe("nearBottom", () => {
+  test("pins within the threshold and releases further up", () => {
+    expect(nearBottom(0, 100, 61)).toBe(true);
+    expect(nearBottom(0, 100, 60.5)).toBe(true);
+    expect(nearBottom(0, 100, 60)).toBe(false);
+    expect(nearBottom(0, 200, 100)).toBe(false);
+    expect(nearBottom(100, 200, 100)).toBe(true);
+  });
+});
+
+describe("exitCodeText", () => {
+  test("names a command exit code, including zero, and ignores absent values", () => {
+    expect(exitCodeText({ exit_code: 0 })).toBe("exit 0");
+    expect(exitCodeText({ exit_code: 2 })).toBe("exit 2");
+    expect(exitCodeText({ exit_code: null })).toBe("");
+    expect(exitCodeText({})).toBe("");
+    expect(exitCodeText(null)).toBe("");
+  });
+});
+
+describe("entryHTML", () => {
+  test("returns nothing for a missing or unknown entry", () => {
+    expect(entryHTML(null, opts)).toBe("");
+    expect(entryHTML({}, opts)).toBe("");
+    expect(entryHTML({ kind: "mystery" }, opts)).toBe("");
+    expect(entryHTML({ kind: "text", text: "hi" }, undefined)).toContain("hi");
+  });
+
+  test("renders assistant text as sanitised markdown with a time gutter", () => {
+    const html = entryHTML(
+      {
+        at: "2026-12-21T19:48:58Z",
+        kind: "text",
+        text: "## Hello\n\n<script>alert(1)</script>\n\n**bold**",
+      },
+      opts,
+    );
+    expect(html).toContain(`class="entry text"`);
+    expect(html).toContain("<h2>Hello</h2>");
+    expect(html).toContain("<strong>bold</strong>");
+    expect(html).not.toContain("<script");
+    expect(html).toContain(`<span class="gutter" title="`);
+    expect(html).toContain(">+1m 12s</span>");
+  });
+
+  test("uses the local stamp in the gutter when the run start is unknown and omits an invalid at", () => {
+    const html = entryHTML({ at: "2026-12-21T19:48:58Z", kind: "note", text: "note" }, { runStartedAt: "nope" });
+    expect(html).toContain(`class="gutter"`);
+    expect(html).not.toContain("+");
+    const bare = entryHTML({ at: "nope", kind: "note", text: "note" }, opts);
+    expect(bare).not.toContain("gutter");
+  });
+
+  test("renders thinking collapsed to its first line and honours the filter", () => {
+    const html = entryHTML({ at: START, kind: "thinking", text: "first line\nsecond <line>" }, opts);
+    expect(html).toContain("entry thinking");
+    expect(html).toContain("<details");
+    expect(html).not.toContain("<details open");
+    expect(html).toContain("<summary>first line</summary>");
+    expect(html).toContain("second &lt;line&gt;");
+    expect(entryHTML({ kind: "thinking", text: "x" }, { showThinking: false })).toBe("");
+    expect(entryHTML({ kind: "thinking", text: "" }, opts)).toContain("<summary>Thinking</summary>");
+  });
+
+  test("renders a running tool with icon, name, key argument and spinner", () => {
+    const html = entryHTML(
+      { at: START, kind: "tool", call_id: "c1", name: "bash", args: { command: "ls -la" }, started_at: START },
+      opts,
+    );
+    expect(html).toContain("entry tool running");
+    expect(html).toContain(`data-call-id="c1"`);
+    expect(html).toContain("lucide-terminal");
+    expect(html).toContain("tool-name");
+    expect(html).toContain("ls -la");
+    expect(html).toContain("spinner");
+    expect(html).not.toContain("tool-result");
+  });
+
+  test("renders a completed tool row with duration, ok mark and collapsed result", () => {
+    const html = entryHTML(
+      {
+        at: "2026-12-21T20:00:06Z",
+        kind: "tool",
+        call_id: "c1",
+        name: "bash",
+        args: { command: "ls" },
+        started_at: START,
+        ended_at: "2026-12-21T20:00:06Z",
+        result: "out <tag>",
+        error: false,
+      },
+      opts,
+    );
+    expect(html).toContain("entry tool ok");
+    expect(html).toContain("12m 20s");
+    expect(html).toContain("tool-state ok");
+    expect(html).toContain("lucide-check");
+    expect(html).toContain(`<details class="tool-result"><summary>Result</summary>`);
+    expect(html).toContain("<pre class=\"tool-output\">out &lt;tag&gt;</pre>");
+    expect(html).not.toContain("truncation");
+  });
+
+  test("renders failed tools rust with the result open and a truncation notice", () => {
+    const html = entryHTML(
+      {
+        at: START,
+        kind: "tool",
+        call_id: "c2",
+        name: "read",
+        args: { path: "/etc/hosts" },
+        started_at: START,
+        ended_at: "2026-12-21T19:47:50Z",
+        result: "boom",
+        truncated: true,
+        error: true,
+      },
+      opts,
+    );
+    expect(html).toContain("entry tool failed");
+    expect(html).toContain("tool-state bad");
+    expect(html).toContain("lucide-x");
+    expect(html).toContain(`<details class="tool-result" open>`);
+    expect(html).toContain("Result truncated.");
+  });
+
+  test("renders an end-only tool entry, escapes hostile args and can hide tool results", () => {
+    const endOnly = entryHTML(
+      { at: START, kind: "tool", call_id: "c3", ended_at: "2026-12-21T19:47:50Z", result: "only result" },
+      opts,
+    );
+    expect(endOnly).toContain("only result");
+    expect(endOnly).toContain("tool-name");
+
+    const hostile = entryHTML(
+      {
+        at: START,
+        kind: "tool",
+        name: "<b>x</b>",
+        args: { command: `<img src=x onerror=1>` },
+        started_at: START,
+        ended_at: "2026-12-21T19:47:50Z",
+        result: "ok",
+      },
+      { ...opts, runStartedAt: START, showToolResults: false },
+    );
+    expect(hostile).not.toContain("<b>x</b>");
+    expect(hostile).not.toContain("<img");
+    expect(hostile).toContain("&lt;b&gt;x&lt;/b&gt;");
+    expect(hostile).not.toContain("tool-result");
+  });
+
+  test("renders distinct system rows for retry, error, settled, stderr and note", () => {
+    const retry = entryHTML({ at: START, kind: "retry", attempt: 2, max_attempts: 3, message: "rate limit" }, opts);
+    expect(retry).toContain("entry system retry");
+    expect(retry).toContain("sys-label");
+    expect(retry).toContain("2/3");
+    expect(retry).toContain("rate limit");
+    expect(entryHTML({ kind: "retry", attempt: 1 }, opts)).toContain("1");
+
+    const err = entryHTML({ at: START, kind: "error", message: "failed <x>" }, opts);
+    expect(err).toContain("entry system error");
+    expect(err).toContain("failed &lt;x&gt;");
+    expect(entryHTML({ kind: "error" }, opts)).toContain("sys-label");
+
+    const settled = entryHTML({ at: START, kind: "settled", aborted: true }, opts);
+    expect(settled).toContain("entry system settled");
+    expect(settled).toContain("aborted");
+    const cleanSettled = entryHTML({ kind: "settled", aborted: false }, opts);
+    expect(cleanSettled).toContain("settled");
+    expect(cleanSettled).not.toContain("sys-text");
+
+    expect(entryHTML({ at: START, kind: "stderr", text: "warn" }, opts)).toContain("entry system stderr");
+    expect(entryHTML({ at: START, kind: "note", text: "agent finished" }, opts)).toContain("agent finished");
+    expect(entryHTML({ kind: "stderr" }, opts)).toContain("sys-label");
+  });
+});
+
+describe("transcriptHTML", () => {
+  test("renders every entry through entryHTML and forwards options", () => {
+    const entries = [
+      { at: START, kind: "thinking", text: "secret" },
+      { at: START, kind: "text", text: "hello" },
+      { at: START, kind: "note", text: "done" },
+    ];
+    const html = transcriptHTML(entries, { ...opts, showThinking: false });
+    expect(html).not.toContain("secret");
+    expect(html).toContain("<p>hello</p>");
+    expect(html).toContain("done");
+    expect(transcriptHTML([], opts)).toBe("");
+    expect(transcriptHTML(undefined, opts)).toBe("");
+  });
+});

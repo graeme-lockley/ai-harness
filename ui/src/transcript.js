@@ -1,0 +1,161 @@
+// Pure, DOM-free vocabulary for rendering an agent run's structured transcript. `main.js`
+// injects these strings one entry at a time so a live run appends without a full re-render.
+import { formatElapsed } from "./elapsed";
+import { esc } from "./html";
+import { icon } from "./icons";
+import { renderMarkdown } from "./markdown";
+import { formatStamp } from "./runs";
+
+const TOOL_ICONS = {
+  bash: "terminal",
+  shell: "terminal",
+  command: "terminal",
+  terminal: "terminal",
+  read: "log-in",
+  write: "send",
+  edit: "send",
+  write_file: "send",
+  edit_file: "send",
+  grep: "terminal",
+  find: "terminal",
+  ls: "terminal",
+  list: "terminal",
+  web_fetch: "link",
+  webfetch: "link",
+  fetch: "link",
+  browser: "link",
+  task: "check",
+  todo: "check",
+};
+
+// toolIcon maps a Pi tool name to a bundled Lucide mark; unknown tools get the terminal glyph.
+export function toolIcon(name) {
+  const key = String(name ?? "").toLowerCase();
+  return icon(TOOL_ICONS[key] || "terminal", { size: 14 });
+}
+
+const ARG_KEYS = ["command", "path", "file_path", "pattern", "url"];
+
+// keyArg picks the one argument a compact tool row shows: a familiar path/command key first,
+// then the first non-empty string value, else nothing.
+export function keyArg(args) {
+  if (!args || typeof args !== "object") return "";
+  for (const key of ARG_KEYS) {
+    if (typeof args[key] === "string" && args[key] !== "") return args[key];
+  }
+  for (const value of Object.values(args)) {
+    if (typeof value === "string" && value !== "") return value;
+  }
+  return "";
+}
+
+// durationText formats a finished tool call's span with formatElapsed; empty while running.
+export function durationText(started_at, ended_at) {
+  if (!ended_at) return "";
+  const start = Date.parse(started_at);
+  const end = Date.parse(ended_at);
+  if (Number.isNaN(start) || Number.isNaN(end)) return "";
+  return formatElapsed(end - start);
+}
+
+// gutterLabel is the offset from the run's start shown in the time gutter, or null when either
+// timestamp cannot be parsed.
+export function gutterLabel(at, startedAt) {
+  const when = Date.parse(at);
+  const start = Date.parse(startedAt);
+  if (Number.isNaN(when) || Number.isNaN(start)) return null;
+  return `+${formatElapsed(when - start)}`;
+}
+
+// nearBottom is the follow threshold: within one short control of the bottom counts as pinned.
+export function nearBottom(scrollTop, scrollHeight, clientHeight) {
+  return scrollHeight - scrollTop - clientHeight < 40;
+}
+
+// exitCodeText is the header's command/land exit code, or empty when the run has none.
+export function exitCodeText(run) {
+  if (!run || run.exit_code === null || run.exit_code === undefined || run.exit_code === "") return "";
+  return `exit ${run.exit_code}`;
+}
+
+function gutterHTML(entry, runStartedAt) {
+  const at = Date.parse(entry?.at);
+  if (Number.isNaN(at)) return "";
+  const label = gutterLabel(entry.at, runStartedAt) ?? formatStamp(new Date(at));
+  return `<span class="gutter" title="${esc(formatStamp(new Date(at)))}">${esc(label)}</span>`;
+}
+
+function systemRow(kind, label, text, entry, runStartedAt) {
+  const body = text ? `<span class="sys-text">${esc(text)}</span>` : "";
+  return `<div class="entry system ${esc(kind)}">${gutterHTML(entry, runStartedAt)}<div class="entry-main"><span class="sys-label">${esc(label)}</span>${body}</div></div>`;
+}
+
+// entryHTML renders exactly one transcript entry. Filters hide thinking or tool results;
+// `runStartedAt` anchors the time gutter and `opts` mirrors main.js's filter state.
+export function entryHTML(entry, opts = {}) {
+  if (!entry || !entry.kind) return "";
+  const { showThinking = true, showToolResults = true, runStartedAt = "" } = opts || {};
+  const gutter = gutterHTML(entry, runStartedAt);
+  const kind = entry.kind;
+
+  if (kind === "text") {
+    return `<div class="entry text">${gutter}<div class="entry-main prose">${renderMarkdown(entry.text || "")}</div></div>`;
+  }
+
+  if (kind === "thinking") {
+    if (!showThinking) return "";
+    const text = String(entry.text ?? "");
+    const first = text.split("\n")[0] || "Thinking";
+    return `<div class="entry thinking">${gutter}<details class="thinking-details"><summary>${esc(first)}</summary><pre class="thinking-full">${esc(text)}</pre></details></div>`;
+  }
+
+  if (kind === "tool") {
+    const running = !entry.ended_at;
+    const failed = entry.error === true;
+    const name = String(entry.name ?? "");
+    const arg = keyArg(entry.args);
+    const duration = durationText(entry.started_at, entry.ended_at);
+    const bits = [toolIcon(name), `<span class="tool-name">${esc(name || "tool")}</span>`];
+    if (arg) bits.push(`<span class="tool-arg">${esc(arg)}</span>`);
+    if (duration) bits.push(`<span class="tool-duration">${esc(duration)}</span>`);
+    if (running) bits.push(`<span class="spinner" title="running" aria-label="running"></span>`);
+    else bits.push(`<span class="tool-state ${failed ? "bad" : "ok"}">${icon(failed ? "x" : "check", { size: 12 })}</span>`);
+
+    let result = "";
+    if (showToolResults && !running) {
+      const text = String(entry.result ?? "");
+      const notice = entry.truncated ? `<p class="truncation">Result truncated.</p>` : "";
+      result = `<details class="tool-result"${failed ? " open" : ""}><summary>Result</summary>${notice}<pre class="tool-output">${esc(text)}</pre></details>`;
+    }
+    const cls = ["entry", "tool", running ? "running" : failed ? "failed" : "ok"].join(" ");
+    const callAttr = entry.call_id ? ` data-call-id="${esc(entry.call_id)}"` : "";
+    return `<div class="${cls}"${callAttr}>${gutter}<div class="entry-main"><div class="tool-row">${bits.join("")}</div>${result}</div></div>`;
+  }
+
+  if (kind === "retry") {
+    const progress = [entry.attempt, entry.max_attempts].filter((v) => v !== undefined && v !== null && v !== "").join("/");
+    const text = [progress, entry.message].filter(Boolean).join(" · ");
+    return systemRow(kind, kind, text, entry, runStartedAt);
+  }
+
+  if (kind === "error") {
+    const text = entry.message ?? entry.text ?? "";
+    return systemRow(kind, kind, String(text), entry, runStartedAt);
+  }
+
+  if (kind === "settled") {
+    return systemRow(kind, kind, entry.aborted ? "aborted" : "", entry, runStartedAt);
+  }
+
+  if (kind === "stderr" || kind === "note") {
+    return systemRow(kind, kind, String(entry.text ?? ""), entry, runStartedAt);
+  }
+
+  return "";
+}
+
+// transcriptHTML renders a static list of entries through the same single-entry builder.
+export function transcriptHTML(entries, opts = {}) {
+  if (!Array.isArray(entries) || !entries.length) return "";
+  return entries.map((entry) => entryHTML(entry, opts)).join("");
+}
