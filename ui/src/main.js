@@ -11,6 +11,7 @@ import { actionsHTML, blocksHTML, boardHTML, dependsHTML, depIndex, esc, metaBit
 import { cardIndex, poolStep } from "./seats";
 import { api, isStale, saveCard, wsURL } from "./api";
 import { guard } from "./edits";
+import { showNotice } from "./notice";
 
 // Card bodies are agent-written and agents read steerable repo content, so Mermaid is loaded
 // only when a card has a diagram, from the fixed /mermaid.js chunk configured with strict
@@ -182,7 +183,7 @@ $("agents").addEventListener("click", async (e) => {
   if (step) {
     const n = poolStep(state.agents.slots, Number(step.dataset.pool));
     if (n === null) return;
-    try { await api("PUT", "/agents", { agents: n }); } catch (err) { alert(err.message); }
+    try { await api("PUT", "/agents", { agents: n }); } catch (err) { showNotice($("pool-notice"), err.message); }
     return;
   }
   const s = e.target.closest(".seat[data-id]");
