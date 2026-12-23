@@ -25,62 +25,60 @@
     <aside id="panel" hidden aria-label="Panel">
       <div id="panel-resize" class="panel-resize" role="separator" aria-orientation="vertical" aria-label="Resize panel"></div>
       <div id="tabstrip" class="tabstrip" role="tablist"></div>
-      <div id="panel-body"></div>
-    </aside>
-  </div>
-
-  <div id="scrim" hidden></div>
-  <aside id="drawer" hidden aria-label="Card">
-    <div class="drawer-head">
-      <div class="drawer-title">
-        <div id="d-title" class="d-title"></div>
-        <div id="d-meta" class="d-meta"></div>
-      </div>
-      <div class="drawer-head-actions">
-        <div id="d-actions" class="actions"></div>
-        <button id="d-close" class="ghost" title="Close" aria-label="Close">✕</button>
-      </div>
-    </div>
-    <div id="d-now" class="d-now"></div>
-    <div id="d-evidence" class="d-evidence"></div>
-    <div id="d-message" class="message" hidden></div>
-    <nav class="tabs">
-      <button data-tab="plan" class="active">Plan</button>
-      <button data-tab="body">Body</button>
-      <button data-tab="edit">Edit</button>
-      <button data-tab="log">Log</button>
-      <button data-tab="raw">Raw</button>
-    </nav>
-    <section id="tab-plan" class="tab prose">
-      <div id="d-deps" class="d-deps"></div>
-      <div id="d-plan"></div>
-    </section>
-    <section id="tab-body" class="tab prose" hidden></section>
-    <section id="tab-edit" class="tab" hidden>
-      <textarea id="d-edit" spellcheck="false"></textarea>
-      <button id="d-save">Save content</button>
-      <button id="d-reload" hidden>Reload</button>
-    </section>
-    <section id="tab-log" class="tab" hidden>
-      <div class="log-top">
-        <details id="run-switch" class="run-switch">
-          <summary id="run-head" class="run-head" title="Switch run"></summary>
-          <div id="run-picker" class="run-picker"></div>
-        </details>
-        <div class="log-controls">
-          <label class="log-filter"><input type="checkbox" id="log-thinking" checked /> Thinking</label>
-          <label class="log-filter"><input type="checkbox" id="log-tool-results" checked /> Tool results</label>
-          <span class="log-spacer"></span>
-          <span id="log-status" class="log-status"></span>
-          <button id="log-refresh" class="ghost">Reload</button>
-          <button id="log-follow" class="ghost" aria-pressed="true">Follow</button>
-          <button id="log-jump" class="ghost" hidden>Jump to live</button>
+      <div id="panel-body">
+        <div id="card-tab" class="card-tab" hidden>
+          <div class="drawer-head">
+            <div class="drawer-title">
+              <div id="d-title" class="d-title"></div>
+              <div id="d-meta" class="d-meta"></div>
+            </div>
+            <div class="drawer-head-actions">
+              <div id="d-actions" class="actions"></div>
+            </div>
+          </div>
+          <div id="d-now" class="d-now"></div>
+          <div id="d-evidence" class="d-evidence"></div>
+          <div id="d-message" class="message" hidden></div>
+          <nav class="tabs">
+            <button data-tab="plan" class="active">Plan</button>
+            <button data-tab="body">Body</button>
+            <button data-tab="edit">Edit</button>
+            <button data-tab="log">Log</button>
+            <button data-tab="raw">Raw</button>
+          </nav>
+          <section id="tab-plan" class="tab prose">
+            <div id="d-deps" class="d-deps"></div>
+            <div id="d-plan"></div>
+          </section>
+          <section id="tab-body" class="tab prose" hidden></section>
+          <section id="tab-edit" class="tab" hidden>
+            <textarea id="d-edit" spellcheck="false"></textarea>
+            <button id="d-save">Save content</button>
+            <button id="d-reload" hidden>Reload</button>
+          </section>
+          <section id="tab-log" class="tab" hidden>
+            <div class="log-top">
+              <details id="run-switch" class="run-switch">
+                <summary id="run-head" class="run-head" title="Switch run"></summary>
+                <div id="run-picker" class="run-picker"></div>
+              </details>
+              <div class="log-controls">
+                <label class="log-filter"><input type="checkbox" id="log-thinking" checked /> Thinking</label>
+                <label class="log-filter"><input type="checkbox" id="log-tool-results" checked /> Tool results</label>
+                <span class="log-spacer"></span>
+                <span id="log-status" class="log-status"></span>
+                <button id="log-refresh" class="ghost">Reload</button>
+                <button id="log-follow" class="ghost" aria-pressed="true">Follow</button>
+                <button id="log-jump" class="ghost" hidden>Jump to live</button>
+              </div>
+            </div>
+            <div id="d-log" class="log-body" aria-live="polite"></div>
+          </section>
+          <section id="tab-raw" class="tab" hidden><pre id="d-raw"></pre></section>
         </div>
       </div>
-      <div id="d-log" class="log-body" aria-live="polite"></div>
-    </section>
-    <section id="tab-raw" class="tab" hidden><pre id="d-raw"></pre></section>
-  </aside>
+    </aside>
+  </div>
 
   <div id="palette" class="palette" hidden role="dialog" aria-label="Command palette">
     <input id="palette-input" type="text" placeholder="Search cards, boards or actions…" autocomplete="off" />

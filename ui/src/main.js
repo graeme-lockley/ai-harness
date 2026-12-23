@@ -23,6 +23,8 @@ import { pickRun, runHeaderHTML, runPickerHTML, runState } from "./runs";
 import { ansiHTML } from "./ansi";
 import { entryHTML, exitCodeText, logBodyClass, nearBottom } from "./transcript";
 import { icon } from "./icons";
+import { clampWidth, defaultPanel, loadPanel, savePanel } from "./panel";
+import { closeTab as closeTabModel, openTab, reorderTabs, restoreTabs, tabModel, tabStripHTML, tabsToIds } from "./tabs";
 
 // Card bodies are agent-written and agents read steerable repo content, so Mermaid is loaded
 // only when a card has a diagram, from the fixed /mermaid.js chunk configured with strict
@@ -43,23 +45,10 @@ const state = {
   data: null, // current board snapshot
   seq: 0,
   boardWS: null,
-  selected: null, // card id
-  card: null, // full card
-  tab: "plan",
-  editedRevision: null, // revision the edit box was loaded from
-  logWS: null,
-  logText: "",
-  logFormat: "", // "transcript" | "text"
-  logEntries: [], // transcript entries, kept for filter re-renders
-  logToolEls: new Map(), // call_id -> open tool element for pairing start/end entries
-  logAnsi: null, // SGR state carried across terminal chunks
-  logPendingLine: "", // partial terminal line buffered for harness-note styling
-  logRunId: null, // run whose log is loaded
-  showThinking: true,
-  showToolResults: true,
-  logFollow: true,
-  runs: [], // the open card's runs, newest first
-  runId: null, // selected run in the picker
+  panel: defaultPanel(), // { open, width, tabIds, active }
+  tabs: new Map(), // card id -> per-tab state
+  activeTab: null, // card id
+  tab: "plan", // shared Plan / Body / Edit / Log / Raw sub-tab, not persisted
   positions: new Map(), // card id -> "column/sub" for flash on move
   agents: null, // latest agents snapshot
   index: new Map(), // card id -> { title, column, sub_column, last_run }
@@ -72,6 +61,34 @@ const state = {
 };
 
 let hoverCard = null;
+let pendingRestore = null;
+
+// newTabState carries the per-card copy of the card face state: card, runs, log buffers and
+// the unsaved editor buffer. Only the active tab ever holds a live log socket.
+function newTabState(id) {
+  return {
+    id,
+    title: "",
+    card: null,
+    runs: [],
+    runId: null,
+    logWS: null,
+    logText: "",
+    logFormat: "", // "transcript" | "text"
+    logEntries: [], // transcript entries, kept for filter re-renders
+    logToolEls: new Map(), // call_id -> open tool element for pairing start/end entries
+    logAnsi: null, // SGR state carried across terminal chunks
+    logPendingLine: "", // partial terminal line buffered for harness-note styling
+    logRunId: null, // run whose log is loaded
+    showThinking: true,
+    showToolResults: true,
+    logFollow: true,
+    editing: false,
+    editedRevision: null, // revision the edit box was loaded from
+    editText: null, // unsaved textarea buffer
+    stale: false, // save was refused because the file changed on disk
+  };
+}
 
 // ---------- board selection + stream ----------
 
@@ -92,6 +109,15 @@ async function selectBoard({ project, board }) {
   state.board = board;
   localStorage.setItem("board", `${project}/${board}`);
   state.positions.clear();
+  stopLog(activeState());
+  state.tabs = new Map();
+  state.activeTab = null;
+  state.tab = "plan";
+  state.panel = loadPanel(localStorage, project);
+  pendingRestore = { ids: state.panel.tabIds, active: state.panel.active };
+  $("card-tab").hidden = true;
+  renderStrip();
+  syncPanelChrome();
   await snapshotAndStream();
 }
 
@@ -135,14 +161,32 @@ function applyBoard(board) {
   if (!board) return;
   state.data = board;
   state.index = cardIndex(board);
+  if (pendingRestore) restoreProjectTabs();
   renderBoard();
-  if (state.selected && !state.editing) refreshCard();
+  if (state.activeTab && activeState() && !activeState().editing) refreshCard();
+}
+
+function restoreProjectTabs() {
+  const { ids, active } = pendingRestore;
+  pendingRestore = null;
+  const r = restoreTabs(ids, active, (id) => state.index.get(id));
+  state.tabs = new Map();
+  for (const tab of r.tabs) {
+    const t = newTabState(tab.id);
+    t.title = tab.title;
+    state.tabs.set(tab.id, t);
+  }
+  state.panel.tabIds = tabsToIds(r.tabs);
+  state.activeTab = r.active;
+  state.panel.active = r.active;
+  renderActiveTab();
+  if (state.panel.open && state.activeTab) refreshCard();
 }
 
 // ---------- board render ----------
 
 function renderBoard() {
-  $("board").innerHTML = boardHTML(state.data, { selected: state.selected, positions: state.positions });
+  $("board").innerHTML = boardHTML(state.data, { selected: state.activeTab, positions: state.positions });
   paintFocus(false);
   syncCovers();
   paintThreads();
@@ -305,7 +349,7 @@ function syncCovers() {
 function paintThreads() {
   const board = $("board");
   let svg = document.getElementById("threads");
-  const focusId = hoverCard ?? state.selected;
+  const focusId = hoverCard ?? state.activeTab;
   if (!state.data || !focusId) {
     if (svg) svg.innerHTML = "";
     return;
@@ -388,7 +432,10 @@ $("board").addEventListener("focusout", (e) => {
 });
 
 $("board").addEventListener("scroll", scheduleThreads);
-window.addEventListener("resize", scheduleThreads);
+window.addEventListener("resize", () => {
+  scheduleThreads();
+  if (state.panel.open) applyPanelWidth();
+});
 
 // ---------- agents ----------
 
@@ -414,7 +461,7 @@ function paintCardElapsed() {
 
 function paintLogTail() {
   const el = $("d-now").querySelector(".now-log");
-  if (el) el.textContent = tailLines(state.logText, 3);
+  if (el) el.textContent = tailLines(activeState()?.logText ?? "", 3);
 }
 
 function renderAgents(a) {
@@ -434,75 +481,258 @@ $("agents").addEventListener("click", async (e) => {
   if (s) openCard(s.dataset.id, "log");
 });
 
-// ---------- card drawer ----------
+// ---------- project panel and card tabs ----------
+
+function activeState() {
+  return state.tabs.get(state.activeTab) || null;
+}
+
+function tabModels() {
+  return state.panel.tabIds
+    .filter((id) => state.tabs.has(id))
+    .map((id) => {
+      const t = state.tabs.get(id);
+      return tabModel(id, "card", t.title || state.index.get(id)?.title || "");
+    });
+}
+
+function renderStrip() {
+  $("tabstrip").innerHTML = tabStripHTML(tabModels(), state.activeTab);
+}
+
+function applyPanelWidth() {
+  const w = clampWidth(state.panel.width ?? 480, window.innerWidth);
+  $("panel").style.width = `${w}px`;
+}
+
+function syncPanelChrome() {
+  $("panel").hidden = !state.panel.open;
+  if (state.panel.open) applyPanelWidth();
+}
+
+function persistPanel() {
+  if (!state.project) return;
+  state.panel.tabIds = tabsToIds(tabModels());
+  state.panel.active = state.activeTab;
+  savePanel(localStorage, state.project, state.panel);
+}
+
+function renderActiveTab() {
+  const t = activeState();
+  $("card-tab").hidden = !t;
+  renderStrip();
+  if (!t) return;
+  renderRuns();
+  renderCard();
+  if (state.panel.open) switchTab(state.tab);
+}
+
+function rememberEdit(t) {
+  if (t?.editing) t.editText = $("d-edit").value;
+}
+
+// activateTab saves the outgoing tab's buffer, stops its socket, then renders the incoming
+// tab and restarts its socket only when its sub-tab is Log or its card has a live run.
+function activateTab(toId) {
+  const prevId = state.activeTab;
+  const prev = activeState();
+  if (prev && prevId !== toId) {
+    rememberEdit(prev);
+    stopLog(prev);
+  }
+  state.activeTab = toId ?? null;
+  state.panel.active = state.activeTab;
+  $("run-switch").open = false;
+  const next = activeState();
+  $("card-tab").hidden = !next;
+  if (!next) {
+    showMessage("");
+    renderStrip();
+    persistPanel();
+    return;
+  }
+  if (prevId !== toId) {
+    showMessage("");
+    $("d-reload").hidden = !next.stale;
+    renderStrip();
+    renderRuns();
+    renderCard();
+  }
+  if (state.panel.open) switchTab(state.tab);
+  persistPanel();
+}
+
+function togglePanel() {
+  state.panel.open = !state.panel.open;
+  syncPanelChrome();
+  if (state.panel.open) {
+    renderActiveTab();
+    const t = activeState();
+    if (t && !t.card) refreshCard();
+  } else {
+    stopLog(activeState());
+  }
+  persistPanel();
+}
+
+async function openCard(id, sub) {
+  if (!id) return;
+  if (sub) state.tab = sub;
+  state.panel.open = true;
+  state.panel.tabIds = state.panel.tabIds.filter((x) => state.tabs.has(x));
+  let t = state.tabs.get(id);
+  const isNew = !t;
+  if (!t) {
+    t = newTabState(id);
+    t.title = state.index.get(id)?.title || "";
+    state.tabs.set(id, t);
+    const r = openTab(tabModels(), tabModel(id, "card", t.title));
+    state.panel.tabIds = tabsToIds(r.tabs);
+  }
+  syncPanelChrome();
+  activateTab(id);
+  if (isNew || !t.card) await refreshCard();
+  persistPanel();
+}
+
+async function closeCardTab(id, force = false) {
+  const t = state.tabs.get(id);
+  if (!t) return;
+  if (!force && !(await mayLeave(t))) return;
+  rememberEdit(t);
+  stopLog(t);
+  const list = tabModels();
+  state.tabs.delete(id);
+  const r = closeTabModel(list, id, state.activeTab);
+  state.panel.tabIds = tabsToIds(r.tabs);
+  if (id === state.activeTab) {
+    activateTab(r.active);
+  } else {
+    state.panel.active = state.activeTab;
+    renderStrip();
+    persistPanel();
+  }
+}
+
+function reorderTab(id, to) {
+  const list = tabModels();
+  const from = list.findIndex((t) => t.id === id);
+  if (from < 0) return;
+  state.panel.tabIds = tabsToIds(reorderTabs(list, from, to));
+  renderStrip();
+  persistPanel();
+}
+
+$("tabstrip").addEventListener("click", async (e) => {
+  const close = e.target.closest("[data-close]");
+  if (close) {
+    await closeCardTab(close.dataset.close);
+    return;
+  }
+  const item = e.target.closest(".tab-item");
+  if (item) await openCard(item.dataset.id);
+});
+
+$("tabstrip").addEventListener("auxclick", async (e) => {
+  if (e.button !== 1) return;
+  const item = e.target.closest(".tab-item");
+  if (!item) return;
+  e.preventDefault();
+  await closeCardTab(item.dataset.id);
+});
+
+let dragTabId = null;
+$("tabstrip").addEventListener("dragstart", (e) => {
+  const item = e.target.closest(".tab-item");
+  if (!item) return;
+  dragTabId = item.dataset.id;
+  e.dataTransfer?.setData("text/plain", dragTabId);
+});
+$("tabstrip").addEventListener("dragover", (e) => {
+  if (dragTabId) e.preventDefault();
+});
+$("tabstrip").addEventListener("drop", (e) => {
+  if (!dragTabId) return;
+  e.preventDefault();
+  const item = e.target.closest(".tab-item");
+  const to = item ? tabModels().findIndex((t) => t.id === item.dataset.id) : state.panel.tabIds.length - 1;
+  reorderTab(dragTabId, to);
+  dragTabId = null;
+});
+$("tabstrip").addEventListener("dragend", () => { dragTabId = null; });
+
+$("panel-toggle").addEventListener("click", togglePanel);
+
+$("panel-resize").addEventListener("pointerdown", (e) => {
+  const move = (ev) => {
+    state.panel.width = clampWidth(window.innerWidth - ev.clientX, window.innerWidth);
+    applyPanelWidth();
+  };
+  const up = () => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", up);
+    persistPanel();
+  };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", up);
+  e.preventDefault();
+});
+
+// ---------- card tab ----------
 
 // mayLeave asks before a navigation that would drop unsaved editor text.
-async function mayLeave() {
-  return await guard({ editing: state.editing, text: $("d-edit").value, saved: state.card?.file });
-}
-
-async function openCard(id, tab) {
-  if (state.selected && id !== state.selected && !(await mayLeave())) return;
-  state.selected = id;
-  state.editing = false;
-  $("d-reload").hidden = true;
-  $("drawer").hidden = false;
-  $("scrim").hidden = false;
-  showMessage("");
-  renderBoard();
-  await refreshCard();
-  switchTab(tab || state.tab);
-}
-
-function closeCard() {
-  state.selected = null;
-  state.card = null;
-  state.runs = [];
-  state.runId = null;
-  state.logRunId = null;
-  hoverCard = null;
-  stopLog();
-  state.logText = "";
-  state.logFormat = "";
-  state.logEntries = [];
-  state.logToolEls = new Map();
-  state.logAnsi = null;
-  state.logPendingLine = "";
-  $("run-switch").open = false;
-  $("run-picker").innerHTML = "";
-  $("run-head").innerHTML = "";
-  $("drawer").hidden = true;
-  $("scrim").hidden = true;
-  renderBoard();
+async function mayLeave(t = activeState()) {
+  if (!t) return true;
+  return await guard({ editing: t.editing, text: t.editText ?? "", saved: t.card?.file });
 }
 
 async function refreshCard() {
-  const id = state.selected;
+  const id = state.activeTab;
+  const t = activeState();
+  if (!id || !t) return;
   try {
     const card = await api("GET", `/cards/${id}`);
-    if (id !== state.selected) return;
+    if (id !== state.activeTab || activeState() !== t) return;
     const runs = await api("GET", `/cards/${id}/runs`);
-    if (id !== state.selected) return;
-    const runChanged = state.card?.last_run?.id !== card.last_run?.id;
-    state.card = card;
-    const prevRunId = state.runId;
-    state.runs = runs.runs || [];
+    if (id !== state.activeTab || activeState() !== t) return;
+    const runChanged = t.card?.last_run?.id !== card.last_run?.id;
+    t.card = card;
+    t.title = card.title;
+    const prevRunId = t.runId;
+    t.runs = runs.runs || [];
     renderRuns();
     renderCard();
-    const selectionChanged = prevRunId !== state.runId;
+    renderStrip();
+    const selectionChanged = prevRunId !== t.runId;
     if (state.tab === "log" || timedRun(card)) {
-      if (runChanged || selectionChanged || state.logRunId !== state.runId) startLog();
-      else if (!state.logWS && runState(selectedRun()) === "live") startLog();
+      if (runChanged || selectionChanged || t.logRunId !== t.runId) startLog();
+      else if (!t.logWS && runState(selectedRun()) === "live") startLog();
     } else {
-      stopLog();
+      stopLog(t);
     }
   } catch (e) {
-    showMessage(e.message, true);
+    if (id === state.activeTab) showMessage(e.message, true);
   }
 }
 
 function renderCard() {
-  const c = state.card;
+  const t = activeState();
+  const c = t?.card;
+  if (!c) {
+    $("d-title").innerHTML = "";
+    $("d-meta").innerHTML = "";
+    $("d-deps").innerHTML = "";
+    $("d-now").innerHTML = "";
+    $("d-evidence").innerHTML = "";
+    $("d-actions").innerHTML = "";
+    $("d-plan").innerHTML = "";
+    $("tab-body").innerHTML = "";
+    $("d-raw").textContent = "";
+    $("d-edit").value = t?.editText ?? "";
+    $("run-picker").innerHTML = "";
+    $("run-head").innerHTML = "";
+    return;
+  }
   $("d-title").innerHTML = drawerTitle(c);
   $("d-meta").innerHTML = drawerMeta(c);
   const index = depIndex(state.data || {});
@@ -515,9 +745,9 @@ function renderCard() {
   renderDiagrams($("tab-body"));
   paintLogTail();
 
-  if (!state.editing) {
-    $("d-edit").value = c.file;
-    state.editedRevision = c.revision;
+  if (!t.editing) {
+    $("d-edit").value = t.editText ?? c.file;
+    t.editedRevision = c.revision;
   }
   const run = c.last_run;
   $("d-raw").textContent = JSON.stringify({ position: c.position, facts: c.facts, last_run: run, notes: c.notes }, null, 2);
@@ -525,7 +755,8 @@ function renderCard() {
 }
 
 function renderActions() {
-  $("d-actions").innerHTML = actionsHTML(state.card);
+  const t = activeState();
+  $("d-actions").innerHTML = t?.card ? actionsHTML(t.card) : "";
 }
 
 function confirmInApp(spec) {
@@ -541,29 +772,27 @@ setAsk(() => confirmInApp(confirmSpec("discard")));
 
 async function runAction(act, id, card) {
   if (!id) return;
-  const selected = id === state.selected;
+  const isActive = id === state.activeTab;
   const titleCard = card || { title: state.index.get(id)?.title || short(id) };
   try {
     switch (act) {
       case "submit":
         await api("POST", `/cards/${id}/submit`);
-        if (selected) showMessage("Submitted.");
+        if (isActive) showMessage("Submitted.");
         break;
       case "delete":
         if (!(await confirmInApp(confirmSpec("delete", titleCard)))) return;
         await api("DELETE", `/cards/${id}`);
-        if (selected) {
-          closeCard();
-          showMessage("Deleted.");
-        }
+        if (state.tabs.has(id)) await closeCardTab(id, true);
+        if (isActive) showMessage("Deleted.");
         return;
       case "pass": case "fail":
-        if (selected) answer(act);
+        if (isActive) answer(act);
         return;
       case "restart":
         if (!(await confirmInApp(confirmSpec("restart", titleCard)))) return;
         await api("POST", `/cards/${id}/restart`);
-        if (selected) showMessage("Restarted.");
+        if (isActive) showMessage("Restarted.");
         break;
       case "top": case "up": case "down":
         await api("POST", `/cards/${id}/reorder`, { to: act });
@@ -571,9 +800,9 @@ async function runAction(act, id, card) {
       case "refresh":
         break;
     }
-    if (selected) await refreshCard();
+    if (isActive) await refreshCard();
   } catch (err) {
-    if (selected) showMessage(err.message, true);
+    if (isActive) showMessage(err.message, true);
     else showNotice($("notice"), err.message);
   }
 }
@@ -581,12 +810,12 @@ async function runAction(act, id, card) {
 async function onActionClick(e) {
   const act = e.target.closest("button")?.dataset.act;
   if (!act) return;
-  await runAction(act, state.selected, state.card);
+  await runAction(act, state.activeTab, activeState()?.card);
 }
 $("d-actions").addEventListener("click", onActionClick);
 $("d-now").addEventListener("click", onActionClick);
 
-$("drawer").addEventListener("click", async (e) => {
+$("panel-body").addEventListener("click", async (e) => {
   const copy = e.target.closest("[data-copy]");
   if (!copy) return;
   try {
@@ -598,8 +827,11 @@ $("drawer").addEventListener("click", async (e) => {
 });
 
 function answer(outcome) {
+  const t = activeState();
+  if (!t?.card) return;
+  const id = state.activeTab;
   const dlg = $("dlg-answer");
-  $("ans-title").textContent = `${outcome === "pass" ? "Pass" : "Fail"} ${state.card.awaiting} · ${state.card.title}`;
+  $("ans-title").textContent = `${outcome === "pass" ? "Pass" : "Fail"} ${t.card.awaiting} · ${t.card.title}`;
   $("ans-note").value = "";
   $("ans-facts").value = "";
   dlg.onclose = async () => {
@@ -612,33 +844,50 @@ function answer(outcome) {
     const body = { outcome, note: $("ans-note").value };
     if (Object.keys(facts).length) body.facts = facts;
     try {
-      await api("POST", `/cards/${state.selected}/answer`, body);
-      showMessage(`Answered ${outcome}.`);
-      await refreshCard();
+      await api("POST", `/cards/${id}/answer`, body);
+      if (id === state.activeTab) showMessage(`Answered ${outcome}.`);
+      if (id === state.activeTab) await refreshCard();
     } catch (err) {
-      showMessage(err.message, true);
+      if (id === state.activeTab) showMessage(err.message, true);
     }
   };
   dlg.showModal();
 }
 
-$("d-edit").addEventListener("input", () => { state.editing = true; });
+$("d-edit").addEventListener("input", () => {
+  const t = activeState();
+  if (!t) return;
+  t.editing = true;
+  t.editText = $("d-edit").value;
+});
 $("d-save").addEventListener("click", async () => {
+  const t = activeState();
+  if (!t) return;
   try {
-    const card = await saveCard(state.selected, $("d-edit").value, state.editedRevision);
-    state.editing = false;
+    const card = await saveCard(state.activeTab, $("d-edit").value, t.editedRevision);
+    t.editing = false;
+    t.editText = null;
+    t.stale = false;
     $("d-reload").hidden = true;
     showMessage(card?.notes?.length ? `Saved. Discarded: ${card.notes.join("; ")}` : "Saved.");
     await refreshCard();
   } catch (err) {
     showMessage(err.message, true);
-    if (isStale(err)) $("d-reload").hidden = false;
+    if (isStale(err)) {
+      t.stale = true;
+      $("d-reload").hidden = false;
+    }
   }
 });
 
 $("d-reload").addEventListener("click", async () => {
+  const t = activeState();
+  if (t) {
+    t.editing = false;
+    t.editText = null;
+    t.stale = false;
+  }
   $("d-reload").hidden = true;
-  state.editing = false;
   await refreshCard();
 });
 
@@ -657,25 +906,20 @@ document.querySelector(".tabs").addEventListener("click", (e) => {
 function switchTab(tab) {
   state.tab = tab;
   for (const b of document.querySelectorAll(".tabs button")) b.classList.toggle("active", b.dataset.tab === tab);
-  for (const t of ["plan", "body", "edit", "log", "raw"]) $(`tab-${t}`).hidden = t !== tab;
+  for (const name of ["plan", "body", "edit", "log", "raw"]) $(`tab-${name}`).hidden = name !== tab;
+  const t = activeState();
+  if (!t) return;
   if (tab === "log") startLog();
-  else if (timedRun(state.card)) { if (!state.logWS) startLog(); }
-  else stopLog();
+  else if (timedRun(t.card)) { if (!t.logWS) startLog(); }
+  else stopLog(t);
 }
-
-$("d-close").addEventListener("click", async () => {
-  if (!(await mayLeave())) return;
-  closeCard();
-});
-$("scrim").addEventListener("click", async () => {
-  if (await mayLeave()) closeCard();
-});
-
 
 // ---------- log follow ----------
 
 function selectedRun() {
-  return state.runs.find((r) => r.id === state.runId) || null;
+  const t = activeState();
+  if (!t) return null;
+  return t.runs.find((r) => r.id === t.runId) || null;
 }
 
 function paintRunHead() {
@@ -688,20 +932,23 @@ function paintRunHead() {
 }
 
 function renderRuns() {
-  state.runId = pickRun(state.runs, state.runId);
-  $("run-picker").innerHTML = runPickerHTML(state.runs, state.runId);
+  const t = activeState();
+  if (!t) return;
+  t.runId = pickRun(t.runs, t.runId);
+  $("run-picker").innerHTML = runPickerHTML(t.runs, t.runId);
   paintRunHead();
   paintLogControls();
 }
 
 // refreshRuns re-reads the list after a followed run ends so the picker and header flip state.
 async function refreshRuns() {
-  const id = state.selected;
-  if (!id) return;
+  const id = state.activeTab;
+  const t = activeState();
+  if (!id || !t) return;
   try {
     const runs = await api("GET", `/cards/${encodeURIComponent(id)}/runs`);
-    if (id !== state.selected) return;
-    state.runs = runs.runs || [];
+    if (id !== state.activeTab || activeState() !== t) return;
+    t.runs = runs.runs || [];
     renderRuns();
   } catch {
     /* keep the last snapshot; the log status already names the run */
@@ -713,32 +960,39 @@ function paintRunElapsed() {
   if (el) el.textContent = elapsedText({ started_at: el.dataset.startedAt }, Date.now());
 }
 
-function stopLog() {
-  if (state.logWS) { state.logWS.onclose = null; state.logWS.close(); state.logWS = null; }
+function stopLog(t = activeState()) {
+  if (t?.logWS) {
+    t.logWS.onclose = null;
+    t.logWS.onmessage = null;
+    t.logWS.close();
+    t.logWS = null;
+  }
 }
 
-function transcriptOpts(run = selectedRun()) {
+function transcriptOpts(run = selectedRun(), t = activeState()) {
   return {
-    showThinking: state.showThinking,
-    showToolResults: state.showToolResults,
+    showThinking: t?.showThinking ?? true,
+    showToolResults: t?.showToolResults ?? true,
     runStartedAt: run?.started_at || "",
   };
 }
 
-function setLogFormat(format) {
-  state.logFormat = format;
+function setLogFormat(t, format) {
+  t.logFormat = format;
   $("d-log").className = logBodyClass(format);
   for (const f of document.querySelectorAll(".log-filter")) f.hidden = format !== "transcript";
 }
 
 function paintLogControls() {
+  const t = activeState();
+  if (!t) return;
   const log = $("d-log");
   const live = runState(selectedRun()) === "live";
   const atBottom = nearBottom(log.scrollTop, log.scrollHeight, log.clientHeight);
   const follow = $("log-follow");
   follow.hidden = !live;
-  follow.setAttribute("aria-pressed", state.logFollow ? "true" : "false");
-  follow.classList.toggle("active", state.logFollow);
+  follow.setAttribute("aria-pressed", t.logFollow ? "true" : "false");
+  follow.classList.toggle("active", t.logFollow);
   $("log-jump").hidden = !(live && !atBottom);
 }
 
@@ -748,92 +1002,97 @@ function followLog() {
 }
 
 function afterAppend() {
-  if (state.logFollow) followLog();
+  const t = activeState();
+  if (t?.logFollow) followLog();
   paintLogControls();
 }
 
-function rebuildToolEls() {
+function rebuildToolEls(t) {
   const el = $("d-log");
-  state.logToolEls = new Map();
+  t.logToolEls = new Map();
   for (const node of el.querySelectorAll("[data-call-id]")) {
-    if (node.dataset.callId) state.logToolEls.set(node.dataset.callId, node);
+    if (node.dataset.callId) t.logToolEls.set(node.dataset.callId, node);
   }
 }
 
 // appendEntry adds one transcript entry to the live DOM, merging a tool end onto its open start
 // row rather than re-rendering the whole transcript.
 function appendEntry(entry, run) {
-  if (!entry) return;
+  const t = activeState();
+  if (!entry || !t) return;
   const el = $("d-log");
   if (entry.kind === "tool" && entry.ended_at && entry.call_id) {
-    const idx = state.logEntries.findIndex(
+    const idx = t.logEntries.findIndex(
       (e) => e.kind === "tool" && e.call_id === entry.call_id && !e.ended_at,
     );
     if (idx >= 0) {
-      const start = state.logEntries[idx];
+      const start = t.logEntries[idx];
       const merged = { ...start, ...entry, at: start.at };
-      state.logEntries[idx] = merged;
-      const node = state.logToolEls.get(entry.call_id);
-      const html = entryHTML(merged, transcriptOpts(run));
+      t.logEntries[idx] = merged;
+      const node = t.logToolEls.get(entry.call_id);
+      const html = entryHTML(merged, transcriptOpts(run, t));
       if (node && html) {
         const tmp = document.createElement("template");
         tmp.innerHTML = html;
         const fresh = tmp.content.firstElementChild;
         if (fresh) {
           node.replaceWith(fresh);
-          state.logToolEls.set(entry.call_id, fresh);
+          t.logToolEls.set(entry.call_id, fresh);
         }
       }
       afterAppend();
       return;
     }
   }
-  state.logEntries.push(entry);
+  t.logEntries.push(entry);
   if ((entry.kind === "text" || entry.kind === "note" || entry.kind === "stderr") && entry.text) {
-    state.logText += (state.logText && !state.logText.endsWith("\n") ? "\n" : "") + entry.text;
+    t.logText += (t.logText && !t.logText.endsWith("\n") ? "\n" : "") + entry.text;
     paintLogTail();
   }
-  const html = entryHTML(entry, transcriptOpts(run));
+  const html = entryHTML(entry, transcriptOpts(run, t));
   if (!html) return;
   el.insertAdjacentHTML("beforeend", html);
   if (entry.kind === "tool" && entry.call_id) {
     const node = el.lastElementChild;
-    if (node) state.logToolEls.set(entry.call_id, node);
+    if (node) t.logToolEls.set(entry.call_id, node);
   }
   afterAppend();
 }
 
 function repaintTranscript() {
-  if (state.logFormat !== "transcript") return;
+  const t = activeState();
+  if (!t || t.logFormat !== "transcript") return;
   const el = $("d-log");
-  el.innerHTML = state.logEntries.map((entry) => entryHTML(entry, transcriptOpts())).join("");
-  rebuildToolEls();
+  el.innerHTML = t.logEntries.map((entry) => entryHTML(entry, transcriptOpts(selectedRun(), t))).join("");
+  rebuildToolEls(t);
   afterAppend();
 }
 
-function renderTerminalLine(line) {
-  const out = ansiHTML(line, state.logAnsi);
-  state.logAnsi = out.state;
+function renderTerminalLine(t, line) {
+  const out = ansiHTML(line, t.logAnsi);
+  t.logAnsi = out.state;
   return line.startsWith("harness:") ? `<span class="terminal-note">${out.html}</span>` : out.html;
 }
 
 // feedTerminal renders a text log chunk by chunk; complete lines are emitted so a `harness:`
 // prefix can be styled as a quiet note while ANSI state carries across chunks.
 function feedTerminal(text, flush = false) {
+  const t = activeState();
+  if (!t) return;
   const el = $("d-log");
-  state.logText += text;
-  state.logPendingLine += text;
+  t.logText += text;
+  t.logPendingLine += text;
   let out = "";
-  let nl = state.logPendingLine.indexOf("\n");
+  let nl = t.logPendingLine.indexOf("\n");
   while (nl >= 0) {
-    const line = state.logPendingLine.slice(0, nl + 1);
-    state.logPendingLine = state.logPendingLine.slice(nl + 1);
-    out += renderTerminalLine(line);
-    nl = state.logPendingLine.indexOf("\n");
+    const line = t.logPendingLine.slice(0, nl + 1);
+    t.logPendingLine = t.logPendingLine.slice(nl + 1);
+    out += renderTerminalLine(t, line);
+    nl = t.logPendingLine.indexOf("\n");
   }
-  if (flush && state.logPendingLine) {
-    out += renderTerminalLine(state.logPendingLine);
-    state.logPendingLine = "";
+  if (flush && t.logPendingLine) {
+    out += renderTerminalLine(t, t.logPendingLine);
+    t.logPendingLine = "";
   }
   if (out) el.insertAdjacentHTML("beforeend", out);
   paintLogTail();
@@ -841,24 +1100,28 @@ function feedTerminal(text, flush = false) {
 }
 
 function renderTerminalText(text) {
-  setLogFormat("text");
+  const t = activeState();
+  if (!t) return;
+  setLogFormat(t, "text");
   $("d-log").innerHTML = "";
-  state.logText = "";
-  state.logAnsi = null;
-  state.logPendingLine = "";
+  t.logText = "";
+  t.logAnsi = null;
+  t.logPendingLine = "";
   feedTerminal(text || "", true);
 }
 
 async function loadRunLog(run) {
+  const t = activeState();
+  if (!t) return;
   try {
     const r = await api("GET", `/logs?run=${encodeURIComponent(run.id)}&format=transcript`);
-    if (state.runId !== run.id) return;
+    if (activeState() !== t || t.runId !== run.id) return;
     if (r.format === "transcript") {
-      setLogFormat("transcript");
+      setLogFormat(t, "transcript");
       $("d-log").innerHTML = "";
-      state.logText = "";
-      state.logEntries = [];
-      state.logToolEls = new Map();
+      t.logText = "";
+      t.logEntries = [];
+      t.logToolEls = new Map();
       for (const entry of r.entries || []) appendEntry(entry, run);
       $("log-status").textContent = `run ${short(r.run)} (${r.step})`;
     } else {
@@ -868,26 +1131,28 @@ async function loadRunLog(run) {
     paintLogTail();
     paintLogControls();
   } catch (err) {
-    if (state.runId !== run.id) return;
+    if (activeState() !== t || t.runId !== run.id) return;
     $("log-status").textContent = err.message;
     paintLogControls();
   }
 }
 
 function startLog() {
-  stopLog();
+  const t = activeState();
+  if (!t) return;
+  stopLog(t);
   $("d-log").innerHTML = "";
-  setLogFormat("");
-  state.logText = "";
-  state.logEntries = [];
-  state.logToolEls = new Map();
-  state.logAnsi = null;
-  state.logPendingLine = "";
-  state.logFollow = true;
+  setLogFormat(t, "");
+  t.logText = "";
+  t.logEntries = [];
+  t.logToolEls = new Map();
+  t.logAnsi = null;
+  t.logPendingLine = "";
+  t.logFollow = true;
   paintLogTail();
   paintRunHead();
   const run = selectedRun();
-  state.logRunId = run?.id ?? null;
+  t.logRunId = run?.id ?? null;
   paintLogControls();
   if (!run) {
     $("log-status").textContent = "";
@@ -901,29 +1166,30 @@ function startLog() {
   let got = false;
   let ended = false;
   const ws = new WebSocket(wsURL(`/ws/logs?run=${encodeURIComponent(run.id)}&format=transcript`));
-  state.logWS = ws;
+  t.logWS = ws;
   ws.onmessage = (ev) => {
+    if (activeState() !== t) return;
     const msg = JSON.parse(ev.data);
     if (msg.type === "transcript") {
       if (!got) $("log-status").textContent = `following run ${short(msg.data.run)} (live)`;
       got = true;
-      if (state.logFormat !== "transcript") setLogFormat("transcript");
+      if (t.logFormat !== "transcript") setLogFormat(t, "transcript");
       appendEntry(msg.data.entry, run);
     } else if (msg.type === "log") {
       if (!got) $("log-status").textContent = `following run ${short(msg.data.run)} (live)`;
       got = true;
-      if (state.logFormat !== "text") setLogFormat("text");
+      if (t.logFormat !== "text") setLogFormat(t, "text");
       feedTerminal(msg.data.text || "");
     } else if (msg.type === "end") {
       ended = true;
-      if (state.logFormat === "text") feedTerminal("", true);
+      if (t.logFormat === "text") feedTerminal("", true);
       $("log-status").textContent = `run ${short(msg.data.run)} ended: ${msg.data.outcome}`;
       refreshRuns();
     }
     paintLogControls();
   };
   ws.onclose = () => {
-    state.logWS = null;
+    if (t.logWS === ws) t.logWS = null;
     if (got || ended) return;
     loadRunLog(run);
   };
@@ -932,8 +1198,10 @@ function startLog() {
 $("run-picker").addEventListener("click", (e) => {
   const btn = e.target.closest("button[data-run]");
   if (!btn) return;
+  const t = activeState();
+  if (!t) return;
   $("run-switch").open = false;
-  state.runId = btn.dataset.run;
+  t.runId = btn.dataset.run;
   renderRuns();
   startLog();
 });
@@ -946,31 +1214,41 @@ document.addEventListener("click", (e) => {
 $("log-refresh").addEventListener("click", startLog);
 
 $("log-thinking").addEventListener("change", (e) => {
-  state.showThinking = e.target.checked;
+  const t = activeState();
+  if (!t) return;
+  t.showThinking = e.target.checked;
   repaintTranscript();
 });
 
 $("log-tool-results").addEventListener("change", (e) => {
-  state.showToolResults = e.target.checked;
+  const t = activeState();
+  if (!t) return;
+  t.showToolResults = e.target.checked;
   repaintTranscript();
 });
 
 $("log-follow").addEventListener("click", () => {
-  state.logFollow = !state.logFollow;
-  if (state.logFollow) followLog();
+  const t = activeState();
+  if (!t) return;
+  t.logFollow = !t.logFollow;
+  if (t.logFollow) followLog();
   paintLogControls();
 });
 
 $("log-jump").addEventListener("click", () => {
-  state.logFollow = true;
+  const t = activeState();
+  if (!t) return;
+  t.logFollow = true;
   followLog();
   paintLogControls();
 });
 
 $("d-log").addEventListener("scroll", () => {
+  const t = activeState();
+  if (!t) return;
   const log = $("d-log");
   if (runState(selectedRun()) === "live") {
-    state.logFollow = nearBottom(log.scrollTop, log.scrollHeight, log.clientHeight);
+    t.logFollow = nearBottom(log.scrollTop, log.scrollHeight, log.clientHeight);
   }
   paintLogControls();
 });
@@ -1014,7 +1292,7 @@ function paletteSource() {
     cards: state.index,
     boards: state.boards,
     agents: state.agents,
-    focused: state.focus?.cardId || state.selected,
+    focused: state.focus?.cardId || state.activeTab,
   };
 }
 
@@ -1075,8 +1353,8 @@ async function choosePaletteItem(item) {
   if (item.kind !== "action") return;
   const target = actionTarget({
     focused: state.focus?.cardId,
-    selected: state.selected,
-    card: state.card,
+    selected: state.activeTab,
+    card: activeState()?.card,
     index: state.index,
   });
   switch (item.data.action) {
@@ -1177,7 +1455,6 @@ document.addEventListener("keydown", async (e) => {
       $("run-switch").open = false;
       return;
     }
-    if (state.selected && (await mayLeave())) closeCard();
     return;
   }
 

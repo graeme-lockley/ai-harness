@@ -267,11 +267,19 @@ Not part of the plan.`;
 });
 
 
-describe("index.html studio sheet", () => {
+describe("index.html project panel", () => {
   const indexHTML = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
 
-  test("carries the scrim, the now strip and five tabs", () => {
-    expect(indexHTML).toContain(`id="scrim"`);
+  test("carries the panel shell and five card tabs, and the sheet is gone", () => {
+    expect(indexHTML).not.toContain(`id="scrim"`);
+    expect(indexHTML).not.toContain(`id="drawer"`);
+    expect(indexHTML).not.toContain(`id="d-close"`);
+    expect(indexHTML).toContain(`id="app"`);
+    expect(indexHTML).toContain(`id="panel"`);
+    expect(indexHTML).toContain(`id="panel-resize"`);
+    expect(indexHTML).toContain(`id="tabstrip"`);
+    expect(indexHTML).toContain(`id="panel-body"`);
+    expect(indexHTML).toContain(`id="card-tab"`);
     expect(indexHTML).toContain(`id="d-now"`);
     expect(indexHTML).toContain(`id="d-evidence"`);
     expect(indexHTML.match(/data-tab=/g)?.length).toBe(5);
@@ -279,6 +287,14 @@ describe("index.html studio sheet", () => {
       expect(indexHTML).toContain(`data-tab="${tab}"`);
       expect(indexHTML).toContain(`id="tab-${tab}"`);
     }
+  });
+
+  test("the card tab lives inside #panel-body", () => {
+    const body = indexHTML.slice(indexHTML.indexOf(`id="panel-body"`), indexHTML.indexOf(`</aside>`));
+    expect(body).toContain(`id="card-tab"`);
+    expect(body).toContain(`id="d-title"`);
+    expect(body).toContain(`id="d-actions"`);
+    expect(body).toContain(`id="tab-log"`);
   });
 
   test("the log tab keeps the run switch and controls in a fixed top bar above the log", () => {

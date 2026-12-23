@@ -69,18 +69,16 @@ describe("tokens", () => {
     expect(decl("body", "color")).toBe("var(--ink)");
     expect(decl(".column", "background")).toBe("var(--well)");
     expect(decl(".card", "background")).toBe("var(--card)");
-    expect(decl("aside#drawer", "background")).toBe("var(--card)");
+    expect(decl("aside#panel", "background")).toBe("var(--card)");
     expect(rules.get(":root")!.get("--scrim")).toBe("rgba(31,28,24,.42)");
-    expect(decl("#scrim", "position")).toBe("fixed");
-    expect(decl("#scrim", "inset")).toBe("0");
-    expect(decl("#scrim", "background")).toBe("var(--scrim)");
     expect(decl(".column", "border-radius")).toBe("var(--r-col)");
     expect(decl(".card", "border-radius")).toBe("var(--r-card)");
     expect(decl("button", "border-radius")).toBe("var(--r-ctl)");
     expect(decl(".card:hover", "box-shadow")).toBe("var(--shadow-raised)");
-    expect(decl("aside#drawer", "box-shadow")).toBe("none");
-    expect(decl("aside#drawer", "border-left")).toBe("1px solid var(--hairline)");
-    expect(decl("aside#drawer", "width")).toBe("min(42rem, 100% - 2rem)");
+    expect(decl("aside#panel", "box-shadow")).toBeUndefined();
+    expect(decl("aside#panel", "border-left")).toBe("1px solid var(--hairline)");
+    expect(decl("#card-tab", "display")).toBe("flex");
+    expect(decl("#card-tab", "flex-direction")).toBe("column");
     expect(decl("button.primary", "background")).toBe("var(--moss)");
     expect(decl("button.danger", "background")).toBe("var(--rust)");
     for (const primer of ["#24292f", "#0969da", "#1f883d", "#cf222e", "#8250df", "#fd8c73"]) {
@@ -342,19 +340,17 @@ describe("type", () => {
 });
 
 describe("header", () => {
-  test("the header stays on one line and the drawer is a full-height sheet", () => {
+  test("the header stays on one line and the sheet is gone", () => {
     expect(decl(":root", "--header-h")).toBe("44px");
     expect(decl("header", "height")).toBe("var(--header-h)");
     expect(decl("header", "flex-wrap")).toBe("nowrap");
     expect(decl("header strong", "flex-shrink")).toBe("0");
     expect(decl("header select", "max-width")).toBe("200px");
     expect(decl(".agents", "flex-wrap")).toBe("nowrap");
-    expect(decl("aside#drawer", "top")).toBe("0");
-    expect(decl("aside#drawer", "top")).not.toContain("--header-h");
-    expect(decl("aside#drawer", "width")).toBe("min(42rem, 100% - 2rem)");
-    const reduced = parseCSS(atRule(raw, "@media (prefers-reduced-motion: reduce)"));
-    expect(reduced.get("aside#drawer")?.get("animation")).toBe("none");
-    // the height is named once; the drawer never repeats the literal
+    expect(css).not.toContain("aside#drawer");
+    expect(css).not.toContain("#scrim");
+    expect(css).not.toContain("sheet-in");
+    // the height is named once; nothing repeats the literal
     expect(css.match(/44px/g)).toEqual(["44px"]);
   });
 

@@ -144,6 +144,7 @@ describe("tabStripHTML", () => {
     expect(html).toContain(`aria-selected="false"`);
     expect(html).toContain(`aria-selected="true"`);
     expect(html).toContain(`data-close="${ID}"`);
+    expect(html).toContain(`draggable="true"`);
     expect(html).toContain("×");
     expect(tabStripHTML([], null)).toBe("");
     expect(tabStripHTML(undefined)).toBe("");

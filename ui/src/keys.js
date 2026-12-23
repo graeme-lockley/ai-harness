@@ -9,7 +9,7 @@ const BINDINGS = [
   { action: "next-column", label: "Next column", display: "l / →", bindings: [{ key: "l" }, { key: "ArrowRight" }] },
   { action: "prev-column", label: "Previous column", display: "h / ←", bindings: [{ key: "h" }, { key: "ArrowLeft" }] },
   { action: "open", label: "Open card", display: "Enter", bindings: [{ key: "Enter" }] },
-  { action: "escape", label: "Close palette or drawer", display: "Escape", bindings: [{ key: "Escape" }] },
+  { action: "escape", label: "Close overlay or dialog", display: "Escape", bindings: [{ key: "Escape" }] },
   { action: "new-card", label: "New card", display: "n", bindings: [{ key: "n" }] },
   { action: "help", label: "Keyboard shortcuts", display: "?", bindings: [{ key: "?" }] },
 ];

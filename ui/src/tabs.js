@@ -79,7 +79,7 @@ export function tabStripHTML(tabs, active = null) {
       const label = tabLabel(t);
       const on = t.id === active;
       const cls = `tab-item${on ? " active" : ""}`;
-      return `<div class="${cls}" data-id="${esc(t.id)}" title="${esc(label)}" role="tab" aria-selected="${on}">${mark}<span class="tab-label">${esc(label)}</span><button class="tab-close" data-close="${esc(t.id)}" title="Close" aria-label="Close ${esc(label)}">×</button></div>`;
+      return `<div class="${cls}" data-id="${esc(t.id)}" title="${esc(label)}" role="tab" draggable="true" aria-selected="${on}">${mark}<span class="tab-label">${esc(label)}</span><button class="tab-close" data-close="${esc(t.id)}" title="Close" aria-label="Close ${esc(label)}">×</button></div>`;
     })
     .join("");
 }
