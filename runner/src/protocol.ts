@@ -14,7 +14,7 @@ export interface RunPayload {
   cwd: string;
 }
 
-export type Outcome = "ok" | "stuck";
+export type Outcome = "ok" | "stuck" | "unavailable";
 
 export function envelope(type: string, runId: string, payload?: unknown, id?: string): Envelope {
   const m: Envelope = { type, ts: new Date().toISOString(), run_id: runId };
