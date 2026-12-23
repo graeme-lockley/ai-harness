@@ -95,6 +95,16 @@ describe("ui handler", () => {
     expect(await app.text()).toBe("console.log('hi')");
   });
 
+  test("serves the mermaid chunk", async () => {
+    const ui = startUI("127.0.0.1:1", () => null, {
+      "/mermaid.js": ["mermaid()", "text/javascript; charset=utf-8"],
+    });
+    const res = await fetch(`http://127.0.0.1:${ui.port}/mermaid.js`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("text/javascript; charset=utf-8");
+    expect(await res.text()).toBe("mermaid()");
+  });
+
   test("returns 404 for an unknown path", async () => {
     const ui = startUI("127.0.0.1:1");
     const res = await fetch(`http://127.0.0.1:${ui.port}/nope`);

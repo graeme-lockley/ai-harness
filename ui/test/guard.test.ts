@@ -80,7 +80,7 @@ function raw(
   host: string,
   path: string,
   origin?: string,
-): Promise<{ status: number; body: string }> {
+): Promise<{ status: number; headers: string; body: string }> {
   return new Promise((resolve, reject) => {
     const sock = connect(port, "127.0.0.1", () => {
       const lines = [`GET ${path} HTTP/1.1`, `Host: ${host}`, "Connection: close"];
@@ -91,7 +91,12 @@ function raw(
     sock.on("data", (d) => (buf += d.toString()));
     sock.on("end", () => {
       const [head, ...rest] = buf.split("\r\n\r\n");
-      resolve({ status: Number(head.split(" ")[1]), body: rest.join("\r\n\r\n") });
+      const [statusLine, ...headerLines] = head.split("\r\n");
+      resolve({
+        status: Number(statusLine.split(" ")[1]),
+        headers: headerLines.join("\n"),
+        body: rest.join("\r\n\r\n"),
+      });
     });
     sock.on("error", reject);
   });
@@ -159,6 +164,11 @@ describe("ui server", () => {
       const badUpgrade = await raw(port, "evil.example", "/ws/board?project=a/b&board=b&since=0");
       expect(badUpgrade.status).toBe(403);
       expect(hits).toBe(1);
+
+      const mermaid = await raw(port, `127.0.0.1:${port}`, "/mermaid.js");
+      expect(mermaid.status).toBe(200);
+      expect(mermaid.headers.toLowerCase()).toContain("content-type: text/javascript; charset=utf-8");
+      expect(mermaid.body.length).toBeGreaterThan(0);
     } finally {
       upstream.stop(true);
     }
