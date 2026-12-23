@@ -207,16 +207,17 @@ func (e *Executor) run(ctx context.Context, job Job) (Result, bool) {
 		return res, true
 	}
 
-	dir := filepath.Join(job.Dir, HarnessDir)
-	env := []string{
-		"PROJECT_HOME=" + job.Dir,
-		"SYSTEM_HOME=" + e.home,
-		"HARNESS_CARD=" + filepath.Join(dir, CardFile),
-		"HARNESS_FACTS=" + facts(job.Facts),
-		"HARNESS_OUTPUT=" + filepath.Join(dir, OutputFile),
-	}
-	if job.Requirements != "" {
-		env = append(env, "HARNESS_REQUIREMENTS="+filepath.Join(dir, RequirementsFile))
+	var env []string
+	if job.Kind != KindLand {
+		if err := e.stage(job); err != nil {
+			if ctx.Err() != nil {
+				return Result{}, false
+			}
+			fmt.Fprintf(logf, "harness: %v\n", err)
+			res.Summary = err.Error()
+			return res, true
+		}
+		env = e.env(job)
 	}
 	switch job.Kind {
 	case KindAgent:
@@ -233,28 +234,46 @@ func (e *Executor) run(ctx context.Context, job Job) (Result, bool) {
 		}
 	}
 
-	if data, err := os.ReadFile(filepath.Join(dir, OutputFile)); err == nil {
-		var out struct {
-			Outcome string         `json:"outcome"`
-			Summary string         `json:"summary"`
-			Facts   map[string]any `json:"facts"`
-		}
-		if err := json.Unmarshal(data, &out); err != nil {
-			fmt.Fprintf(logf, "harness: ignoring %s: %v\n", OutputFile, err)
-		} else {
-			// An agent's own account of a stuck run (budget, crash) is kept over its output.
-			if out.Summary != "" && (job.Kind != KindAgent || res.Outcome == OK) {
-				res.Summary = out.Summary
+	if job.Kind != KindLand {
+		if data, err := os.ReadFile(filepath.Join(job.Dir, HarnessDir, OutputFile)); err == nil {
+			var out struct {
+				Outcome string         `json:"outcome"`
+				Summary string         `json:"summary"`
+				Facts   map[string]any `json:"facts"`
 			}
-			if job.Kind == KindAgent && res.Outcome == OK && out.Outcome == Stuck {
-				res.Outcome = Stuck
+			if err := json.Unmarshal(data, &out); err != nil {
+				fmt.Fprintf(logf, "harness: ignoring %s: %v\n", OutputFile, err)
+			} else {
+				// An agent's own account of a stuck run (budget, crash) is kept over its output.
+				if out.Summary != "" && (job.Kind != KindAgent || res.Outcome == OK) {
+					res.Summary = out.Summary
+				}
+				if job.Kind == KindAgent && res.Outcome == OK && out.Outcome == Stuck {
+					res.Outcome = Stuck
+				}
+				res.Facts = out.Facts
 			}
-			res.Facts = out.Facts
 		}
+		content, _ := os.ReadFile(filepath.Join(job.Dir, HarnessDir, CardFile))
+		res.Content = string(content)
 	}
-	content, _ := os.ReadFile(filepath.Join(dir, CardFile))
-	res.Content = string(content)
 	return res, true
+}
+
+// env is the environment a command or agent run sets for its child.
+func (e *Executor) env(job Job) []string {
+	dir := filepath.Join(job.Dir, HarnessDir)
+	env := []string{
+		"PROJECT_HOME=" + job.Dir,
+		"SYSTEM_HOME=" + e.home,
+		"HARNESS_CARD=" + filepath.Join(dir, CardFile),
+		"HARNESS_FACTS=" + facts(job.Facts),
+		"HARNESS_OUTPUT=" + filepath.Join(dir, OutputFile),
+	}
+	if job.Requirements != "" {
+		env = append(env, "HARNESS_REQUIREMENTS="+filepath.Join(dir, RequirementsFile))
+	}
+	return env
 }
 
 // runAgent runs an agent job through the agent runner, reporting false when ctx ended first.
@@ -426,9 +445,8 @@ func (e *Executor) runCommand(ctx context.Context, job Job, logf io.Writer, env 
 	return true
 }
 
-// prepare makes the workspace ready for the command: cloned, `.harness/` excluded from git,
-// freshened when asked, with the card and its requirements written and no output or
-// requirements left from an earlier step. It reports whether the workspace was freshened.
+// prepare makes the workspace ready for a run: cloned, `.harness/` excluded from git and
+// freshened when asked. It reports whether the workspace was freshened.
 func (e *Executor) prepare(ctx context.Context, job Job) (freshened bool, err error) {
 	if _, err := os.Stat(job.Dir); errors.Is(err, fs.ErrNotExist) {
 		// Cloned aside and moved into place, so a clone cut short never passes for a workspace.
@@ -455,13 +473,19 @@ func (e *Executor) prepare(ctx context.Context, job Job) (freshened bool, err er
 		e.log.InfoContext(ctx, "workspace freshened", "project", job.Project, "card", job.Card,
 			"workspace", job.Workspace, "branch", job.Branch, "commit", commit)
 	}
+	return freshened, nil
+}
+
+// stage makes `.harness/`, clears any output and requirements from an earlier step, and writes
+// the card and its requirements.
+func (e *Executor) stage(job Job) error {
 	dir := filepath.Join(job.Dir, HarnessDir)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return freshened, err
+		return err
 	}
 	for _, name := range []string{OutputFile, RequirementsFile} {
 		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return freshened, err
+			return err
 		}
 	}
 	files := [][2]string{{CardFile, job.Content}}
@@ -470,10 +494,10 @@ func (e *Executor) prepare(ctx context.Context, job Job) (freshened bool, err er
 	}
 	for _, f := range files {
 		if err := os.WriteFile(filepath.Join(dir, f[0]), []byte(f[1]), 0o644); err != nil {
-			return freshened, err
+			return err
 		}
 	}
-	return freshened, nil
+	return nil
 }
 
 // exclude keeps `.harness/` out of git in a clone, adding it to `.git/info/exclude` unless it

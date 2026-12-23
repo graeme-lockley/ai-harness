@@ -3,6 +3,7 @@ package execute
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -105,6 +106,22 @@ func TestRun_LandRecordsShaFact(t *testing.T) {
 	res, _ = e.run(context.Background(), landJob(t))
 	if res.Outcome != Stuck || res.Facts != nil {
 		t.Errorf("failed land result = %+v, facts = %v", res, res.Facts)
+	}
+}
+
+func TestRun_LandDoesNotStageTheCardFile(t *testing.T) {
+	log, _ := logger()
+	g := &fakeGit{landing: Landing{Commit: "c9", Tries: 1}, onMain: true}
+	e := New(g, "/h", log)
+	e.SetMirror(stubMirror{&mirror{}})
+	j := landJob(t)
+	testgit.Write(t, filepath.Join(j.Dir, HarnessDir, OutputFile), `{"summary":"bogus","facts":{"sha":"bogus"}}`)
+	res, ok := e.run(context.Background(), j)
+	if !ok || res.Outcome != OK || res.Facts["sha"] != "c9" || res.Summary != "landed card at c9" || res.Content != "" {
+		t.Errorf("result = %+v", res)
+	}
+	if _, err := os.Stat(filepath.Join(j.Dir, HarnessDir, CardFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a land must not write card.md: %v", err)
 	}
 }
 

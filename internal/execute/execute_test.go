@@ -305,6 +305,12 @@ func TestRun_Shutdown(t *testing.T) {
 	if _, ok := New(g, "/h", log).run(ctx, job(t, "true")); ok {
 		t.Error("setup failure during shutdown reported a result")
 	}
+
+	// Cancelled before staging: the stage failure also reports nothing.
+	staged := &fakeGit{setup: func(dir string) { testgit.Write(t, filepath.Join(dir, HarnessDir), "x") }}
+	if _, ok := New(staged, "/h", log).run(ctx, job(t, "true")); ok {
+		t.Error("stage failure during shutdown reported a result")
+	}
 }
 
 func TestRun_ShellMissing(t *testing.T) {
