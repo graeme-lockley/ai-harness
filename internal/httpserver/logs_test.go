@@ -21,12 +21,14 @@ import (
 	"github.com/graeme-lockley/ai-harness/internal/boardstream"
 	"github.com/graeme-lockley/ai-harness/internal/cards"
 	"github.com/graeme-lockley/ai-harness/internal/httpserver"
+	"github.com/graeme-lockley/ai-harness/internal/runtime"
 )
 
 // stubLogs finds run for every query it is asked, recording them, and ends it when ended is set.
 type stubLogs struct {
 	mu    sync.Mutex
 	run   cards.LogRun
+	byID  cards.LogRun
 	err   error
 	asked []string
 	ended bool
@@ -40,6 +42,13 @@ func (l *stubLogs) RunLog(_ context.Context, ref string, slot *int) (cards.LogRu
 	}
 	l.asked = append(l.asked, ref)
 	return l.run, l.err
+}
+
+func (l *stubLogs) RunLogByID(_ context.Context, id string) (cards.LogRun, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.asked = append(l.asked, "run "+id)
+	return l.byID, l.err
 }
 
 func (l *stubLogs) RunEnded(_ context.Context, id string) (string, bool, error) {
@@ -118,6 +127,19 @@ func TestReadLog(t *testing.T) {
 	}
 }
 
+func TestReadLog_RunSelector(t *testing.T) {
+	logs := &stubLogs{byID: cards.LogRun{Card: "c1", Run: "r9", Step: "gate", Path: writeLog(t, "nine\n"), Running: true}}
+	srv := logsServer(logs)
+	got := readLog(t, srv, "run=r9")
+	want := api.RunLogRead{Card: "c1", Run: "r9", Step: "gate", Running: true, Size: 5, Content: "nine\n"}
+	if got != want {
+		t.Errorf("run log = %+v, want %+v", got, want)
+	}
+	if fmt.Sprint(logs.asked) != "[run r9]" {
+		t.Errorf("asked %v", logs.asked)
+	}
+}
+
 func TestReadLog_Errors(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -128,11 +150,16 @@ func TestReadLog_Errors(t *testing.T) {
 		{"no store", logsServer(nil), "card=c1", "503 store_unavailable"},
 		{"neither", logsServer(&stubLogs{}), "", "400 invalid_request"},
 		{"both", logsServer(&stubLogs{}), "card=c1&slot=0", "400 invalid_request"},
+		{"card and run", logsServer(&stubLogs{}), "card=c1&run=r1", "400 invalid_request"},
+		{"slot and run", logsServer(&stubLogs{}), "slot=0&run=r1", "400 invalid_request"},
+		{"all three", logsServer(&stubLogs{}), "card=c1&slot=0&run=r1", "400 invalid_request"},
+		{"bad slot with run", logsServer(&stubLogs{}), "slot=x&run=r1", "400 invalid_request"},
 		{"bad slot", logsServer(&stubLogs{}), "slot=x", "400 invalid_request"},
 		{"negative slot", logsServer(&stubLogs{}), "slot=-1", "400 invalid_request"},
 		{"bad limit", logsServer(&stubLogs{}), "card=c1&limit=0", "400 invalid_request"},
 		{"not found", logsServer(&stubLogs{err: fmt.Errorf("%w: c9", cards.ErrCardNotFound)}), "card=c9", "404 card_not_found"},
 		{"slot free", logsServer(&stubLogs{err: fmt.Errorf("%w: 3", cards.ErrSlotFree)}), "slot=3", "404 slot_free"},
+		{"run not found", logsServer(&stubLogs{err: fmt.Errorf("%w: r9", cards.ErrRunNotFound)}), "run=r9", "404 run_not_found"},
 		{"no run log", logsServer(&stubLogs{err: fmt.Errorf("%w: c1", cards.ErrNoRunLog)}), "card=c1", "404 no_run_log"},
 		{"ambiguous", logsServer(&stubLogs{err: fmt.Errorf("%w: c", cards.ErrAmbiguousCard)}), "card=c", "409 ambiguous_card"},
 		{"store fails", logsServer(&stubLogs{err: errors.New("locked")}), "card=c1", "503 store_unavailable"},
@@ -168,6 +195,72 @@ func TestLogStreamAcceptsUIOrigin(t *testing.T) {
 	var chunk boardstream.LogMessage
 	if err != nil || json.Unmarshal(data, &chunk) != nil || chunk.Type != boardstream.TypeLog {
 		t.Fatalf("chunk %s: %v", data, err)
+	}
+}
+
+// records parses the JSON log lines in buf and returns those with msg.
+func records(buf *syncLogs, msg string) []map[string]any {
+	var out []map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+		var rec map[string]any
+		if json.Unmarshal([]byte(line), &rec) == nil && rec["msg"] == msg {
+			out = append(out, rec)
+		}
+	}
+	return out
+}
+
+func TestLogStreamRunSelector(t *testing.T) {
+	logs := &stubLogs{byID: cards.LogRun{Card: "c1", Run: "r9", Step: "gate", Path: writeLog(t, "run nine\n")}}
+	buf := &syncLogs{}
+	log := slog.New(slog.NewJSONHandler(buf, nil))
+	srv := httpserver.New(runtime.New("", 1, "", ""), nil, nil, &stubCards{}, log)
+	srv.SetLogs(logs)
+	hub := boardstream.New(log)
+	srv.SetHub(hub)
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(func() {
+		hub.Close()
+		ts.Close()
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/ws/logs?run=r9", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.CloseNow()
+	_, data, err := c.Read(ctx)
+	var chunk boardstream.LogMessage
+	if err != nil || json.Unmarshal(data, &chunk) != nil || chunk.Data.Text != "run nine\n" || chunk.Data.Run != "r9" {
+		t.Fatalf("chunk %s %v", data, err)
+	}
+	logs.end()
+	_, data, err = c.Read(ctx)
+	var end boardstream.EndMessage
+	if err != nil || json.Unmarshal(data, &end) != nil || end.Data.Outcome != "ok" {
+		t.Fatalf("end %s %v", data, err)
+	}
+	if _, _, err := c.Read(ctx); websocket.CloseStatus(err) != websocket.StatusNormalClosure {
+		t.Errorf("close = %v", err)
+	}
+	if fmt.Sprint(logs.asked) != "[run r9]" {
+		t.Errorf("asked %v", logs.asked)
+	}
+	var followed, closed []map[string]any
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		followed, closed = records(buf, "log followed"), records(buf, "log follow closed")
+		if len(closed) > 0 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if len(followed) != 1 || followed[0]["card"] != "c1" || followed[0]["run_id"] != "r9" || followed[0]["path"] != logs.byID.Path {
+		t.Errorf("log followed = %v", followed)
+	}
+	if len(closed) != 1 || closed[0]["card"] != "c1" || closed[0]["run_id"] != "r9" || closed[0]["reason"] != "ended" || closed[0]["bytes"] != float64(9) {
+		t.Errorf("log follow closed = %v", closed)
 	}
 }
 

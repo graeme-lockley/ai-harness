@@ -41,6 +41,7 @@ type CardService interface {
 	Reorder(ctx context.Context, ref, dir string) (cards.Card, error)
 	Move(ctx context.Context, ref, column string) (cards.Card, error)
 	Restart(ctx context.Context, ref string, req cards.RestartRequest) (cards.Card, error)
+	Runs(ctx context.Context, ref string) ([]cards.RunItem, error)
 	Positions(ctx context.Context, projectID, boardID string) (cards.Positions, error)
 	Seq(ctx context.Context) (int64, error)
 }
@@ -71,6 +72,7 @@ func New(snap *runtime.Snapshot, projects ProjectRegistrar, boards BoardLister, 
 	s.mux.HandleFunc("GET /ws/board", s.handleBoardStream)
 	s.mux.HandleFunc("POST /cards", s.handleNewCard)
 	s.mux.HandleFunc("GET /cards/{ref}", s.handleGetCard)
+	s.mux.HandleFunc("GET /cards/{ref}/runs", s.handleGetCardRuns)
 	s.mux.HandleFunc("DELETE /cards/{ref}", s.handleDeleteCard)
 	s.mux.HandleFunc("PUT /cards/{ref}/content", s.handleEditCard)
 	s.mux.HandleFunc("POST /cards/{ref}/submit", s.handleSubmitCard)
@@ -186,6 +188,18 @@ func (s *Server) handleGetCard(w http.ResponseWriter, r *http.Request) {
 	}
 	c, err := s.cards.Get(r.Context(), r.PathValue("ref"))
 	writeCard(w, http.StatusOK, c, err)
+}
+
+func (s *Server) handleGetCardRuns(w http.ResponseWriter, r *http.Request) {
+	if s.cards == nil {
+		writeError(w, http.StatusServiceUnavailable, "store_unavailable", "the store is not open")
+		return
+	}
+	runs, err := s.cards.Runs(r.Context(), r.PathValue("ref"))
+	if cardError(w, err) {
+		return
+	}
+	writeJSON(w, http.StatusOK, toCardRuns(runs))
 }
 
 func (s *Server) handleEditCard(w http.ResponseWriter, r *http.Request) {
@@ -375,6 +389,18 @@ func toCard(c cards.Card) api.Card {
 	if c.Position.SubColumn != "" {
 		sub := api.CardPositionSubColumn(c.Position.SubColumn)
 		out.Position.SubColumn = &sub
+	}
+	return out
+}
+
+// toCardRuns converts a card's runs to the wire list, always a non-nil slice so JSON is [].
+func toCardRuns(runs []cards.RunItem) api.CardRuns {
+	out := api.CardRuns{Runs: make([]api.CardRunItem, 0, len(runs))}
+	for _, r := range runs {
+		out.Runs = append(out.Runs, api.CardRunItem{
+			Id: r.ID, Column: r.Column, Step: r.Step, Kind: api.CardRunItemKind(r.Kind), Attempt: r.Attempt,
+			StartedAt: r.StartedAt, EndedAt: r.EndedAt, Outcome: r.Outcome, ExitCode: r.ExitCode, Model: r.Model, HasLog: r.HasLog,
+		})
 	}
 	return out
 }

@@ -442,6 +442,7 @@ type stubCards struct {
 	got       []string
 	req       cards.NewRequest
 	edit      cards.EditRequest
+	runs      []cards.RunItem
 }
 
 func (s *stubCards) New(_ context.Context, req cards.NewRequest) (cards.Card, error) {
@@ -488,6 +489,11 @@ func (s *stubCards) Move(_ context.Context, ref, column string) (cards.Card, err
 func (s *stubCards) Restart(_ context.Context, ref string, req cards.RestartRequest) (cards.Card, error) {
 	s.got = append(s.got, fmt.Sprintf("restart %s %v %v", ref, req.ToAction, req.Facts))
 	return s.card, s.err
+}
+
+func (s *stubCards) Runs(_ context.Context, ref string) ([]cards.RunItem, error) {
+	s.got = append(s.got, "runs "+ref)
+	return s.runs, s.err
 }
 
 func (s *stubCards) Positions(_ context.Context, _, boardID string) (cards.Positions, error) {
@@ -834,6 +840,55 @@ func TestCardRuns(t *testing.T) {
 	}
 }
 
+func TestGetCardRuns(t *testing.T) {
+	code := 0
+	cs := &stubCards{runs: []cards.RunItem{
+		{ID: "r2", Column: "check", Step: "action", Kind: "action", Attempt: 2, StartedAt: "2026-12-20T09:00:00Z", Model: "p/m"},
+		{ID: "r1", Column: "check", Step: "unit", Kind: "gate", Attempt: 1, StartedAt: "s", EndedAt: "e",
+			Outcome: "stuck", ExitCode: &code, HasLog: true},
+	}}
+	rec := do(t, cardServer(cs), "GET", "/cards/74b3/runs", "")
+	var got api.CardRuns
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); rec.Code != http.StatusOK || err != nil {
+		t.Fatalf("GET /cards/74b3/runs = %d %s", rec.Code, rec.Body.String())
+	}
+	want := api.CardRuns{Runs: []api.CardRunItem{
+		{Id: "r2", Column: "check", Step: "action", Kind: api.CardRunItemKindAction, Attempt: 2,
+			StartedAt: "2026-12-20T09:00:00Z", Model: "p/m"},
+		{Id: "r1", Column: "check", Step: "unit", Kind: api.CardRunItemKindGate, Attempt: 1,
+			StartedAt: "s", EndedAt: "e", Outcome: "stuck", ExitCode: &code, HasLog: true},
+	}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("runs = %+v, want %+v", got, want)
+	}
+	if strings.Contains(rec.Body.String(), "summary") || strings.Contains(rec.Body.String(), `"log"`) {
+		t.Errorf("the list leaks summary or a log path: %s", rec.Body.String())
+	}
+	if len(cs.got) != 1 || cs.got[0] != "runs 74b3" {
+		t.Errorf("calls = %q", cs.got)
+	}
+	rec = do(t, cardServer(&stubCards{}), "GET", "/cards/74b3/runs", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"runs": []`) {
+		t.Errorf("a card with no runs = %d %s, want an empty array", rec.Code, rec.Body.String())
+	}
+}
+
+func TestGetCardRuns_Errors(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{cards.ErrCardNotFound, "404 card_not_found"},
+		{cards.ErrAmbiguousCard, "409 ambiguous_card"},
+		{errors.New("disk full"), "500 internal"},
+	} {
+		rec := do(t, cardServer(&stubCards{err: fmt.Errorf("wrapped: %w", tc.err)}), "GET", "/cards/a/runs", "")
+		if got := errorCode(rec); got != tc.want {
+			t.Errorf("%v: got %q, want %q", tc.err, got, tc.want)
+		}
+	}
+}
+
 func TestDeleteCard(t *testing.T) {
 	cs := &stubCards{}
 	rec := do(t, cardServer(cs), "DELETE", "/cards/74b3", "")
@@ -869,7 +924,7 @@ func TestCardRoutes_StoreUnavailable(t *testing.T) {
 	srv := cardServer(nil)
 	for _, tc := range []struct{ method, path string }{
 		{"POST", "/cards"}, {"GET", "/cards/a"}, {"DELETE", "/cards/a"}, {"PUT", "/cards/a/content"}, {"POST", "/cards/a/submit"},
-		{"POST", "/cards/a/answer"}, {"POST", "/cards/a/reorder"}, {"POST", "/cards/a/move"}, {"POST", "/cards/a/restart"},
+		{"GET", "/cards/a/runs"}, {"POST", "/cards/a/answer"}, {"POST", "/cards/a/reorder"}, {"POST", "/cards/a/move"}, {"POST", "/cards/a/restart"},
 	} {
 		if rec := do(t, srv, tc.method, tc.path, "{}"); rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "store_unavailable") {
 			t.Errorf("%s %s: %d %s", tc.method, tc.path, rec.Code, rec.Body.String())

@@ -26,6 +26,7 @@ var statFile = (*os.File).Stat
 // RunLogs finds run logs and how their runs ended.
 type RunLogs interface {
 	RunLog(ctx context.Context, ref string, slot *int) (cards.LogRun, error)
+	RunLogByID(ctx context.Context, id string) (cards.LogRun, error)
 	RunEnded(ctx context.Context, id string) (outcome string, ended bool, err error)
 }
 
@@ -40,23 +41,38 @@ func (s *Server) findLog(w http.ResponseWriter, r *http.Request) (cards.LogRun, 
 		return cards.LogRun{}, false
 	}
 	q := r.URL.Query()
-	card, slotArg := q.Get("card"), q.Get("slot")
+	card, slotArg, runID := q.Get("card"), q.Get("slot"), q.Get("run")
 	var slot *int
 	if slotArg != "" {
 		if n, err := strconv.Atoi(slotArg); err == nil && n >= 0 {
 			slot = &n
 		}
 	}
-	if (card == "") == (slotArg == "") || (slotArg != "" && slot == nil) {
-		writeError(w, http.StatusBadRequest, "invalid_request", "exactly one of card (a card GUID or prefix) and slot (an index >= 0) is required")
+	chosen := 0
+	for _, v := range []string{card, slotArg, runID} {
+		if v != "" {
+			chosen++
+		}
+	}
+	if chosen != 1 || (slotArg != "" && slot == nil) {
+		writeError(w, http.StatusBadRequest, "invalid_request",
+			"exactly one of card (a card GUID or prefix), slot (an index >= 0) and run (a run id) is required")
 		return cards.LogRun{}, false
 	}
-	run, err := s.logs.RunLog(r.Context(), card, slot)
+	var run cards.LogRun
+	var err error
+	if runID != "" {
+		run, err = s.logs.RunLogByID(r.Context(), runID)
+	} else {
+		run, err = s.logs.RunLog(r.Context(), card, slot)
+	}
 	switch {
 	case errors.Is(err, cards.ErrCardNotFound):
 		writeError(w, http.StatusNotFound, "card_not_found", err.Error())
 	case errors.Is(err, cards.ErrSlotFree):
 		writeError(w, http.StatusNotFound, "slot_free", err.Error())
+	case errors.Is(err, cards.ErrRunNotFound):
+		writeError(w, http.StatusNotFound, "run_not_found", err.Error())
 	case errors.Is(err, cards.ErrNoRunLog):
 		writeError(w, http.StatusNotFound, "no_run_log", err.Error())
 	case errors.Is(err, cards.ErrAmbiguousCard):
