@@ -533,6 +533,10 @@ func (s *Service) Restart(ctx context.Context, ref string, req RestartRequest) (
 	if !c.Failed {
 		return Card{}, fmt.Errorf("%w: card %s is in %s and has not failed", ErrNotFailed, c.ID, label(c.Position))
 	}
+	if s.gone(ctx, c) {
+		return Card{}, fmt.Errorf("%w: card %s is in %s, which is no longer a column of board %q; use harness move",
+			ErrWrongPosition, c.ID, c.Position.Column, c.Board)
+	}
 	if len(req.Facts) > 0 {
 		merged := make(map[string]any, len(c.Facts)+len(req.Facts))
 		for k, v := range c.Facts {

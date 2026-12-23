@@ -188,3 +188,32 @@ func TestRestart_Errors(t *testing.T) {
 		t.Errorf("failed restarts changed the card: %+v free %d", c, f.free(t))
 	}
 }
+
+func TestRestart_ColumnGone(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.useBoard(t, flowBoard)
+	id := f.submitted(t)
+	f.exec(t, `UPDATE cards SET failed = 1 WHERE id = ?`, id)
+	f.useBoard(t, "id: build\nversion: 1\nentry: check\ncolumns:\n  - id: check\n    wip: 1\n")
+	if _, err := f.svc.Restart(ctx, id, RestartRequest{}); !errors.Is(err, ErrWrongPosition) ||
+		!strings.Contains(err.Error(), "intake") || !strings.Contains(err.Error(), `board "build"`) ||
+		!strings.Contains(err.Error(), "harness move") {
+		t.Errorf("column gone: %v", err)
+	}
+	if c := f.position(t, id); !c.Failed || c.Position != (Position{"intake", Ready}) {
+		t.Errorf("refused restart changed the card: %+v", c)
+	}
+
+	f.defs.d.Board.Errors = []string{"broken"}
+	if _, err := f.svc.Restart(ctx, id, RestartRequest{}); err != nil {
+		t.Errorf("invalid board still restarts: %v", err)
+	}
+	f.defs.d.Board.Errors = nil
+	f.exec(t, `UPDATE cards SET failed = 1 WHERE id = ?`, id)
+	f.defs.err = errors.New("gone")
+	if _, err := f.svc.Restart(ctx, id, RestartRequest{}); err != nil {
+		t.Errorf("unloadable board still restarts: %v", err)
+	}
+	f.defs.err = nil
+}

@@ -338,6 +338,17 @@ func (s *Service) inColumn(ctx context.Context, ref string) (Card, board.Column,
 	return c, col, d, err
 }
 
+// gone reports whether c's column is no longer on its board; a board that cannot be loaded or has
+// errors is not an answer, so restart behaves as it does today.
+func (s *Service) gone(ctx context.Context, c Card) bool {
+	d, err := s.defs.Lookup(ctx, c.ProjectID, c.Board)
+	if err != nil || !d.Board.Valid() {
+		return false
+	}
+	_, _, ok := d.Board.Board.Column(c.Position.Column)
+	return !ok
+}
+
 // column finds c's column on its board, which must be valid.
 func (s *Service) column(ctx context.Context, c Card) (board.Column, project.Definitions, error) {
 	d, err := s.defs.Lookup(ctx, c.ProjectID, c.Board)
