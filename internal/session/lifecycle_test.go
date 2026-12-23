@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -386,45 +387,87 @@ func TestAppendPromptAndHasConversation(t *testing.T) {
 }
 
 type idleFakeTimer struct {
+	mu      sync.Mutex
 	stopped bool
 	fn      func()
 }
 
 func (t *idleFakeTimer) Stop() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	was := t.stopped
 	t.stopped = true
 	return !was
 }
 
+func (t *idleFakeTimer) isStopped() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.stopped
+}
+
+// fire runs the timer's callback. fn is set once at construction and never mutated.
+func (t *idleFakeTimer) fire() { t.fn() }
+
+// idleTimerRegistry collects the fake timers the overridden afterFunc hands out. The
+// production idle callbacks run on the watch goroutine, so every read and write here is
+// locked to keep the race detector quiet.
+type idleTimerRegistry struct {
+	mu        sync.Mutex
+	timers    []*idleFakeTimer
+	durations []time.Duration
+}
+
+func (r *idleTimerRegistry) add(d time.Duration, f func()) *idleFakeTimer {
+	tm := &idleFakeTimer{fn: f}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.timers = append(r.timers, tm)
+	r.durations = append(r.durations, d)
+	return tm
+}
+
+func (r *idleTimerRegistry) count() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.timers)
+}
+
+func (r *idleTimerRegistry) timer(i int) *idleFakeTimer {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.timers[i]
+}
+
+func (r *idleTimerRegistry) duration(i int) time.Duration {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.durations[i]
+}
+
 func TestIdleExitAndResume(t *testing.T) {
 	ctx := context.Background()
 	h := newHarness(t)
-	var timers []*idleFakeTimer
-	var durations []time.Duration
+	var timers idleTimerRegistry
 	restoreAfter := afterFunc
-	afterFunc = func(d time.Duration, f func()) timer {
-		tm := &idleFakeTimer{fn: f}
-		timers = append(timers, tm)
-		durations = append(durations, d)
-		return tm
-	}
+	afterFunc = func(d time.Duration, f func()) timer { return timers.add(d, f) }
 	t.Cleanup(func() { afterFunc = restoreAfter })
 
 	fs := h.start(t, "acme/tools")
-	if len(timers) != 1 || durations[0] != h.idle {
-		t.Fatalf("timers = %d, durations = %v, want 1 of %v", len(timers), durations, h.idle)
+	if timers.count() != 1 || timers.duration(0) != h.idle {
+		t.Fatalf("timers = %d, duration = %v, want 1 of %v", timers.count(), timers.duration(0), h.idle)
 	}
 
 	if err := h.svc.Send(ctx, "acme/tools", MessageRequest{Text: "again"}); err != nil {
 		t.Fatal(err)
 	}
-	if len(timers) != 2 || !timers[0].stopped {
-		t.Errorf("second message did not reset timer: len=%d stopped=%v", len(timers), timers[0].stopped)
+	if timers.count() != 2 || !timers.timer(0).isStopped() {
+		t.Errorf("second message did not reset timer: len=%d stopped=%v", timers.count(), timers.timer(0).isStopped())
 	}
 
 	fs.emit(runner.SessionEventPiEvent, `{"type":"agent_settled"}`)
-	waitFor(t, "event timer reset", func() bool { return len(timers) == 3 })
-	if !timers[1].stopped {
+	waitFor(t, "event timer reset", func() bool { return timers.count() == 3 })
+	if !timers.timer(1).isStopped() {
 		t.Error("event did not stop the previous timer")
 	}
 
@@ -434,8 +477,8 @@ func TestIdleExitAndResume(t *testing.T) {
 	now = func() time.Time { return later }
 	t.Cleanup(func() { now = restoreNow })
 
-	stale := timers[0]
-	timers[2].fn()
+	stale := timers.timer(0)
+	timers.timer(2).fire()
 	st, err := h.svc.Status(ctx, "acme/tools")
 	if err != nil {
 		t.Fatal(err)
@@ -455,7 +498,7 @@ func TestIdleExitAndResume(t *testing.T) {
 		t.Errorf("missing idle log:\n%s", h.logs.String())
 	}
 	// A later stale callback for an old live handle is ignored.
-	stale.fn()
+	stale.fire()
 
 	// The next message reuses the persistent workspace and resumes the saved conversation.
 	piDir := filepath.Join(h.sessionDir("acme/tools"), "pi")
@@ -478,8 +521,8 @@ func TestIdleExitAndResume(t *testing.T) {
 	if !second.spec.Resume {
 		t.Error("second session did not resume saved conversation")
 	}
-	if len(timers) != 4 {
-		t.Errorf("timers after resume = %d, want 4", len(timers))
+	if timers.count() != 4 {
+		t.Errorf("timers after resume = %d, want 4", timers.count())
 	}
 	// Events update last activity and reset the timer.
 	now = func() time.Time { return later.Add(time.Minute) }
@@ -488,7 +531,7 @@ func TestIdleExitAndResume(t *testing.T) {
 		st, err := h.svc.Status(ctx, "acme/tools")
 		return err == nil && st.LastActivity == "2026-12-23T14:01:00Z"
 	})
-	if !timers[3].stopped {
+	if !timers.timer(3).isStopped() {
 		t.Error("event did not stop the current timer")
 	}
 }
