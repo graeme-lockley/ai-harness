@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -50,6 +51,14 @@ if [ "$LAND_SCENARIO" = conflict ]; then
   git checkout -q -b racer origin/main
   echo main > CARD.txt
   git add CARD.txt
+  git commit -qm "main work"
+  git push -q origin racer:main
+  git checkout -q card-x
+fi
+if [ "$LAND_SCENARIO" = moved ]; then
+  git checkout -q -b racer origin/main
+  echo unrelated > OTHER.txt
+  git add OTHER.txt
   git commit -qm "main work"
   git push -q origin racer:main
   git checkout -q card-x
@@ -209,6 +218,90 @@ func TestRun_LandInterruptedAfterPush(t *testing.T) {
 	}
 	if rec := records(t, r, "run interrupted"); len(rec) != 1 || rec[0]["kind"] != "land" {
 		t.Errorf("run interrupted = %v", rec)
+	}
+}
+
+// gitCmd runs git in dir, returning its combined output and error without failing the test.
+func gitCmd(dir string, args ...string) (string, error) {
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+// rebaseInProgress reports whether git left either rebase backend behind in dir.
+func rebaseInProgress(dir string) bool {
+	for _, name := range []string{"rebase-merge", "rebase-apply"} {
+		if _, err := os.Stat(filepath.Join(dir, ".git", name)); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+func TestRun_LandInterruptedDuringRebase(t *testing.T) {
+	var srv *running
+	var w *interruptGit
+	var rebaseErr error
+	stopped := make(chan struct{})
+	r, home, remote, restart := landServer(t, "moved", func(d *deps) {
+		d.newGit = func(log *slog.Logger) git {
+			w = &interruptGit{git: execute.ExecGit{Exec: gitclient.Exec{Log: log}}}
+			w.on = func(ctx context.Context, dir, branch string, out io.Writer) (execute.Landing, error) {
+				if _, err := gitCmd(dir, "fetch", "origin"); err != nil {
+					rebaseErr = err
+				} else {
+					// A failing exec leaves rebase-merge and a detached HEAD, the state a kill
+					// during the land's rebase leaves behind.
+					_, rebaseErr = gitCmd(dir, "rebase", "--exec", "false", "refs/remotes/origin/main", "--", branch)
+					if rebaseErr == nil {
+						rebaseErr = errors.New("rebase --exec false unexpectedly succeeded")
+					}
+				}
+				srv.cancel()
+				close(stopped)
+				return execute.Landing{}, errors.New("interrupted during rebase")
+			}
+			return w
+		}
+	})
+	srv = r
+	id := submitLandCard(t, r.addr)
+	<-stopped
+	r.stop(t)
+	if rebaseErr == nil || rebaseErr.Error() == "rebase --exec false unexpectedly succeeded" {
+		t.Fatalf("setting up the interrupted rebase: %v", rebaseErr)
+	}
+	if got := w.landCalls(); got != 1 {
+		t.Errorf("wrapper saw %d Land calls, want 1", got)
+	}
+	ws := filepath.Join(home, "workspaces", "acme", "tools", "ws1")
+	if !rebaseInProgress(ws) {
+		t.Fatalf("interrupted rebase left neither rebase-merge nor rebase-apply in %s", ws)
+	}
+
+	r = restart()
+	defer r.stop(t)
+	c := waitCard(t, r.addr, id, closed)
+	if c.LastRun == nil || c.LastRun.Kind != api.CardRunKindLand || c.LastRun.Outcome != "ok" {
+		t.Fatalf("restarted last run = %+v", c.LastRun)
+	}
+	if onRemoteMain(t, remote, "CARD.txt") != "card\n" {
+		t.Error("the card's commit is not on remote main")
+	}
+	mainTip := strings.TrimSpace(testgit.Run(t, remote, "rev-parse", "main"))
+	if got := strings.TrimSpace(testgit.Run(t, remote, "rev-parse", "refs/heads/card-x")); got != mainTip {
+		t.Errorf("remote card = %s, want main tip %s", got, mainTip)
+	}
+	if rebaseInProgress(ws) {
+		t.Error("interrupted rebase survived the restart")
+	}
+	log, _ := os.ReadFile(c.LastRun.Log)
+	if !strings.Contains(string(log), "harness: cleared interrupted rebase in "+ws) {
+		t.Errorf("run log missing cleared rebase:\n%s", log)
+	}
+	if rec := records(t, r, "cleared interrupted rebase"); len(rec) != 1 || rec[0]["dir"] != ws || rec[0]["branch"] != "card-x" {
+		t.Errorf("cleared interrupted rebase = %v", rec)
 	}
 }
 
