@@ -354,3 +354,42 @@ describe("seats", () => {
     expect(atRule("a { b {", "a")).toBe("");
   });
 });
+
+describe("focus, palette and confirmations", () => {
+  test("focus rings use pine on cards, buttons and palette rows", () => {
+    expect(decl(".card.focus", "outline")).toBe("2px solid var(--pine)");
+    for (const selector of [
+      "button:focus-visible",
+      "[tabindex]:focus-visible",
+      ".card:focus-visible",
+      ".seat:focus-visible",
+      ".palette-item:focus-visible",
+    ]) {
+      expect(decl(selector, "outline")).toBe("2px solid var(--pine)");
+    }
+  });
+
+  test("the palette and shortcut overlays sit on the overlay plane", () => {
+    for (const selector of [".palette", ".keys"]) {
+      expect(decl(selector, "background")).toBe("var(--card)");
+      expect(decl(selector, "box-shadow")).toBe("var(--shadow-overlay)");
+      expect(decl(selector, "position")).toBe("fixed");
+      expect(decl(selector, "z-index")).toBe("30");
+    }
+    expect(decl(".palette[hidden]", "display")).toBe("none");
+    expect(decl(".keys[hidden]", "display")).toBe("none");
+    expect(decl(".palette-item.active", "background")).toBe("var(--pine-soft)");
+    expect(decl(".palette-hint", "color")).toBe("var(--muted)");
+  });
+
+  test("confirmations share the token language and the header notice is reused", () => {
+    expect(decl("dialog.confirm", "background")).toBe("var(--card)");
+    expect(decl("dialog.confirm", "color")).toBe("var(--ink)");
+    expect(decl("dialog.confirm", "border")).toBe("1px solid var(--hairline)");
+    expect(decl("dialog.confirm", "box-shadow")).toBe("var(--shadow-overlay)");
+    expect(decl("dialog.confirm::backdrop", "background")).toBe("var(--scrim)");
+    expect(decl(".confirm p", "color")).toBe("var(--muted)");
+    expect(raw).toContain(".notice {");
+    expect(indexHTML).toContain(`id="notice" class="notice"`);
+  });
+});
