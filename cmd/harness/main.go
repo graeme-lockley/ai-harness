@@ -35,8 +35,12 @@ var commandUsage = map[string]string{
 (set resizes the agent slot pool now and saves it to server.yaml; lowering it stops nothing that
 is running, and new starts wait until fewer than N slots are held)`,
 	"logs": `Usage: harness logs <slot|card> [-f] [--card] [--addr host:port]
+       harness logs --run <id> [-f] [--addr host:port]
 (a bare number is an agent slot, anything else a card id or prefix; --card reads a number as a
-card. Prints the current or latest run's log; -f follows the run from its start until it ends)`,
+card. Prints the current or latest run's log; --run reads that run by id. -f follows the run
+from its start until it ends)`,
+	"runs": `Usage: harness runs <card> [--addr host:port]
+(list every run of the card, newest first)`,
 	"answer":  "Usage: harness answer <card> --pass|--fail --note <text> [--fact k=v]... [--addr host:port]",
 	"reorder": "Usage: harness reorder <card> --top|--up|--down [--addr host:port]",
 	"move":    "Usage: harness move <card> --column <id> [--addr host:port]",
@@ -70,7 +74,8 @@ stream closes, until Ctrl-C)`,
 // those that take a value.
 var commandFlags = map[string]map[string]bool{
 	"agents":        {"--json": false},
-	"logs":          {"-f": false, "--follow": false, "--card": false},
+	"logs":          {"-f": false, "--follow": false, "--card": false, "--run": true},
+	"runs":          {},
 	"status":        {"--json": false, "--project": true, "--board": true, "--watch": false},
 	"card new":      {"--board": true, "--template": true, "--project": true, "--from": true, "--submit": false},
 	"card delete":   {},
@@ -260,12 +265,27 @@ func run(
 			fmt.Fprintln(stderr, commandUsage[cmd])
 			return 2
 		}
-	case "logs":
+	case "runs":
 		if len(pos) != 1 {
 			fmt.Fprintln(stderr, commandUsage[cmd])
 			return 2
 		}
-		target := logTarget(pos[0], flags["--card"] != "")
+		err = cmdRuns(stdout, newClient(client, addr), pos[0])
+	case "logs":
+		var target api.ReadRunLogParams
+		switch {
+		case flags["--run"] != "":
+			if len(pos) != 0 || flags["--card"] != "" {
+				fmt.Fprintln(stderr, commandUsage[cmd])
+				return 2
+			}
+			target = runTarget(flags["--run"])
+		case len(pos) == 1:
+			target = logTarget(pos[0], flags["--card"] != "")
+		default:
+			fmt.Fprintln(stderr, commandUsage[cmd])
+			return 2
+		}
 		if flags["-f"] != "" || flags["--follow"] != "" {
 			ctx, stop := watchContext()
 			defer stop()
@@ -304,6 +324,8 @@ Commands:
   agents [--json]                              the agent slot pool and the card in each slot
   agents set <N>                               resize the agent slot pool live (saved to server.yaml)
   logs <slot|card> [-f] [--card]               print a run log (-f follows the run until it ends)
+  logs --run <id> [-f]                         print or follow one run's log by id
+  runs <card>                                  list a card's runs, newest first
 
 Environment:
   HARNESS_ADDR          default server address (default %s)
@@ -1045,6 +1067,47 @@ func logTarget(arg string, asCard bool) api.ReadRunLogParams {
 	return api.ReadRunLogParams{Card: &arg}
 }
 
+// runTarget reads a run's log by its id.
+func runTarget(id string) api.ReadRunLogParams {
+	return api.ReadRunLogParams{Run: &id}
+}
+
+func cmdRuns(stdout io.Writer, c *api.ClientWithResponses, ref string) error {
+	resp, err := c.GetCardRunsWithResponse(context.Background(), ref)
+	if err != nil {
+		return fmt.Errorf("GET /cards/%s/runs: %w", ref, err)
+	}
+	if resp.StatusCode() != http.StatusOK {
+		return apiError("GET /cards/"+ref+"/runs", resp.StatusCode(), resp.Body)
+	}
+	if resp.JSON200 == nil {
+		return fmt.Errorf("decode runs: not JSON\n%s", resp.Body)
+	}
+	_, err = io.WriteString(stdout, runsTable(resp.JSON200.Runs))
+	return err
+}
+
+// runsTable renders a card's runs as a table; a nil exit code and no log are -.
+func runsTable(runs []api.CardRunItem) string {
+	var b strings.Builder
+	tw := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "RUN\tCOLUMN\tSTEP\tKIND\tATTEMPT\tSTARTED\tENDED\tOUTCOME\tEXIT\tMODEL\tLOG")
+	for _, r := range runs {
+		exit := "-"
+		if r.ExitCode != nil {
+			exit = strconv.Itoa(*r.ExitCode)
+		}
+		log := "-"
+		if r.HasLog {
+			log = "yes"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			r.Id, r.Column, r.Step, r.Kind, r.Attempt, r.StartedAt, r.EndedAt, r.Outcome, exit, r.Model, log)
+	}
+	tw.Flush()
+	return b.String()
+}
+
 func cmdLogs(stdout, stderr io.Writer, c *api.ClientWithResponses, target api.ReadRunLogParams) error {
 	resp, err := c.ReadRunLogWithResponse(context.Background(), &target)
 	if err != nil {
@@ -1067,9 +1130,12 @@ func cmdLogs(stdout, stderr io.Writer, c *api.ClientWithResponses, target api.Re
 // cmdLogsFollow prints a run's log from its start as it grows, until the run ends or ctx does.
 func cmdLogsFollow(ctx context.Context, stdout, stderr io.Writer, addr string, target api.ReadRunLogParams) error {
 	q := url.Values{}
-	if target.Slot != nil {
+	switch {
+	case target.Run != nil:
+		q.Set("run", *target.Run)
+	case target.Slot != nil:
 		q.Set("slot", fmt.Sprint(*target.Slot))
-	} else {
+	default:
 		q.Set("card", *target.Card)
 	}
 	conn, resp, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(baseURL(addr), "http")+"/ws/logs?"+q.Encode(), nil)

@@ -135,9 +135,42 @@ func TestRun_Logs(t *testing.T) {
 	}
 }
 
+func TestRun_LogsByRun(t *testing.T) {
+	ts, got := apiServer(t, reply(http.StatusOK, fmt.Sprintf(logRead, "4", "false")))
+	if code, out, errOut := harness("logs", "--run", "r9", "--addr", ts.URL); code != 0 || out != "two\n" || errOut != "" {
+		t.Errorf("by run = %d %q %q", code, out, errOut)
+	}
+	want := []string{"GET /logs?run=r9"}
+	if strings.Join(*got, "|") != strings.Join(want, "|") {
+		t.Errorf("requests %v", *got)
+	}
+	stream, asked := logStream(t, websocket.StatusNormalClosure,
+		`{"type":"log","ts":"t","data":{"run":"r9","offset":0,"text":"one\n"}}`,
+		`{"type":"end","ts":"t","data":{"run":"r9","outcome":"ok"}}`)
+	code, out, errOut := harness("logs", "--run", "r9", "-f", "--addr", stream.URL)
+	if code != 0 || out != "one\n" || errOut != "run r9 ended: ok\n" {
+		t.Errorf("follow by run = %d %q %q", code, out, errOut)
+	}
+	if len(*asked) != 1 || !strings.HasPrefix((*asked)[0], "GET /ws/logs?run=r9") {
+		t.Errorf("follow requests %v", *asked)
+	}
+}
+
 func TestRun_LogsErrors(t *testing.T) {
 	if code, _, errOut := harness("logs"); code != 2 || !strings.Contains(errOut, "Usage: harness logs") {
 		t.Errorf("no target: %d %q", code, errOut)
+	}
+	for _, args := range [][]string{
+		{"logs", "--run", "r9", "c1"},
+		{"logs", "--run", "r9", "--card"},
+	} {
+		if code, _, errOut := harness(args...); code != 2 || !strings.Contains(errOut, "Usage: harness logs") {
+			t.Errorf("%v: %d %q", args, code, errOut)
+		}
+	}
+	tsRun, _ := apiServer(t, reply(http.StatusNotFound, `{"error":{"code":"run_not_found","message":"no run r9"}}`))
+	if code, _, errOut := harness("logs", "--run", "r9", "--addr", tsRun.URL); code != 1 || !strings.Contains(errOut, "run_not_found: no run r9") {
+		t.Errorf("run not found: %d %q", code, errOut)
 	}
 	if code, _, errOut := harness("logs", "-1"); code != 2 || !strings.Contains(errOut, "unknown argument: -1") {
 		t.Errorf("a negative slot: %d %q", code, errOut)
@@ -157,6 +190,9 @@ func TestRun_LogsErrors(t *testing.T) {
 	var stderr bytes.Buffer
 	if code := run([]string{"logs", "3", "--addr", ts.URL}, nil, errWriter{}, &stderr, getenvEmpty, nil); code != 1 || !strings.Contains(stderr.String(), "write fail") {
 		t.Errorf("stdout fails: %d %q", code, stderr.String())
+	}
+	if code := run([]string{"logs", "--run", "r9", "--addr", ts.URL}, nil, errWriter{}, &stderr, getenvEmpty, nil); code != 1 || !strings.Contains(stderr.String(), "write fail") {
+		t.Errorf("stdout fails by run: %d %q", code, stderr.String())
 	}
 }
 
