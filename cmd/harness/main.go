@@ -750,6 +750,16 @@ func cmdCardCheck(stdout, stderr io.Writer, getenv func(string) string, file str
 		fmt.Fprintf(stderr, "read requirements: %v\n", err)
 		return 2
 	}
+	for _, g := range req.Gates {
+		if len(g.Resolved) == 0 {
+			continue
+		}
+		names := make([]string, 0, len(g.Resolved))
+		for _, f := range g.Resolved {
+			names = append(names, f.Name)
+		}
+		fmt.Fprintf(stderr, "note: gate %q requires resolved: %s, which the server checks against the board\n", g.ID, strings.Join(names, ", "))
+	}
 	content, err := os.ReadFile(file)
 	if err != nil {
 		fmt.Fprintf(stderr, "read card: %v\n", err)

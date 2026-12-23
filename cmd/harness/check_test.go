@@ -69,3 +69,24 @@ func TestCardCheck_CannotCheck(t *testing.T) {
 		}
 	}
 }
+
+const resolvedRequirements = `{"template":"story","gates":[
+ {"id":"shape","fields":[{"name":"estimate","declared":true,"type":"enum","values":["s","m"]}],
+  "sections":[{"heading":"Scope","declared":true}],"checklists":[],
+  "resolved":[{"name":"depends_on","declared":true,"type":"list"}]}]}`
+
+func TestCardCheck_ResolvedNote(t *testing.T) {
+	dir := t.TempDir()
+	reqs := writeTemp(t, dir, "requirements.json", resolvedRequirements)
+	met := writeTemp(t, dir, "met.md", "---\nid: x\nestimate: m\n---\n## Scope\nThe change.\n")
+	unmet := writeTemp(t, dir, "unmet.md", "---\nestimate: xl\n---\n## Scope\n\nThe change.\n")
+	env := map[string]string{"HARNESS_REQUIREMENTS": reqs, "HARNESS_CARD": met}
+	want := `note: gate "shape" requires resolved: depends_on, which the server checks against the board` + "\n"
+
+	if code, out, errOut := runCheck(env); code != 0 || out != "ok\n" || errOut != want {
+		t.Errorf("met = %d %q %q", code, out, errOut)
+	}
+	if code, out, errOut := runCheck(env, "--file", unmet); code != 1 || !strings.HasPrefix(out, `shape: field "estimate"`) || errOut != want {
+		t.Errorf("unmet = %d %q %q", code, out, errOut)
+	}
+}
