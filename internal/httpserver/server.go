@@ -48,16 +48,17 @@ type CardService interface {
 
 // Server is the HTTP surface for the harness process.
 type Server struct {
-	Snapshot *runtime.Snapshot
-	projects ProjectRegistrar
-	boards   BoardLister
-	cards    CardService
-	hub      *boardstream.Hub
-	agents   AgentPool
-	logs     RunLogs
-	mux      *http.ServeMux
-	log      *slog.Logger
-	guard    Guard
+	Snapshot     *runtime.Snapshot
+	projects     ProjectRegistrar
+	boards       BoardLister
+	cards        CardService
+	hub          *boardstream.Hub
+	agents       AgentPool
+	logs         RunLogs
+	sessionFiles SessionFiles
+	mux          *http.ServeMux
+	log          *slog.Logger
+	guard        Guard
 }
 
 // SetGuard makes Handler refuse requests the guard does not allow; the zero guard allows all.
@@ -85,6 +86,11 @@ func New(snap *runtime.Snapshot, projects ProjectRegistrar, boards BoardLister, 
 	s.mux.HandleFunc("GET /ws/agents", s.handleAgentsStream)
 	s.mux.HandleFunc("GET /logs", s.handleReadLog)
 	s.mux.HandleFunc("GET /ws/logs", s.handleLogStream)
+	s.mux.HandleFunc("GET /session/tree", s.handleSessionTree)
+	s.mux.HandleFunc("GET /session/file", s.handleSessionFile)
+	s.mux.HandleFunc("PUT /session/file", s.handleSessionFileWrite)
+	s.mux.HandleFunc("GET /session/status", s.handleSessionStatus)
+	s.mux.HandleFunc("GET /session/diff", s.handleSessionDiff)
 	return s
 }
 
