@@ -240,7 +240,7 @@ flowchart TD
 - [x] feat(ui): render chat transcript rows and the follow model
 - [x] feat(ui): add the chat tab kind and focus-chat action
 - [x] feat(ui): wire the chat tab socket, composer and cue into main.js
-- [ ] docs(ui-ux): record the shipped Chat tab and its shortcuts
+- [x] docs(ui-ux): record the shipped Chat tab and its shortcuts
 
 ## Acceptance criteria
 

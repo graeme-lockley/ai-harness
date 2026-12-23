@@ -710,6 +710,19 @@ and Changes code view are live; the logic lives in `ui/src/panel.js`, `ui/src/ta
 `ui/src/files.js`, `ui/src/filetab.js`, `ui/src/quickopen.js`, and `ui/src/editor.js`
 while `main.js` stays wiring. **Still design: Chat** (the tab model's
 `KINDS` registry leaves room for it without reshaping the list).
+**Shipped: the shell and card tabs.** The docked, resizable, closable panel,
+per-project persistence, compact board, tab strip (icon + label, close,
+middle-click close, drag reorder, overflow) and card tabs are live; the logic
+lives in `ui/src/panel.js` and `ui/src/tabs.js` while `main.js` stays wiring.
+**Still design: Chat, Files, file tabs and code views** (the tab model's
+`KINDS` registry leaves room for them without reshaping the list).
+**Shipped: the shell, card tabs and Chat tab.** The docked, resizable, closable panel,
+per-project persistence, compact board, tab strip (icon + label, close,
+middle-click close, drag reorder, overflow), card tabs, and the permanent Chat tab
+are live; the logic lives in `ui/src/panel.js`, `ui/src/tabs.js`, `ui/src/chat.js`
+and `ui/src/session.js` while `main.js` stays wiring.
+**Still design: Files, file tabs and code views** (the tab model's
+`KINDS` registry leaves room for them without reshaping the list).
 
 ```
   [ board, always visible ]   │  [ tabs: Chat · Files · foo.ts · card title ]
@@ -751,6 +764,8 @@ while `main.js` stays wiring. **Still design: Chat** (the tab model's
   return, keep the loop. Split-pane (chat beside a file) is out of the first
   slice; the tab model must not preclude it.
 - **Quick open.** `⌘P` / `Ctrl-P` opens a file into a tab (and the panel).
+- **Focus chat.** `⌘L` / `Ctrl-L` or the command palette switches to the Chat
+  tab (reopening the panel if closed) and focuses the composer.
 - **State** is remembered per project: open/closed, width, tabs, active tab.
 - **Session seat and header mark.** See **Agent pool**. Two browser tabs on
   the same project share the session; either may send.
@@ -872,6 +887,9 @@ Parity with the mouse for the verbs we already have.
 | `Enter` | Open the focused card as a tab in the project panel (reopening it if closed) |
 | `⌘\` / `Ctrl-\` | Toggle the project panel |
 | `Escape` | Close overlays and dialogs only (shortcuts overlay, run switch, palette, quick open, confirm dialogs); the panel stays unless toggled |
+| `Escape` | Close overlays and dialogs only (shortcuts overlay, run switch, palette, confirm dialogs); the panel stays unless toggled |
+| `⌘L` / `Ctrl-L` | Focus the Chat tab in the project panel (reopening it if closed) |
+| `Escape` | Close overlays and dialogs only (shortcuts overlay, run switch, palette, confirm dialogs); the panel stays unless toggled |
 | `n` | New card |
 | `?` | Toggle the shortcuts overlay |
 
@@ -885,6 +903,15 @@ we have one view, so one map.
 `Space` peek, `⌘Enter` submit / Pass when awaiting, `[` / `]` reorder, `g` then
 `c` jump to closed, `a` then a number pool resize, split-pane (chat beside a
 file), and with the chat slice: focus chat and palette row for focus chat.
+`Space` peek, `⌘S` save edit (file tab and card edit), `⌘Enter` submit / Pass
+when awaiting, `[` / `]` reorder, `g` then `c` jump to closed, `a` then a
+number pool resize, split-pane (chat beside a file), and with the session
+slice: `⌘P` / `Ctrl-P` quick-open a file and palette rows for open file /
+focus chat.
+`Space` peek, `⌘S` save edit (file tab and card edit), `⌘Enter` submit / Pass
+when awaiting, `[` / `]` reorder, `g` then `c` jump to closed, `a` then a
+number pool resize, split-pane (chat beside a file), and with the session
+file slice: `⌘P` / `Ctrl-P` quick-open a file and palette rows for open file.
 
 ### What we will not copy
 
@@ -1039,6 +1066,19 @@ Out of scope for this document to land; constraints for whoever does:
   builder and edge case; `style.test.ts` pins the `.run-*`/`.terminal` tokens,
   the ANSI token classes, the extended no-raw-colour scan and the static
   spinner under reduced motion.
+- **Chat tab shipped.** `ui/src/chat.js` owns draft persistence keys, slash
+  command parsing (`/new`, `/reset`, `/model`, `/compact`) and completions,
+  composer mode (idle send vs busy stop/steer/queue), message body building
+  with optional context chips, history navigation (`↑`/`↓`), unread/working
+  tab cues (`cue-working`, `cue-replied`), and transcript rendering
+  (`chatEntryHTML` delegates agent/tool rows to `entryHTML` and styles user
+  turns as quiet prose bubbles). `ui/src/session.js` holds the session view
+  model and model list helpers. `ui/src/keys.js` binds `⌘L` / `Ctrl-L` to
+  `focus-chat`, and `ui/src/palette.js` exposes "Focus chat". `main.js` wires
+  the persistent Chat tab, the `/ws/session` stream, composer events,
+  history, inline slash menu, and draft storage in `localStorage`.
+  `chat.test.ts`, `session.test.ts`, `keys.test.ts`, `palette.test.ts` and
+  `tabs.test.ts` pin the behaviour at 100% lines and functions.
 - **Card prose is ours.** `ui/public/prose.css` styles `.prose` in the same
   tokens, replacing `github-markdown-css`; keep DOMPurify + strict Mermaid
   (`ui/src/main.js`). Mermaid on the *board* (thumbnails) uses the same
@@ -1063,12 +1103,25 @@ Out of scope for this document to land; constraints for whoever does:
   are wired into `ui/src/keys.js`.
 - **Project panel shell and card tabs are shipped; Chat waits on
   its API.** Conceptual and [ADR-0009](adr/0009-project-sessions.md) bind
+- **Project panel shell and card tabs are shipped; Chat and Files wait on
+  their APIs.** Conceptual and [ADR-0009](adr/0009-project-sessions.md) bind
+- **Project panel shell, card tabs and Chat tab are shipped; Files waits on
+  its API.** Conceptual and [ADR-0009](adr/0009-project-sessions.md) bind
   the session; this document binds the chrome (right of the board, tabs,
   closable, compact board, card tabs retiring the sheet). The shell, tab
   model, card tabs, Files tab, file tabs, and compact board are live in
   `panel.js`, `tabs.js`, `files.js`, `filetab.js`, `quickopen.js`, `editor.js`
   and `main.js`; Chat waits on interactive runner mode and plugs into `tabs.js`'s
   `KINDS` registry (`chat.js`).
+  closable, compact board, card tabs retiring the sheet). The shell, tab
+  model, card tabs and compact board are live in `panel.js`, `tabs.js` and
+  `main.js`; Chat and Files wait on the session API, the files API,
+  interactive runner mode and the logging transcript / console-renderer
+  cards, and plug into `tabs.js`'s `KINDS` registry (`files.js`, `chat.js`).
+  closable, compact board, card tabs retiring the sheet, permanent Chat tab).
+  The shell, tab model, card tabs, Chat tab and compact board are live in
+  `panel.js`, `tabs.js`, `chat.js`, `session.js` and `main.js`; Files waits
+  on the files API, and plugs into `tabs.js`'s `KINDS` registry (`files.js`).
   File highlighting has no CDN. The files API must never serve a path
   outside the session workspace.
 
