@@ -143,11 +143,23 @@ red danger, and the issue-page drawer.
   small stacked end-cap on the card's right edge with its `title · position`
   (or `unknown <short>`) on hover. The overlay never intercepts clicks, and
   redraws on board pushes, hover/focus, scroll and resize.
-- **Drawer.** Up to 62vw / 900px, GitHub-issue layout: title, `id · column ·
-  priority · rev N` meta line, a row of action buttons, a frontmatter HTML
-  table, then markdown. Tabs: Card / Edit / Log / Facts & run. Edit is a raw
-  YAML+markdown `<textarea>`. New card is a modal that asks for a template
-  name and a markdown body.
+- **Drawer.** A full-height studio sheet over the board (`top: 0`,
+  `min(42rem, 100% - 2rem)`, hairline left edge, no drop-shadow, reduced-motion
+  opt-out) behind a `#scrim`, closing on ✕, `Escape` or scrim click with the
+  unsaved-edit guard. Header has the title (`.prio` ochre dot iff high), a
+  receding `Column · Subcolumn · template` meta line with the sub-column state
+  icon and a copyable full id, and icon actions with `title`/`aria-label`
+  (submit `send`, delete `trash-2`, restart `rotate-ccw`, reorder
+  `chevrons-up`/`arrow-up`/`arrow-down`, refresh `refresh-cw`). A now strip
+  appears while running (`step · model · elapsed` and a 3-line live log tail)
+  or awaiting (hand icon, step name, Pass/Fail that open the answer dialog);
+  failed cards leave it to Evidence. Evidence is the fact vocabulary
+  (`branch`/`sha`/`url`/`kv` with full values and copy for branch/sha), the
+  last-run outcome and `×N` attempts. Tabs: Plan (default: Task graph, Tasks,
+  Acceptance criteria, Risks, with dependencies at the top), Body (full
+  markdown + Mermaid), Edit (raw file), Log (full follow), Raw
+  (`JSON.stringify`). The frontmatter table is gone. New card is a modal that
+  asks for a template name and a markdown body.
 
 ### What already works
 
@@ -163,7 +175,7 @@ fourth tab) instead of drawn.
 
 - Inverse GitHub header on a light board (two products glued together).
 - Every control at the same visual weight: `New card`, `⚙`, `live`, `#1 free`.
-- UUIDs and `rev N` as standing copy on cards (fixed: faces derive by state and sub-column; id and rev stay in the drawer).
+- UUIDs and `rev N` as standing copy on cards (fixed: faces derive by state and sub-column; the full id stays in the drawer and on `data-id`).
 - Status as a pile of badges instead of one mark.
 - `prompt("Agent slots:")` and `alert(err.message)` for pool resize and
   errors.
@@ -642,26 +654,42 @@ The pool is the heartbeat. It is a presence strip, not a GitHub label row.
 
 ### Drawer
 
-A studio sheet, not a GitHub issue. When the card is running, the log is
-part of the first surface, not a fourth tab you have to remember.
+A studio sheet, not a GitHub issue. The live surface is the first thing you
+see; the full log stays one tab away. `ui/src/drawer.js` owns every drawer
+decision as pure DOM-free builders (`drawerTitle`, `drawerMeta`, `nowStrip`,
+`tailLines`, `factList`, `runOutcome`, `evidenceHTML`, `sections`,
+`planHTML`); `main.js` only injects them and owns sockets and clipboard.
 
-1. Title; receding line: column · sub-column · template. Id is a copyable
-   glyph.
-2. **Live region** (if `running` or just-ended): log ribbon + model +
-   elapsed + Interrupt. This is the AI-native pane.
-3. **Actions** as a quiet toolbar. Primary is the one next human act
-   (Pass, Submit, Restart). Reorder is drag or keyboard.
-4. **Body**: markdown + mermaid at full size, designed (not
-   `github-markdown-css`). Fields as a definition list. **Evidence** is
-   the fact vocabulary, not `fact: k` table rows.
-5. **Edit**: the file, same type, sticky `⌘S`. Stale revision is an
-   inline banner.
-6. **Run**: a timeline of `last_run` (and, when the API offers history,
-   the events). Summary, outcome, attempt, model, log path as a
-   designed record. Never `JSON.stringify`.
+1. **Sheet.** Full-height sheet over the board with a `#scrim`: `top: 0`,
+   `width: min(42rem, 100% - 2rem)`, hairline left edge, no drop-shadow,
+   reduced-motion opt-out. It closes on ✕, `Escape` or a scrim click, keeping
+   the unsaved-edit guard.
+2. **Header.** Title with an ochre `.prio` dot iff `priority === "high"`; a
+   receding `Column · Subcolumn · template` meta line where the sub-column
+   carries its state icon (`SUB_ICON`: ready `circle`, doing `circle-dot`,
+   done `check`, published `upload`) and the full id is a copyable `copy-id`
+   button. Actions are icon buttons with hover labels (`title`/`aria-label`):
+   submit `send`, delete `trash-2`, restart `rotate-ccw`, reorder
+   `chevrons-up`/`arrow-up`/`arrow-down`, refresh `refresh-cw`.
+3. **Now strip.** Running: `step · model · elapsed` and a live 3-line log tail
+   (`pre.now-log`, same WebSocket as the Log tab; model omitted for a command
+   run). Awaiting: hand icon + step name + Pass/Fail opening the answer dialog.
+   Failed cards render nothing here; the failure story is Evidence.
+4. **Evidence.** Facts in the fact vocabulary from `card.js` `factEntries`
+   (`branch` → `git-branch` + full ref, `sha` → full mono value, `url` →
+   `link` + full link, `kv` → `key: value`; branch/sha copyable; `javascript:`
+   never a link), last-run outcome (`ok` check/moss, `stuck`/`interrupted`
+   x/rust) and `×N` when attempts > 1.
+5. **Plan (default tab).** `sections(body)` splits on `## ` and `planHTML`
+   renders exactly `Task graph` (Mermaid), `Tasks` (checkboxes),
+   `Acceptance criteria` and `Risks` through `renderMarkdown`; the dependency
+   lists sit at the top of this tab. The default stays Plan even while running.
+6. **Secondary tabs.** Body renders the full markdown + Mermaid; Edit keeps
+   the raw YAML+markdown textarea and stale-revision banner; Log keeps the full
+   live follow; Raw keeps `JSON.stringify` until a designed Run timeline lands.
+   Fields are no longer a frontmatter table.
 
-Tabs recede. If the card is running, Log is the default tab; otherwise
-Body. Primer coral underline is gone.
+Pine marks the active tab; the Primer coral underline is gone.
 
 Peek (`Space`) is a floating hero card: diagram or log + Pass if
 awaiting, without committing to the sheet.
@@ -789,6 +817,18 @@ Out of scope for this document to land; constraints for whoever does:
   edges, path clamps and end-cap stacking; `html.test.ts` covers `depMatch`
   and `blocksOf`; `style.test.ts` pins the overlay and thread/end-cap tokens
   and the removal of the old `.card.dep-of`/`.card.blocks` highlight.
+- **Studio sheet drawer shipped.** `ui/src/drawer.js` holds the pure builders
+  (`drawerTitle`, `drawerMeta`, `nowStrip`, `tailLines`, `factList`,
+  `runOutcome`, `evidenceHTML`, `sections`, `planHTML`); `main.js` injects
+  their strings, wires clipboard copy, the scrim and one log socket that feeds
+  both the full Log tab and the now-strip tail whenever the open card has a
+  live run or Log is active. `actionsHTML` renders labelled Lucide icon
+  buttons and `metaBits` is gone; `SUB_ICON` in `ui/src/column.js` maps
+  sub-columns to state icons and `ui/src/icons.js` carries the seven drawer
+  marks (`arrow-down`, `arrow-up`, `chevrons-up`, `copy`, `rotate-ccw`, `send`,
+  `trash-2`). `ui/test/drawer.test.ts` pins the header, meta, now strip,
+  evidence, plan and index structure; `style.test.ts` pins `top: 0`, the sheet
+  width, no box-shadow, `--scrim` and the reduced-motion opt-out.
 - **Card prose is ours.** `ui/public/prose.css` styles `.prose` in the same
   tokens, replacing `github-markdown-css`; keep DOMPurify + strict Mermaid
   (`ui/src/main.js`). Mermaid on the *board* (thumbnails) uses the same
