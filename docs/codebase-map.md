@@ -56,6 +56,7 @@ two-word command name (hyphenate it as `harness-server`) — a docs guard reject
 | `ui/src/drawer.js` | DOM-free builders for the card tab face | card tab string builders | `bun test` pure | `main.js` injects and wires |
 | `ui/src/edits.js` | Unsaved-edit guard and per-tab editor view | `DISCARD`, `dirty`, `guard`, `editView` | `bun test` pure | decision lives here, not in DOM wiring |
 | `ui/src/elapsed.js` | Elapsed-time rules and formatting with explicit clock | `timedRun`, `elapsedText`, `formatElapsed` | `bun test` pure | pass the clock, never `Date.now` in logic |
+| `ui/src/files.js` | Files-tab tree and Changes-view vocabulary | `treeNodes`, `filtered`, `gitMark`, `treeHTML`, `changesHTML` | `bun test` pure | lazy expand, porcelain marks, inline diffs |
 | `ui/src/focus.js` | Board focus traversal (j/k/h/l clamping) | `boardCards`, focus movement | `bun test` pure | `main.js` only applies classes and scrolls |
 | `ui/src/html.js` | Pure HTML builders for the board page | `esc`, `short`, `depIndex`, `depMatch`, `blocksOf`, board builders | `bun test` pure | takes state as arguments |
 | `ui/src/icons.js` | Bundled Lucide SVG subset | `ICONS`, `icon` | `bun test` snapshot/pure | no CDN, no runtime dependency |
