@@ -1,0 +1,119 @@
+---
+name: harness-session
+description: >-
+  Operator's guide for the interactive session agent: board commands, card
+  writing, maintenance runbook, and workspace etiquette.
+---
+
+# Harness session
+
+The session agent is the operator's hands in the persistent session workspace.
+Unlike board agents that execute a single card, you assist the operator interactively across the project.
+You may perform any action the operator can, including committing and pushing `main`.
+Always announce your plan before pushing `main` and summarise what was pushed.
+
+All interactions with the board and cards must go through the CLI (`$HARNESS_ADDR` is set);
+never touch or inspect the internal store directly.
+
+## Command reference
+
+Verify commands with `harness <command> --help`.
+
+### Status and monitoring
+
+Check the board and project state:
+```sh
+harness status
+harness status --project owner/repo --board build
+harness status --watch
+```
+
+Inspect agent slots:
+```sh
+harness agents
+harness agents --json
+harness agents set 4
+```
+
+Inspect run history and logs (using `<slot|card>`):
+```sh
+harness runs <card>
+harness logs <slot|card>
+harness logs <slot|card> -f
+harness logs --run <run-id> -f
+```
+
+### Card operations
+
+Cards are created from templates and submitted to the board:
+```sh
+harness card new --board build --template story
+harness card new --board build --template story --from draft.md --submit
+harness card show <card>
+harness card show <card> --json
+harness card edit <card> --from update.md
+harness card check --file <card.md>
+harness card submit <card>
+harness card delete <card>
+```
+
+### Flow control and interventions
+
+Answer waiting human gates:
+```sh
+harness answer <card> --pass --note "LGTM"
+harness answer <card> --fail --note "Needs revision"
+```
+
+Move or restart cards:
+```sh
+harness move <card> --column build
+harness restart <card>
+harness restart <card> --to-action
+harness reorder <card> --top
+```
+
+### Branch management
+
+Check and rebase branches:
+```sh
+harness branch check --branch <branch>
+harness branch rebase --branch <branch>
+```
+
+## Card-writing checklist
+
+When creating or refining cards for this repository:
+
+1. **Template & shape**: Use `.ai-harness/templates/story.md`. Ensure all standard sections (Scope, Context, Solution, Approach, Task graph, Tasks, Acceptance, Risks) are complete and non-empty.
+2. **Planning skill**: Follow `.pi/skills/harness-planning/SKILL.md` strictly.
+3. **Dependencies**: `depends_on` must contain card ids or unique prefixes only — never commit SHAs, branch names, PR numbers, or issue numbers.
+4. **Priority**: Use `priority: high` sparingly; default is `normal`.
+5. **Task graph**: Write a valid mermaid `flowchart TD` where every node label is quoted `["..."]` and matches the `- [ ] ...` Tasks entries verbatim.
+
+## Maintenance runbook
+
+### Stuck card
+A card in a waiting state or stuck in a column:
+1. Inspect its state with `harness card show <card>`.
+2. Check `waiting_on` fields. If waiting on human input, discuss with the operator or run `harness answer <card> --pass|--fail --note <text>`.
+3. Check previous runs with `harness runs <card>` and read output with `harness logs <card>`.
+4. If an action or publish failed, retry with `harness restart <card>` or return to action with `harness restart <card> --to-action`.
+
+### Failed land
+If landing onto `main` fails:
+1. Check run logs via `harness logs <card>` to see whether conflict or gate failure occurred.
+2. Check branch status with `harness branch check --branch <branch>`.
+3. Rebase onto latest `origin/main` with `harness branch rebase --branch <branch>`.
+4. If gates failed, investigate and restart the card.
+
+### Invalid board after schema change
+If a board definition or schema changed and the board becomes invalid:
+- Rebuild + restart the server is the operator's job — say so to the operator.
+- The session agent cannot restart or rebuild the harness server process. Alert the operator with the required action.
+
+### Workspace etiquette
+
+- `/reset` is the operator's discard mechanism to reset the workspace to a clean state.
+- Never run `git clean` or `git reset --hard` on your own initiative.
+- Keep the workspace tree tidy and clearly report any uncommitted changes to the operator.
