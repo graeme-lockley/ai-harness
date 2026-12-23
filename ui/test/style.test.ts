@@ -69,11 +69,17 @@ describe("tokens", () => {
     expect(decl(".column", "background")).toBe("var(--well)");
     expect(decl(".card", "background")).toBe("var(--card)");
     expect(decl("aside#drawer", "background")).toBe("var(--card)");
+    expect(rules.get(":root")!.get("--scrim")).toBe("rgba(31,28,24,.42)");
+    expect(decl("#scrim", "position")).toBe("fixed");
+    expect(decl("#scrim", "inset")).toBe("0");
+    expect(decl("#scrim", "background")).toBe("var(--scrim)");
     expect(decl(".column", "border-radius")).toBe("var(--r-col)");
     expect(decl(".card", "border-radius")).toBe("var(--r-card)");
     expect(decl("button", "border-radius")).toBe("var(--r-ctl)");
     expect(decl(".card:hover", "box-shadow")).toBe("var(--shadow-raised)");
-    expect(decl("aside#drawer", "box-shadow")).toBe("var(--shadow-overlay)");
+    expect(decl("aside#drawer", "box-shadow")).toBe("none");
+    expect(decl("aside#drawer", "border-left")).toBe("1px solid var(--hairline)");
+    expect(decl("aside#drawer", "width")).toBe("min(42rem, 100% - 2rem)");
     expect(decl("button.primary", "background")).toBe("var(--moss)");
     expect(decl("button.danger", "background")).toBe("var(--rust)");
     for (const primer of ["#24292f", "#0969da", "#1f883d", "#cf222e", "#8250df", "#fd8c73"]) {
@@ -217,14 +223,18 @@ describe("type", () => {
 });
 
 describe("header", () => {
-  test("the header stays on one line and the drawer hangs from its height", () => {
+  test("the header stays on one line and the drawer is a full-height sheet", () => {
     expect(decl(":root", "--header-h")).toBe("44px");
     expect(decl("header", "height")).toBe("var(--header-h)");
     expect(decl("header", "flex-wrap")).toBe("nowrap");
     expect(decl("header strong", "flex-shrink")).toBe("0");
     expect(decl("header select", "max-width")).toBe("200px");
     expect(decl(".agents", "flex-wrap")).toBe("nowrap");
-    expect(decl("aside#drawer", "top")).toBe("var(--header-h)");
+    expect(decl("aside#drawer", "top")).toBe("0");
+    expect(decl("aside#drawer", "top")).not.toContain("--header-h");
+    expect(decl("aside#drawer", "width")).toBe("min(42rem, 100% - 2rem)");
+    const reduced = parseCSS(atRule(raw, "@media (prefers-reduced-motion: reduce)"));
+    expect(reduced.get("aside#drawer")?.get("animation")).toBe("none");
     // the height is named once; the drawer never repeats the literal
     expect(css.match(/44px/g)).toEqual(["44px"]);
   });
@@ -234,6 +244,37 @@ describe("header", () => {
     expect(decl("header", "color")).toBe("var(--ink)");
     expect(decl("header", "border-bottom")).toBe("1px solid var(--hairline)");
     expect(css.toLowerCase()).not.toContain("#24292f");
+  });
+});
+
+describe("studio sheet", () => {
+  test("the header carries icon actions and the meta line has state and a copyable id", () => {
+    expect(decl(".drawer-head-actions", "display")).toBe("flex");
+    expect(decl(".actions button", "width")).toBe("28px");
+    expect(decl(".actions button", "height")).toBe("28px");
+    expect(decl(".actions button", "padding")).toBe("0");
+    expect(decl(".d-meta .sep", "color")).toBe("var(--faint)");
+    expect(decl(".d-sub", "display")).toBe("inline-flex");
+    expect(decl(".copy-id span", "font-variant-numeric")).toBe("tabular-nums");
+  });
+
+  test("the now strip reads step, model and elapsed and hides when empty", () => {
+    expect(decl(".d-now:empty", "display")).toBe("none");
+    expect(decl(".d-evidence:empty", "display")).toBe("none");
+    expect(decl(".now-strip", "border-left")).toBe("3px solid var(--pine)");
+    expect(decl(".now-strip.awaiting", "border-left-color")).toBe("var(--ochre)");
+    expect(decl(".now-meta", "font-variant-numeric")).toBe("tabular-nums");
+    expect(decl(".now-meta .elapsed", "color")).toBe("var(--ink)");
+    expect(decl(".now-log:empty", "display")).toBe("none");
+  });
+
+  test("evidence uses the fact vocabulary and outcome colours", () => {
+    expect(decl(".evidence", "background")).toBe("var(--card)");
+    expect(decl(".facts", "display")).toBe("flex");
+    expect(decl(".fact-row dt", "color")).toBe("var(--muted)");
+    expect(decl(".outcome.ok", "color")).toBe("var(--moss)");
+    expect(decl(".outcome.bad", "color")).toBe("var(--rust)");
+    expect(decl(".attempt", "font-variant-numeric")).toBe("tabular-nums");
   });
 });
 
