@@ -23,8 +23,8 @@ func TestHealthJSONRoundTrip(t *testing.T) {
 				Slot: 0, CardId: "c1", Project: "acme/tools", PiStatus: "running", LogUrl: "file:///tmp/runs/0.log",
 			}},
 		},
-		Pi:       api.HealthPi{Available: true, Detail: "/bin/pi"},
-		Logs:     api.HealthLogs{Root: &root, Slots: []api.HealthLogLink{{Slot: 0, Path: "/tmp/runs/0.log"}}},
+		Pi:    api.HealthPi{Available: true, Detail: "/bin/pi"},
+		Logs:  api.HealthLogs{Root: &root, Slots: []api.HealthLogLink{{Slot: 0, Path: "/tmp/runs/0.log"}}},
 		Store: api.HealthStore{State: api.HealthStoreStateOpen},
 		Projects: []api.HealthProject{{
 			Id: uuid.New(), Name: "acme/tools", Url: "https://github.com/acme/tools",
