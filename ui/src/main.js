@@ -507,6 +507,7 @@ function applyPanelWidth() {
 
 function syncPanelChrome() {
   $("panel").hidden = !state.panel.open;
+  $("board").classList.toggle("compact", state.panel.open);
   if (state.panel.open) applyPanelWidth();
 }
 

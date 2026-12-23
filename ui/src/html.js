@@ -2,7 +2,7 @@
 // instead of closing over the module-level state, so `bun test` can drive them without a DOM.
 import { elapsedText, timedRun } from "./elapsed";
 import { seatModel, truncate as truncateSeat } from "./seats";
-import { actionMark, displayName, fill, gateSummary, wipText } from "./column";
+import { actionMark, columnEmpty, displayName, fill, gateSummary, wipText } from "./column";
 import { face, factEntries, shortBranch, subOf, truncate } from "./card";
 import { icon } from "./icons";
 
@@ -234,7 +234,7 @@ export function boardHTML(b, ctx) {
     const subs = shownStates(col);
     const pct = fill(col);
     const style = pct == null ? "" : ` style="--fill: ${pct}%"`;
-    parts.push(`<div class="column${col.full ? " at-limit" : ""}"${style}>
+    parts.push(`<div class="column${col.full ? " at-limit" : ""}${columnEmpty(col) ? " empty" : ""}"${style}>
       ${columnHeadHTML(col, b)}
       ${subs.map((s) => subHTML(col, s, ctx)).join("")}
     </div>`);

@@ -425,6 +425,16 @@ describe("boardHTML", () => {
     expect(html).not.toContain("full");
   });
 
+  test("empty columns carry the empty class and occupied ones do not", () => {
+    const html = boardHTML(
+      { draft: [], entry: "build", columns: [column(), column({ id: "land", ready: [ref()] })], closed: [] },
+      ctx(),
+    );
+    expect(html).toContain(`<div class="column empty"`);
+    expect(html).toContain(`<div class="column" style="--fill: 50%">`);
+    expect(html.match(/column empty/g)?.length).toBe(1);
+  });
+
   test("the meta line is gone", () => {
     const html = boardHTML({ draft: [], entry: "build", columns: [column()], closed: [] }, ctx());
     expect(html).not.toContain("cmeta");

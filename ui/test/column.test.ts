@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ACTION_ICON, SUB_ICON, actionMark, displayName, fill, gateSummary, occupancy, wipText } from "../src/column";
+import { ACTION_ICON, SUB_ICON, actionMark, columnEmpty, displayName, fill, gateSummary, occupancy, wipText } from "../src/column";
 import { icon } from "../src/icons";
 
 const card = (id: string) => ({ id, title: id });
@@ -21,6 +21,14 @@ describe("column vocabulary", () => {
     };
     expect(occupancy(col)).toBe(5);
     expect(occupancy({ ready: [card("a")] })).toBe(1);
+  });
+
+  test("columnEmpty is true only when all four sub-columns are empty", () => {
+    const empty = { ready: [], doing: [], done: [], published: [] };
+    expect(columnEmpty(empty)).toBe(true);
+    expect(columnEmpty({ ready: [card("a")] })).toBe(false);
+    expect(columnEmpty({ published: [card("b")] })).toBe(false);
+    expect(columnEmpty({})).toBe(true);
   });
 
   test("wipText prints a fraction and ∞ for unlimited", () => {

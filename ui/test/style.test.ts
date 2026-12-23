@@ -350,8 +350,9 @@ describe("header", () => {
     expect(css).not.toContain("aside#drawer");
     expect(css).not.toContain("#scrim");
     expect(css).not.toContain("sheet-in");
-    // the height is named once; nothing repeats the literal
-    expect(css.match(/44px/g)).toEqual(["44px"]);
+    // the header names its height once; the folded empty column reuses the 44px strip
+    expect(decl(":root", "--header-h")).toBe("44px");
+    expect(decl("header", "height")).toBe("var(--header-h)");
   });
 
   test("the header sits on the canvas", () => {
@@ -402,6 +403,27 @@ describe("project panel shell", () => {
     expect(decl(".tab-close", "color")).toBe("var(--muted)");
     expect(decl("#panel-body", "flex")).toBe("1");
     expect(decl("#panel-body", "min-height")).toBe("0");
+  });
+});
+
+describe("compact board", () => {
+  test("compact columns are narrower and empty columns fold to a thin strip", () => {
+    expect(decl("main.compact .column", "width")).toBe("200px");
+    expect(decl("main.compact .column", "min-width")).toBe("200px");
+    expect(decl("main.compact .column.empty", "width")).toBe("44px");
+    expect(decl("main.compact .column.empty", "min-width")).toBe("44px");
+    for (const selector of [
+      "main.compact .column.empty .cact",
+      "main.compact .column.empty .centry",
+      "main.compact .column.empty .cpub",
+      "main.compact .column.empty .cstep",
+      "main.compact .column.empty .cpop",
+      "main.compact .column.empty .sub",
+    ]) {
+      expect(decl(selector, "display")).toBe("none");
+    }
+    // the normal board stays 296px
+    expect(decl(".column", "width")).toBe("296px");
   });
 });
 
