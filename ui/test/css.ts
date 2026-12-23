@@ -23,6 +23,25 @@ export const parseCSS = (source: string): Rules => {
   return rules;
 };
 
+// The body of an at-rule block whose prelude contains `prelude`, so declarations inside a media
+// query can go through parseCSS too. Returns "" when no such block is closed.
+export const atRule = (source: string, prelude: string): string => {
+  const css = source.replace(/\/\*[\s\S]*?\*\//g, "");
+  const at = css.indexOf(prelude);
+  if (at < 0) return "";
+  const open = css.indexOf("{", at + prelude.length);
+  if (open < 0) return "";
+  let depth = 0;
+  for (let i = open; i < css.length; i++) {
+    if (css[i] === "{") depth++;
+    else if (css[i] === "}") {
+      depth--;
+      if (depth === 0) return css.slice(open + 1, i);
+    }
+  }
+  return "";
+};
+
 // The sheet with the :root token block removed, for scanning raw colour literals in chrome.
 export const withoutRoot = (source: string): string =>
   source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/:root\s*\{[^{}]*\}/g, "");

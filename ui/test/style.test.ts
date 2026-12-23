@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { parseCSS, withoutRoot } from "./css";
+import { atRule, parseCSS, withoutRoot } from "./css";
 
 // The stylesheet contract: only the decisions the card fixed are asserted here, never every
 // declaration.
@@ -85,7 +85,7 @@ describe("tokens", () => {
 describe("state colour", () => {
   test("running, awaiting, failed, done and mechanical resolve to their tokens", () => {
     expect(decl(".card.running", "border-left")).toBe("4px solid var(--pine)");
-    expect(decl(".slot.running", "background")).toBe("var(--pine)");
+    expect(decl(".seat.held", "background")).toBe("var(--pine)");
     expect(decl(".card.awaiting", "border-left")).toBe("4px solid var(--ochre)");
     expect(decl(".tag.wait", "color")).toBe("var(--ochre)");
     expect(decl(".card.failed", "border-left")).toBe("4px solid var(--rust)");
@@ -131,7 +131,7 @@ describe("column header", () => {
 
 describe("centring", () => {
   test("pills, slot chips, tags and deps sit on their line's centre", () => {
-    for (const selector of [".pill", ".slot", ".tag", ".dep"]) {
+    for (const selector of [".pill", ".seat", ".tag", ".dep"]) {
       expect(decl(selector, "display")).toBe("inline-flex");
       expect(decl(selector, "align-items")).toBe("center");
       expect(decl(selector, "line-height")).toBe("18px");
@@ -156,8 +156,8 @@ describe("type", () => {
   test("counts, elapsed and ids use tabular figures", () => {
     expect(decl(".cwip", "font-variant-numeric")).toBe("tabular-nums");
     expect(decl(".cstep", "font-variant-numeric")).toBe("tabular-nums");
-    expect(decl(".slot", "font-variant-numeric")).toBe("tabular-nums");
-    expect(decl(".slot .elapsed", "font-variant-numeric")).toBe("tabular-nums");
+    expect(decl(".seats-count", "font-variant-numeric")).toBe("tabular-nums");
+    expect(decl(".elapsed", "font-variant-numeric")).toBe("tabular-nums");
     expect(decl(".card .m", "font-variant-numeric")).toBe("tabular-nums");
   });
 });
@@ -217,5 +217,45 @@ describe("rails and spacing", () => {
     expect(decl(".card", "padding")).toBe("7px 9px");
     expect(decl(".card", "margin-bottom")).toBe("var(--space-2)");
     expect(decl(".card .m", "gap")).toBe("var(--space-1) var(--space-2)");
+  });
+});
+
+describe("seats", () => {
+  test("seats are hairline squares and a held seat is pine", () => {
+    expect(decl(".seats", "display")).toBe("flex");
+    expect(decl(".seats", "flex-wrap")).toBe("nowrap");
+    expect(decl(".seat", "width")).toBe("28px");
+    expect(decl(".seat", "height")).toBe("28px");
+    expect(decl(".seat", "border")).toBe("1px solid var(--hairline)");
+    expect(decl(".seat", "border-radius")).toBe("var(--r-ctl)");
+    expect(decl(".seat", "background")).toBe("var(--canvas)");
+    expect(decl(".seat.held", "background")).toBe("var(--pine)");
+    expect(decl(".seat.held", "color")).toBe("var(--card)");
+    expect(decl(".seat.held.starting", "background")).toBe("var(--pine-soft)");
+    expect(decl(".seat.held.starting", "color")).toBe("var(--pine)");
+    expect(decl(".seat-title", "display")).toBe("none");
+    expect(decl(".seat-where", "display")).toBe("none");
+    expect(decl(".seats[data-wide=\"1\"] .seat.held .seat-title", "display")).toBe("inline-block");
+  });
+
+  test("the seat count is hidden until the header is narrow", () => {
+    expect(decl(".seats-count", "display")).toBe("none");
+    const narrow = parseCSS(atRule(raw, "@media (max-width: 900px)"));
+    expect(narrow.get(".seats .seats-count")?.get("display")).toBe("inline-flex");
+    expect(narrow.get(".seats .seat")?.get("display")).toBe("none");
+  });
+
+  test("the elapsed and the pool count use tabular figures", () => {
+    expect(decl(".seats-count", "font-variant-numeric")).toBe("tabular-nums");
+    expect(decl(".elapsed", "font-variant-numeric")).toBe("tabular-nums");
+  });
+
+  test("atRule returns the block body for a media query", () => {
+    const body = atRule(raw, "@media (max-width: 900px)");
+    expect(body).toContain(".seats .seat");
+    expect(body).not.toContain("@media");
+    expect(atRule(raw, "@media (min-width: 1px)")).toBe("");
+    expect(atRule("x", "x")).toBe("");
+    expect(atRule("a { b {", "a")).toBe("");
   });
 });
