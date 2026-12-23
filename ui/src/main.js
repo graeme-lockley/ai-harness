@@ -20,6 +20,8 @@ import { actionTarget, paletteHTML, paletteItems } from "./palette";
 import { boardCards, moveColumn, moveFocus } from "./focus";
 import { keyAction, shortcutHTML } from "./keys";
 import { pickRun, runHeaderHTML, runPickerHTML, runState } from "./runs";
+import { ansiHTML } from "./ansi";
+import { entryHTML, exitCodeText, nearBottom } from "./transcript";
 
 // Card bodies are agent-written and agents read steerable repo content, so Mermaid is loaded
 // only when a card has a diagram, from the fixed /mermaid.js chunk configured with strict
@@ -46,7 +48,15 @@ const state = {
   editedRevision: null, // revision the edit box was loaded from
   logWS: null,
   logText: "",
+  logFormat: "", // "transcript" | "text"
+  logEntries: [], // transcript entries, kept for filter re-renders
+  logToolEls: new Map(), // call_id -> open tool element for pairing start/end entries
+  logAnsi: null, // SGR state carried across terminal chunks
+  logPendingLine: "", // partial terminal line buffered for harness-note styling
   logRunId: null, // run whose log is loaded
+  showThinking: true,
+  showToolResults: true,
+  logFollow: true,
   runs: [], // the open card's runs, newest first
   runId: null, // selected run in the picker
   positions: new Map(), // card id -> "column/sub" for flash on move
@@ -452,6 +462,11 @@ function closeCard() {
   hoverCard = null;
   stopLog();
   state.logText = "";
+  state.logFormat = "";
+  state.logEntries = [];
+  state.logToolEls = new Map();
+  state.logAnsi = null;
+  state.logPendingLine = "";
   $("run-picker").innerHTML = "";
   $("run-head").innerHTML = "";
   $("drawer").hidden = true;
@@ -662,13 +677,19 @@ function selectedRun() {
 }
 
 function paintRunHead() {
-  $("run-head").innerHTML = runHeaderHTML(selectedRun(), Date.now());
+  const run = selectedRun();
+  const exit = exitCodeText(run);
+  const exitHTML = exit
+    ? `<div class="run-exit"><span class="exit ${run.exit_code === 0 ? "ok" : "bad"}">${esc(exit)}</span></div>`
+    : "";
+  $("run-head").innerHTML = runHeaderHTML(run, Date.now()) + exitHTML;
 }
 
 function renderRuns() {
   state.runId = pickRun(state.runs, state.runId);
   $("run-picker").innerHTML = runPickerHTML(state.runs, state.runId);
   paintRunHead();
+  paintLogControls();
 }
 
 // refreshRuns re-reads the list after a followed run ends so the picker and header flip state.
@@ -694,30 +715,176 @@ function stopLog() {
   if (state.logWS) { state.logWS.onclose = null; state.logWS.close(); state.logWS = null; }
 }
 
-async function loadRunLog(run) {
-  const pre = $("d-log");
-  try {
-    const r = await api("GET", `/logs?run=${encodeURIComponent(run.id)}`);
-    if (state.runId !== run.id) return;
-    state.logText = r.content;
-    pre.textContent = r.content;
+function transcriptOpts(run = selectedRun()) {
+  return {
+    showThinking: state.showThinking,
+    showToolResults: state.showToolResults,
+    runStartedAt: run?.started_at || "",
+  };
+}
+
+function setLogFormat(format) {
+  state.logFormat = format;
+  $("d-log").className = format ? `log-body ${format}` : "log-body";
+}
+
+function paintLogControls() {
+  const tab = $("tab-log");
+  const live = runState(selectedRun()) === "live";
+  const atBottom = nearBottom(tab.scrollTop, tab.scrollHeight, tab.clientHeight);
+  const follow = $("log-follow");
+  follow.setAttribute("aria-pressed", state.logFollow ? "true" : "false");
+  follow.classList.toggle("active", state.logFollow);
+  $("log-jump").hidden = !(live && !atBottom);
+}
+
+function followLog() {
+  const tab = $("tab-log");
+  tab.scrollTop = tab.scrollHeight;
+}
+
+function afterAppend() {
+  if (state.logFollow) followLog();
+  paintLogControls();
+}
+
+function rebuildToolEls() {
+  const el = $("d-log");
+  state.logToolEls = new Map();
+  for (const node of el.querySelectorAll("[data-call-id]")) {
+    if (node.dataset.callId) state.logToolEls.set(node.dataset.callId, node);
+  }
+}
+
+// appendEntry adds one transcript entry to the live DOM, merging a tool end onto its open start
+// row rather than re-rendering the whole transcript.
+function appendEntry(entry, run) {
+  if (!entry) return;
+  const el = $("d-log");
+  if (entry.kind === "tool" && entry.ended_at && entry.call_id) {
+    const idx = state.logEntries.findIndex(
+      (e) => e.kind === "tool" && e.call_id === entry.call_id && !e.ended_at,
+    );
+    if (idx >= 0) {
+      const start = state.logEntries[idx];
+      const merged = { ...start, ...entry, at: start.at };
+      state.logEntries[idx] = merged;
+      const node = state.logToolEls.get(entry.call_id);
+      const html = entryHTML(merged, transcriptOpts(run));
+      if (node && html) {
+        const tmp = document.createElement("template");
+        tmp.innerHTML = html;
+        const fresh = tmp.content.firstElementChild;
+        if (fresh) {
+          node.replaceWith(fresh);
+          state.logToolEls.set(entry.call_id, fresh);
+        }
+      }
+      afterAppend();
+      return;
+    }
+  }
+  state.logEntries.push(entry);
+  if ((entry.kind === "text" || entry.kind === "note" || entry.kind === "stderr") && entry.text) {
+    state.logText += (state.logText && !state.logText.endsWith("\n") ? "\n" : "") + entry.text;
     paintLogTail();
-    $("log-status").textContent = `run ${short(r.run)} (${r.step})${r.truncated ? " · truncated" : ""}`;
+  }
+  const html = entryHTML(entry, transcriptOpts(run));
+  if (!html) return;
+  el.insertAdjacentHTML("beforeend", html);
+  if (entry.kind === "tool" && entry.call_id) {
+    const node = el.lastElementChild;
+    if (node) state.logToolEls.set(entry.call_id, node);
+  }
+  afterAppend();
+}
+
+function repaintTranscript() {
+  if (state.logFormat !== "transcript") return;
+  const el = $("d-log");
+  el.innerHTML = state.logEntries.map((entry) => entryHTML(entry, transcriptOpts())).join("");
+  rebuildToolEls();
+  afterAppend();
+}
+
+function renderTerminalLine(line) {
+  const out = ansiHTML(line, state.logAnsi);
+  state.logAnsi = out.state;
+  return line.startsWith("harness:") ? `<span class="terminal-note">${out.html}</span>` : out.html;
+}
+
+// feedTerminal renders a text log chunk by chunk; complete lines are emitted so a `harness:`
+// prefix can be styled as a quiet note while ANSI state carries across chunks.
+function feedTerminal(text, flush = false) {
+  const el = $("d-log");
+  state.logText += text;
+  state.logPendingLine += text;
+  let out = "";
+  let nl = state.logPendingLine.indexOf("\n");
+  while (nl >= 0) {
+    const line = state.logPendingLine.slice(0, nl + 1);
+    state.logPendingLine = state.logPendingLine.slice(nl + 1);
+    out += renderTerminalLine(line);
+    nl = state.logPendingLine.indexOf("\n");
+  }
+  if (flush && state.logPendingLine) {
+    out += renderTerminalLine(state.logPendingLine);
+    state.logPendingLine = "";
+  }
+  if (out) el.insertAdjacentHTML("beforeend", out);
+  paintLogTail();
+  afterAppend();
+}
+
+function renderTerminalText(text) {
+  setLogFormat("text");
+  $("d-log").innerHTML = "";
+  state.logText = "";
+  state.logAnsi = null;
+  state.logPendingLine = "";
+  feedTerminal(text || "", true);
+}
+
+async function loadRunLog(run) {
+  try {
+    const r = await api("GET", `/logs?run=${encodeURIComponent(run.id)}&format=transcript`);
+    if (state.runId !== run.id) return;
+    if (r.format === "transcript") {
+      setLogFormat("transcript");
+      $("d-log").innerHTML = "";
+      state.logText = "";
+      state.logEntries = [];
+      state.logToolEls = new Map();
+      for (const entry of r.entries || []) appendEntry(entry, run);
+      $("log-status").textContent = `run ${short(r.run)} (${r.step})`;
+    } else {
+      renderTerminalText(r.content || "");
+      $("log-status").textContent = `run ${short(r.run)} (${r.step})${r.truncated ? " · truncated" : ""}`;
+    }
+    paintLogTail();
+    paintLogControls();
   } catch (err) {
     if (state.runId !== run.id) return;
     $("log-status").textContent = err.message;
+    paintLogControls();
   }
 }
 
 function startLog() {
   stopLog();
-  const pre = $("d-log");
-  pre.textContent = "";
+  $("d-log").innerHTML = "";
+  setLogFormat("");
   state.logText = "";
+  state.logEntries = [];
+  state.logToolEls = new Map();
+  state.logAnsi = null;
+  state.logPendingLine = "";
+  state.logFollow = true;
   paintLogTail();
   paintRunHead();
   const run = selectedRun();
   state.logRunId = run?.id ?? null;
+  paintLogControls();
   if (!run) {
     $("log-status").textContent = "";
     return;
@@ -729,24 +896,27 @@ function startLog() {
   }
   let got = false;
   let ended = false;
-  const ws = new WebSocket(wsURL(`/ws/logs?run=${encodeURIComponent(run.id)}`));
+  const ws = new WebSocket(wsURL(`/ws/logs?run=${encodeURIComponent(run.id)}&format=transcript`));
   state.logWS = ws;
   ws.onmessage = (ev) => {
     const msg = JSON.parse(ev.data);
-    const tab = $("tab-log");
-    const atBottom = tab.scrollHeight - tab.scrollTop - tab.clientHeight < 40;
-    if (msg.type === "log") {
+    if (msg.type === "transcript") {
       if (!got) $("log-status").textContent = `following run ${short(msg.data.run)} (live)`;
       got = true;
-      state.logText += msg.data.text;
-      pre.textContent = state.logText;
-      paintLogTail();
+      if (state.logFormat !== "transcript") setLogFormat("transcript");
+      appendEntry(msg.data.entry, run);
+    } else if (msg.type === "log") {
+      if (!got) $("log-status").textContent = `following run ${short(msg.data.run)} (live)`;
+      got = true;
+      if (state.logFormat !== "text") setLogFormat("text");
+      feedTerminal(msg.data.text || "");
     } else if (msg.type === "end") {
       ended = true;
+      if (state.logFormat === "text") feedTerminal("", true);
       $("log-status").textContent = `run ${short(msg.data.run)} ended: ${msg.data.outcome}`;
       refreshRuns();
     }
-    if (atBottom) tab.scrollTop = tab.scrollHeight;
+    paintLogControls();
   };
   ws.onclose = () => {
     state.logWS = null;
@@ -764,6 +934,36 @@ $("run-picker").addEventListener("click", (e) => {
 });
 
 $("log-refresh").addEventListener("click", startLog);
+
+$("log-thinking").addEventListener("change", (e) => {
+  state.showThinking = e.target.checked;
+  repaintTranscript();
+});
+
+$("log-tool-results").addEventListener("change", (e) => {
+  state.showToolResults = e.target.checked;
+  repaintTranscript();
+});
+
+$("log-follow").addEventListener("click", () => {
+  state.logFollow = !state.logFollow;
+  if (state.logFollow) followLog();
+  paintLogControls();
+});
+
+$("log-jump").addEventListener("click", () => {
+  state.logFollow = true;
+  followLog();
+  paintLogControls();
+});
+
+$("tab-log").addEventListener("scroll", () => {
+  const tab = $("tab-log");
+  if (runState(selectedRun()) === "live") {
+    state.logFollow = nearBottom(tab.scrollTop, tab.scrollHeight, tab.clientHeight);
+  }
+  paintLogControls();
+});
 
 // ---------- new card ----------
 
