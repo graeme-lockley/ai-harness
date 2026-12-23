@@ -158,7 +158,7 @@ func (s *Service) Publish(ctx context.Context, id string) error {
 	var c Card
 	var ws string
 	err := s.advance(ctx, id, Done, func(_ Card, col board.Column, _ board.Board) (Position, error) {
-		if st, runs := col.PublishStep(); (runs && st.Kind == board.Command) || !col.Workable() {
+		if _, runs := col.PublishStep(); runs || !col.Workable() {
 			return Position{}, fmt.Errorf("%w: column %q cannot publish by keeping", ErrWrongPosition, col.ID)
 		}
 		return Position{Column: col.ID, SubColumn: Published}, nil

@@ -161,6 +161,20 @@ func TestFlow_WIP(t *testing.T) {
 	}
 }
 
+func TestFlow_KeepPublishRefusedInALandColumn(t *testing.T) {
+	ctx := context.Background()
+	f, id := landing(t)
+	if err := f.svc.Publish(ctx, id); !errors.Is(err, ErrWrongPosition) || !strings.Contains(err.Error(), "cannot publish by keeping") {
+		t.Errorf("publish in a land column: %v", err)
+	}
+	if c := f.position(t, id); c.Position != (Position{"ship", Done}) {
+		t.Errorf("card moved = %+v", c.Position)
+	}
+	if f.free(t) != 0 {
+		t.Error("the card must keep its workspace")
+	}
+}
+
 func TestFlow_WrongPositions(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
