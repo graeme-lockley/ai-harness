@@ -13,6 +13,7 @@ import {
   metaBits,
   short,
   subHTML,
+  waitingHTML,
   waitingReasons,
   waitTagHTML,
   where,
@@ -378,6 +379,19 @@ describe("dependency chips, index and drawer lists", () => {
     const index = depIndex(depBoard());
     expect(waitingReasons(card(), index)).toEqual([]);
     expect(waitingReasons(card({ waiting_on: [] }), index)).toEqual([]);
+  });
+
+  test("waitingHTML lists every waiting entry with its position, and is empty when none", () => {
+    const board = depBoard();
+    const index = depIndex(board);
+    const html = waitingHTML(board.columns[0].doing[0], index);
+    expect(html).toContain("<strong>Waiting on</strong>");
+    expect(html).toContain(
+      `<li class="dep wait" data-id="${B}" title="Open dep · build / ready">bbbbbbbb Open dep <small>build / ready</small></li>`,
+    );
+    expect(html).toContain(`<li class="dep wait" data-id="ffffffff"><span class="unresolved">unknown: ffffffff</span></li>`);
+    expect(waitingHTML(card(), index)).toBe("");
+    expect(waitingHTML(card({ waiting_on: [] }), index)).toBe("");
   });
 
   test("an ambiguous prefix stays unresolved", () => {

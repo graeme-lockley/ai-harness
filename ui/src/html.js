@@ -96,6 +96,16 @@ export function waitTagHTML(card, index) {
   return `<span class="tag wait" tabindex="0" title="waiting on: ${esc(full)}">wait ${reasons.length} · ${esc(reasons[0].label)}${rest}<span class="wait-full">waiting on: ${esc(full)}</span></span>`;
 }
 
+export function waitingHTML(card, index) {
+  const reasons = waitingReasons(card, index);
+  if (!reasons.length) return "";
+  const items = reasons.map((r) => {
+    if (!r.known) return `<li class="dep wait" data-id="${esc(r.ref)}"><span class="unresolved">${esc(r.label)}</span></li>`;
+    return `<li class="dep wait" data-id="${esc(r.id)}" title="${esc(r.label)} · ${esc(r.position)}">${esc(short(r.ref))} ${esc(r.label)} <small>${esc(r.position)}</small></li>`;
+  }).join("");
+  return `<div class="deps"><strong>Waiting on</strong><ul>${items}</ul></div>`;
+}
+
 export function dependsHTML(card, index) {
   return depList("Depends on", card?.depends_on || [], index);
 }

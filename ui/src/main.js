@@ -7,7 +7,7 @@
 // document for this rule to live in (docs/README.md says UI presentation is outside the docs spine).
 import { renderMarkdown } from "./markdown";
 import { makeDiagrams } from "./diagrams";
-import { actionsHTML, agentsHTML, blocksHTML, boardHTML, dependsHTML, depIndex, esc, metaBits, short } from "./html";
+import { actionsHTML, agentsHTML, blocksHTML, boardHTML, dependsHTML, depIndex, esc, metaBits, short, waitingHTML } from "./html";
 import { api, isStale, saveCard, wsURL } from "./api";
 import { guard } from "./edits";
 
@@ -258,7 +258,7 @@ function renderCard() {
   $("d-title").textContent = c.title;
   $("d-meta").textContent = metaBits(c);
   const index = depIndex(state.data || {});
-  $("d-deps").innerHTML = dependsHTML(c, index) + blocksHTML(c, index);
+  $("d-deps").innerHTML = waitingHTML(c, index) + dependsHTML(c, index) + blocksHTML(c, index);
 
   const fm = Object.entries(c.fields || {}).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(typeof v === "string" ? v : JSON.stringify(v))}</td></tr>`);
   const facts = Object.entries(c.facts || {}).map(([k, v]) => `<tr><td>fact: ${esc(k)}</td><td><code>${esc(typeof v === "string" ? v : JSON.stringify(v))}</code></td></tr>`);
