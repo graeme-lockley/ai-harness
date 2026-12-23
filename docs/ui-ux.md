@@ -768,7 +768,9 @@ transcript builders (`toolIcon`, `keyArg`, `durationText`, `gutterLabel`,
 `nearBottom`, `exitCodeText`, `entryHTML`, `transcriptHTML`) and
 `ui/src/ansi.js` owns chunk-safe `ansiHTML`; `main.js` only injects them and
 owns sockets and clipboard. The live surface is the first thing you see; the
-full log stays one tab away. 1. **Surface.** Retired as a sheet: the card face lives in a **card tab**
+full log stays one tab away.
+
+1. **Surface.** Retired as a sheet: the card face lives in a **card tab**
    inside the docked project panel. Tabs close with × or middle-click; a
    close with unsaved edits keeps the discard guard; the panel itself toggles
    from the header button, `⌘\` / `Ctrl-\` or the palette.
