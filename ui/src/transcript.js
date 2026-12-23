@@ -108,12 +108,20 @@ function systemRow(kind, label, text, entry, runStartedAt) {
 // `runStartedAt` anchors the time gutter and `opts` mirrors main.js's filter state.
 export function entryHTML(entry, opts = {}) {
   if (!entry || !entry.kind) return "";
-  const { showThinking = true, showToolResults = true, runStartedAt = "" } = opts || {};
+  const {
+    showThinking = true,
+    showToolResults = true,
+    runStartedAt = "",
+    textTransform = (t) => t,
+    toolLinks = () => "",
+  } = opts || {};
   const gutter = gutterHTML(entry, runStartedAt);
   const kind = entry.kind;
 
   if (kind === "text") {
-    return `<div class="entry text">${gutter}<div class="entry-main prose">${renderMarkdown(entry.text || "")}</div></div>`;
+    const rawText = String(entry.text || "");
+    const transformed = typeof textTransform === "function" ? textTransform(rawText) : rawText;
+    return `<div class="entry text">${gutter}<div class="entry-main prose">${renderMarkdown(transformed)}</div></div>`;
   }
 
   if (kind === "thinking") {
@@ -134,6 +142,8 @@ export function entryHTML(entry, opts = {}) {
     const duration = durationText(entry.started_at, entry.ended_at);
     const bits = [toolIcon(name), `<span class="tool-name">${esc(name || "tool")}</span>`];
     bits.push(`<span class="tool-arg" title="${esc(arg)}">${esc(arg)}</span>`);
+    const extraLinks = typeof toolLinks === "function" ? toolLinks(entry) : "";
+    if (extraLinks) bits.push(extraLinks);
     if (duration) bits.push(`<span class="tool-duration">${esc(duration)}</span>`);
     if (running) bits.push(`<span class="spinner" title="running" aria-label="running"></span>`);
     else bits.push(`<span class="tool-state ${failed ? "bad" : "ok"}">${icon(failed ? "x" : "check", { size: 12 })}</span>`);

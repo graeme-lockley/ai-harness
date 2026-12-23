@@ -271,6 +271,36 @@ describe("entryHTML", () => {
     expect(entryHTML({ at: START, kind: "note", text: "agent finished" }, opts)).toContain("agent finished");
     expect(entryHTML({ kind: "stderr" }, opts)).toContain("sys-label");
   });
+  test("entryHTML applies optional textTransform and toolLinks hooks", () => {
+    const textEntry = { at: START, kind: "text", text: "hello 386573dd" };
+    const toolEntry = {
+      at: START,
+      kind: "tool",
+      name: "bash",
+      args: { command: "harness move 386573dd" },
+      ended_at: "2026-12-21T19:48:00Z",
+    };
+
+    // Default: identity textTransform, empty toolLinks
+    const defaultText = entryHTML(textEntry, opts);
+    expect(defaultText).toContain("hello 386573dd");
+
+    const defaultTool = entryHTML(toolEntry, opts);
+    expect(defaultTool).not.toContain("custom-tool-link");
+
+    // With hooks passed
+    const hookedText = entryHTML(textEntry, {
+      ...opts,
+      textTransform: (t) => t.replace("386573dd", "[card](#card/386573dd)"),
+    });
+    expect(hookedText).toContain('<a href="#card/386573dd">card</a>');
+
+    const hookedTool = entryHTML(toolEntry, {
+      ...opts,
+      toolLinks: (e) => `<a class="custom-tool-link" href="#card/test">link</a>`,
+    });
+    expect(hookedTool).toContain('class="custom-tool-link"');
+  });
 });
 
 describe("transcriptHTML", () => {
