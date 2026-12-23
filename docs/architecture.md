@@ -349,7 +349,7 @@ allows):
 | `failed` | card marked failed |
 | `restart` | failed card restarted |
 | `answer` | human step answered (outcome and note; facts changes are a `facts` event) |
-| `run` | action/gate/publish/land attempt dispatched, finished or interrupted, with outcome |
+| `run` | action/gate/publish/land attempt dispatched, finished or interrupted, with outcome (`ok`, `stuck`, `interrupted` or `unavailable`; `unavailable` is a model-gateway failure that is retried without counting an attempt) |
 | `facts` | facts map changed, with the source (`run`, `answer` or `restart`) and the keys written, never values |
 | `content` | harvest or `card edit` changed stored content (hash or revision id, not necessarily full body) |
 | `reorder` | card reordered within its sub-column |
@@ -362,7 +362,8 @@ and `lifecycle` concepts are represented as follows rather than as kinds of thei
 event (which clears `failed` and attempts). `awaiting_human` is not stored state: a card's
 `awaiting` is computed from the board, so it cannot have an event.
 - **`attempt` → `run`.** `run` covers dispatched, finished and interrupted attempts, including a
-card gate's in-process check. `answer` is the human-step equivalent and is listed beside it.
+card gate's in-process check. An `unavailable` run is recorded the same way but does not
+count as an attempt. `answer` is the human-step equivalent and is listed beside it.
 - **`allocation` is not an event.** An agent slot is durable state on the card (`cards.slot`), and
 it only ever changes inside the same `Mutate` as a `transition`, `run`, `restart` or `rework`
 event; the server log records `slot taken` / `slot released`. Workspace binding is the same. No
@@ -388,6 +389,7 @@ prose open the log stream or a bounded log query.
 | Command gate crash | Same class as action failure | Retry / escalate per board |
 | Store write tear | Incomplete mutation | `seq` + replay; refuse to start if unrecoverable |
 | Git remote unavailable | Fetch/land/push fail | Card stays; attempt fails with evidence; operator fixes network/credentials |
+| Model gateway unavailable | Runner reports `unavailable`; the run is recorded, the card stays in `doing` with its workspace and slot, no attempt is counted | Coordinator retries after its per-project backoff; any agent result that reaches the model resets it |
 | Definition clone corrupt | Live boards unreadable | Server reports; do not guess board shape; operator repair |
 | Client crash | Server continues | Client reconnects; sync snapshot + async catch-up |
 | Disk full (workspaces/logs) | Spawns/writes fail | Operator purge/housekeeping; cards may `failed` with evidence |

@@ -520,7 +520,7 @@ These are the load-bearing rules. Everything else is negotiable.
 | **Publish** | Runs after the gates. Default `keep`. May be `command`, `agent`, `human`, or `land`, and may emit cards. `land` integrates the card's commits onto `main` in the card workspace for a `branch` project. An emit moves the parent to `closed` in the store. |
 | **Integration** | Project choice: `branch` (coordinator `land`) or `main` (the agent may push `main`). |
 | **Gate** | An executable acceptance criterion: `card`, `command`, `human`, or `llm`. |
-| **Attempt** | One action run for a card in a column. Counted per column, reset on pull. |
+| **Attempt** | One action run for a card in a column. Counted per column, reset on pull. A run the model gateway could not serve (`unavailable`) is not an attempt: the card stays in place with its workspace and agent slot, and the coordinator retries it after the per-project model backoff. |
 | **Allocation** | `(card → workspace, branch, agent slot?, started_at)`. Taken at `ready → doing`; the workspace is held until the card is `published`, the agent slot only until the card reaches `done`. Reserves the slot and owns the workspace WIP; it does **not** mean Pi is running the whole time. |
 | **Workspace** | A reusable full clone of the project, pooled for cards. Bound to a card while allocated; freshened on start; returned to the pool when the allocation ends. Not a worktree and not the session workspace. |
 | **Held emit** | A validated emit recorded on the card until every target has room. Applied once. The action is not run again. |
@@ -1187,7 +1187,10 @@ finished run into the next transition on a later pass.
 visited less and less often, backing off to a ceiling; any move, or a known change to the
 project — a submit, an answer, a reorder, a registration or pull — wakes it for an immediate
 pass. Every state change goes through the card resource, which applies them one at a time, so
-a pass deciding on a stale read is refused there and simply tries again next time.
+a pass deciding on a stale read is refused there and simply tries again next time. The
+coordinator also owns a per-project model-gateway backoff: after a run the model could not
+serve, that project's agent dispatches wait 30s, doubling to 5m, and any agent run that reaches
+the model resets it. Other moves on the board continue while agent work waits.
 
 `verify()` and `publish()` come first because they free capacity using agents the board already
 holds. `pull()` moves work into each card's selected `next` before `start()` reaches for
@@ -1278,6 +1281,7 @@ space cannot take every child, the emit is held until it can. It is not applied 
 | Event | Response |
 |---|---|
 | Action returns `stuck` | The action stopped short of `ok`. Count a failed attempt, harvest, retry the action with the summary appended, same allocation |
+| Model gateway could not serve an agent run | The run is `unavailable`, not `stuck`: the card stays in `doing` at the same step keeping its workspace and agent slot, no attempt is counted, it is not `failed` and it does not climb the escalation ladder. The coordinator logs `WARN model unavailable` and retries that project's agent work after its backoff (30s, doubling to 5m, reset by any run that reaches the model) |
 | `card` gate fails | Retry the action, with the list of unmet requirements appended |
 | `card` gate waits on `closed` dependencies | The card stays in place: no attempt is counted, it is not `failed`, and it binds no workspace or agent slot. Dependencies hold a card only at this gate, nowhere else on the board. The coordinator re-checks it on later passes and it moves on once every dependency is `closed`; an unknown, ambiguous or cyclic dependency is shown as the waiting reason |
 | `command` gate fails | Retry the action, with the gate output appended to the prompt |
