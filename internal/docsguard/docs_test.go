@@ -220,3 +220,15 @@ func TestConceptualCLIMatchesHarnessUsage(t *testing.T) {
 	assertContains(t, "docs/conceptual-design.md", "harness logs <slot|card>")
 	assertAbsent(t, "docs/conceptual-design.md", "harness logs <agent|card>")
 }
+
+func TestArchitectureDoesNotWorkLLMGates(t *testing.T) {
+	assertContains(t, "docs/architecture.md", "`llm` gates are accepted by the parser but not workable")
+	assertAbsent(t, "docs/architecture.md",
+		"agent / `llm` work",
+		"action, `llm` gate, or agent publish",
+		"action / `llm` / agent publish",
+	)
+	if (board.Column{Gates: []board.Gate{{ID: "g", Type: "llm"}}}).Workable() {
+		t.Error("a column with an llm gate must not be workable")
+	}
+}

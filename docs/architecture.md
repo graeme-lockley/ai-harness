@@ -63,9 +63,9 @@ Per-card workspace purge (disk housekeeping) stays separate from project purge.
 | Rule | Binding |
 |---|---|
 | **N** | Max **held agent slots** (server runtime config). A slot is a reservation, not a live Pi. |
-| **Pi** | Episodic: spawned only for agent / `llm` work via the runner wrapper. Idle while the slot is still held (card/command/human gates, between phases, `awaiting_human`, failed hold in `doing`); a card in `done` holds its workspace and no slot. |
+| **Pi** | Episodic: spawned only for agent work (an agent action or agent publish) via the runner wrapper. `llm` gates are accepted by the parser but not workable, so a column with one is never worked and spawns no Pi run. Idle while the slot is still held (card/command/human gates, between phases, `awaiting_human`, failed hold in `doing`); a card in `done` holds its workspace and no slot. |
 | **Workspace** | Holds work in progress for the card across those phases. |
-| **Who counts** | Slots held by columns that run an agent (action, `llm` gate, or agent publish), from `ready → doing` until `done`, including `failed` and `awaiting_human` holds in `doing`; the slot is released at `doing → done`, and an exhausted column's `rework` hop or `restart` releases it earlier. A card in `done` holds its workspace, not a slot. Columns made only of command, human and card steps do not consume N. |
+| **Who counts** | Slots held by columns that run an agent (action or agent publish), from `ready → doing` until `done`, including `failed` and `awaiting_human` holds in `doing`; the slot is released at `doing → done`, and an exhausted column's `rework` hop or `restart` releases it earlier. A card in `done` holds its workspace, not a slot. Columns made only of command, human and card steps do not consume N. |
 | **Raise N** | Effective on the next `start`. |
 | **Lower N** | **Burn-down.** Do not kill Pi to meet N. Refuse new starts while held slots exceed N; capacity returns as work reaches `done`, a `rework` hop sends the card back, or `restart` clears a hold in `doing`. |
 | **Freed capacity** | A committed release of a held agent slot wakes **every** waiting project on the coordinator's next pass, not only the card's own project, so a slot freed in one project can start work in another without waiting out its backoff. Raising N offers the new capacity the same way. |
@@ -102,7 +102,7 @@ invariant 16); the API does not. Apply-once / hold / replay rules stay Conceptua
 
 ### Run records
 
-Every delegated execution — Pi (action / `llm` / agent publish), command action or gate, and
+Every delegated execution — Pi (action / agent publish), command action or gate, and
 `land` — has a **durable run record** under `runs/<project>/<card>/` (alongside logs and gate
 evidence). A `card` gate is not delegated: the coordinator checks it in-process, and its result
 is recorded as gate evidence and an `attempt` history event, with no run record. The record identifies at least: run id, card, kind, process identity while live, and
