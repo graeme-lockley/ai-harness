@@ -2,6 +2,7 @@ package cards
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"reflect"
 	"strings"
@@ -833,5 +834,56 @@ func TestAnswer_InvalidBoard(t *testing.T) {
 	f.defs.d.Board.Errors = nil
 	if c := f.position(t, id); c.Attempts != 0 || c.Failed {
 		t.Errorf("a refused answer changed the card: %+v", c)
+	}
+}
+
+func TestRuns(t *testing.T) {
+	ctx := context.Background()
+	f := runFixture(t, 1)
+	id := f.at(t, "check")
+
+	empty, err := f.svc.Runs(ctx, id)
+	if err != nil || empty == nil || len(empty) != 0 {
+		t.Fatalf("no runs = %v %v, want an empty non-nil slice", empty, err)
+	}
+	if _, err := f.svc.Runs(ctx, "ffff"); !errors.Is(err, ErrCardNotFound) {
+		t.Errorf("unknown card: %v", err)
+	}
+
+	f.exec(t, `INSERT INTO runs (id, card_id, project_id, column_id, step, kind, attempt, started_at, ended_at, outcome, exit_code, summary, log, model)
+		VALUES ('r-old', ?, ?, 'check', 'unit', 'gate', 1, '2026-12-20T08:00:00Z', '2026-12-20T08:01:00Z', 'ok', 0, 'secret summary', '/host/old.log', '')`, id, projectID)
+	f.exec(t, `INSERT INTO runs (id, card_id, project_id, column_id, step, kind, attempt, started_at, log, model)
+		VALUES ('r-new', ?, ?, 'check', 'action', 'action', 2, '2026-12-20T09:00:00Z', '', 'p/m')`, id, projectID)
+	zero := 0
+	want := []RunItem{
+		{ID: "r-new", Column: "check", Step: "action", Kind: "action", Attempt: 2, StartedAt: "2026-12-20T09:00:00Z", Model: "p/m"},
+		{ID: "r-old", Column: "check", Step: "unit", Kind: "gate", Attempt: 1, StartedAt: "2026-12-20T08:00:00Z",
+			EndedAt: "2026-12-20T08:01:00Z", Outcome: "ok", ExitCode: &zero, HasLog: true},
+	}
+	got, err := f.svc.Runs(ctx, id[:8])
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("runs = %+v %v, want %+v", got, err, want)
+	}
+
+	// An older row that cannot be scanned fails the list; the latest (clean) row still gets the card.
+	f.exec(t, `UPDATE runs SET attempt = 'x' WHERE id = 'r-old'`)
+	if _, err := f.svc.Runs(ctx, id); err == nil {
+		t.Error("a corrupt older run must fail the list")
+	}
+	f.exec(t, `UPDATE runs SET attempt = 1 WHERE id = 'r-old'`)
+
+	old := queryRunItems
+	queryRunItems = func(context.Context, *sql.DB, string) (*sql.Rows, error) {
+		return nil, errors.New("locked")
+	}
+	t.Cleanup(func() { queryRunItems = old })
+	if _, err := f.svc.Runs(ctx, id); err == nil {
+		t.Error("a failed query must fail the list")
+	}
+	queryRunItems = old
+
+	f.st.Close()
+	if _, err := f.svc.Runs(ctx, id); err == nil {
+		t.Error("a closed store must fail the list")
 	}
 }

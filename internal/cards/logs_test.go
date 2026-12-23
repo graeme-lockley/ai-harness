@@ -56,3 +56,41 @@ func TestRunLog(t *testing.T) {
 		t.Errorf("a failed slot lookup: %v", err)
 	}
 }
+
+func TestRunLogByID(t *testing.T) {
+	ctx := context.Background()
+	f := agentFixture(t, 2)
+	b := f.at(t, "build")
+	must(t, f.svc.Start(ctx, b))
+	job := f.dispatch(t, b)
+
+	if _, err := f.svc.RunLogByID(ctx, "nope"); !errors.Is(err, ErrRunNotFound) {
+		t.Errorf("unknown run: %v", err)
+	}
+	f.exec(t, `INSERT INTO runs (id, card_id, project_id, column_id, step, kind, attempt, started_at, log)
+	           VALUES ('gate', ?, ?, 'build', 'shape', 'gate', 1, '9999', '')`, b, projectID)
+	if _, err := f.svc.RunLogByID(ctx, "gate"); !errors.Is(err, ErrNoRunLog) {
+		t.Errorf("a gate run has no log: %v", err)
+	}
+
+	want := LogRun{Card: b, Run: job.RunID, Step: "action", Path: job.Log, Running: true}
+	if got, err := f.svc.RunLogByID(ctx, job.RunID); err != nil || got != want {
+		t.Errorf("in flight = %+v %v, want %+v", got, err, want)
+	}
+	f.complete(t, execute.Result{RunID: job.RunID, Outcome: execute.OK})
+	want.Running = false
+	if got, err := f.svc.RunLogByID(ctx, job.RunID); err != nil || got != want {
+		t.Errorf("ended = %+v %v, want %+v", got, err, want)
+	}
+
+	f.exec(t, `ALTER TABLE runs RENAME COLUMN step TO step_gone`)
+	if _, err := f.svc.RunLogByID(ctx, job.RunID); err == nil || errors.Is(err, ErrRunNotFound) {
+		t.Errorf("a corrupt row: %v", err)
+	}
+	f.exec(t, `ALTER TABLE runs RENAME COLUMN step_gone TO step`)
+
+	f.st.Close()
+	if _, err := f.svc.RunLogByID(ctx, job.RunID); err == nil {
+		t.Error("a closed store must fail")
+	}
+}

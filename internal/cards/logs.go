@@ -12,6 +12,8 @@ var (
 	ErrSlotFree = errors.New("slot free")
 	// ErrNoRunLog: the card has no run with a log.
 	ErrNoRunLog = errors.New("no run log")
+	// ErrRunNotFound: no run has that id.
+	ErrRunNotFound = errors.New("run not found")
 )
 
 // LogRun is the run whose log a reader gets: the card's current run, or its latest when none
@@ -52,6 +54,25 @@ func (s *Service) RunLog(ctx context.Context, ref string, slot *int) (LogRun, er
 		return LogRun{}, fmt.Errorf("%w: card %s has no run with a log", ErrNoRunLog, card)
 	}
 	return r, err
+}
+
+// RunLogByID finds the log of the run with id. A run with no log (a card gate's check) has
+// none; an unknown id is ErrRunNotFound before the log is checked.
+func (s *Service) RunLogByID(ctx context.Context, id string) (LogRun, error) {
+	var r LogRun
+	err := s.store.DB().QueryRowContext(ctx,
+		`SELECT card_id, id, step, log, ended_at IS NULL FROM runs WHERE id = ?`, id).
+		Scan(&r.Card, &r.Run, &r.Step, &r.Path, &r.Running)
+	if errors.Is(err, sql.ErrNoRows) {
+		return LogRun{}, fmt.Errorf("%w: run %s", ErrRunNotFound, id)
+	}
+	if err != nil {
+		return LogRun{}, err
+	}
+	if r.Path == "" {
+		return LogRun{}, fmt.Errorf("%w: run %s has no log", ErrNoRunLog, id)
+	}
+	return r, nil
 }
 
 // RunEnded is how run id ended: its outcome, and whether it has ended at all.

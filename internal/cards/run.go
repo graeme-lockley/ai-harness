@@ -25,6 +25,58 @@ const (
 // Interrupted is the outcome of a run the server stopped before it reported.
 const Interrupted = "interrupted"
 
+// RunItem is one row of a card's run list: its facts, with no log path or summary, so a host
+// path never leaks through this seam.
+type RunItem struct {
+	ID        string
+	Column    string
+	Step      string
+	Kind      string
+	Attempt   int
+	StartedAt string
+	EndedAt   string
+	Outcome   string
+	ExitCode  *int
+	Model     string
+	HasLog    bool
+}
+
+// queryRunItems queries a card's runs; tests replace it to fail.
+var queryRunItems = func(ctx context.Context, db *sql.DB, cardID string) (*sql.Rows, error) {
+	return db.QueryContext(ctx,
+		`SELECT id, column_id, step, kind, attempt, started_at, COALESCE(ended_at, ''), COALESCE(outcome, ''),
+		        exit_code, model, log != ''
+		 FROM runs WHERE card_id = ? ORDER BY started_at DESC, rowid DESC`, cardID)
+}
+
+// Runs lists a card's runs, newest first. It returns an empty slice for a card with no runs.
+func (s *Service) Runs(ctx context.Context, ref string) ([]RunItem, error) {
+	c, err := s.Get(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := queryRunItems(ctx, s.store.DB(), c.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []RunItem{}
+	for rows.Next() {
+		var r RunItem
+		var exit sql.NullInt64
+		if err := rows.Scan(&r.ID, &r.Column, &r.Step, &r.Kind, &r.Attempt, &r.StartedAt, &r.EndedAt, &r.Outcome,
+			&exit, &r.Model, &r.HasLog); err != nil {
+			return nil, err
+		}
+		if exit.Valid {
+			code := int(exit.Int64)
+			r.ExitCode = &code
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
 // Workspaces says where command and agent steps run: at most Agents workspaces per project
 // under Dir (`$SYSTEM_HOME/workspaces`), with run logs under RunLogs (`$SYSTEM_HOME/runs`).
 // Agents is also the number of harness-wide agent slots.
