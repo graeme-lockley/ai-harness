@@ -246,21 +246,18 @@ export function boardHTML(b, ctx) {
 export function actionsHTML(c) {
   const inDraft = c.position.column === "draft";
   const closed = c.position.column === "closed";
-  const btn = (act, label, cls = "") => `<button data-act="${act}" class="${cls}">${label}</button>`;
+  const btn = (act, name, label, cls = "") =>
+    `<button data-act="${act}" class="${cls}" title="${label}" aria-label="${label}">${icon(name)}</button>`;
   const html = [];
   if (inDraft) {
-    html.push(btn("submit", "Submit", "primary"));
-    html.push(btn("delete", "Delete", "danger"));
+    html.push(btn("submit", "send", "Submit", "primary"));
+    html.push(btn("delete", "trash-2", "Delete", "danger"));
   }
-  if (c.awaiting) {
-    html.push(btn("pass", `Pass (${esc(c.awaiting)})`, "primary"));
-    html.push(btn("fail", `Fail (${esc(c.awaiting)})`, "danger"));
-  }
-  if (c.failed && !inDraft && !closed) html.push(btn("restart", "Restart", "primary"));
+  if (c.failed && !inDraft && !closed) html.push(btn("restart", "rotate-ccw", "Restart", "primary"));
   if (!closed) {
-    html.push(btn("top", "⇈ Top"), btn("up", "↑ Up"), btn("down", "↓ Down"));
+    html.push(btn("top", "chevrons-up", "Top"), btn("up", "arrow-up", "Up"), btn("down", "arrow-down", "Down"));
   }
-  html.push(btn("refresh", "⟳", "ghost"));
+  html.push(btn("refresh", "refresh-cw", "Refresh", "ghost"));
   return html.join("");
 }
 

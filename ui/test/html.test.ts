@@ -678,32 +678,46 @@ describe("dependency chips, index and drawer lists", () => {
 });
 
 describe("actionsHTML", () => {
-  test("draft cards get submit and reorder, closed get refresh only", () => {
+  test("draft cards get icon buttons for submit, delete, reorder and refresh", () => {
     const draft = actionsHTML(card({ position: { column: "draft" } }));
-    expect(draft).toContain(`data-act="submit" class="primary"`);
-    expect(draft).toContain(`data-act="delete" class="danger"`);
-    expect(draft).toContain(`data-act="top"`);
+    for (const [act, iconName, label] of [
+      ["submit", "send", "Submit"],
+      ["delete", "trash-2", "Delete"],
+      ["top", "chevrons-up", "Top"],
+      ["up", "arrow-up", "Up"],
+      ["down", "arrow-down", "Down"],
+      ["refresh", "refresh-cw", "Refresh"],
+    ] as const) {
+      expect(draft).toContain(`data-act="${act}"`);
+      expect(draft).toContain(`title="${label}" aria-label="${label}"`);
+      expect(draft).toContain(`lucide-${iconName}`);
+    }
     expect(draft).not.toContain(`data-act="restart"`);
-
-    const closed = actionsHTML(card({ position: { column: "closed" } }));
-    expect(closed).toBe(`<button data-act="refresh" class="ghost">⟳</button>`);
-    expect(closed).not.toContain(`data-act="delete"`);
   });
 
-  test("a card in the flow that has not failed offers no restart", () => {
+  test("closed cards get refresh only and no reorder glyphs", () => {
+    const closed = actionsHTML(card({ position: { column: "closed" } }));
+    expect(closed.match(/<button /g)?.length).toBe(1);
+    expect(closed).toContain(`data-act="refresh"`);
+    expect(closed).toContain("lucide-refresh-cw");
+    expect(closed).not.toContain(`data-act="delete"`);
+    expect(closed).not.toContain(`data-act="top"`);
+  });
+
+  test("Pass and Fail leave the toolbar for the now strip", () => {
     const open = actionsHTML(card({ awaiting: "review" }));
-    expect(open).toContain(`data-act="pass" class="primary"`);
-    expect(open).toContain(`data-act="fail" class="danger"`);
+    expect(open).not.toContain(`data-act="pass"`);
+    expect(open).not.toContain(`data-act="fail"`);
     expect(open).toContain(`data-act="up"`);
     expect(open).toContain(`data-act="down"`);
-    expect(open).toContain(`data-act="refresh" class="ghost"`);
     expect(open).not.toContain(`data-act="delete"`);
     expect(open).not.toContain(`data-act="restart"`);
   });
 
-  test("a failed card offers restart as the primary action", () => {
+  test("a failed card offers restart as a rotate-ccw primary action", () => {
     const failed = actionsHTML(card({ failed: true }));
-    expect(failed).toContain(`data-act="restart" class="primary"`);
+    expect(failed).toContain(`data-act="restart" class="primary" title="Restart" aria-label="Restart"`);
+    expect(failed).toContain("lucide-rotate-ccw");
   });
 
   test("a failed draft and a failed closed card still offer no restart", () => {
