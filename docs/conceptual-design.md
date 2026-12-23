@@ -1324,7 +1324,7 @@ harness branch check [--branch <name>] [--dir <path>]  # check the branch rebase
 harness branch rebase [--branch <name>] [--dir <path>] # rebase onto origin/main and push the branch with a lease
 harness park <card>                                # planned: pause after the current delegated phase
 harness interrupt <card>                           # planned: kill Pi now; harvest; awaiting_human; then edit
-harness move <card> --column <id>                  # planned: stranded → that column's ready
+harness move <card> --column <id>                  # stranded → that column's ready
 harness project add <github-url>                   # clone definitions; register in store if needed; serve
 harness project remove <name>                      # planned: soft: drain current columns, no pull/start; mark removed
 harness pause / resume                             # planned: drain allocations; stay up / allocate again
