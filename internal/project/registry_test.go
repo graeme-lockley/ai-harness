@@ -548,6 +548,40 @@ func TestStart_Errors(t *testing.T) {
 	}
 }
 
+func TestByName(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.remote(t, "acme/tools")
+	p, _, err := f.reg.Register(ctx, "https://github.com/acme/tools")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.reg.ByName(ctx, p.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ID != p.ID || got.Name != p.Name || got.State != StateServing ||
+		!reflect.DeepEqual(got.Boards, []string{"build"}) || got.Mirror.At.IsZero() {
+		t.Errorf("ByName = %+v, want %+v with boards and mirror", got, p)
+	}
+
+	if _, err := f.reg.ByName(ctx, "acme/none"); !errors.Is(err, ErrUnknownProject) || !strings.Contains(err.Error(), "acme/none is not registered") {
+		t.Errorf("unknown = %v, want ErrUnknownProject", err)
+	}
+
+	f.reg.errs[p.ID] = "pull failed"
+	got, err = f.reg.ByName(ctx, p.Name)
+	if err != nil || got.State != StateError || got.Error != "pull failed" {
+		t.Errorf("error state = %+v, %v", got, err)
+	}
+
+	f2 := newFixture(t)
+	f2.st.Close()
+	if _, err := f2.reg.ByName(ctx, "acme/tools"); err == nil || errors.Is(err, ErrUnknownProject) {
+		t.Errorf("closed store err = %v, want a database error", err)
+	}
+}
+
 func TestList_Errors(t *testing.T) {
 	ctx := context.Background()
 

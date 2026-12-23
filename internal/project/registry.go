@@ -462,6 +462,27 @@ func (r *Registry) boardIDs(id string) []string {
 	return ids
 }
 
+// ByName returns one registered project as List would report it. A name that is not
+// registered is ErrUnknownProject.
+func (r *Registry) ByName(ctx context.Context, name string) (Project, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	p, found, err := r.find(ctx, name)
+	if err != nil {
+		return Project{}, err
+	}
+	if !found {
+		return Project{}, fmt.Errorf("%w: %s is not registered", ErrUnknownProject, name)
+	}
+	p.Boards = r.boardIDs(p.ID)
+	p.Mirror = r.mirrors[p.ID]
+	if msg, ok := r.errs[p.ID]; ok {
+		p.State = StateError
+		p.Error = msg
+	}
+	return p, nil
+}
+
 // List returns registered projects in serving order.
 func (r *Registry) List(ctx context.Context) ([]Project, error) {
 	r.mu.Lock()
