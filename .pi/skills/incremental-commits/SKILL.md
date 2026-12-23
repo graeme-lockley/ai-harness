@@ -10,7 +10,8 @@ description: >-
 The **Task graph** on the card is the program. You are the interpreter.
 
 1. Find the next unticked Task whose dependencies (incoming edges) are ticked.
-2. Implement only that node. Tests for that node in the same commit.
+2. Implement only that node. Tests for that node in the same commit. A commit that adds,
+   moves or removes a package, module or seam updates `docs/codebase-map.md` in that commit.
 3. `git add` the files that node owns — not the whole tree “while you are here.”
 4. Commit with Conventional Commits and `Card: <guid>`.
 5. Tick that one box on `$HARNESS_CARD`.

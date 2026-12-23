@@ -25,7 +25,8 @@ a path: `echo "$HARNESS_FACTS"`, never `cat` it. You are already on
    a bare `--force`.
 3. Walk **Tasks** in order. For each unticked item: implement, add tests in the same change,
    run the **narrow** tests that prove that node (not the whole gate suite), commit, then
-   tick that one box on the card.
+   tick that one box on the card. A commit that adds, moves or removes a package, module or
+   seam updates `docs/codebase-map.md` in that same commit.
    If the card was sent back from `review`, read the Review and the unmet list in
    `## Sent back from review`, and add commits to `origin/<facts.branch>` to address them.
    Only `branch rebase` may rewrite the pushed branch; never run `git rebase` or

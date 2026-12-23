@@ -21,6 +21,8 @@ Write **Review** as a short report:
    asserted, not merely executed. A test that “covers” a line without checking behaviour is a fail.
 3. **Spine?** If behaviour or restart/land/evidence changed, Conceptual / Architecture /
    Technical / OpenAPI say the same thing as the code. If they disagree, fail.
+   Judge whether `docs/codebase-map.md` still matches any seam the change added, moved or
+   removed; a stale row is a fail.
 4. **Logs?** No credentials, tokens, or card bodies.
 5. **Git?** Conventional commits, `Card:` footer, branch is not main.
 
