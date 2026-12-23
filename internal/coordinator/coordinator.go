@@ -80,7 +80,8 @@ const (
 	Max  = 5 * time.Minute
 )
 
-// Loop is the coordinator loop.
+// Loop is the coordinator loop. It remembers which cards were waiting at a dependency gate on
+// each board's previous read so entering the waiting state is logged once.
 type Loop struct {
 	cards  Cards
 	boards Boards
@@ -91,10 +92,11 @@ type Loop struct {
 	after  func(time.Duration) <-chan time.Time
 	wake   chan struct{}
 
-	mu    sync.Mutex
-	woken map[string]bool
-	all   bool
-	pace  map[string]*pace
+	mu      sync.Mutex
+	woken   map[string]bool
+	all     bool
+	pace    map[string]*pace
+	waiting map[string]map[string]bool
 }
 
 // pace is one project's backoff.
@@ -108,6 +110,7 @@ func New(c Cards, b Boards, x Executor, log *slog.Logger) *Loop {
 	return &Loop{
 		cards: c, boards: b, exec: x, log: log, now: time.Now, after: time.After,
 		wake: make(chan struct{}, 1), woken: map[string]bool{}, pace: map[string]*pace{},
+		waiting: map[string]map[string]bool{},
 	}
 }
 
@@ -257,6 +260,22 @@ func (l *Loop) nextBoardMove(ctx context.Context, projectID string, b board.Load
 	if err != nil {
 		return Move{}, false, err
 	}
+	key := projectID + "/" + b.Ref.ID
+	prev := l.waiting[key]
+	now := map[string]bool{}
+	for _, c := range flow {
+		if !waitingAtGate(b.Board, c) {
+			continue
+		}
+		now[c.ID] = true
+		if prev[c.ID] {
+			continue
+		}
+		col, _, _ := b.Board.Column(c.Position.Column)
+		l.log.InfoContext(ctx, "card waiting", "card", c.ID, "column", c.Position.Column,
+			"step", col.Steps()[c.Step].Name, "waiting", c.DepsOpen, "reason", c.DepsReason)
+	}
+	l.waiting[key] = now
 	free, err := l.cards.FreeWorkspaces(ctx, projectID)
 	if err != nil {
 		return Move{}, false, err

@@ -914,6 +914,53 @@ columns:
 	}
 }
 
+func TestNextBoardMove_LogsWaitingOnce(t *testing.T) {
+	ctx := context.Background()
+	f := boardFixture(t, withDepsGate, "p1")
+	b := board.Loaded{Ref: board.BoardRef{ID: "build"}, Board: parse(t, withDepsGate)}
+	card := fc("a", "normal", "deps", "doing", 0, 0)
+	card.DepsOpen, card.DepsReason = 1, "waiting on dep"
+	f.cards.flow["p1"] = []cards.FlowCard{card}
+
+	for range 2 {
+		if m, ok, err := f.loop.nextBoardMove(ctx, "p1", b); err != nil || ok {
+			t.Fatalf("waiting card moved: %+v %v %v", m, ok, err)
+		}
+	}
+	recs := f.records(t, "card waiting")
+	if len(recs) != 1 {
+		t.Fatalf("card waiting records = %v", recs)
+	}
+	r := recs[0]
+	if r["level"] != "INFO" || r["card"] != "a" || r["column"] != "deps" || r["step"] != "dependencies" ||
+		r["waiting"] != float64(1) || r["reason"] != "waiting on dep" {
+		t.Errorf("card waiting record = %v", r)
+	}
+	if _, ok := r["title"]; ok {
+		t.Errorf("card waiting record carries a title: %v", r)
+	}
+	if _, ok := r["body"]; ok {
+		t.Errorf("card waiting record carries a body: %v", r)
+	}
+	if strings.Contains(f.logs.String(), `"title"`) || strings.Contains(f.logs.String(), `"body"`) {
+		t.Errorf("log carries card content: %s", f.logs.String())
+	}
+
+	flipped := card
+	flipped.DepsOpen, flipped.DepsReason = 0, ""
+	f.cards.flow["p1"] = []cards.FlowCard{flipped}
+	if m, ok, err := f.loop.nextBoardMove(ctx, "p1", b); err != nil || !ok || m != (Move{Check, "a"}) {
+		t.Fatalf("closed dependency did not reach check: %+v %v %v", m, ok, err)
+	}
+	f.cards.flow["p1"] = []cards.FlowCard{card}
+	if m, ok, err := f.loop.nextBoardMove(ctx, "p1", b); err != nil || ok {
+		t.Fatalf("waiting card moved again: %+v %v %v", m, ok, err)
+	}
+	if recs = f.records(t, "card waiting"); len(recs) != 2 {
+		t.Errorf("re-entering waiting logged %d records: %v", len(recs), recs)
+	}
+}
+
 func TestProject_WaitingEndsTheTurn(t *testing.T) {
 	ctx := context.Background()
 	f := boardFixture(t, withCardGate, "p1")
