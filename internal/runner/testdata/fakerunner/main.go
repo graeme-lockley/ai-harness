@@ -277,17 +277,24 @@ func serveSession(ctx context.Context, c *websocket.Conn, mode string, sessionMs
 			c.Close(websocket.StatusNormalClosure, "")
 			return 0
 		case "prompt", "steer", "follow_up":
-			send("ack", m.ID, nil)
+			if mode != "sess-hang" {
+				send("ack", m.ID, nil)
+			}
 			if mode == "sess-command" && m.Type == "prompt" {
 				event(map[string]any{"type": "agent_start"})
 				event(map[string]any{"type": "agent_settled", "aborted": false})
 			}
 		case "abort":
-			send("ack", m.ID, nil)
+			if mode != "sess-hang" {
+				send("ack", m.ID, nil)
+			}
 			if mode == "sess-command" {
 				event(map[string]any{"type": "agent_settled", "aborted": true})
 			}
 		case "command":
+			if mode == "sess-hang" {
+				continue
+			}
 			send("ack", m.ID, nil)
 			var cp struct {
 				Name string

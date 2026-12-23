@@ -65,9 +65,34 @@ type sessionPayload struct {
 	Resume       bool   `json:"resume"`
 }
 
+type promptPayload struct {
+	Text string `json:"text"`
+	Mode string `json:"mode"`
+}
+
+type commandPayload struct {
+	Name string         `json:"name"`
+	Args map[string]any `json:"args,omitempty"`
+}
+
+type commandResultPayload struct {
+	ID      string          `json:"id"`
+	Success bool            `json:"success"`
+	Data    json.RawMessage `json:"data,omitempty"`
+	Error   string          `json:"error,omitempty"`
+}
+
 type exitedPayload struct {
 	Code   int    `json:"code"`
 	Signal string `json:"signal,omitempty"`
+}
+
+// CommandResult is the answer to a session Command, correlated with the command request.
+type CommandResult struct {
+	ID      string
+	Success bool
+	Data    json.RawMessage
+	Error   string
 }
 
 // Session spawns a session-mode runner, waits for it to connect and ack the `session`
@@ -181,6 +206,7 @@ func (h *Hub) Session(ctx context.Context, spec SessionSpec) (*Session, error) {
 		hub: h, spec: spec, conn: conn, events: events, render: newRenderer(spec.Log), transcript: tr,
 		tok: tok, rendezvous: rendezvous, pid: pid, exited: exited,
 		out: make(chan SessionEvent, 64), done: make(chan struct{}),
+		acks: map[string]chan struct{}{}, cmds: map[string]chan CommandResult{},
 	}
 	h.log.InfoContext(ctx, "session runner started", "project", spec.Project, "pid", pid,
 		"model", spec.Model, "resume", spec.Resume)
@@ -206,7 +232,10 @@ type sessionRun struct {
 
 	writeMu sync.Mutex
 	mu      sync.Mutex
+	acks    map[string]chan struct{}
+	cmds    map[string]chan CommandResult
 	ending  bool
+	next    int
 	ended   bool
 }
 
@@ -281,6 +310,10 @@ loop:
 				r.render.line("pi: " + p.Line)
 				r.transcript.stderr(p.Line)
 				r.emit(SessionEvent{Kind: SessionEventPiStderr, Line: p.Line})
+			case "ack":
+				r.resolveAck(m.ID)
+			case "command_result":
+				r.resolveCommand(m)
 			case "exited":
 				var p exitedPayload
 				json.Unmarshal(m.Payload, &p)
@@ -342,4 +375,91 @@ func (s *Session) End() {
 	r.ending = true
 	r.mu.Unlock()
 	_ = r.send("end", "end", nil)
+}
+
+// Prompt sends a prompt, steer or follow_up for Pi and waits for the runner's ack.
+func (s *Session) Prompt(text, mode string) error {
+	r := s.r
+	return r.request("prompt", r.nextID("prompt"), promptPayload{Text: text, Mode: mode})
+}
+
+// Abort asks Pi to stop the current turn and waits for the runner's ack; Pi stays alive.
+func (s *Session) Abort() error {
+	r := s.r
+	return r.request("abort", r.nextID("abort"), nil)
+}
+
+// Command forwards a Pi RPC command and returns its matching command_result. A failed command
+// is a result with Success false and Error set, not a Go error.
+func (s *Session) Command(name string, args map[string]any) (CommandResult, error) {
+	r := s.r
+	id := r.nextID("command")
+	res := make(chan CommandResult, 1)
+	r.mu.Lock()
+	if r.ended {
+		r.mu.Unlock()
+		return CommandResult{}, errSessionEnded
+	}
+	r.cmds[id] = res
+	r.mu.Unlock()
+	_ = r.send("command", id, commandPayload{Name: name, Args: args})
+	select {
+	case result := <-res:
+		return result, nil
+	case <-r.done:
+		r.mu.Lock()
+		delete(r.cmds, id)
+		r.mu.Unlock()
+		return CommandResult{}, errSessionEnded
+	}
+}
+
+func (r *sessionRun) nextID(prefix string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.next++
+	return fmt.Sprintf("%s-%d", prefix, r.next)
+}
+
+func (r *sessionRun) request(typ, id string, payload any) error {
+	r.mu.Lock()
+	if r.ended {
+		r.mu.Unlock()
+		return errSessionEnded
+	}
+	ack := make(chan struct{})
+	r.acks[id] = ack
+	r.mu.Unlock()
+	_ = r.send(typ, id, payload)
+	select {
+	case <-ack:
+		return nil
+	case <-r.done:
+		r.mu.Lock()
+		delete(r.acks, id)
+		r.mu.Unlock()
+		return errSessionEnded
+	}
+}
+
+func (r *sessionRun) resolveAck(id string) {
+	r.mu.Lock()
+	ch := r.acks[id]
+	delete(r.acks, id)
+	r.mu.Unlock()
+	if ch != nil {
+		close(ch)
+	}
+}
+
+func (r *sessionRun) resolveCommand(m Message) {
+	var p commandResultPayload
+	_ = json.Unmarshal(m.Payload, &p)
+	r.mu.Lock()
+	ch := r.cmds[m.ID]
+	delete(r.cmds, m.ID)
+	r.mu.Unlock()
+	if ch != nil {
+		ch <- CommandResult{ID: m.ID, Success: p.Success, Data: p.Data, Error: p.Error}
+	}
 }

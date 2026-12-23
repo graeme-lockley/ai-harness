@@ -349,3 +349,148 @@ func TestSession_Stopped(t *testing.T) {
 		})
 	}
 }
+
+type recordedSessionMessage struct {
+	Type    string          `json:"type"`
+	ID      string          `json:"id"`
+	Payload json.RawMessage `json:"payload"`
+}
+
+func sessionMessages(t *testing.T, dir string) []recordedSessionMessage {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(dir, "session-commands.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []recordedSessionMessage
+	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		if line == "" {
+			continue
+		}
+		var m recordedSessionMessage
+		if err := json.Unmarshal([]byte(line), &m); err != nil {
+			t.Fatalf("bad session message %q: %v", line, err)
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+func TestSession_PromptAbortCommand(t *testing.T) {
+	h, logs := newHub(t, fake)
+	spec := sessionSpec(t, "sess-command")
+	s, err := h.Session(context.Background(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, gotEvents := collectSessionEvents(s)
+	if err := s.Prompt("change course", "steer"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Abort(); err != nil {
+		t.Fatal(err)
+	}
+	model, err := s.Command("set_model", map[string]any{"model": "other/model"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !model.Success || !strings.Contains(string(model.Data), `"name":"set_model"`) ||
+		!strings.Contains(string(model.Data), `"model":"other/model"`) {
+		t.Errorf("set_model result = %+v data=%s", model, model.Data)
+	}
+	refused, err := s.Command("compact", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refused.Success || refused.Error != "compact refused" || len(refused.Data) != 0 {
+		t.Errorf("compact result = %+v", refused)
+	}
+	s.End()
+	waitSessionDone(t, s)
+	evs := gotEvents()
+	last := evs[len(evs)-1]
+	if last.Kind != SessionEventPiEvent || !strings.Contains(string(last.Raw), `"aborted":true`) {
+		t.Errorf("abort event = %+v", evs)
+	}
+	msgs := sessionMessages(t, spec.Dir)
+	var prompt, abort *recordedSessionMessage
+	var commands []recordedSessionMessage
+	for i := range msgs {
+		switch msgs[i].Type {
+		case "prompt":
+			prompt = &msgs[i]
+		case "abort":
+			abort = &msgs[i]
+		case "command":
+			commands = append(commands, msgs[i])
+		}
+	}
+	if prompt == nil || string(prompt.Payload) != `{"text":"change course","mode":"steer"}` {
+		t.Errorf("prompt message = %+v", prompt)
+	}
+	if abort == nil || len(abort.Payload) != 0 {
+		t.Errorf("abort message = %+v", abort)
+	}
+	if len(commands) != 2 {
+		t.Fatalf("command messages = %+v", commands)
+	}
+	if model.ID != commands[0].ID || refused.ID != commands[1].ID {
+		t.Errorf("result ids = %q,%q command ids = %q,%q", model.ID, refused.ID, commands[0].ID, commands[1].ID)
+	}
+	if string(commands[0].Payload) != `{"name":"set_model","args":{"model":"other/model"}}` {
+		t.Errorf("set_model payload = %s", commands[0].Payload)
+	}
+	if string(commands[1].Payload) != `{"name":"compact"}` {
+		t.Errorf("compact payload = %s", commands[1].Payload)
+	}
+	if got := logs.records(t, "session runner exited"); len(got) != 1 || got[0]["reason"] != "ended by server" {
+		t.Errorf("finished records = %v", got)
+	}
+	if strings.Contains(logs.String(), "change course") || strings.Contains(logs.String(), "other/model") {
+		t.Errorf("logs contain prompt text: %s", logs.String())
+	}
+	if err := s.Prompt("late", "prompt"); !errors.Is(err, errSessionEnded) {
+		t.Errorf("Prompt after end err = %v", err)
+	}
+	if err := s.Abort(); !errors.Is(err, errSessionEnded) {
+		t.Errorf("Abort after end err = %v", err)
+	}
+	if _, err := s.Command("get_state", nil); !errors.Is(err, errSessionEnded) {
+		t.Errorf("Command after end err = %v", err)
+	}
+}
+
+func TestSession_StopWhileWaiting(t *testing.T) {
+	h, _ := newHub(t, fake)
+	spec := sessionSpec(t, "sess-hang")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s, err := h.Session(ctx, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	errCh := make(chan error, 2)
+	go func() { errCh <- s.Prompt("waiting", "prompt") }()
+	go func() {
+		_, err := s.Command("get_state", nil)
+		errCh <- err
+	}()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		b, _ := os.ReadFile(filepath.Join(spec.Dir, "session-commands.jsonl"))
+		if strings.Contains(string(b), `"type":"prompt"`) && strings.Contains(string(b), `"type":"command"`) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("waiting calls were not forwarded:\n%s", b)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	waitSessionDone(t, s)
+	for range 2 {
+		if err := <-errCh; !errors.Is(err, errSessionEnded) {
+			t.Errorf("waiting call err = %v", err)
+		}
+	}
+}
