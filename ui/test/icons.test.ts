@@ -11,6 +11,7 @@ describe("icons", () => {
       "git-branch",
       "git-merge",
       "hand",
+      "log-in",
       "refresh-cw",
       "settings",
       "sparkles",
@@ -42,6 +43,11 @@ describe("icons", () => {
     expect(sized).toContain('width="14"');
     expect(sized).toContain('height="14"');
     expect(sized).toContain('class="lucide lucide-bell awaiting"');
+  });
+
+  test("log-in is in the subset", () => {
+    expect(ICONS["log-in"]).toContain("<path");
+    expect(icon("log-in")).toContain('class="lucide lucide-log-in"');
   });
 
   test("icon() rejects an unknown name", () => {
