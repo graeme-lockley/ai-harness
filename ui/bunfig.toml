@@ -3,4 +3,6 @@ preload = ["./test/setup.ts"]
 coverage = true
 coverageThreshold = 1.0
 coverageSkipTestFiles = true
-coveragePathIgnorePatterns = ["src/main.js"]
+# Only the DOM wiring (src/main.js) and the process wrapper (server.ts) are ignored; logic
+# belongs in tested modules (handler.ts, guard.ts, src/api.js, ...).
+coveragePathIgnorePatterns = ["src/main.js", "server.ts"]
