@@ -332,7 +332,7 @@ func (c *conversation) run(ctx context.Context, exited <-chan struct{}) (execute
 				json.Unmarshal(m.Payload, &p)
 				c.send(rctx, "ack", m.ID, nil)
 				c.wait(exited)
-				if p.Outcome != execute.OK {
+				if p.Outcome != execute.OK && p.Outcome != execute.Unavailable {
 					p.Outcome = execute.Stuck
 				}
 				return c.end(p.Outcome, p.Summary)

@@ -115,6 +115,16 @@ describe("runSession", () => {
     expect(resultOf(h)).toEqual({ outcome: "stuck", summary: "provider said no" });
   });
 
+  test("an assistant error naming a gateway transport failure is unavailable", async () => {
+    const { h, exit, run } = setup("error-unavailable");
+    await run();
+    expect(await exit).toBe(0);
+    expect(resultOf(h)).toEqual({
+      outcome: "unavailable",
+      summary: "Request timed out.: Connect Timeout Error (attempted address: 192.168.1.114:4000, timeout: 10000ms) (UND_ERR_CONNECT_TIMEOUT)",
+    });
+  });
+
   test("an assistant error without a message", async () => {
     const { h, exit, run } = setup("error-silent");
     await run();

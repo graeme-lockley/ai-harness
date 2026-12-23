@@ -1,6 +1,7 @@
 // One run: dial the server, start Pi on `run`, forward its output, report the result.
 
 import { startPi, type Pi, type SpawnPi } from "./pi";
+import { classifyOutcome } from "./outcome";
 import { envelope, parse, type Envelope, type Outcome, type RunPayload } from "./protocol";
 
 export interface Options {
@@ -87,7 +88,7 @@ export function runSession(opts: Options): Promise<number> {
               case "agent_settled":
                 if (cancelled) result("stuck", "cancelled by the harness");
                 else if (rec.aborted) result("stuck", "pi run aborted");
-                else if (last?.stopReason === "error") result("stuck", last.errorMessage || "pi stopped with an error");
+                else if (last?.stopReason === "error") result(classifyOutcome(last.errorMessage), last.errorMessage || "pi stopped with an error");
                 else result("ok", "");
                 break;
             }

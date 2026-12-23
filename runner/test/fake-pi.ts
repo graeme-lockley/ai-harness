@@ -55,6 +55,8 @@ function prompt(id: string) {
     return;
   }
   if (mode === "error") assistant("error", "provider said no");
+  else if (mode === "error-unavailable")
+    assistant("error", "Request timed out.: Connect Timeout Error (attempted address: 192.168.1.114:4000, timeout: 10000ms) (UND_ERR_CONNECT_TIMEOUT)");
   else if (mode === "error-silent") assistant("error");
   else assistant("stop");
   out({ type: "agent_end", messages: [] });

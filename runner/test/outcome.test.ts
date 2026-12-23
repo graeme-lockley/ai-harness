@@ -1,0 +1,42 @@
+import { describe, expect, test } from "bun:test";
+import { classifyOutcome } from "../src/outcome";
+
+describe("classifyOutcome", () => {
+  test("every transport token is unavailable", () => {
+    for (const token of [
+      "UND_ERR_CONNECT_TIMEOUT",
+      "UND_ERR_BODY_TIMEOUT",
+      "UND_ERR_HEADERS_TIMEOUT",
+      "UND_ERR_SOCKET",
+      "ECONNREFUSED",
+      "ECONNRESET",
+      "ENOTFOUND",
+      "EHOSTUNREACH",
+      "fetch failed",
+    ]) {
+      expect(classifyOutcome(`request failed: ${token}`)).toBe("unavailable");
+    }
+  });
+
+  test("HTTP 502, 503, 504 and 529 are unavailable", () => {
+    expect(classifyOutcome("provider returned HTTP 502")).toBe("unavailable");
+    expect(classifyOutcome("503 Service Unavailable")).toBe("unavailable");
+    expect(classifyOutcome("status 504 gateway timeout")).toBe("unavailable");
+    expect(classifyOutcome("HTTP 529 overloaded")).toBe("unavailable");
+  });
+
+  test("Pi's retries failed wrapper carries the underlying failure", () => {
+    expect(classifyOutcome("retries failed: Connect Timeout Error (UND_ERR_CONNECT_TIMEOUT)")).toBe("unavailable");
+    expect(classifyOutcome("retries failed: 503 Service Unavailable")).toBe("unavailable");
+    expect(classifyOutcome("retries failed: provider said no")).toBe("stuck");
+  });
+
+  test("missing, empty, non-gateway and lookalike messages stay stuck", () => {
+    expect(classifyOutcome(undefined)).toBe("stuck");
+    expect(classifyOutcome("")).toBe("stuck");
+    expect(classifyOutcome("provider said no")).toBe("stuck");
+    expect(classifyOutcome("token budget 15020 exceeded")).toBe("stuck");
+    expect(classifyOutcome("HTTP 500 internal server error")).toBe("stuck");
+    expect(classifyOutcome('{"outcome":"stuck","summary":"cannot do it"}')).toBe("stuck");
+  });
+});

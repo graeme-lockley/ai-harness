@@ -224,6 +224,7 @@ func TestRun_Outcomes(t *testing.T) {
 		want   execute.AgentResult
 	}{
 		{"stuck", time.Minute, execute.AgentResult{Outcome: execute.Stuck, Summary: "the model fell over"}},
+		{"unavailable", time.Minute, execute.AgentResult{Outcome: execute.Unavailable, Summary: "gateway down (UND_ERR_CONNECT_TIMEOUT)"}},
 		{"odd", time.Minute, execute.AgentResult{Outcome: execute.Stuck}},
 		{"hang", 300 * time.Millisecond, execute.AgentResult{Outcome: execute.Stuck, Summary: "budget 300ms exceeded"}},
 		{"disconnect", time.Minute, execute.AgentResult{Outcome: execute.Stuck, Summary: "runner disconnected before it reported"}},
@@ -240,7 +241,7 @@ func TestRun_Outcomes(t *testing.T) {
 		if !strings.Contains(logOf(t, s), "harness: ") {
 			t.Errorf("%s: the log records how it ended:\n%s", tc.script, logOf(t, s))
 		}
-		if fin := logs.records(t, "agent finished"); len(fin) != 1 || fin[0]["outcome"] != "stuck" {
+		if fin := logs.records(t, "agent finished"); len(fin) != 1 || fin[0]["outcome"] != tc.want.Outcome {
 			t.Errorf("%s: agent finished = %v", tc.script, fin)
 		}
 		entries := decodeEntries(t, transcriptOf(t, s))
@@ -249,7 +250,7 @@ func TestRun_Outcomes(t *testing.T) {
 			continue
 		}
 		last := entries[len(entries)-1].Text
-		if !strings.HasPrefix(last, "agent finished: stuck") && last != res.Summary {
+		if !strings.HasPrefix(last, "agent finished: "+tc.want.Outcome) && last != res.Summary {
 			t.Errorf("%s: transcript ends in note %q, summary %q", tc.script, last, res.Summary)
 		}
 	}

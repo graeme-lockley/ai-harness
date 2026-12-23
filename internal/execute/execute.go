@@ -26,8 +26,9 @@ import (
 
 // Outcomes of a run.
 const (
-	OK    = "ok"
-	Stuck = "stuck"
+	OK          = "ok"
+	Stuck       = "stuck"
+	Unavailable = "unavailable"
 )
 
 // Paths inside a workspace; `.harness/` is excluded from git in every workspace.
@@ -140,7 +141,7 @@ type AgentSpec struct {
 	Transcript io.Writer
 }
 
-// AgentResult is how an agent run ended: OK or Stuck, with why it is stuck.
+// AgentResult is how an agent run ended: OK, Stuck or Unavailable, with why it is not ok.
 type AgentResult struct {
 	Outcome string
 	Summary string

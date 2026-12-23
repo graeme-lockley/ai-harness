@@ -10,6 +10,7 @@
 //	ok          events, a card edit, output with a summary and facts, result ok
 //	stuck       events, result stuck "the model fell over"
 //	giveup      output {"outcome":"stuck"}, result ok
+//	unavailable result with the model-gateway unavailable outcome
 //	odd         result with an unknown outcome
 //	hang        acks the run (and a cancel) but never reports
 //	slow        like ok, after FAKE_RUNNER_DELAY
@@ -181,6 +182,8 @@ func run() int {
 		os.WriteFile(os.Getenv("HARNESS_OUTPUT"), []byte(`{"summary":"did it","facts":{"agent":"yes"}}`), 0o644)
 	case "stuck":
 		outcome, summary = "stuck", "the model fell over"
+	case "unavailable":
+		outcome, summary = "unavailable", "gateway down (UND_ERR_CONNECT_TIMEOUT)"
 	case "giveup":
 		os.WriteFile(os.Getenv("HARNESS_OUTPUT"), []byte(`{"outcome":"stuck","summary":"cannot do it"}`), 0o644)
 	case "odd":
