@@ -496,6 +496,7 @@ type fixture struct {
 	exec  *fakeExec
 	cards *fakeCards
 	logs  *bytes.Buffer
+	nowMu sync.Mutex
 	now   time.Time
 }
 
@@ -520,8 +521,29 @@ func boardFixture(t *testing.T, yaml string, projects ...string) *fixture {
 	}
 	f := &fixture{cards: fake, exec: &fakeExec{}, logs: &bytes.Buffer{}, now: time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)}
 	f.loop = New(fake, stubBoards{pbs: pbs}, f.exec, slog.New(slog.NewJSONHandler(f.logs, nil)))
-	f.loop.now = func() time.Time { return f.now }
+	f.loop.now = f.clock
 	return f
+}
+
+// clock is the loop's clock seam, reading the fixture's protected now.
+func (f *fixture) clock() time.Time {
+	f.nowMu.Lock()
+	defer f.nowMu.Unlock()
+	return f.now
+}
+
+// advance moves the fixture's clock forward by d.
+func (f *fixture) advance(d time.Duration) {
+	f.nowMu.Lock()
+	f.now = f.now.Add(d)
+	f.nowMu.Unlock()
+}
+
+// current returns the fixture's clock.
+func (f *fixture) current() time.Time {
+	f.nowMu.Lock()
+	defer f.nowMu.Unlock()
+	return f.now
 }
 
 func (f *fixture) records(t *testing.T, msg string) []map[string]any {
@@ -645,7 +667,7 @@ func TestPass_BackoffAndWake(t *testing.T) {
 	}
 	var waits []time.Duration
 	for range 9 {
-		f.now = f.now.Add(time.Hour)
+		f.advance(time.Hour)
 		waits = append(waits, f.loop.pass(ctx))
 	}
 	want := []time.Duration{4 * time.Second, 8 * time.Second, 16 * time.Second, 32 * time.Second, 64 * time.Second, 128 * time.Second, 256 * time.Second, Max, Max}
@@ -653,7 +675,7 @@ func TestPass_BackoffAndWake(t *testing.T) {
 		t.Errorf("idle waits = %v, want %v", waits, want)
 	}
 
-	f.now = f.now.Add(time.Second)
+	f.advance(time.Second)
 	calls := len(f.cards.calls)
 	f.cards.answer("a")
 	f.cards.answer("a")
@@ -710,7 +732,7 @@ func TestPass_IdleProjectDoesNotPull(t *testing.T) {
 	if wait != 2*Base {
 		t.Errorf("first idle wait = %v, want %v", wait, 2*Base)
 	}
-	f.now = f.now.Add(wait)
+	f.advance(wait)
 	if wait2 := f.loop.pass(ctx); wait2 != 4*Base {
 		t.Errorf("second idle wait = %v, want %v", wait2, 4*Base)
 	}
@@ -883,7 +905,7 @@ func TestPass_ModelBackoff(t *testing.T) {
 		t.Errorf("unavailable card = %+v; want it in place and not running", c)
 	}
 	p := f.loop.pace["p1"]
-	if p.model != 2*ModelBase || !p.modelDue.Equal(f.now.Add(ModelBase)) {
+	if p.model != 2*ModelBase || !p.modelDue.Equal(f.current().Add(ModelBase)) {
 		t.Errorf("after first unavailable: model %v due %v", p.model, p.modelDue)
 	}
 	recs := f.records(t, "model unavailable")
@@ -909,7 +931,7 @@ func TestPass_ModelBackoff(t *testing.T) {
 		if wait := f.loop.pass(ctx); wait != want || len(f.exec.jobs) != jobs {
 			t.Fatalf("before retry %d: wait %v jobs %d, want %v and %d", i, wait, len(f.exec.jobs), want, jobs)
 		}
-		f.now = f.now.Add(want)
+		f.advance(want)
 		if wait := f.loop.pass(ctx); wait != Base || len(f.exec.jobs) != jobs+1 {
 			t.Fatalf("at retry %d: wait %v jobs %d, want %v and %d", i, wait, len(f.exec.jobs), Base, jobs+1)
 		}
@@ -917,8 +939,8 @@ func TestPass_ModelBackoff(t *testing.T) {
 			f.exec.finishResult(execute.Result{Outcome: execute.Unavailable, Summary: "still down"})
 			next := wants[i+1]
 			p := f.loop.pace["p1"]
-			if !p.modelDue.Equal(f.now.Add(next)) || p.model != min(2*next, Max) {
-				t.Errorf("after unavailable %d: model %v due %v, want %v and %v", i, p.model, p.modelDue, min(2*next, Max), f.now.Add(next))
+			if !p.modelDue.Equal(f.current().Add(next)) || p.model != min(2*next, Max) {
+				t.Errorf("after unavailable %d: model %v due %v, want %v and %v", i, p.model, p.modelDue, min(2*next, Max), f.current().Add(next))
 			}
 			recs := f.records(t, "model unavailable")
 			if len(recs) != i+2 || recs[len(recs)-1]["retry_in"] != next.String() {
@@ -948,7 +970,7 @@ func TestPass_ModelBackoffIsPerProject(t *testing.T) {
 	if wait := f.loop.pass(ctx); wait != Base || len(f.exec.jobs) != 1 || f.exec.jobs[0].Card != "b" {
 		t.Fatalf("another project's work waits for p1's model: wait %v jobs %v", wait, f.exec.jobs)
 	}
-	if p := f.loop.pace["p1"]; !p.modelDue.Equal(f.now.Add(ModelBase)) {
+	if p := f.loop.pace["p1"]; !p.modelDue.Equal(f.current().Add(ModelBase)) {
 		t.Errorf("p1 model due = %v", p.modelDue)
 	}
 	if p := f.loop.pace["p2"]; p.model != ModelBase || !p.modelDue.IsZero() {
@@ -971,7 +993,7 @@ func TestPass_ModelBackoffKeepsOtherMoves(t *testing.T) {
 	if got := f.cards.calls[len(f.cards.calls)-1]; got != "start h" {
 		t.Errorf("last call = %q, want start h", got)
 	}
-	if p := f.loop.pace["p1"]; !p.modelDue.Equal(f.now.Add(ModelBase)) {
+	if p := f.loop.pace["p1"]; !p.modelDue.Equal(f.current().Add(ModelBase)) {
 		t.Errorf("another move cleared the model backoff: due %v", p.modelDue)
 	}
 }
@@ -1015,8 +1037,8 @@ func TestRun_WakesAndStops(t *testing.T) {
 	f.cards.answer("a")
 	f.loop.Wake("p1")
 	waitFor(t, func() bool { f.cards.mu.Lock(); defer f.cards.mu.Unlock(); return len(f.cards.calls) >= 5 })
-	f.now = f.now.Add(time.Hour)
-	timer <- f.now
+	f.advance(time.Hour)
+	timer <- f.current()
 	waitFor(t, func() bool { mu.Lock(); defer mu.Unlock(); return len(waits) >= 3 })
 	cancel()
 	<-done
