@@ -4,6 +4,8 @@ import { esc } from "./html";
 
 const BINDINGS = [
   { action: "palette", label: "Command palette", display: "⌘K / Ctrl-K", bindings: [{ key: "k", mod: true }] },
+  { action: "quick-open", label: "Quick open file", display: "⌘P / Ctrl-P", bindings: [{ key: "p", mod: true }] },
+  { action: "save", label: "Save file", display: "⌘S / Ctrl-S", bindings: [{ key: "s", mod: true }] },
   { action: "next", label: "Next card", display: "j / ↓", bindings: [{ key: "j" }, { key: "ArrowDown" }] },
   { action: "prev", label: "Previous card", display: "k / ↑", bindings: [{ key: "k" }, { key: "ArrowUp" }] },
   { action: "next-column", label: "Next column", display: "l / →", bindings: [{ key: "l" }, { key: "ArrowRight" }] },
@@ -36,6 +38,8 @@ export function keyAction(e, { mode = "board" } = {}) {
 
   if (key === "Escape") return "escape";
   if (mod && key === "\\") return "toggle-panel";
+  if (mod && key.toLowerCase() === "p") return "quick-open";
+  if (mod && key.toLowerCase() === "s") return "save";
 
   if (mode === "palette") {
     if (key === "ArrowDown") return "next";

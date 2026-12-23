@@ -24,6 +24,8 @@ describe("shortcutMap", () => {
     }
     expect(map.map((m) => m.action)).toEqual([
       "palette",
+      "quick-open",
+      "save",
       "next",
       "prev",
       "next-column",
@@ -83,7 +85,7 @@ describe("shortcutHTML", () => {
       expect(html).toContain(entry.label);
     }
     expect(html.match(/class="keys-row"/g)?.length).toBe(shortcutMap().length);
-    for (const deferred of ["⌘S", "⌘Enter", "Space", "Peek", "then c"]) {
+    for (const deferred of ["⌘Enter", "Space", "Peek", "then c"]) {
       expect(html).not.toContain(deferred);
     }
   });
