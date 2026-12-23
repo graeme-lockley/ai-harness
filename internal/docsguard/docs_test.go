@@ -394,4 +394,3 @@ func TestAgentsListsSessionSkill(t *testing.T) {
 func TestReadmeDescribesSessionPrompt(t *testing.T) {
 	assertContains(t, ".ai-harness/README.md", "session", ".ai-harness/prompts/session.md")
 }
-
