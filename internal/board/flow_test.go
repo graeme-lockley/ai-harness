@@ -43,6 +43,25 @@ func TestColumnSteps(t *testing.T) {
 	}
 }
 
+func TestStep_WaitsOnDeps(t *testing.T) {
+	cases := []struct {
+		name string
+		step Step
+		want bool
+	}{
+		{"card gate requiring closed cards", Step{Name: "dependencies", Kind: Card, Require: &Require{Closed: []string{"depends_on"}}}, true},
+		{"card gate requiring only sections", Step{Name: "shape", Kind: Card, Require: &Require{Sections: []string{"Scope"}}}, false},
+		{"card gate with no require", Step{Name: "shape", Kind: Card}, false},
+		{"human step", Step{Name: ActionStep, Kind: Human}, false},
+		{"command step", Step{Name: "unit", Kind: Command}, false},
+	}
+	for _, tc := range cases {
+		if got := tc.step.WaitsOnDeps(); got != tc.want {
+			t.Errorf("%s: WaitsOnDeps = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestColumnKinds(t *testing.T) {
 	human, command, agent := &Action{Type: "human"}, &Action{Type: "command", Run: "x"}, &Action{Type: "agent", Prompt: "p.md"}
 	cases := []struct {

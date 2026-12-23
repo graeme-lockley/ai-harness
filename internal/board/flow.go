@@ -68,6 +68,12 @@ func (c Column) Steps() []Step {
 	return steps
 }
 
+// WaitsOnDeps reports whether the step is a `card` gate that requires the cards named by a
+// `closed` list field to be closed.
+func (s Step) WaitsOnDeps() bool {
+	return s.Kind == Card && s.Require != nil && len(s.Require.Closed) > 0
+}
+
 // CardGates lists the column's `card` gates in order.
 func (c Column) CardGates() []Gate {
 	var gates []Gate
