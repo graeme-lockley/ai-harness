@@ -22,6 +22,7 @@ import { keyAction, shortcutHTML } from "./keys";
 import { pickRun, runHeaderHTML, runPickerHTML, runState } from "./runs";
 import { ansiHTML } from "./ansi";
 import { entryHTML, exitCodeText, logBodyClass, nearBottom } from "./transcript";
+import { icon } from "./icons";
 
 // Card bodies are agent-written and agents read steerable repo content, so Mermaid is loaded
 // only when a card has a diagram, from the fixed /mermaid.js chunk configured with strict
@@ -1214,6 +1215,8 @@ document.addEventListener("keydown", async (e) => {
       break;
   }
 });
+
+$("panel-toggle").innerHTML = icon("panel-left");
 
 state.tickTimer = setInterval(() => { paintAgents(); paintCardElapsed(); paintRunElapsed(); }, 1000);
 loadBoards().catch((e) => { setConn(false, e.message); $("board").innerHTML = `<p class="message err">${esc(e.message)}</p>`; });

@@ -366,6 +366,49 @@ describe("header", () => {
   });
 });
 
+describe("project panel shell", () => {
+  test("the panel is a flex sibling of the board inside #app, never an overlay", () => {
+    expect(indexHTML).toContain(`<div id="app">`);
+    expect(indexHTML).toContain(`<main id="board"></main>`);
+    expect(indexHTML).toContain(`<aside id="panel" hidden aria-label="Panel">`);
+    expect(indexHTML).toContain(`id="panel-resize"`);
+    expect(indexHTML).toContain(`id="tabstrip"`);
+    expect(indexHTML).toContain(`id="panel-body"`);
+    expect(indexHTML).toContain(`id="panel-toggle"`);
+    expect(indexHTML.indexOf(`id="app"`)).toBeLessThan(indexHTML.indexOf(`id="board"`));
+    expect(indexHTML.indexOf(`id="board"`)).toBeLessThan(indexHTML.indexOf(`id="panel"`));
+  });
+
+  test("the panel sits beside the board with a hairline edge and no fixed overlay", () => {
+    expect(decl("#app", "display")).toBe("flex");
+    expect(decl("#app", "flex")).toBe("1");
+    expect(decl("#app", "min-height")).toBe("0");
+    expect(decl("main", "min-width")).toBe("0");
+    expect(decl("aside#panel", "flex")).toBe("0 0 auto");
+    expect(decl("aside#panel", "display")).toBe("flex");
+    expect(decl("aside#panel", "flex-direction")).toBe("column");
+    expect(decl("aside#panel", "background")).toBe("var(--card)");
+    expect(decl("aside#panel", "border-left")).toBe("1px solid var(--hairline)");
+    expect(decl("aside#panel", "position")).toBe("relative");
+    expect(decl("aside#panel", "box-shadow")).toBeUndefined();
+    expect(decl("aside#panel[hidden]", "display")).toBe("none");
+  });
+
+  test("the resize handle and tab strip are quiet tokens", () => {
+    expect(decl(".panel-resize", "cursor")).toBe("col-resize");
+    expect(decl(".panel-resize", "position")).toBe("absolute");
+    expect(decl(".tabstrip", "display")).toBe("flex");
+    expect(decl(".tabstrip", "overflow-x")).toBe("auto");
+    expect(decl(".tabstrip", "border-bottom")).toBe("1px solid var(--hairline)");
+    expect(decl(".tab-item", "display")).toBe("inline-flex");
+    expect(decl(".tab-item.active", "border-bottom-color")).toBe("var(--pine)");
+    expect(decl(".tab-label", "text-overflow")).toBe("ellipsis");
+    expect(decl(".tab-close", "color")).toBe("var(--muted)");
+    expect(decl("#panel-body", "flex")).toBe("1");
+    expect(decl("#panel-body", "min-height")).toBe("0");
+  });
+});
+
 describe("studio sheet", () => {
   test("the header carries icon actions and the meta line has state and a copyable id", () => {
     expect(decl(".drawer-head-actions", "display")).toBe("flex");

@@ -16,10 +16,18 @@
     <span id="pool-notice" class="notice" hidden></span>
     <span id="notice" class="notice" hidden></span>
     <span class="spacer"></span>
+    <button id="panel-toggle" class="ghost" title="Toggle panel" aria-label="Toggle panel"></button>
     <button id="new-card">New card</button>
   </header>
 
-  <main id="board"></main>
+  <div id="app">
+    <main id="board"></main>
+    <aside id="panel" hidden aria-label="Panel">
+      <div id="panel-resize" class="panel-resize" role="separator" aria-orientation="vertical" aria-label="Resize panel"></div>
+      <div id="tabstrip" class="tabstrip" role="tablist"></div>
+      <div id="panel-body"></div>
+    </aside>
+  </div>
 
   <div id="scrim" hidden></div>
   <aside id="drawer" hidden aria-label="Card">
