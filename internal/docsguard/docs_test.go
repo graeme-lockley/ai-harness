@@ -97,8 +97,8 @@ func TestAPIReadmeMatchesRestartContract(t *testing.T) {
 			t.Errorf("%s restart section: missing %q", rel, needle)
 		}
 	}
-	assertContains(t, rel, "`CardRef`", "`depends_on`", "`waiting_on`")
-	assertContains(t, "docs/api/openapi.yaml", "CardRestartRequest:", "enum: [action, publish]", "default: publish", "depends_on:", "waiting_on:")
+	assertContains(t, rel, "`CardRef`", "`depends_on`", "`waiting_on`", "`last_run`")
+	assertContains(t, "docs/api/openapi.yaml", "CardRestartRequest:", "enum: [action, publish]", "default: publish", "depends_on:", "waiting_on:", "last_run:")
 }
 
 func TestDocsReadmeHasNoTBDStatus(t *testing.T) {

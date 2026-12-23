@@ -190,7 +190,7 @@ components:
             board:
               description: |
                 Same shape as a board in GET /boards (Board in openapi.yaml). Its CardRef
-                entries carry depends_on and waiting_on.
+                entries carry depends_on, waiting_on and an optional last_run summary.
               type: object
 
     AgentsMessage:

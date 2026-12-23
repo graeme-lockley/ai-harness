@@ -60,8 +60,10 @@ store, registered projects; 503 when the store is unavailable), **`POST /project
 (register a project from its GitHub URL), **`GET /boards`** (every project's boards in
 priority order, with columns, WIP limits, a `full` flag, sub-columns and the cards in each —
 `CardRef`: title, priority, attempts, failed flag, the human step it awaits, the step it runs,
-its facts, `depends_on` (as declared) and `waiting_on` (dependencies not yet `closed`, or
-unresolved, ambiguous or cyclic) — plus the `draft`, `closed` and `stranded` holding columns;
+its facts, `depends_on` (as declared), `waiting_on` (dependencies not yet `closed`, or
+unresolved, ambiguous or cyclic) and an optional compact `last_run` summary (absent when the
+card has never run; no summary, log or exit code) — plus the `draft`, `closed` and `stranded`
+holding columns;
 invalid boards carry their
 errors; optional `project` and `board` filters, 404 when one matches nothing; `seq` is the
 store seq the snapshot was read at),
