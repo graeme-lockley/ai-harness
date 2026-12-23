@@ -24,7 +24,9 @@ Do **not** tick Tasks or Quality — those gates run later.
 
 1. **Restate the problem.** Quote the failing behaviour or the spec line. Name files with paths
    and function names. If the card's Context is thin, thicken it from the code you read.
-2. **Explore the code.** Read the functions you will change and their tests. Do not guess at
+2. **Explore the code.** Read `docs/codebase-map.md` first and explore only what it does not
+   answer. If the map was wrong or missing something you needed, say so in **Risks** so the
+   build fixes it. Read the functions you will change and their tests. Do not guess at
    call sites. Note existing seams (package vars, `Git` interfaces, `httptest`).
    Read design docs by section: list the headings (`rg -n '^#' docs/<file>.md`) and read the
    sections the card touches, not whole files. Do not re-read a file already in your context.
