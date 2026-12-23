@@ -13,7 +13,8 @@ columns:
       prompt: .ai-harness/prompts/plan.md
       budget: 60m
       escalation:
-        - { attempts: 2, model: reasoning }
+        - { attempts: 1, model: fast }
+        - { attempts: 1, model: reasoning }
     gates:
       - id: shape
         type: card
@@ -136,6 +137,7 @@ columns:
       budget: 20m
       # One attempt: review cannot change the branch, so a retry sees the same diff.
       escalation:
+        - { attempts: 1, model: fast }
         - { attempts: 1, model: reasoning }
     rework: { column: build }
     gates:
