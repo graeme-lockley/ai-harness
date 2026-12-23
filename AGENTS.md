@@ -1,5 +1,9 @@
 # Agent guide — ai-harness
 
+Read [`docs/codebase-map.md`](docs/codebase-map.md) before exploring the code: it has a row
+per package and module, the common recipes, and the traps. Update it in the same commit when
+you add, move or remove a package or module.
+
 Pi skills for this repo live in [`.pi/skills/`](.pi/skills/). Load them by reading the
 matching `SKILL.md` (RPC runs pass `--approve` so Pi can also auto-discover them):
 
