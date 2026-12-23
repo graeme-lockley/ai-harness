@@ -317,19 +317,41 @@ table), not as a silent coordinator guess.
 History is a **append-only sequence of events** per card, queryable via sync API (and optionally
 summarised on the board stream). Technical design owns storage and retention.
 
-Architecture freezes **what counts as an event** (minimum set):
+Architecture freezes **what counts as an event** (minimum set, the ten kinds `card_events.kind`
+allows):
 
 | Kind | When |
 |---|---|
 | `created` | `card new` or emit apply |
 | `transition` | column/sub-column change (including submit from draft, pull, start, publish, move from stranded, restart) |
-| `flag` | `failed`, `awaiting_human` set or cleared |
-| `attempt` | action/gate/publish attempt started or finished (`ok` / `stuck` / fail), with summary reference |
-| `facts` | facts map changed (keys written) |
+| `failed` | card marked failed |
+| `restart` | failed card restarted |
+| `answer` | human step answered (outcome and note; facts changes are a `facts` event) |
+| `run` | action/gate/publish/land attempt dispatched, finished or interrupted, with outcome |
+| `facts` | facts map changed, with the source (`run`, `answer` or `restart`) and the keys written, never values |
 | `content` | harvest or `card edit` changed stored content (hash or revision id, not necessarily full body) |
-| `allocation` | agent slot taken or released |
-| `intent` | irreversible intent recorded or resolved |
-| `lifecycle` | `interrupt`, `park` requested |
+| `reorder` | card reordered within its sub-column |
+| `rework` | card sent back to a rework target |
+
+Each frozen name above is a stored kind. The earlier `flag`, `attempt`, `allocation`, `intent`
+and `lifecycle` concepts are represented as follows rather than as kinds of their own:
+
+- **`flag` → `failed` and `restart`.** A failed card is a `failed` event, a restart a `restart`
+event (which clears `failed` and attempts). `awaiting_human` is not stored state: a card's
+`awaiting` is computed from the board, so it cannot have an event.
+- **`attempt` → `run`.** `run` covers dispatched, finished and interrupted attempts, including a
+card gate's in-process check. `answer` is the human-step equivalent and is listed beside it.
+- **`allocation` is not an event.** An agent slot is durable state on the card (`cards.slot`), and
+it only ever changes inside the same `Mutate` as a `transition`, `run`, `restart` or `rework`
+event; the server log records `slot taken` / `slot released`. Workspace binding is the same. No
+event duplicates it.
+- **`intent` is not an event.** The write-ahead intent for the only irreversible operation is the
+`runs` row written before the land starts (kind `land`), resolved when the run ends; restart
+recovery reads `runs`, not history.
+- **`lifecycle` is not an event.** `interrupt` is already a `run` event with
+`outcome = interrupted`. `park` does not exist yet, so it stays in later-slice prose; a later
+card adding it (or a slot ledger) must re-add the kind with its own migration rather than assume
+the frozen set already promises it.
 
 Run log lines are **not** history events; they are linked by attempt/run id. Clients that need
 prose open the log stream or a bounded log query.
