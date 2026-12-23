@@ -167,6 +167,22 @@ describe("covers and ribbons", () => {
 });
 
 
+describe("run picker and timed header", () => {
+  test("empty picker and header collapse like the cover shell", () => {
+    expect(decl(".run-picker", "display")).toBe("flex");
+    expect(decl(".run-picker:empty", "display")).toBe("none");
+    expect(decl(".run-head:empty", "display")).toBe("none");
+  });
+
+  test("run marks use pine, moss and rust, and the active row sits on pine-soft", () => {
+    expect(decl(".run-state.live", "color")).toBe("var(--pine)");
+    expect(decl(".run-state.ok", "color")).toBe("var(--moss)");
+    expect(decl(".run-state.bad", "color")).toBe("var(--rust)");
+    expect(decl(".run.active", "background")).toBe("var(--pine-soft)");
+    expect(decl(".run-head .elapsed", "font-variant-numeric")).toBe("tabular-nums");
+  });
+});
+
 describe("dependency threads", () => {
   test("the overlay covers the board without intercepting clicks", () => {
     expect(decl("main", "position")).toBe("relative");

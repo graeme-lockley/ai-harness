@@ -194,6 +194,23 @@ textarea { width: 100%; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, mon
 #d-edit { flex: 1; min-height: 400px; }
 pre#d-log, pre#d-raw { margin: 0; font: 12px/1.45 ui-monospace, Menlo, monospace; white-space: pre-wrap; word-break: break-word; }
 .log-head { display: flex; justify-content: space-between; align-items: center; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+.run-picker { display: flex; flex-direction: column; gap: var(--space-1); margin-bottom: var(--space-2); }
+.run-picker:empty, .run-head:empty { display: none; }
+.run { display: flex; align-items: center; gap: var(--space-2); width: 100%; text-align: left; font-size: 12px; padding: 4px 8px; border-color: transparent; background: transparent; color: var(--ink); font-variant-numeric: tabular-nums; }
+.run:hover { background: var(--well); }
+.run.active { background: var(--pine-soft); color: var(--pine); }
+.run-state { display: inline-flex; align-items: center; flex-shrink: 0; }
+.run-state.live { color: var(--pine); }
+.run-state.ok { color: var(--moss); }
+.run-state.bad { color: var(--rust); }
+.run-head { margin-bottom: var(--space-2); padding: 6px 8px; border: 1px solid var(--hairline); border-radius: var(--r-ctl); background: var(--card); font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.run-head .run-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); }
+.run-head .sep { color: var(--faint); }
+.run-head .step { color: var(--ink); font-weight: 500; }
+.run-head .model { color: var(--muted); }
+.run-head .attempt { color: var(--rust); }
+.run-head .started, .run-head .ended { color: var(--muted); }
+.run-head .elapsed { font-variant-numeric: tabular-nums; color: var(--ink); margin-left: 0; }
 dialog { border: 1px solid var(--hairline); border-radius: var(--r-ctl); width: min(720px, 90vw); }
 dialog form { display: flex; flex-direction: column; gap: 10px; }
 dialog label { display: flex; flex-direction: column; gap: 4px; font-weight: 600; font-size: 13px; }
