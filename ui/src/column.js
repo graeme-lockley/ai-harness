@@ -12,6 +12,15 @@ export const displayName = (id) =>
 
 const SUB_COLUMNS = ["ready", "doing", "done", "published"];
 
+// SUB_ICON is the shared state mark for each sub-column: the board stepper, the drawer meta
+// line and any future plan header read the same map.
+export const SUB_ICON = Object.freeze({
+  ready: "circle",
+  doing: "circle-dot",
+  done: "check",
+  published: "upload",
+});
+
 // occupancy is the same sum internal/httpserver/boards.go toColumn feeds to Column.Open for
 // `full`: all four sub-columns count against WIP.
 export const occupancy = (col) => SUB_COLUMNS.reduce((n, sub) => n + (col[sub]?.length || 0), 0);

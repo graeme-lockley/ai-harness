@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ACTION_ICON, actionMark, displayName, fill, gateSummary, occupancy, wipText } from "../src/column";
+import { ACTION_ICON, SUB_ICON, actionMark, displayName, fill, gateSummary, occupancy, wipText } from "../src/column";
 import { icon } from "../src/icons";
 
 const card = (id: string) => ({ id, title: id });
@@ -47,6 +47,10 @@ describe("column vocabulary", () => {
     }
     expect(actionMark({})).toBe("");
     expect(actionMark({ action: "robot" })).toBe("");
+  });
+
+  test("SUB_ICON names the state icon for each sub-column", () => {
+    expect(SUB_ICON).toEqual({ ready: "circle", doing: "circle-dot", done: "check", published: "upload" });
   });
 
   test("gateSummary counts gates and says no gates when the list is empty", () => {
