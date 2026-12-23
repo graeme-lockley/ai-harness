@@ -228,6 +228,7 @@ func TestGetBoards(t *testing.T) {
 			{Column: "implement", SubColumn: "doing"}: {{ID: "c3", Failed: true}, {ID: "c4"}},
 			{Column: cards.Draft}:                     {{ID: "d1"}},
 			{Column: cards.Closed}:                    {{ID: "x1"}},
+			{Column: cards.Stranded}:                  {{ID: "s1"}},
 		},
 		"ideas": {{Column: cards.Draft}: {{ID: "d2"}}},
 	}, seq: 42}
@@ -270,7 +271,8 @@ func TestGetBoards(t *testing.T) {
 	if intake.Full || !impl.Full || archive.Full {
 		t.Errorf("full: intake %v implement %v archive %v", intake.Full, impl.Full, archive.Full)
 	}
-	if len(b[0].Draft) != 1 || b[0].Draft[0].Id != "d1" || len(b[0].Closed) != 1 || len(b[0].Stranded) != 0 {
+	if len(b[0].Draft) != 1 || b[0].Draft[0].Id != "d1" || len(b[0].Closed) != 1 ||
+		len(b[0].Stranded) != 1 || b[0].Stranded[0].Id != "s1" {
 		t.Errorf("holding columns = %+v %+v %+v", b[0].Draft, b[0].Closed, b[0].Stranded)
 	}
 	if len(b[1].Draft) != 1 || b[1].Draft[0].Id != "d2" {
@@ -286,7 +288,7 @@ func TestGetBoards(t *testing.T) {
 	if b[1].State != api.BoardStateInvalid || len(b[1].Errors) != 1 || len(b[1].Columns) != 0 || b[1].Entry != "" {
 		t.Errorf("invalid board = %+v", b[1])
 	}
-	for _, want := range []string{`"stranded": []`, `"wip": null`, `"ready": []`} {
+	for _, want := range []string{`"wip": null`, `"ready": []`} {
 		if !strings.Contains(rec.Body.String(), want) {
 			t.Errorf("body missing %s", want)
 		}
@@ -443,6 +445,11 @@ func (s *stubCards) Answer(_ context.Context, ref string, req cards.AnswerReques
 
 func (s *stubCards) Reorder(_ context.Context, ref, dir string) (cards.Card, error) {
 	s.got = append(s.got, "reorder "+ref+" "+dir)
+	return s.card, s.err
+}
+
+func (s *stubCards) Move(_ context.Context, ref, column string) (cards.Card, error) {
+	s.got = append(s.got, "move "+ref+" "+column)
 	return s.card, s.err
 }
 
@@ -698,6 +705,56 @@ func TestRestartCard(t *testing.T) {
 	}
 }
 
+func TestMoveCard(t *testing.T) {
+	cs := &stubCards{card: sampleCard}
+	rec := do(t, cardServer(cs), "POST", "/cards/74b3/move", `{"column":"intake"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+	}
+	if len(cs.got) != 1 || cs.got[0] != "move 74b3 intake" {
+		t.Errorf("calls = %q", cs.got)
+	}
+	var c api.Card
+	if err := json.Unmarshal(rec.Body.Bytes(), &c); err != nil || c.Id != sampleCard.ID ||
+		c.Position.Column != "intake" || c.Position.SubColumn == nil || *c.Position.SubColumn != api.CardPositionSubColumnReady {
+		t.Errorf("card = %+v %v", c, err)
+	}
+}
+
+func TestMoveCard_Errors(t *testing.T) {
+	srv := cardServer(&stubCards{})
+	for _, body := range []string{``, `nope`, `{}`, `{"column":""}`, `{"column":"   "}`} {
+		rec := do(t, srv, "POST", "/cards/74b3/move", body)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_request") {
+			t.Errorf("%q: %d %s", body, rec.Code, rec.Body.String())
+		}
+	}
+	for _, tc := range []struct {
+		err    error
+		status int
+		code   string
+	}{
+		{cards.ErrCardNotFound, http.StatusNotFound, "card_not_found"},
+		{cards.ErrUnknownColumn, http.StatusNotFound, "unknown_column"},
+		{cards.ErrNotStranded, http.StatusConflict, "not_stranded"},
+		{cards.ErrColumnFull, http.StatusConflict, "column_full"},
+		{cards.ErrWrongPosition, http.StatusConflict, "wrong_position"},
+		{cards.ErrInvalidBoard, http.StatusConflict, "invalid_board"},
+		{cards.ErrAmbiguousCard, http.StatusConflict, "ambiguous_card"},
+	} {
+		rec := do(t, cardServer(&stubCards{err: fmt.Errorf("wrapped: %w", tc.err)}), "POST", "/cards/74b3/move", `{"column":"intake"}`)
+		var e api.Error
+		if rec.Code != tc.status || json.Unmarshal(rec.Body.Bytes(), &e) != nil || e.Error.Code != tc.code {
+			t.Errorf("%v: %d %s", tc.err, rec.Code, rec.Body.String())
+		}
+	}
+	rec := do(t, cardServer(nil), "POST", "/cards/74b3/move", `{"column":"intake"}`)
+	var e api.Error
+	if rec.Code != http.StatusServiceUnavailable || json.Unmarshal(rec.Body.Bytes(), &e) != nil || e.Error.Code != "store_unavailable" {
+		t.Errorf("store unavailable: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestCardAwaiting(t *testing.T) {
 	doing := sampleCard
 	doing.Position, doing.Awaiting = cards.Position{Column: "intake", SubColumn: "doing"}, "review"
@@ -780,7 +837,7 @@ func TestCardRoutes_StoreUnavailable(t *testing.T) {
 	srv := cardServer(nil)
 	for _, tc := range []struct{ method, path string }{
 		{"POST", "/cards"}, {"GET", "/cards/a"}, {"DELETE", "/cards/a"}, {"PUT", "/cards/a/content"}, {"POST", "/cards/a/submit"},
-		{"POST", "/cards/a/answer"}, {"POST", "/cards/a/reorder"}, {"POST", "/cards/a/restart"},
+		{"POST", "/cards/a/answer"}, {"POST", "/cards/a/reorder"}, {"POST", "/cards/a/move"}, {"POST", "/cards/a/restart"},
 	} {
 		if rec := do(t, srv, tc.method, tc.path, "{}"); rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "store_unavailable") {
 			t.Errorf("%s %s: %d %s", tc.method, tc.path, rec.Code, rec.Body.String())
@@ -798,6 +855,7 @@ func TestCardErrors(t *testing.T) {
 		{project.ErrUnknownProject, http.StatusNotFound, "unknown_project"},
 		{project.ErrUnknownBoard, http.StatusNotFound, "unknown_board"},
 		{cards.ErrCardNotFound, http.StatusNotFound, "card_not_found"},
+		{cards.ErrUnknownColumn, http.StatusNotFound, "unknown_column"},
 		{project.ErrAmbiguousBoard, http.StatusConflict, "ambiguous_board"},
 		{cards.ErrAmbiguousCard, http.StatusConflict, "ambiguous_card"},
 		{cards.ErrCardExists, http.StatusConflict, "card_exists"},
@@ -809,6 +867,8 @@ func TestCardErrors(t *testing.T) {
 		{cards.ErrColumnFull, http.StatusConflict, "column_full"},
 		{cards.ErrNotAwaitingAnswer, http.StatusConflict, "not_awaiting_answer"},
 		{cards.ErrNotFailed, http.StatusConflict, "not_failed"},
+		{cards.ErrNotStranded, http.StatusConflict, "not_stranded"},
+		{cards.ErrWrongPosition, http.StatusConflict, "wrong_position"},
 		{errors.New("disk full"), http.StatusInternalServerError, "internal"},
 	}
 	for _, tc := range cases {

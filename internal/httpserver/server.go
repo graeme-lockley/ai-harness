@@ -39,6 +39,7 @@ type CardService interface {
 	Delete(ctx context.Context, ref string) error
 	Answer(ctx context.Context, ref string, req cards.AnswerRequest) (cards.Card, error)
 	Reorder(ctx context.Context, ref, dir string) (cards.Card, error)
+	Move(ctx context.Context, ref, column string) (cards.Card, error)
 	Restart(ctx context.Context, ref string, req cards.RestartRequest) (cards.Card, error)
 	Positions(ctx context.Context, projectID, boardID string) (cards.Positions, error)
 	Seq(ctx context.Context) (int64, error)
@@ -75,6 +76,7 @@ func New(snap *runtime.Snapshot, projects ProjectRegistrar, boards BoardLister, 
 	s.mux.HandleFunc("POST /cards/{ref}/submit", s.handleSubmitCard)
 	s.mux.HandleFunc("POST /cards/{ref}/answer", s.handleAnswerCard)
 	s.mux.HandleFunc("POST /cards/{ref}/reorder", s.handleReorderCard)
+	s.mux.HandleFunc("POST /cards/{ref}/move", s.handleMoveCard)
 	s.mux.HandleFunc("POST /cards/{ref}/restart", s.handleRestartCard)
 	s.mux.HandleFunc("GET /agents", s.handleGetAgents)
 	s.mux.HandleFunc("PUT /agents", s.handleSetAgents)
@@ -253,6 +255,20 @@ func (s *Server) handleReorderCard(w http.ResponseWriter, r *http.Request) {
 	writeCard(w, http.StatusOK, c, err)
 }
 
+func (s *Server) handleMoveCard(w http.ResponseWriter, r *http.Request) {
+	if s.cards == nil {
+		writeError(w, http.StatusServiceUnavailable, "store_unavailable", "the store is not open")
+		return
+	}
+	var req api.CardMoveRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Column) == "" {
+		writeError(w, http.StatusBadRequest, "invalid_request", "body must be JSON with column")
+		return
+	}
+	c, err := s.cards.Move(r.Context(), r.PathValue("ref"), req.Column)
+	writeCard(w, http.StatusOK, c, err)
+}
+
 func (s *Server) handleRestartCard(w http.ResponseWriter, r *http.Request) {
 	if s.cards == nil {
 		writeError(w, http.StatusServiceUnavailable, "store_unavailable", "the store is not open")
@@ -294,6 +310,8 @@ func cardError(w http.ResponseWriter, err error) bool {
 		writeError(w, http.StatusNotFound, "unknown_board", err.Error())
 	case errors.Is(err, cards.ErrCardNotFound):
 		writeError(w, http.StatusNotFound, "card_not_found", err.Error())
+	case errors.Is(err, cards.ErrUnknownColumn):
+		writeError(w, http.StatusNotFound, "unknown_column", err.Error())
 	case errors.Is(err, project.ErrAmbiguousBoard):
 		writeError(w, http.StatusConflict, "ambiguous_board", err.Error())
 	case errors.Is(err, cards.ErrAmbiguousCard):
@@ -316,6 +334,10 @@ func cardError(w http.ResponseWriter, err error) bool {
 		writeError(w, http.StatusConflict, "not_awaiting_answer", err.Error())
 	case errors.Is(err, cards.ErrNotFailed):
 		writeError(w, http.StatusConflict, "not_failed", err.Error())
+	case errors.Is(err, cards.ErrNotStranded):
+		writeError(w, http.StatusConflict, "not_stranded", err.Error())
+	case errors.Is(err, cards.ErrWrongPosition):
+		writeError(w, http.StatusConflict, "wrong_position", err.Error())
 	case err != nil:
 		writeError(w, http.StatusInternalServerError, "internal", err.Error())
 	default:
