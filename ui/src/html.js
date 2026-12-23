@@ -146,14 +146,9 @@ export function cardHTML(c, where, { selected, positions, now = Date.now() } = {
 
   let meta = "";
   if (f === "compact") {
-    const bits = [];
-    if (c.priority === "high") bits.push('<span class="prio" aria-label="high"></span>');
     if (c.depends_on?.length) {
-      bits.push(
-        `<span class="dep-count" title="${c.depends_on.length} dependencies">${icon("link", { size: 14 })}${c.depends_on.length}</span>`,
-      );
+      meta = `<span class="dep-count" title="${c.depends_on.length} dependencies">${icon("link", { size: 14 })}${c.depends_on.length}</span>`;
     }
-    meta = bits.join("");
   } else if (f === "hero") {
     const bits = [];
     if (run.model) bits.push(`<span class="model">${esc(run.model)}</span>`);
@@ -185,7 +180,8 @@ export function cardHTML(c, where, { selected, positions, now = Date.now() } = {
   }
   const metaHTML = meta ? `<div class="m">${meta}</div>` : "";
   const cover = sub === "doing" ? `<div class="cover" data-id="${esc(c.id)}"></div>` : "";
-  return `<div class="${cls.join(" ")}" data-id="${c.id}" tabindex="0"><div class="t">${esc(c.title)}</div>${metaHTML}${cover}</div>`;
+  const prio = c.priority === "high" ? '<span class="prio" aria-label="high"></span>' : "";
+  return `<div class="${cls.join(" ")}" data-id="${c.id}" tabindex="0"><div class="t">${prio}${esc(c.title)}</div>${metaHTML}${cover}</div>`;
 }
 
 // The per-state icon table. The header stepper carries the icons and counts; the body shows

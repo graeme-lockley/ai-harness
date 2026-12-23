@@ -137,7 +137,8 @@ red danger, and the issue-page drawer.
   in flow order, separated by a hairline and keeping their per-state left
   rail. Empty groups collapse rather than rendering band sentences.
 - **Cards.** Derived faces per sub-column (`ui/src/card.js` + `html.js`):
-  ready/holding compact (title, ochre priority dot iff high, dependency count);
+  every face leads its title with the ochre priority dot iff high;
+  ready/holding compact (title, dependency count);
   doing hero (pine edge, model · step · live elapsed, `×n` past attempt 1);
   done/published evidence (state icon + fact gems); failed (rust edge,
   `outcome · step`, `×n` past attempts 1, facts); awaiting (ochre edge, hand

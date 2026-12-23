@@ -142,7 +142,7 @@ aside#drawer[hidden] { display: none; }
 .drawer-title { min-width: 0; }
 .drawer-head-actions { display: flex; align-items: center; gap: var(--space-2); flex-shrink: 0; }
 .d-title { font-size: 18px; font-weight: 600; overflow-wrap: anywhere; }
-.d-title .prio { margin-right: 6px; vertical-align: middle; }
+.d-title .prio, .card .t .prio { margin-right: 6px; vertical-align: middle; }
 .d-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; font-size: 12px; color: var(--muted); margin-top: 2px; }
 .d-meta .sep { color: var(--faint); }
 .d-sub { display: inline-flex; align-items: center; gap: 2px; }

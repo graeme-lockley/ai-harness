@@ -83,11 +83,21 @@ describe("cardHTML, listHTML, holdingHTML", () => {
 
     const marked = cardHTML(card({ priority: "high", depends_on: ["a", "b"] }), "build/ready", ctx());
     expect(marked).toContain(`class="card face-compact"`);
-    expect(marked).toContain(`<span class="prio" aria-label="high"></span>`);
+    expect(marked).toContain(`<div class="t"><span class="prio" aria-label="high"></span>Make the web UI testable</div>`);
     expect(marked).toContain(`<span class="dep-count" title="2 dependencies">`);
     expect(marked).toContain("lucide-link");
     expect(marked).toContain(">2</span>");
     expect(marked).not.toContain("high</span>");
+  });
+
+  test("every face leads its title with the priority dot iff high", () => {
+    const dot = `<div class="t"><span class="prio" aria-label="high"></span>Make the web UI testable</div>`;
+    const high = { priority: "high" };
+    expect(cardHTML(card({ ...high, running: "build", last_run: RUN }), "build/doing", ctx(null, {}, NOW))).toContain(dot);
+    expect(cardHTML(card({ ...high, awaiting: "review" }), "review/doing", ctx())).toContain(dot);
+    expect(cardHTML(card({ ...high, failed: true, last_run: { ...RUN, outcome: "failed" } }), "build/ready", ctx())).toContain(dot);
+    expect(cardHTML(card({ ...high }), "build/done", ctx())).toContain(dot);
+    expect(cardHTML(card({ running: "build", last_run: RUN }), "build/doing", ctx(null, {}, NOW))).not.toContain("prio");
   });
 
   test("compact faces also cover doing cards without a live run and keep selection and flash", () => {
