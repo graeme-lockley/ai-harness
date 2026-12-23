@@ -62,6 +62,7 @@ two-word command name (hyphenate it as `harness-server`) — a docs guard reject
 | `ui/src/markdown.js` | Sanitised card markdown rendering | `renderMarkdown` | `bun test` pure | DOMPurify every HTML sink; raw textarea shows `c.file` untouched |
 | `ui/src/mermaid-entry.js` | Lazy Mermaid chunk entry, strict security level | entry module | exercised via bundle/diagram tests | separate chunk so boards without diagrams skip the library |
 | `ui/src/notice.js` | Fading inline notice | `showNotice` | injected timer functions in `bun test` | timer seam only |
+| `ui/src/panel.js` | Project panel chrome model: open/closed, width clamp, per-project storage | `panelKey`, `clampWidth`, `loadPanel`, `savePanel` | `bun test` pure with a stub storage | `main.js` only applies the values to the DOM |
 | `ui/src/palette.js` | Command palette model, matching and row markup | palette model, row builders | `bun test` pure | `main.js` owns input and dispatch |
 | `ui/src/runs.js` | Log tab run picker and timed run header vocabulary | run/picker builders | `bun test` pure | `main.js` owns sockets and timers |
 | `ui/src/seats.js` | Agent pool seat rules and stepper | `seatModel`, stepper helpers | `bun test` pure with injected clock/board | no per-card fetches |
