@@ -46,6 +46,15 @@ Before finishing a Go change:
 
 CI enforces this via the `go` job running `scripts/check-coverage.sh`.
 
+### TypeScript coverage
+
+`runner/` and `ui/` are held to **100% of lines and functions** by their `bunfig.toml`
+(`coverageThreshold = 1.0`). `./scripts/check-coverage.sh` runs them unless `SKIP_RUNNER=1`,
+and CI runs them in the `runner` and `ui` jobs. The only exempt files are the DOM wiring
+`ui/src/main.js` and the process wrapper `ui/server.ts`; logic belongs in tested modules
+(`ui/handler.ts`, `ui/guard.ts`, `ui/src/api.js`, …). Add or update tests in the same slice
+as the code, and do not hand off with uncovered branches.
+
 ## Server logging
 
 Follow **Server logging** in `docs/technical-design.md`: inject the `*slog.Logger`, log every

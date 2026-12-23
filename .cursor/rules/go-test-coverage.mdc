@@ -1,9 +1,9 @@
 ---
-description: Require 100% Go statement coverage on every change
+description: Require 100% Go statement and TypeScript line/function coverage on every change
 alwaysApply: true
 ---
 
-# Go test coverage
+# Test coverage
 
 This repo requires **100% statement coverage** for all Go packages with statements.
 Generated `*.gen.go` files (from `go generate`, e.g. `api/api.gen.go`) are excluded; every
@@ -15,5 +15,12 @@ When changing Go code:
 2. Run `./scripts/check-coverage.sh` before considering the work done.
 3. Extract `run(...)` from `cmd/*/main.go`; inject seams (`osExit`, listen/serve, getenv, LookPath) instead of leaving `main` or OS calls untested.
 4. Do not leave error paths or CLI flag branches uncovered.
+
+This repo also requires **100% of lines and functions** for the TypeScript trees `runner/`
+and `ui/`, enforced by their `bunfig.toml` (`coverageThreshold = 1.0`).
+`./scripts/check-coverage.sh` runs both suites unless `SKIP_RUNNER=1`; CI runs them in the
+`runner` and `ui` jobs. The only exempt files are the DOM wiring `ui/src/main.js` and the
+process wrapper `ui/server.ts` — logic belongs in tested modules (`ui/handler.ts`,
+`ui/guard.ts`, `ui/src/api.js`, …). Ship tests with TypeScript changes too.
 
 Fail the task if coverage is below 100% — do not defer tests.
