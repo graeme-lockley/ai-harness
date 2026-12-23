@@ -91,7 +91,22 @@ and **`GET /logs?card=|slot=|run=[&limit=][&format=]`** (the end of a card's cur
 run log, or one run's log by id, at most 1 MiB; `format=transcript` returns an agent run's
 `entries` with `format: "transcript"`, rebuilding an ended run's missing transcript from its saved
 Pi events on first read and caching it on the run, and falls back to the text log with
-`format: "text"` on a command, gate or land run).
+`format: "text"` on a command, gate or land run),
+**`GET /session/tree?project=&path=`** (one directory level of the project's session
+workspace: `entries` of `name`, `path`, `kind`, `size`, `git` and `ignored`; `.git` is never
+listed and directories sort first, then names), **`GET /session/file?project=&path=[&raw=1]`**
+(`path`, `size`, `version` as the SHA-256 of the bytes, `binary`, `truncated` and at most 1 MiB
+of `content`; `raw=1` streams the bytes with a sniffed content type, `nosniff`, HTML/SVG as
+`text/plain` and inline disposition for images), **`PUT /session/file?project=&path=`**
+(atomic write of `{content, base_version}` keeping the file mode, creating parents and
+returning the new `version`; `base_version: ""` creates and refuses an existing file with 409
+`file_exists`, a mismatch is 409 `stale_file` carrying the current version, and a symlink or
+`.git` is 403 `forbidden_path`), **`GET /session/status?project=`** (the workspace's porcelain
+`entries`: `path`, `codes`, `renamed_from`) and **`GET /session/diff?project=&path=`** (the
+unified diff against `HEAD` for one path or the whole tree, untracked files diffed against
+empty, capped at 1 MiB with `truncated`). A path escaping the session clone is 403
+`forbidden_path`, a missing path or wrong kind is 404 `not_found`, and an unserved project is
+404 `unknown_project`.
 
 Shipped AsyncAPI channels: **`/ws/board?project=&board=&since=`** (one board: a full snapshot,
 stamped with the store `seq`, whenever it changes after the client's `GET /boards` snapshot at
