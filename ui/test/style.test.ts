@@ -100,6 +100,17 @@ describe("state colour", () => {
     expect(decl(".card.sel", "outline")).toBe("2px solid var(--pine)");
     expect(decl(".tabs button.active", "border-bottom-color")).toBe("var(--pine)");
   });
+
+  test("the full waiting list is hidden until hover or focus", () => {
+    expect(decl(".tag.wait .wait-full", "display")).toBe("none");
+    for (const selector of [
+      ".tag.wait:hover .wait-full",
+      ".tag.wait:focus-visible .wait-full",
+      ".tag.wait:focus-within .wait-full",
+    ]) {
+      expect(decl(selector, "display")).toBe("block");
+    }
+  });
 });
 
 describe("centring", () => {

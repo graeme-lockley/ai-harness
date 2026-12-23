@@ -70,7 +70,9 @@ main { flex: 1; overflow: auto; display: flex; gap: 12px; padding: var(--space-4
 .card .m { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; display: flex; gap: var(--space-1) var(--space-2); flex-wrap: wrap; margin-top: 2px; }
 .tag { display: inline-flex; align-items: center; line-height: 18px; padding: 0 5px; border-radius: 4px; background: var(--well); }
 .tag.high { background: var(--muted); color: var(--card); } .tag.fail { background: var(--rust); color: var(--card); }
-.tag.wait { background: var(--ochre-soft); color: var(--ochre); } .tag.run { background: var(--pine-soft); color: var(--pine); }
+.tag.wait { background: var(--ochre-soft); color: var(--ochre); position: relative; } .tag.run { background: var(--pine-soft); color: var(--pine); }
+.tag.wait .wait-full { display: none; position: absolute; left: 0; top: 100%; z-index: 2; padding: 4px 6px; border-radius: 4px; background: var(--card); color: var(--ink); border: 1px solid var(--hairline); box-shadow: var(--shadow-raised); white-space: nowrap; }
+.tag.wait:hover .wait-full, .tag.wait:focus-visible .wait-full, .tag.wait:focus-within .wait-full { display: block; }
 .dep { display: inline-flex; align-items: center; line-height: 18px; padding: 0 5px; border-radius: 4px; border: 1px solid var(--hairline); background: var(--well); color: var(--muted); }
 .sub-count { display: inline-flex; align-items: center; line-height: 18px; font-variant-numeric: tabular-nums; margin-left: auto; }
 .dep.ok { background: var(--card); border-color: var(--moss); color: var(--moss); }
