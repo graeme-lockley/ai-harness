@@ -78,6 +78,10 @@ func TestParseBoard_ThisRepo(t *testing.T) {
 		!reflect.DeepEqual(deps.Gates[0].Require.Closed, []string{"depends_on"}) || deps.Publish == nil || deps.Publish.Type != "keep" {
 		t.Errorf("deps column = %+v", deps)
 	}
+	plan := b.Columns[0]
+	if plan.Gates[0].ID != "shape" || plan.Gates[0].Require == nil || !reflect.DeepEqual(plan.Gates[0].Require.Resolved, []string{"depends_on"}) {
+		t.Errorf("plan shape gate = %+v", plan.Gates[0])
+	}
 	for _, c := range b.Columns {
 		if !c.Workable() {
 			t.Errorf("column %q is not workable", c.ID)

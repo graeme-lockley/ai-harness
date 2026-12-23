@@ -20,6 +20,7 @@ columns:
         require:
           fields: [estimate, kind, pr_title]
           sections: [Scope, Context, Solution, Approach, Task graph, Tasks, Acceptance criteria, Risks]
+          resolved: [depends_on]
       - id: task-graph
         type: command
         run: bash .ai-harness/gates/task-graph.sh
