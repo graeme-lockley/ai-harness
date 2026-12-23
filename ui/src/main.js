@@ -9,6 +9,7 @@ import { renderMarkdown } from "./markdown";
 import { makeDiagrams } from "./diagrams";
 import { actionsHTML, blocksHTML, boardHTML, dependsHTML, depIndex, esc, metaBits, seatsHTML, short, waitingHTML } from "./html";
 import { cardIndex, poolStep } from "./seats";
+import { elapsedText } from "./elapsed";
 import { api, isStale, saveCard, wsURL } from "./api";
 import { guard } from "./edits";
 import { showNotice } from "./notice";
@@ -171,6 +172,12 @@ function connectAgents() {
 function paintAgents() {
   if (!state.agents) return;
   $("agents").innerHTML = seatsHTML(state.agents, { index: state.index, now: Date.now() });
+}
+
+function paintCardElapsed() {
+  for (const el of document.querySelectorAll("#board .card .elapsed[data-started-at]")) {
+    el.textContent = elapsedText({ started_at: el.dataset.startedAt }, Date.now());
+  }
 }
 
 function renderAgents(a) {
@@ -429,6 +436,6 @@ $("board-select").addEventListener("change", (e) => {
   selectBoard(state.boards[Number(e.target.value)]);
 });
 
-state.tickTimer = setInterval(paintAgents, 1000);
+state.tickTimer = setInterval(() => { paintAgents(); paintCardElapsed(); }, 1000);
 loadBoards().catch((e) => { setConn(false, e.message); $("board").innerHTML = `<p class="message err">${esc(e.message)}</p>`; });
 connectAgents();
