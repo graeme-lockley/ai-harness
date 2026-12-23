@@ -69,6 +69,106 @@ func (e Exec) Freshen(ctx context.Context, dir, branch string) (string, error) {
 	return runGit(ctx, e.Log, dir, "rev-parse", "HEAD")
 }
 
+// StatusFile is one dirty path of a clone, in `git status --porcelain=v2` order.
+type StatusFile struct {
+	Path        string
+	XY          string // index/worktree code: ".M", "M.", "R.", "??" for untracked, …
+	RenamedFrom string // the original path of a rename or copy; empty otherwise
+}
+
+// Status is what a clone looks like: its checked-out branch (or detached HEAD), the commit,
+// the upstream and its ahead/behind counts, and the dirty set.
+type Status struct {
+	Branch   string
+	Detached bool // Branch is empty exactly when Detached
+	Commit   string
+	Upstream string // empty when the branch has no upstream
+	Ahead    int    // 0 when there is no upstream
+	Behind   int    // 0 when there is no upstream
+	Files    []StatusFile
+}
+
+// Status reads the clone's branch, commit, upstream and dirty set. It only reads: nothing is
+// written and no ref is fetched.
+func (e Exec) Status(ctx context.Context, dir string) (Status, error) {
+	out, err := runGit(ctx, e.Log, dir, "status", "--porcelain=v2", "--branch", "-z")
+	if err != nil {
+		return Status{}, err
+	}
+	st := parseStatus(out)
+	if st.Upstream == "" {
+		return st, nil
+	}
+	counts, err := runGit(ctx, e.Log, dir, "rev-list", "--left-right", "--count", "HEAD...@{upstream}")
+	if err != nil {
+		return Status{}, err
+	}
+	if _, err := fmt.Sscanf(counts, "%d %d", &st.Ahead, &st.Behind); err != nil {
+		return Status{}, fmt.Errorf("parse ahead/behind: %w", err)
+	}
+	return st, nil
+}
+
+// parseStatus reads `git status --porcelain=v2 --branch -z`: NUL-terminated records, where the
+// path of a `1`, `2`, `u` or `?` record is the remainder after its fixed fields, so spaces in a
+// path survive, and a `2` record's original path is the following NUL field.
+func parseStatus(out string) Status {
+	var st Status
+	records := strings.Split(out, "\x00")
+	for i := 0; i < len(records); i++ {
+		rec := records[i]
+		if rec == "" {
+			continue
+		}
+		switch rec[0] {
+		case '#':
+			parseStatusHeader(&st, rec)
+		case '1', '2', 'u':
+			n := 9
+			switch rec[0] {
+			case '2':
+				n = 10
+			case 'u':
+				n = 11
+			}
+			fields := strings.SplitN(rec, " ", n)
+			if len(fields) < n {
+				continue
+			}
+			f := StatusFile{XY: fields[1], Path: fields[n-1]}
+			if rec[0] == '2' && i+1 < len(records) {
+				i++
+				f.RenamedFrom = records[i]
+			}
+			st.Files = append(st.Files, f)
+		case '?':
+			fields := strings.SplitN(rec, " ", 2)
+			if len(fields) < 2 {
+				continue
+			}
+			st.Files = append(st.Files, StatusFile{XY: "??", Path: fields[1]})
+		}
+	}
+	return st
+}
+
+// parseStatusHeader reads one `# branch.*` header record.
+func parseStatusHeader(st *Status, rec string) {
+	switch {
+	case strings.HasPrefix(rec, "# branch.oid "):
+		st.Commit = strings.TrimPrefix(rec, "# branch.oid ")
+	case strings.HasPrefix(rec, "# branch.head "):
+		head := strings.TrimPrefix(rec, "# branch.head ")
+		if head == "(detached)" {
+			st.Detached = true
+		} else {
+			st.Branch = head
+		}
+	case strings.HasPrefix(rec, "# branch.upstream "):
+		st.Upstream = strings.TrimPrefix(rec, "# branch.upstream ")
+	}
+}
+
 // LandTries bounds how many times Land fetches, rebases and pushes when main moves under it.
 const LandTries = 3
 

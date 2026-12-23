@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -1122,5 +1123,157 @@ func TestIsAncestor(t *testing.T) {
 	}
 	if ok, err := (Exec{}).IsAncestor(ctx, dir, "nope", "main"); ok || err == nil {
 		t.Errorf("unknown commit = %v, %v", ok, err)
+	}
+}
+
+func TestStatus_CleanClone(t *testing.T) {
+	ctx := context.Background()
+	bare := testgit.Bare(t, "main", testgit.HarnessFiles)
+	dir := filepath.Join(t.TempDir(), "session")
+	if _, err := (Exec{}).Clone(ctx, bare, dir); err != nil {
+		t.Fatal(err)
+	}
+	got, err := (Exec{}).Status(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Branch != "main" || got.Detached || got.Commit != rev(t, dir, "HEAD") ||
+		got.Upstream != "origin/main" || got.Ahead != 0 || got.Behind != 0 || len(got.Files) != 0 {
+		t.Errorf("status = %+v", got)
+	}
+}
+
+func TestStatus_DirtySet(t *testing.T) {
+	ctx := context.Background()
+	bare := testgit.Bare(t, "main", map[string]string{"a b.txt": "a\n", "mod.txt": "m\n", "ren.txt": "r\n"})
+	dir := filepath.Join(t.TempDir(), "session")
+	if _, err := (Exec{}).Clone(ctx, bare, dir); err != nil {
+		t.Fatal(err)
+	}
+	testgit.Write(t, filepath.Join(dir, "mod.txt"), "changed\n")
+	testgit.Write(t, filepath.Join(dir, "a b.txt"), "staged\n")
+	testgit.Run(t, dir, "add", "a b.txt")
+	testgit.Write(t, filepath.Join(dir, "added.txt"), "new\n")
+	testgit.Run(t, dir, "add", "added.txt")
+	testgit.Run(t, dir, "mv", "ren.txt", "renamed file.txt")
+	testgit.Write(t, filepath.Join(dir, "untr.txt"), "u\n")
+
+	got, err := (Exec{}).Status(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []StatusFile{
+		{Path: "a b.txt", XY: "M."},
+		{Path: "added.txt", XY: "A."},
+		{Path: "mod.txt", XY: ".M"},
+		{Path: "renamed file.txt", XY: "R.", RenamedFrom: "ren.txt"},
+		{Path: "untr.txt", XY: "??"},
+	}
+	if !reflect.DeepEqual(got.Files, want) {
+		t.Errorf("files = %+v, want %+v", got.Files, want)
+	}
+}
+
+func TestStatus_Detached(t *testing.T) {
+	ctx := context.Background()
+	bare := testgit.Bare(t, "main", testgit.HarnessFiles)
+	dir := filepath.Join(t.TempDir(), "session")
+	if _, err := (Exec{}).Clone(ctx, bare, dir); err != nil {
+		t.Fatal(err)
+	}
+	testgit.Run(t, dir, "checkout", "--detach", "HEAD")
+	got, err := (Exec{}).Status(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Detached || got.Branch != "" || got.Commit != rev(t, dir, "HEAD") ||
+		got.Upstream != "" || got.Ahead != 0 || got.Behind != 0 {
+		t.Errorf("status = %+v", got)
+	}
+}
+
+func TestStatus_AheadBehind(t *testing.T) {
+	ctx := context.Background()
+	bare := testgit.Bare(t, "main", testgit.HarnessFiles)
+	dir := filepath.Join(t.TempDir(), "session")
+	if _, err := (Exec{}).Clone(ctx, bare, dir); err != nil {
+		t.Fatal(err)
+	}
+	testgit.Commit(t, bare, "main", "REMOTE.md", "remote\n")
+	testgit.Run(t, dir, "fetch", "origin")
+	testgit.Write(t, filepath.Join(dir, "LOCAL.md"), "local\n")
+	testgit.Run(t, dir, "add", "LOCAL.md")
+	testgit.Run(t, dir, "-c", "commit.gpgsign=false", "commit", "-m", "local")
+
+	got, err := (Exec{}).Status(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Branch != "main" || got.Upstream != "origin/main" || got.Ahead != 1 || got.Behind != 1 {
+		t.Errorf("status = %+v", got)
+	}
+}
+
+func TestStatus_NoUpstream(t *testing.T) {
+	ctx := context.Background()
+	bare := testgit.Bare(t, "main", testgit.HarnessFiles)
+	dir := filepath.Join(t.TempDir(), "session")
+	if _, err := (Exec{}).Clone(ctx, bare, dir); err != nil {
+		t.Fatal(err)
+	}
+	testgit.Run(t, dir, "checkout", "-b", "local")
+	got, err := (Exec{}).Status(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Branch != "local" || got.Detached || got.Upstream != "" || got.Ahead != 0 || got.Behind != 0 {
+		t.Errorf("status = %+v", got)
+	}
+}
+
+func TestStatus_Errors(t *testing.T) {
+	ctx := context.Background()
+	bare := testgit.Bare(t, "main", testgit.HarnessFiles)
+	dir := filepath.Join(t.TempDir(), "session")
+	if _, err := (Exec{}).Clone(ctx, bare, dir); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		fake func(args []string) (bool, string, error)
+		want string
+	}{
+		{"status", func(args []string) (bool, string, error) {
+			return args[0] == "status", "", errors.New("boom")
+		}, "boom"},
+		{"rev-list", func(args []string) (bool, string, error) {
+			return args[0] == "rev-list", "", errors.New("boom")
+		}, "boom"},
+		{"bad counts", func(args []string) (bool, string, error) {
+			return args[0] == "rev-list", "garbage", nil
+		}, "parse ahead/behind"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stubGit(t, tc.fake)
+			if _, err := (Exec{}).Status(ctx, dir); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("err = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestStatus_MalformedRecordsSkipped(t *testing.T) {
+	stubGit(t, func(args []string) (bool, string, error) {
+		if args[0] == "status" {
+			return true, "1 M.\x002 R. only\x00u UU\x00?\x00# branch.oid abc\x00# branch.head main\x00", nil
+		}
+		return false, "", nil
+	})
+	got, err := (Exec{}).Status(context.Background(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Branch != "main" || got.Commit != "abc" || len(got.Files) != 0 {
+		t.Errorf("status = %+v", got)
 	}
 }
