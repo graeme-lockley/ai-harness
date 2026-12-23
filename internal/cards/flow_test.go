@@ -133,6 +133,107 @@ func TestFlow_HumanColumnsToClosed(t *testing.T) {
 	}
 }
 
+func TestStrand_ReleasesWorkspaceAndSlot(t *testing.T) {
+	ctx := context.Background()
+	f := agentFixture(t, 1)
+	id := f.at(t, "build")
+	must(t, f.svc.Start(ctx, id))
+	if f.free(t) != 0 || f.freeSlots(t) != 0 {
+		t.Fatalf("start did not hold capacity: free %d slots %d", f.free(t), f.freeSlots(t))
+	}
+	var woken []string
+	var wakeAll int
+	f.svc.SetNotifier(func(p string) { woken = append(woken, p) })
+	f.svc.SetSlotNotifier(func() { wakeAll++ })
+	f.useBoard(t, "id: build\nversion: 1\nentry: intake\ncolumns:\n  - id: intake\n    wip: unlimited\n    action: { type: human }\n")
+	f.exec(t, `UPDATE cards SET failed = 1, attempts = 2, step = 1 WHERE id = ?`, id)
+
+	must(t, f.svc.Strand(ctx, id))
+	c := f.position(t, id)
+	if c.Position != (Position{Column: Stranded}) || c.Failed || c.Attempts != 0 || c.Step != 0 || c.Slot != nil {
+		t.Errorf("stranded card = %+v", c)
+	}
+	if f.free(t) != 1 || f.freeSlots(t) != 1 {
+		t.Errorf("stranding did not return capacity: free %d slots %d", f.free(t), f.freeSlots(t))
+	}
+	recs := f.records(t, "card stranded")
+	if len(recs) != 1 || recs[0]["card"] != id || recs[0]["project"] != "acme/tools" || recs[0]["board"] != "build" ||
+		recs[0]["column"] != "build" || recs[0]["sub_column"] != "doing" || recs[0]["level"] != "INFO" {
+		t.Errorf("card stranded = %v", recs)
+	}
+	if r := f.records(t, "workspace released"); len(r) != 1 || r[0]["card"] != id {
+		t.Errorf("workspace released = %v", r)
+	}
+	if r := f.records(t, "slot released"); len(r) != 1 || r[0]["card"] != id {
+		t.Errorf("slot released = %v", r)
+	}
+	if ev := f.events(t, id); !strings.Contains(ev[len(ev)-1], `"from":"build"`) ||
+		!strings.Contains(ev[len(ev)-1], `"from_sub_column":"doing"`) || !strings.Contains(ev[len(ev)-1], `"to":"stranded"`) ||
+		!strings.Contains(ev[len(ev)-1], `"sub_column":null`) {
+		t.Errorf("events = %v", ev)
+	}
+	if !reflect.DeepEqual(woken, []string{projectID}) || wakeAll != 1 {
+		t.Errorf("notified %v wakeAll %d", woken, wakeAll)
+	}
+}
+
+func TestStrand_Refusals(t *testing.T) {
+	ctx := context.Background()
+	f := agentFixture(t, 1)
+	if err := f.svc.Strand(ctx, "abc"); !errors.Is(err, ErrCardNotFound) {
+		t.Errorf("unknown card: %v", err)
+	}
+	id := f.submitted(t)
+	if err := f.svc.Strand(ctx, id); !errors.Is(err, ErrWrongPosition) || !strings.Contains(err.Error(), "still a column") {
+		t.Errorf("column still on the board: %v", err)
+	}
+	draft, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+	must(t, err)
+	if err := f.svc.Strand(ctx, draft.ID); !errors.Is(err, ErrWrongPosition) || !strings.Contains(err.Error(), "holding column") {
+		t.Errorf("already in a holding column: %v", err)
+	}
+
+	running := f.at(t, "build")
+	must(t, f.svc.Start(ctx, running))
+	f.dispatch(t, running)
+	f.useBoard(t, "id: build\nversion: 1\nentry: intake\ncolumns:\n  - id: intake\n    wip: unlimited\n    action: { type: human }\n")
+	if err := f.svc.Strand(ctx, running); !errors.Is(err, ErrWrongPosition) || !strings.Contains(err.Error(), "running") {
+		t.Errorf("run in flight: %v", err)
+	}
+
+	f.defs.d.Board.Errors = []string{"broken"}
+	if err := f.svc.Strand(ctx, running); !errors.Is(err, ErrInvalidBoard) {
+		t.Errorf("invalid board: %v", err)
+	}
+	f.defs.d.Board.Errors = nil
+	f.defs.err = errors.New("gone")
+	if err := f.svc.Strand(ctx, running); !errors.Is(err, project.ErrUnknownBoard) {
+		t.Errorf("board lookup failed: %v", err)
+	}
+	f.defs.err = nil
+
+	f.exec(t, `UPDATE cards SET column_id = 'gone' WHERE id = ?`, id)
+	f.exec(t, `CREATE TRIGGER race BEFORE UPDATE ON cards BEGIN SELECT RAISE(IGNORE); END`)
+	if err := f.svc.Strand(ctx, id); !errors.Is(err, ErrWrongPosition) || !strings.Contains(err.Error(), "moved") {
+		t.Errorf("lost the race: %v", err)
+	}
+	f.exec(t, `DROP TRIGGER race; CREATE TRIGGER no_update BEFORE UPDATE ON cards BEGIN SELECT RAISE(ABORT, 'nope'); END`)
+	if err := f.svc.Strand(ctx, id); err == nil || !strings.Contains(err.Error(), "nope") {
+		t.Errorf("update failure: %v", err)
+	}
+	f.exec(t, `DROP TRIGGER no_update`)
+
+	f.exec(t, `INSERT INTO workspaces (project_id, name, dir, card_id) VALUES (?, 'ws0', '/ws/ws0', ?)`, projectID, id)
+	f.exec(t, `CREATE TRIGGER no_release BEFORE UPDATE ON workspaces BEGIN SELECT RAISE(ABORT, 'nope'); END`)
+	if err := f.svc.Strand(ctx, id); err == nil || !strings.Contains(err.Error(), "nope") {
+		t.Errorf("workspace release failure: %v", err)
+	}
+	f.exec(t, `DROP TRIGGER no_release`)
+	if c := f.position(t, id); c.Position != (Position{"gone", Ready}) || f.free(t) != 0 {
+		t.Errorf("refused strand changed the card: %+v free %d", c.Position, f.free(t))
+	}
+}
+
 func TestFlow_WIP(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)

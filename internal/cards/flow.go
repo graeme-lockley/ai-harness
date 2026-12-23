@@ -174,6 +174,65 @@ func (s *Service) Publish(ctx context.Context, id string) error {
 	return err
 }
 
+// Strand moves a card whose column is no longer on its (valid) board into the stranded holding
+// column, releasing its workspace and agent slot and clearing failed and attempts. A human sends
+// it back into the flow with Move.
+func (s *Service) Strand(ctx context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, err := s.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+	d, err := s.defs.Lookup(ctx, c.ProjectID, c.Board)
+	if err != nil {
+		return err
+	}
+	if !d.Board.Valid() {
+		return fmt.Errorf("%w: board %q has errors", ErrInvalidBoard, c.Board)
+	}
+	if c.Position.SubColumn == "" {
+		return fmt.Errorf("%w: card %s is already in holding column %s", ErrWrongPosition, c.ID, c.Position.Column)
+	}
+	if c.Running != "" {
+		return fmt.Errorf("%w: card %s is running %s", ErrWrongPosition, c.ID, c.Running)
+	}
+	if _, _, ok := d.Board.Board.Column(c.Position.Column); ok {
+		return fmt.Errorf("%w: card %s is in %s, which is still a column of board %q", ErrWrongPosition, c.ID, c.Position.Column, c.Board)
+	}
+	at := s.now().UTC().Format(time.RFC3339)
+	var ws string
+	if _, err := s.store.Mutate(ctx, func(tx *sql.Tx, seq int64) error {
+		err := tx.QueryRowContext(ctx,
+			`UPDATE cards SET column_id = 'stranded', sub_column = NULL, rank = `+nextRank+`,
+			        step = 0, attempts = 0, failed = 0, slot = NULL
+			 WHERE id = ? AND column_id = ? AND sub_column = ? AND run_id IS NULL RETURNING id`,
+			c.ProjectID, c.Board, Stranded, "", c.ID, c.Position.Column, c.Position.SubColumn).Scan(new(string))
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: card %s moved", ErrWrongPosition, c.ID)
+		}
+		if err != nil {
+			return err
+		}
+		ws, err = release(ctx, tx, c.ID)
+		if err != nil {
+			return err
+		}
+		return addEvents(ctx, tx, c.ID, seq, at, []event{{"transition", map[string]any{
+			"from": c.Position.Column, "from_sub_column": c.Position.SubColumn,
+			"to": Stranded, "sub_column": nil,
+		}}})
+	}); err != nil {
+		return err
+	}
+	s.log.InfoContext(ctx, "card stranded", "card", c.ID, "project", c.ProjectName, "board", c.Board,
+		"column", c.Position.Column, "sub_column", c.Position.SubColumn)
+	s.releasedSlot(ctx, c, c.Slot)
+	s.logWorkspace(ctx, "workspace released", c, ws)
+	s.notify(c.ProjectID)
+	return nil
+}
+
 // Pull moves a published card to the bottom of its selected next column's ready, or to closed
 // after the last column. A full next column refuses it with ErrColumnFull.
 func (s *Service) Pull(ctx context.Context, id string) error {
