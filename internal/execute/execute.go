@@ -53,9 +53,10 @@ type Git interface {
 }
 
 // Mirror keeps the server's `repos/<project>/` clones; Refresh pulls one and returns its
-// directory.
+// directory. CheckLand validates a workspace tree's harness config with the server's loaders.
 type Mirror interface {
 	Refresh(ctx context.Context, project string) (dir string, err error)
+	CheckLand(ctx context.Context, dir string) error
 }
 
 // Kinds of job.
@@ -371,6 +372,13 @@ func (e pushError) Error() string { return e.err.Error() }
 // land does runLand's git work and checks its evidence. tctx bounds the push; ctx, with its
 // own MirrorPullTimeout, bounds the pull and the ancestry check that follow the push.
 func (e *Executor) land(ctx, tctx context.Context, job Job, logf io.Writer) (Landing, error) {
+	if e.mirror != nil {
+		if err := e.mirror.CheckLand(tctx, job.Dir); err != nil {
+			e.log.WarnContext(ctx, "land refused", "project", job.Project, "card", job.Card, "run_id", job.RunID,
+				"branch", job.Branch, "reason", "config_unloadable", "err", err)
+			return Landing{}, fmt.Errorf("refusing to land: this server cannot load the branch head's harness config: %v; main is untouched — rebuild and restart the server with the new code from branch %s, then retry `harness restart %s`", err, job.Branch, job.Card)
+		}
+	}
 	landing, err := e.git.Land(tctx, job.Dir, job.Branch, logf)
 	if err != nil {
 		return landing, pushError{err}

@@ -34,6 +34,7 @@ type fakeGit struct {
 	landing     Landing
 	landErr     error
 	landHook    func(ctx context.Context)
+	lands       int
 	onMain      bool
 	ancestorErr error
 	ancestry    []string
@@ -58,6 +59,7 @@ func (f *fakeGit) Freshen(_ context.Context, _, branch string) (string, error) {
 }
 
 func (f *fakeGit) Land(ctx context.Context, _, _ string, out io.Writer) (Landing, error) {
+	f.lands++
 	if f.landHook != nil {
 		f.landHook(ctx)
 	}

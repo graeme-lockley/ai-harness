@@ -15,9 +15,16 @@ import (
 
 // mirror pulls a real `repos/` clone, or fails with err.
 type mirror struct {
-	dir   string
-	err   error
-	asked []string
+	dir      string
+	err      error
+	checkErr error
+	asked    []string
+	checked  []string
+}
+
+func (m *mirror) CheckLand(_ context.Context, dir string) error {
+	m.checked = append(m.checked, dir)
+	return m.checkErr
 }
 
 func (m *mirror) Refresh(ctx context.Context, project string) (string, error) {
@@ -122,6 +129,40 @@ func TestRun_LandDoesNotStageTheCardFile(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(j.Dir, HarnessDir, CardFile)); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a land must not write card.md: %v", err)
+	}
+}
+
+func TestRun_LandRefusesUnloadableConfig(t *testing.T) {
+	log, buf := logger()
+	g := &fakeGit{landing: Landing{Commit: "c9", Tries: 1}, onMain: true}
+	e := New(g, "/h", log)
+	m := &mirror{checkErr: errors.New("boards/build.board.yaml: entry nope is not a column")}
+	e.SetMirror(m)
+	j := landJob(t)
+	res, ok := e.run(context.Background(), j)
+	if !ok || res.Outcome != Stuck || res.ExitCode != -1 {
+		t.Fatalf("result = %+v", res)
+	}
+	want := "refusing to land: this server cannot load the branch head's harness config: " +
+		"boards/build.board.yaml: entry nope is not a column; main is untouched — rebuild and restart " +
+		"the server with the new code from branch card, then retry `harness restart card-1`"
+	if res.Summary != want {
+		t.Errorf("summary = %q, want %q", res.Summary, want)
+	}
+	if len(m.checked) != 1 || m.checked[0] != j.Dir {
+		t.Errorf("checked = %v, want %s", m.checked, j.Dir)
+	}
+	if g.lands != 0 || len(g.ancestry) != 0 {
+		t.Errorf("git.Land ran %d times, ancestry %v; want none", g.lands, g.ancestry)
+	}
+	if out := readLog(t, j); !strings.Contains(out, "harness: land failed: "+want+"\n") {
+		t.Errorf("log =\n%s", out)
+	}
+	if !strings.Contains(buf.String(), `"level":"WARN","msg":"land refused","project":"acme/tools","card":"card-1","run_id":"r1","branch":"card","reason":"config_unloadable","err":"boards/build.board.yaml: entry nope is not a column"`) {
+		t.Errorf("server log =\n%s", buf.String())
+	}
+	if strings.Contains(buf.String(), "body") {
+		t.Errorf("server log leaked card content:\n%s", buf.String())
 	}
 }
 
@@ -241,6 +282,8 @@ type slowMirror struct {
 	release chan struct{}
 }
 
+func (m *slowMirror) CheckLand(context.Context, string) error { return nil }
+
 func (m *slowMirror) Refresh(ctx context.Context, _ string) (string, error) {
 	close(m.started)
 	select {
@@ -258,6 +301,8 @@ type lateMirror struct {
 	delay time.Duration
 	err   error
 }
+
+func (m lateMirror) CheckLand(context.Context, string) error { return nil }
 
 func (m lateMirror) Refresh(context.Context, string) (string, error) {
 	time.Sleep(m.delay)
@@ -299,8 +344,11 @@ func TestRun_LandAncestryFailsAfterLandTimeout(t *testing.T) {
 	}
 }
 
-// stubMirror answers Refresh from m without touching git: its error, or "/repos/<project>".
+// stubMirror answers Refresh and CheckLand from m without touching git: its error, or
+// "/repos/<project>".
 type stubMirror struct{ m *mirror }
+
+func (s stubMirror) CheckLand(ctx context.Context, dir string) error { return s.m.CheckLand(ctx, dir) }
 
 func (s stubMirror) Refresh(_ context.Context, project string) (string, error) {
 	if s.m.err != nil {
