@@ -548,6 +548,12 @@ func TestPositions_Errors(t *testing.T) {
 	if _, err := f.svc.Positions(ctx, projectID, "build"); err == nil || !strings.Contains(err.Error(), "card x facts") {
 		t.Errorf("bad facts: %v", err)
 	}
+	f.exec(t, `UPDATE cards SET facts = '{}'`)
+	f.exec(t, `INSERT INTO runs (id, card_id, project_id, column_id, step, kind, attempt, started_at, log)
+		VALUES ('r1', 'x', ?, 'intake', 'action', 'action', 'not a number', 't', 'l')`, projectID)
+	if _, err := f.svc.Positions(ctx, projectID, "build"); err == nil {
+		t.Error("expected scan error for an unscannable joined run column")
+	}
 	f.st.Close()
 	if _, err := f.svc.Positions(ctx, projectID, "build"); err == nil {
 		t.Error("expected error on closed store")

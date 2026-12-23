@@ -112,7 +112,9 @@ func TestPositions_Enriched(t *testing.T) {
 		must(t, err)
 		return pos[Position{"check", Doing}][0]
 	}
-	want := Ref{ID: id, Title: "Fix it", Priority: "high", Running: "action", Facts: map[string]any{"pr": "7"}}
+	want := Ref{ID: id, Title: "Fix it", Priority: "high", Running: "action", Facts: map[string]any{"pr": "7"},
+		LastRun: &RefRun{ID: job.RunID, Column: "check", Step: "action", Kind: "action", Attempt: 1,
+			StartedAt: "2026-12-20T09:00:00Z"}}
 	if got := ref(); !reflect.DeepEqual(got, want) {
 		t.Errorf("running = %+v", got)
 	}
@@ -124,6 +126,59 @@ func TestPositions_Enriched(t *testing.T) {
 	f.defs.err = errors.New("not served")
 	if got := ref(); got.Awaiting != "" {
 		t.Errorf("an unserved board awaits nothing: %+v", got)
+	}
+}
+
+func TestPositions_LastRun(t *testing.T) {
+	ctx := context.Background()
+	f := ladderFixture(t)
+	id := f.doing(t, "climb", 0)
+	ref := func() Ref {
+		t.Helper()
+		pos, err := f.svc.Positions(ctx, projectID, "build")
+		must(t, err)
+		return pos[Position{"climb", Doing}][0]
+	}
+	job := f.dispatch(t, id)
+	want := &RefRun{ID: job.RunID, Column: "climb", Step: "action", Kind: "action", Attempt: 1,
+		StartedAt: "2026-12-20T09:00:00Z", Model: "litellm/auto"}
+	if got := ref().LastRun; !reflect.DeepEqual(got, want) {
+		t.Errorf("in flight = %+v, want %+v", got, want)
+	}
+	f.complete(t, execute.Result{RunID: job.RunID, Outcome: execute.OK})
+	got := ref().LastRun
+	if got.EndedAt == "" || got.Outcome != execute.OK {
+		t.Errorf("finished = %+v", got)
+	}
+	second := f.dispatch(t, id)
+	if got := ref().LastRun; got.ID != second.RunID || got.Step != "unit" || got.Kind != "gate" || got.Attempt != 1 || got.Model != "" {
+		t.Errorf("second run = %+v", got)
+	}
+}
+
+func TestPositions_LastRunAbsentAndAgreesWithGet(t *testing.T) {
+	ctx := context.Background()
+	f := runFixture(t, 1)
+	id := f.at(t, "check") // never dispatched, so it has no run
+	pos, err := f.svc.Positions(ctx, projectID, "build")
+	must(t, err)
+	if got := pos[Position{"check", Ready}][0].LastRun; got != nil {
+		t.Errorf("never-run last_run = %+v, want nil", got)
+	}
+	must(t, f.svc.Start(ctx, id))
+	job := f.dispatch(t, id)
+	f.complete(t, execute.Result{RunID: job.RunID, Outcome: execute.OK})
+	second := f.dispatch(t, id) // same started_at as the first, so the tie-break decides
+	pos, err = f.svc.Positions(ctx, projectID, "build")
+	must(t, err)
+	c, err := f.svc.Get(ctx, id)
+	must(t, err)
+	ref := pos[Position{"check", Doing}][0]
+	if ref.LastRun == nil || c.LastRun == nil {
+		t.Fatalf("last run: ref %+v, card %+v", ref.LastRun, c.LastRun)
+	}
+	if ref.LastRun.ID != second.RunID || ref.LastRun.ID != c.LastRun.ID {
+		t.Errorf("ref %q, card %q, want %q", ref.LastRun.ID, c.LastRun.ID, second.RunID)
 	}
 }
 

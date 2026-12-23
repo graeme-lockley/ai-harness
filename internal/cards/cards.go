@@ -142,8 +142,23 @@ type Run struct {
 	Model string
 }
 
+// RefRun is the compact summary of a card's latest run that a board ref carries: the fields a
+// card face needs. It deliberately omits the summary, log and exit code of Run so no card
+// content or host path reaches a snapshot.
+type RefRun struct {
+	ID        string
+	Column    string
+	Step      string
+	Kind      string
+	Attempt   int
+	StartedAt string
+	EndedAt   string
+	Outcome   string
+	Model     string
+}
+
 // Ref is a card as a board lists it. Awaiting and Running are as on Card; Awaiting is empty
-// when the board is not served.
+// when the board is not served. LastRun is nil when the card has never run.
 type Ref struct {
 	ID        string
 	Title     string
@@ -155,6 +170,7 @@ type Ref struct {
 	Facts     map[string]any
 	DependsOn []string
 	WaitingOn []string
+	LastRun   *RefRun
 }
 
 // Positions lists cards by position, each list in rank order.
@@ -528,8 +544,16 @@ func (s *Service) lastRun(ctx context.Context, cardID string) (*Run, error) {
 func (s *Service) Positions(ctx context.Context, projectID, boardID string) (Positions, error) {
 	rows, err := s.store.DB().QueryContext(ctx,
 		`SELECT c.id, c.title, c.priority, c.attempts, c.failed, c.facts, c.column_id, COALESCE(c.sub_column, ''), c.step,
-		        COALESCE((SELECT r.step FROM runs r WHERE r.id = c.run_id), ''), c.fields
-		 FROM cards c WHERE c.project_id = ? AND c.board = ? ORDER BY c.rank, c.id`, projectID, boardID)
+		        COALESCE((SELECT r.step FROM runs r WHERE r.id = c.run_id), ''), c.fields,
+		        r.id, COALESCE(r.column_id, ''), COALESCE(r.step, ''), COALESCE(r.kind, ''), COALESCE(r.attempt, 0),
+		        COALESCE(r.started_at, ''), COALESCE(r.ended_at, ''), COALESCE(r.outcome, ''), COALESCE(r.model, '')
+		 FROM cards c
+		 LEFT JOIN (SELECT id, card_id, column_id, step, kind, attempt, started_at,
+		                   COALESCE(ended_at, '') AS ended_at, COALESCE(outcome, '') AS outcome, model,
+		                   ROW_NUMBER() OVER (PARTITION BY card_id
+		                                      ORDER BY started_at DESC, rowid DESC) AS rn
+		            FROM runs) r ON r.card_id = c.id AND r.rn = 1
+		 WHERE c.project_id = ? AND c.board = ? ORDER BY c.rank, c.id`, projectID, boardID)
 	if err != nil {
 		return nil, err
 	}
@@ -545,9 +569,17 @@ func (s *Service) Positions(ctx context.Context, projectID, boardID string) (Pos
 		var r Ref
 		var c Card
 		var facts, fields string
+		var run RefRun
+		var runID sql.NullString
 		if err := rows.Scan(&r.ID, &r.Title, &r.Priority, &r.Attempts, &r.Failed, &facts,
-			&c.Position.Column, &c.Position.SubColumn, &c.Step, &r.Running, &fields); err != nil {
+			&c.Position.Column, &c.Position.SubColumn, &c.Step, &r.Running, &fields,
+			&runID, &run.Column, &run.Step, &run.Kind, &run.Attempt, &run.StartedAt,
+			&run.EndedAt, &run.Outcome, &run.Model); err != nil {
 			return nil, err
+		}
+		if runID.Valid {
+			run.ID = runID.String
+			r.LastRun = &run
 		}
 		if err := json.Unmarshal([]byte(facts), &r.Facts); err != nil {
 			return nil, fmt.Errorf("card %s facts: %w", r.ID, err)
