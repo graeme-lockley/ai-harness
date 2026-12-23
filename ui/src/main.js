@@ -25,6 +25,11 @@ import { entryHTML, exitCodeText, logBodyClass, nearBottom } from "./transcript"
 import { icon } from "./icons";
 import { clampWidth, defaultPanel, loadPanel, savePanel } from "./panel";
 import { closeTab as closeTabModel, openTab, reorderTabs, restoreTabs, tabModel, tabStripHTML, tabsToIds } from "./tabs";
+import { defaultTreeState, gitMark, treeNodes, filtered, toggleExpand, setChildren, setLoading, treeHTML, defaultChangesState, changesHTML } from "./files";
+import { defaultTabState, extOf, fileTabHTML, isRasterImage, languageFor, modeFor, tabReduce } from "./filetab";
+import { matchAndSort, quickopenHTML, rank, walk } from "./quickopen";
+import { makeEditor, editorSpec } from "./editor";
+import { tree as apiTree, file as apiFile, diff as apiDiff, writeFile as apiWriteFile, status as apiStatus, statusReduce, recheckPaths } from "./session";
 
 // Card bodies are agent-written and agents read steerable repo content, so Mermaid is loaded
 // only when a card has a diagram, from the fixed /mermaid.js chunk configured with strict
@@ -58,7 +63,23 @@ const state = {
   paletteHits: [],
   paletteActive: 0,
   covers: new Map(), // card id -> { graph, progress, ribbon, tail, fetched, ws }
+
+  // Session files state
+  sessionWS: null,
+  sessionStatus: { live: false, model: "", branch: "", porcelain: [] },
+  treeState: defaultTreeState(),
+  changesState: defaultChangesState(),
+  fileTabs: new Map(), // path -> defaultTabState
+  activeEditors: new Map(), // path -> editorController
+  quickopenOpen: false,
+  quickopenPaths: [],
+  quickopenHits: [],
+  quickopenActive: 0,
 };
+
+const loadEditor = () =>
+  import(new URL("/editor.js", location.href).href).then((m) => m.default || m);
+const editorManager = makeEditor(loadEditor);
 
 let hoverCard = null;
 let pendingRestore = null;
@@ -111,13 +132,18 @@ async function selectBoard({ project, board }) {
   state.positions.clear();
   stopLog(activeState());
   state.tabs = new Map();
+  state.fileTabs = new Map();
+  state.activeEditors.clear();
   state.activeTab = null;
   state.tab = "plan";
   state.panel = loadPanel(localStorage, project);
   pendingRestore = { ids: state.panel.tabIds, active: state.panel.active };
   $("card-tab").hidden = true;
+  $("files-tab").hidden = true;
+  $("file-tab").hidden = true;
   renderStrip();
   syncPanelChrome();
+  openSessionWS();
   await snapshotAndStream();
 }
 
@@ -483,14 +509,29 @@ $("agents").addEventListener("click", async (e) => {
 
 // ---------- project panel and card tabs ----------
 
+function isFilesTab(id) {
+  return id === "files";
+}
+
+function isFileTab(id) {
+  return !!id && id !== "files" && state.fileTabs.has(id);
+}
+
 function activeState() {
   return state.tabs.get(state.activeTab) || null;
 }
 
 function tabModels() {
   return state.panel.tabIds
-    .filter((id) => state.tabs.has(id))
+    .filter((id) => state.tabs.has(id) || id === "files" || state.fileTabs.has(id))
     .map((id) => {
+      if (id === "files") return tabModel("files", "files", "Files");
+      if (state.fileTabs.has(id)) {
+        const ft = state.fileTabs.get(id);
+        const name = (id || "").split("/").pop() || id;
+        const mark = ft?.dirty ? `${name} •` : name;
+        return tabModel(id, "file", mark);
+      }
       const t = state.tabs.get(id);
       return tabModel(id, "card", t.title || state.index.get(id)?.title || "");
     });
@@ -519,6 +560,30 @@ function persistPanel() {
 }
 
 function renderActiveTab() {
+  const activeId = state.activeTab;
+  $("card-tab").hidden = true;
+  $("files-tab").hidden = true;
+  $("file-tab").hidden = true;
+
+  if (!activeId) {
+    renderStrip();
+    return;
+  }
+
+  if (isFilesTab(activeId)) {
+    $("files-tab").hidden = false;
+    renderStrip();
+    renderFilesTab();
+    return;
+  }
+
+  if (isFileTab(activeId)) {
+    $("file-tab").hidden = false;
+    renderStrip();
+    renderFileTab(activeId);
+    return;
+  }
+
   const t = activeState();
   $("card-tab").hidden = !t;
   renderStrip();
@@ -544,24 +609,357 @@ function activateTab(toId) {
   state.activeTab = toId ?? null;
   state.panel.active = state.activeTab;
   $("run-switch").open = false;
-  const next = activeState();
-  $("card-tab").hidden = !next;
-  if (!next) {
-    showMessage("");
-    renderStrip();
-    persistPanel();
-    return;
-  }
-  if (prevId !== toId) {
-    showMessage("");
-    $("d-reload").hidden = !next.stale;
-    renderStrip();
-    renderRuns();
-    renderCard();
-  }
-  if (state.panel.open) switchTab(state.tab);
+
+  renderActiveTab();
   persistPanel();
 }
+
+// ---------- Session Files, Tree, File Tabs, Quick Open ----------
+
+function openSessionWS() {
+  if (!state.project) return;
+  if (state.sessionWS) {
+    state.sessionWS.onclose = null;
+    state.sessionWS.close();
+    state.sessionWS = null;
+  }
+  const ws = new WebSocket(wsURL(`/ws/session?project=${encodeURIComponent(state.project)}`));
+  state.sessionWS = ws;
+
+  ws.onmessage = async (ev) => {
+    let msg;
+    try { msg = JSON.parse(ev.data); } catch { return; }
+    const next = statusReduce(state.sessionStatus, msg);
+    if (next !== state.sessionStatus) {
+      state.sessionStatus = next;
+      state.treeState.porcelain = next.porcelain || [];
+      state.changesState.porcelain = next.porcelain || [];
+      if (state.activeTab === "files") renderFilesTab();
+
+      const openPaths = Array.from(state.fileTabs.keys());
+      const changed = recheckPaths(next.porcelain, openPaths);
+      for (const p of changed) {
+        const tab = state.fileTabs.get(p);
+        if (tab) {
+          try {
+            const disk = await apiFile(state.project, p);
+            state.fileTabs.set(p, tabReduce(tab, { type: "version-fetched", file: disk }));
+            if (state.activeTab === p) renderFileTab(p);
+            renderStrip();
+          } catch {}
+        }
+      }
+    }
+  };
+
+  ws.onclose = () => {
+    if (state.sessionWS === ws) {
+      state.sessionWS = null;
+      setTimeout(openSessionWS, 3000);
+    }
+  };
+}
+
+async function loadInitialTree() {
+  if (!state.project) return;
+  try {
+    const [treeRes, statRes] = await Promise.all([
+      apiTree(state.project, ""),
+      apiStatus(state.project).catch(() => ({ porcelain: [] })),
+    ]);
+    state.treeState = {
+      ...state.treeState,
+      nodes: treeRes?.entries || [],
+      porcelain: statRes?.porcelain || [],
+    };
+    state.changesState = {
+      ...state.changesState,
+      porcelain: statRes?.porcelain || [],
+    };
+    if (state.activeTab === "files") renderFilesTab();
+  } catch (err) {
+    state.treeState = { ...state.treeState, error: err.message };
+    if (state.activeTab === "files") renderFilesTab();
+  }
+}
+
+async function openFilesTab() {
+  state.panel.open = true;
+  if (!state.panel.tabIds.includes("files")) {
+    state.panel.tabIds.push("files");
+  }
+  syncPanelChrome();
+  activateTab("files");
+  if (!state.treeState.nodes.length) {
+    await loadInitialTree();
+  }
+}
+
+async function openFileTab(filePath) {
+  if (!filePath) return;
+  state.panel.open = true;
+  if (!state.fileTabs.has(filePath)) {
+    const s = defaultTabState(filePath);
+    state.fileTabs.set(filePath, s);
+    try {
+      const f = await apiFile(state.project, filePath);
+      state.fileTabs.set(filePath, tabReduce(s, { type: "open", file: f }));
+    } catch (err) {
+      state.fileTabs.set(filePath, { ...s, error: err.message });
+    }
+  }
+  if (!state.panel.tabIds.includes(filePath)) {
+    state.panel.tabIds.push(filePath);
+  }
+  syncPanelChrome();
+  activateTab(filePath);
+}
+
+async function closeFileTab(filePath, force = false) {
+  const tab = state.fileTabs.get(filePath);
+  if (!tab) return;
+  if (!force && tab.dirty) {
+    const ok = await confirmInApp(confirmSpec("discard"));
+    if (!ok) return;
+  }
+  if (state.activeEditors.has(filePath)) {
+    state.activeEditors.get(filePath).destroy();
+    state.activeEditors.delete(filePath);
+  }
+  state.fileTabs.delete(filePath);
+  const list = tabModels();
+  const r = closeTabModel(list, filePath, state.activeTab);
+  state.panel.tabIds = tabsToIds(r.tabs);
+  if (filePath === state.activeTab) {
+    activateTab(r.active);
+  } else {
+    state.panel.active = state.activeTab;
+    renderStrip();
+    persistPanel();
+  }
+}
+
+async function saveActiveFile() {
+  const p = state.activeTab;
+  if (!isFileTab(p)) return;
+  const tab = state.fileTabs.get(p);
+  if (!tab || !tab.dirty) return;
+
+  const ed = state.activeEditors.get(p);
+  const content = ed ? ed.getValue() : (tab.editText ?? tab.file?.content ?? "");
+
+  try {
+    const res = await apiWriteFile(state.project, p, content, tab.baseVersion);
+    state.fileTabs.set(p, tabReduce(tab, { type: "saved", version: res.version }));
+    renderFileTab(p);
+    renderStrip();
+    showMessage("Saved.");
+  } catch (err) {
+    if (err.status === 409 || err.message?.includes("stale_file") || err.message?.includes("stale")) {
+      state.fileTabs.set(p, tabReduce(tab, { type: "stale" }));
+      renderFileTab(p);
+      renderStrip();
+      showMessage("File changed on disk.", true);
+    } else {
+      showMessage(err.message, true);
+    }
+  }
+}
+
+function renderFilesTab() {
+  const el = $("files-tab");
+  if (!el) return;
+  if (state.changesState.active) {
+    el.innerHTML = changesHTML(state.changesState);
+  } else {
+    el.innerHTML = treeHTML(state.treeState);
+  }
+}
+
+async function renderFileTab(filePath) {
+  const el = $("file-tab");
+  if (!el) return;
+  const tab = state.fileTabs.get(filePath);
+  if (!tab) {
+    el.innerHTML = `<div class="filetab-empty">No file loaded</div>`;
+    return;
+  }
+  el.innerHTML = fileTabHTML(tab, state.project);
+
+  const mode = modeFor(tab.file || {}, { userMode: tab.userMode, dirty: tab.dirty });
+  if (mode === "edit") {
+    const container = el.querySelector(".filetab-editor-container");
+    if (container) {
+      if (state.activeEditors.has(filePath)) {
+        state.activeEditors.get(filePath).destroy();
+        state.activeEditors.delete(filePath);
+      }
+      const ed = await editorManager.open(container, {
+        file: tab.file,
+        onUpdate: (newVal) => {
+          state.fileTabs.set(filePath, tabReduce(tab, { type: "edited", text: newVal }));
+          renderStrip();
+        },
+      });
+      state.activeEditors.set(filePath, ed);
+    }
+  }
+}
+
+async function openQuickopen() {
+  state.quickopenOpen = true;
+  state.quickopenActive = 0;
+  $("quickopen-modal").hidden = false;
+  const input = $("quickopen-input");
+  input.value = "";
+  input.focus();
+
+  if (!state.quickopenPaths.length && state.project) {
+    try {
+      state.quickopenPaths = await walk((dir) => apiTree(state.project, dir).then((r) => r.entries || []));
+    } catch {}
+  }
+  renderQuickopen();
+}
+
+function closeQuickopen() {
+  state.quickopenOpen = false;
+  state.quickopenHits = [];
+  $("quickopen-modal").hidden = true;
+}
+
+function renderQuickopen() {
+  const query = $("quickopen-input").value;
+  const hits = matchAndSort(state.quickopenPaths, query);
+  state.quickopenHits = hits;
+  if (state.quickopenActive >= hits.length) state.quickopenActive = Math.max(0, hits.length - 1);
+  $("quickopen-list").innerHTML = quickopenHTML(hits, state.quickopenActive);
+}
+
+function moveQuickopenActive(dir) {
+  const hits = state.quickopenHits || [];
+  if (!hits.length) return;
+  state.quickopenActive = (state.quickopenActive + dir + hits.length) % hits.length;
+  $("quickopen-list").innerHTML = quickopenHTML(hits, state.quickopenActive);
+}
+
+async function chooseQuickopenHit(filePath) {
+  if (!filePath) return;
+  closeQuickopen();
+  await openFileTab(filePath);
+}
+
+$("quickopen-input").addEventListener("input", () => {
+  state.quickopenActive = 0;
+  renderQuickopen();
+});
+
+$("quickopen-list").addEventListener("click", async (e) => {
+  const row = e.target.closest(".quickopen-row");
+  if (!row) return;
+  const p = row.dataset.path;
+  await chooseQuickopenHit(p);
+});
+
+$("files-tab").addEventListener("click", async (e) => {
+  const node = e.target.closest(".tree-node");
+  if (node) {
+    const p = node.dataset.path;
+    const n = state.treeState.nodes.find((item) => item.path === p);
+    if (n && n.kind === "dir") {
+      if (state.treeState.expanded.has(p)) {
+        state.treeState = toggleExpand(state.treeState, p);
+        renderFilesTab();
+      } else {
+        state.treeState = setLoading(state.treeState, p, true);
+        renderFilesTab();
+        try {
+          const res = await apiTree(state.project, p);
+          state.treeState = setChildren(state.treeState, p, res?.entries || []);
+          state.treeState = toggleExpand(state.treeState, p);
+        } catch (err) {
+          state.treeState = { ...state.treeState, error: err.message };
+        } finally {
+          state.treeState = setLoading(state.treeState, p, false);
+          renderFilesTab();
+        }
+      }
+      return;
+    }
+    if (n && n.kind === "file") {
+      await openFileTab(p);
+      return;
+    }
+  }
+
+  const btn = e.target.closest(".files-toggle-btn");
+  if (btn) {
+    const view = btn.dataset.view;
+    state.changesState.active = view === "changes";
+    renderFilesTab();
+    return;
+  }
+
+  const qoBtn = e.target.closest(".files-quickopen-btn");
+  if (qoBtn) {
+    await openQuickopen();
+    return;
+  }
+
+  const changePath = e.target.closest(".change-path");
+  if (changePath) {
+    await openFileTab(changePath.dataset.path);
+    return;
+  }
+});
+
+$("files-tab").addEventListener("input", (e) => {
+  const filter = e.target.closest(".files-filter-input");
+  if (filter) {
+    state.treeState = { ...state.treeState, filter: filter.value };
+    renderFilesTab();
+  }
+});
+
+$("file-tab").addEventListener("click", async (e) => {
+  const p = state.activeTab;
+  if (!isFileTab(p)) return;
+  const tab = state.fileTabs.get(p);
+  if (!tab) return;
+
+  const modeBtn = e.target.closest(".filetab-mode-btn");
+  if (modeBtn) {
+    const m = modeBtn.dataset.mode;
+    state.fileTabs.set(p, tabReduce(tab, { type: "set-mode", mode: m }));
+    renderFileTab(p);
+    return;
+  }
+
+  const reloadBtn = e.target.closest(".filetab-reload-btn");
+  if (reloadBtn) {
+    try {
+      const disk = await apiFile(state.project, p);
+      state.fileTabs.set(p, tabReduce(tab, { type: "reload", file: disk }));
+      renderFileTab(p);
+      renderStrip();
+    } catch (err) {
+      showMessage(err.message, true);
+    }
+    return;
+  }
+
+  const compareBtn = e.target.closest(".filetab-compare-btn");
+  if (compareBtn) {
+    try {
+      const res = await apiDiff(state.project, p);
+      state.fileTabs.set(p, tabReduce(tab, { type: "compare", diff: res?.diff || "" }));
+      renderFileTab(p);
+    } catch (err) {
+      showMessage(err.message, true);
+    }
+    return;
+  }
+});
 
 function togglePanel() {
   state.panel.open = !state.panel.open;
@@ -627,11 +1025,35 @@ function reorderTab(id, to) {
 $("tabstrip").addEventListener("click", async (e) => {
   const close = e.target.closest("[data-close]");
   if (close) {
-    await closeCardTab(close.dataset.close);
+    const id = close.dataset.close;
+    if (id === "files") {
+      const list = tabModels();
+      const r = closeTabModel(list, id, state.activeTab);
+      state.panel.tabIds = tabsToIds(r.tabs);
+      if (id === state.activeTab) activateTab(r.active);
+      else { renderStrip(); persistPanel(); }
+      return;
+    }
+    if (state.fileTabs.has(id)) {
+      await closeFileTab(id);
+      return;
+    }
+    await closeCardTab(id);
     return;
   }
   const item = e.target.closest(".tab-item");
-  if (item) await openCard(item.dataset.id);
+  if (item) {
+    const id = item.dataset.id;
+    if (id === "files") {
+      await openFilesTab();
+      return;
+    }
+    if (state.fileTabs.has(id)) {
+      await openFileTab(id);
+      return;
+    }
+    await openCard(id);
+  }
 });
 
 $("tabstrip").addEventListener("auxclick", async (e) => {
@@ -1381,6 +1803,19 @@ async function choosePaletteItem(item) {
       closePalette();
       togglePanel();
       return;
+    case "files":
+      closePalette();
+      await openFilesTab();
+      return;
+    case "changes":
+      closePalette();
+      state.changesState.active = true;
+      await openFilesTab();
+      return;
+    case "quick-open":
+      closePalette();
+      await openQuickopen();
+      return;
   }
 }
 
@@ -1456,9 +1891,43 @@ document.addEventListener("keydown", async (e) => {
     return;
   }
 
+  if (action === "quick-open") {
+    e.preventDefault();
+    if (state.quickopenOpen) closeQuickopen();
+    else await openQuickopen();
+    return;
+  }
+
+  if (action === "save") {
+    e.preventDefault();
+    await saveActiveFile();
+    return;
+  }
+
+  if (state.quickopenOpen) {
+    if (action === "next" || e.key === "ArrowDown") {
+      e.preventDefault();
+      moveQuickopenActive(1);
+    } else if (action === "prev" || e.key === "ArrowUp") {
+      e.preventDefault();
+      moveQuickopenActive(-1);
+    } else if (action === "open" || e.key === "Enter") {
+      e.preventDefault();
+      await chooseQuickopenHit(state.quickopenHits[state.quickopenActive]);
+    } else if (action === "escape" || e.key === "Escape") {
+      e.preventDefault();
+      closeQuickopen();
+    }
+    return;
+  }
+
   if (action === "escape") {
     if (!$("keys").hidden) {
       $("keys").hidden = true;
+      return;
+    }
+    if (state.quickopenOpen) {
+      closeQuickopen();
       return;
     }
     if ($("run-switch").open) {

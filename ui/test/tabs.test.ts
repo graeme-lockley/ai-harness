@@ -24,6 +24,22 @@ describe("kind registry and tabModel", () => {
     expect(tabLabel(tab)).toBe("Rework the drawer");
   });
 
+  test("the files kind carries the files icon and label Files", () => {
+    expect(KINDS.files.icon).toBe("files");
+    const tab = tabModel("files", "files", "Files");
+    expect(tabLabel(tab)).toBe("Files");
+  });
+
+  test("the file kind carries the file icon and label from title or basename", () => {
+    expect(KINDS.file.icon).toBe("file");
+    const tab1 = tabModel("src/main.js", "file", "main.js");
+    expect(tabLabel(tab1)).toBe("main.js");
+    const tab2 = tabModel("src/sub/app.js", "file", "");
+    expect(tabLabel(tab2)).toBe("app.js");
+    const tab3 = tabModel("", "file", "");
+    expect(tabLabel(tab3)).toBe("");
+  });
+
   test("an unknown kind has no icon and falls back to the short id", () => {
     const tab = tabModel(ID, "chat", "Chat");
     expect(tab.icon).toBeNull();

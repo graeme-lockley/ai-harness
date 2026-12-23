@@ -76,8 +76,16 @@
           </section>
           <section id="tab-raw" class="tab" hidden><pre id="d-raw"></pre></section>
         </div>
+
+        <div id="files-tab" class="files-tab-view" hidden></div>
+        <div id="file-tab" class="filetab-body" hidden></div>
       </div>
     </aside>
+  </div>
+
+  <div id="quickopen-modal" class="quickopen-modal" hidden role="dialog" aria-label="Quick open file">
+    <input id="quickopen-input" class="quickopen-input" type="text" placeholder="Search files by path…" autocomplete="off" />
+    <div id="quickopen-list" class="quickopen-list" role="listbox"></div>
   </div>
 
   <div id="palette" class="palette" hidden role="dialog" aria-label="Command palette">

@@ -8,6 +8,14 @@ export const KINDS = Object.freeze({
     icon: "sticky-note",
     label: (t) => t?.title || short(t?.id || ""),
   }),
+  files: Object.freeze({
+    icon: "files",
+    label: () => "Files",
+  }),
+  file: Object.freeze({
+    icon: "file",
+    label: (t) => t?.title || (t?.id || "").split("/").pop() || t?.id || "",
+  }),
 });
 
 export function tabModel(id, kind, title) {

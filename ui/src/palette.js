@@ -9,6 +9,9 @@ const ACTIONS = [
   { id: "delete", label: "Delete focused card", hint: "draft" },
   { id: "resize-pool", label: "Change agent slots", hint: "pool" },
   { id: "toggle-panel", label: "Toggle panel", hint: "panel" },
+  { id: "files", label: "Open Files tab", hint: "files" },
+  { id: "changes", label: "View Changes", hint: "diff" },
+  { id: "quick-open", label: "Quick open file", hint: "open" },
 ];
 
 const textRank = (text, q) => {

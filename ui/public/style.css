@@ -368,3 +368,64 @@ kbd { padding: 1px 6px; font: 12px ui-monospace, SFMono-Regular, Menlo, monospac
 .mermaid-error { border: 1px solid var(--rust); border-radius: var(--r-ctl); background: var(--card); padding: 8px 12px; margin-bottom: 16px; }
 .mermaid-error strong { color: var(--rust); font-size: 13px; }
 .mermaid-error pre { margin: 6px 0 0; background: var(--card); }
+
+/* ---------- files tab, tree, marks, changes, file tabs ---------- */
+.files-tab-view { display: flex; flex-direction: column; height: 100%; overflow: hidden; background: var(--card); }
+.files-toolbar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--hairline); }
+.files-view-toggle { display: flex; gap: var(--space-1); }
+.files-toggle-btn { font-size: 12px; padding: 2px 8px; border-radius: var(--r-ctl); border: 1px solid var(--hairline); background: var(--canvas); }
+.files-toggle-btn.active { background: var(--pine-soft); color: var(--pine); border-color: var(--pine); }
+.files-quickopen-btn { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; padding: 2px 8px; }
+.files-filter-bar { padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--hairline); }
+.files-filter-input { width: 100%; padding: 4px 6px; font: inherit; font-size: 12px; border: 1px solid var(--hairline); border-radius: var(--r-ctl); background: var(--canvas); color: var(--ink); }
+.files-tree { flex: 1; overflow: auto; padding: var(--space-2) 0; }
+.tree-node { display: flex; align-items: center; gap: 4px; padding: 2px var(--space-3); cursor: pointer; user-select: none; font-size: 13px; color: var(--ink); }
+.tree-node:hover { background: var(--well); }
+.tree-node.focused { background: var(--pine-soft); color: var(--pine); }
+.tree-node.ignored { opacity: .5; }
+.tree-expander { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; flex-shrink: 0; }
+.tree-icon { display: inline-flex; align-items: center; flex-shrink: 0; color: var(--muted); }
+.tree-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.git-mark { font-size: 11px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 600; padding: 0 4px; border-radius: 2px; }
+.git-mark.mark-M { color: var(--ochre); }
+.git-mark.mark-A { color: var(--moss); }
+.git-mark.mark-D { color: var(--rust); }
+.git-mark.mark-R { color: var(--fjord); }
+.git-mark.mark-untracked { color: var(--moss); }
+.changes-view { flex: 1; overflow: auto; padding: var(--space-2) var(--space-3); }
+.changes-empty { font-size: 12px; color: var(--muted); font-style: italic; padding: var(--space-2); }
+.change-item { margin-bottom: var(--space-3); border: 1px solid var(--hairline); border-radius: var(--r-ctl); overflow: hidden; }
+.change-header { display: flex; align-items: center; justify-content: space-between; padding: 4px 8px; background: var(--well); font-size: 12px; }
+.change-path { cursor: pointer; font-weight: 600; }
+.change-diff { margin: 0; padding: 8px; background: var(--canvas); font-size: 12px; overflow: auto; }
+
+/* ---------- file tab bodies ---------- */
+.filetab-body { display: flex; flex-direction: column; height: 100%; overflow: hidden; background: var(--card); }
+.filetab-modes { display: flex; gap: var(--space-1); padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--hairline); background: var(--well); }
+.filetab-mode-btn { font-size: 12px; padding: 2px 8px; border: 1px solid var(--hairline); border-radius: var(--r-ctl); background: var(--canvas); }
+.filetab-mode-btn.active { background: var(--pine-soft); color: var(--pine); border-color: var(--pine); }
+.filetab-conflict-banner { display: flex; align-items: center; justify-content: space-between; padding: 6px 12px; background: var(--ochre-soft); color: var(--ochre); border-bottom: 1px solid var(--ochre); font-size: 12px; }
+.filetab-conflict-actions { display: flex; gap: 6px; }
+.filetab-truncated-notice { padding: 4px 12px; background: var(--ochre-soft); color: var(--ochre); font-size: 12px; border-bottom: 1px solid var(--hairline); }
+.filetab-content { flex: 1; overflow: auto; }
+.filetab-image-view { display: flex; align-items: center; justify-content: center; padding: var(--space-4); height: 100%; }
+.filetab-image-view img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.filetab-binary-view { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-3); padding: var(--space-4); height: 100%; color: var(--muted); }
+.filetab-editor-container { height: 100%; width: 100%; }
+.filetab-fallback-editor { width: 100%; height: 100%; padding: var(--space-3); border: none; font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--card); color: var(--ink); resize: none; outline: none; }
+.filetab-code-view, .filetab-raw-view, .filetab-diff-view { margin: 0; padding: var(--space-3); font-size: 13px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.filetab-code-view pre, .filetab-raw-view pre, .filetab-diff-view pre { margin: 0; }
+.filetab-empty { padding: var(--space-4); color: var(--muted); font-style: italic; text-align: center; }
+
+/* ---------- quickopen modal ---------- */
+.quickopen-modal { position: fixed; z-index: 30; top: 15vh; left: 50%; transform: translateX(-50%); width: min(560px, 90vw); background: var(--card); border: 1px solid var(--hairline); border-radius: var(--r-ctl); box-shadow: var(--shadow-overlay); padding: var(--space-3); display: flex; flex-direction: column; gap: var(--space-2); }
+.quickopen-modal[hidden] { display: none; }
+.quickopen-input { width: 100%; padding: 6px 8px; font: inherit; border: 1px solid var(--hairline); border-radius: var(--r-ctl); background: var(--canvas); color: var(--ink); }
+.quickopen-list { display: flex; flex-direction: column; gap: 2px; max-height: 50vh; overflow: auto; }
+.quickopen-row { display: flex; align-items: center; gap: var(--space-2); padding: 6px 8px; border-radius: var(--r-ctl); cursor: pointer; font-size: 13px; }
+.quickopen-row:hover { background: var(--well); }
+.quickopen-row.active { background: var(--pine-soft); color: var(--pine); }
+.quickopen-name { font-weight: 600; }
+.quickopen-dir { font-size: 11px; color: var(--muted); margin-left: auto; }
+.quickopen-empty { padding: 6px 8px; font-size: 12px; color: var(--faint); font-style: italic; }
+

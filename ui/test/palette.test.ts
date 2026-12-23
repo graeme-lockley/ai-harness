@@ -29,6 +29,9 @@ describe("paletteItems", () => {
       "delete",
       "resize-pool",
       "toggle-panel",
+      "files",
+      "changes",
+      "quick-open",
     ]);
     const blank = paletteItems({ cards, boards, focused: { id: ID } }, "   ");
     expect(blank[0].id).toBe(ID);
@@ -74,6 +77,9 @@ describe("paletteItems", () => {
       "delete",
       "resize-pool",
       "toggle-panel",
+      "files",
+      "changes",
+      "quick-open",
     ]);
     expect(paletteItems({ cards: { [ID]: { title: "Only card" } }, boards: [] }, "only")[0]).toMatchObject({
       id: ID,

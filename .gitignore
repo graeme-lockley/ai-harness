@@ -12,6 +12,7 @@ runner/node_modules/
 ui/node_modules/
 ui/public/app.js
 ui/public/mermaid.js
+ui/public/editor.js
 ui/public/markdown.css
 ui/public/font.woff2
 runner/dist/
