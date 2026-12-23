@@ -59,7 +59,7 @@ columns:
     publish: { type: keep }
 
   - id: build
-    wip: 1
+    wip: 3
     action:
       type: agent
       prompt: .ai-harness/prompts/build.md
@@ -128,7 +128,7 @@ columns:
     publish: { type: keep }
 
   - id: review
-    wip: 1
+    wip: 3
     action:
       type: agent
       prompt: .ai-harness/prompts/review.md
