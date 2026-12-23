@@ -1352,9 +1352,7 @@ invariants above; if an invariant must move, it moves here first.
 
 | Open question | Why it is open | Responsible |
 |---|---|---|
-| Exact freshen git invocations and workspace pool sizing (Architecture/Conceptual: freshen steps + reuse) | Steps frozen in Conceptual / ADR-0003; commands and pool size not. | Technical design |
 | History storage and retention (Architecture: event kinds frozen) | Event kinds in Architecture; engine/retention not. | Technical design |
-| Store persistence engine and atomic `seq` writes | Engine frozen: SQLite + goose ([ADR-0007](adr/0007-sqlite-goose-store.md)); schema/`seq` detail is Technical. | Technical design |
 | Normative wire API: OpenAPI on HTTP (sync), AsyncAPI on WebSocket (async) | Protocols ([ADR-0001](adr/0001-http-websocket-transport.md)); package grows by slice ([ADR-0004](adr/0004-incremental-api-package.md)); framework in [api/](api/). | API package; Technical design realises it |
 | Predicate expression language for `next.when` (facts, content, operators) | First-match exclusive successor is frozen; the expression syntax is not. | Technical design |
 | Whether agent forge credentials differ from the coordinator’s | Isolation principle in Architecture; concrete creds not. | Technical design |

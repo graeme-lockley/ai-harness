@@ -105,3 +105,20 @@ func TestDocsReadmeHasNoTBDStatus(t *testing.T) {
 	assertAbsent(t, "docs/README.md", "TBD")
 	assertContains(t, "docs/README.md", "(api/README.md)", "(runner/README.md)")
 }
+
+func TestOpenDecisionsDoNotListSettledTopics(t *testing.T) {
+	text := read(t, "docs/conceptual-design.md")
+	start := strings.Index(text, "## Open decisions")
+	if start < 0 {
+		t.Fatal("conceptual-design.md: missing Open decisions")
+	}
+	section := text[start:]
+	if end := strings.Index(section[len("## Open decisions"):], "\n## "); end >= 0 {
+		section = section[:len("## Open decisions")+end]
+	}
+	for _, settled := range []string{"freshen", "seq"} {
+		if strings.Contains(strings.ToLower(section), settled) {
+			t.Errorf("conceptual Open decisions still lists settled topic %q", settled)
+		}
+	}
+}
