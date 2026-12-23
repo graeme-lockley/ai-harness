@@ -669,7 +669,10 @@ A studio sheet, not a GitHub issue. The live surface is the first thing you
 see; the full log stays one tab away. `ui/src/drawer.js` owns every drawer
 decision as pure DOM-free builders (`drawerTitle`, `drawerMeta`, `nowStrip`,
 `tailLines`, `factList`, `runOutcome`, `evidenceHTML`, `sections`,
-`planHTML`); `main.js` only injects them and owns sockets and clipboard.
+`planHTML`); `ui/src/runs.js` owns the Log tab's run picker and timed run
+header as pure builders (`runState`, `runMark`, `runLabel`, `runPickerHTML`,
+`pickRun`, `formatStamp`, `runHeaderHTML`); `main.js` only injects them and
+owns sockets and clipboard.
 
 1. **Sheet.** Full-height sheet over the board with a `#scrim`: `top: 0`,
    `width: min(42rem, 100% - 2rem)`, hairline left edge, no drop-shadow,
@@ -696,9 +699,22 @@ decision as pure DOM-free builders (`drawerTitle`, `drawerMeta`, `nowStrip`,
    `Acceptance criteria` and `Risks` through `renderMarkdown`; the dependency
    lists sit at the top of this tab. The default stays Plan even while running.
 6. **Secondary tabs.** Body renders the full markdown + Mermaid; Edit keeps
-   the raw YAML+markdown textarea and stale-revision banner; Log keeps the full
-   live follow; Raw keeps `JSON.stringify` until a designed Run timeline lands.
-   Fields are no longer a frontmatter table.
+   the raw YAML+markdown textarea and stale-revision banner; Log keeps the
+   full live follow of the selected run behind the run picker (`#run-picker`)
+   and timed header (`#run-head`). The picker lists every run newest-first,
+   labelled `Column · Step [· Kind] · attempt N` with a live/ok/bad state
+   mark, defaults to the run in flight else the latest, and keeps the
+   operator's selection when a new run appears. The header shows
+   `column · step`, model (agent runs only), `×N` past attempt 1 and
+   `started <local time>`, ticking a live elapsed while in flight or showing
+   `ended <local time> · took <duration>` and the outcome mark once ended.
+   Selecting a row loads that run's log — the live run over
+   `WS /ws/logs?run=`, an ended run once from `GET /logs?run=`, and a run
+   with no log as `no_run_log` in `#log-status` with the header still
+   visible. `ui/src/runs.js` holds the picker and header decisions
+   (`runState`, `runMark`, `runLabel`, `runPickerHTML`, `pickRun`,
+   `formatStamp`, `runHeaderHTML`); Raw keeps `JSON.stringify` until a
+   designed Run timeline lands. Fields are no longer a frontmatter table.
 
 Pine marks the active tab; the Primer coral underline is gone.
 
@@ -717,7 +733,7 @@ Empty is a designed sentence, not italic grey.
 - Empty `doing` in an agent column: omit the band.
 - Empty draft: "New card starts here."
 - Empty closed: omit the column.
-- Log with no run: "This card has not run yet."
+- Log with no run: "This card has not run yet." (the `#run-picker` empty state).
 
 No humour. No mascots. Craft, not cute.
 
@@ -868,6 +884,17 @@ Out of scope for this document to land; constraints for whoever does:
   `trash-2`). `ui/test/drawer.test.ts` pins the header, meta, now strip,
   evidence, plan and index structure; `style.test.ts` pins `top: 0`, the sheet
   width, no box-shadow, `--scrim` and the reduced-motion opt-out.
+- **Run picker and timed header shipped.** `ui/src/runs.js` owns the Log
+  tab's pure vocabulary (`runState`, `runMark`, `runLabel`, `runPickerHTML`,
+  `pickRun`, `formatStamp`, `runHeaderHTML`); `main.js` fetches
+  `GET /cards/{id}/runs` in `refreshCard()`, resolves the sticky selection
+  with `pickRun`, follows the selected live run over `WS /ws/logs?run=`,
+  reads an ended run once from `GET /logs?run=`, re-fetches the list on an
+  `end` message so the picker flips to the ended state, and repaints the live
+  `#run-head` elapsed on the existing tick timer. `ui/test/runs.test.ts` pins
+  the state, mark, label, picker, selection, stamp and header branches and
+  `style.test.ts` pins the empty collapse, run-state tokens, active row and
+  tabular header elapsed.
 - **Card prose is ours.** `ui/public/prose.css` styles `.prose` in the same
   tokens, replacing `github-markdown-css`; keep DOMPurify + strict Mermaid
   (`ui/src/main.js`). Mermaid on the *board* (thumbnails) uses the same
