@@ -1,0 +1,39 @@
+// Pure column vocabulary for the board header. No DOM: `ui/src/html.js` composes these strings.
+import { icon } from "./icons";
+
+// displayName turns a column id into the label the board shows (`build` → Build, `menard-lang`
+// → Menard Lang) without a per-board table.
+export const displayName = (id) =>
+  String(id ?? "")
+    .split(/[-_]/)
+    .filter(Boolean)
+    .map((word) => word[0].toUpperCase() + word.slice(1))
+    .join(" ");
+
+const SUB_COLUMNS = ["ready", "doing", "done", "published"];
+
+// occupancy is the same sum internal/httpserver/boards.go toColumn feeds to Column.Open for
+// `full`: all four sub-columns count against WIP.
+export const occupancy = (col) => SUB_COLUMNS.reduce((n, sub) => n + (col[sub]?.length || 0), 0);
+
+export const wipText = (col) => `${occupancy(col)} / ${col.wip || "∞"}`;
+
+export const fill = (col) =>
+  col.wip ? Math.min(100, Math.round((occupancy(col) / col.wip) * 100)) : null;
+
+export const ACTION_ICON = Object.freeze({
+  agent: "sparkles",
+  human: "hand",
+  command: "terminal",
+});
+
+export const actionMark = (col) => {
+  const name = ACTION_ICON[col.action];
+  if (!name) return "";
+  return `<span class="cact" aria-label="${col.action}">${icon(name)}</span>`;
+};
+
+export const gateSummary = (col) => {
+  const gates = col.gates || [];
+  return gates.length ? `gates ${gates.length}: ${gates.join(", ")}` : "no gates";
+};
