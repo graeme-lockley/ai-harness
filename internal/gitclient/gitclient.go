@@ -245,6 +245,9 @@ func (e Exec) Rebase(ctx context.Context, dir, branch string) (string, error) {
 	if _, err := runGit(ctx, e.Log, dir, "rebase", "refs/remotes/origin/main", "--", branch); err != nil {
 		files := e.unmerged(ctx, dir)
 		if files == "" {
+			if idErr := identityError(err); idErr != nil {
+				return "", idErr
+			}
 			return "", fmt.Errorf("rebase of %s onto origin/main failed: %w", branch, err)
 		}
 		return "", fmt.Errorf("rebase of %s onto origin/main conflicts in: %s", branch, strings.Join(strings.Split(files, "\n"), ", "))
@@ -350,9 +353,27 @@ func (e Exec) conflict(ctx context.Context, dir, branch string, rebaseErr error)
 	defer cancel()
 	_, _ = runGit(abortCtx, e.Log, dir, "rebase", "--abort")
 	if files == "" {
+		if idErr := identityError(rebaseErr); idErr != nil {
+			return idErr
+		}
 		return fmt.Errorf("rebase of %s onto origin/main failed: %w", branch, rebaseErr)
 	}
 	return fmt.Errorf("rebase of %s onto origin/main conflicts in: %s", branch, strings.Join(strings.Split(files, "\n"), ", "))
+}
+
+// identityError reports whether err is git refusing to act because the host has no committer
+// identity, and wraps it with how to fix it on the host.
+func identityError(err error) error {
+	if err == nil {
+		return nil
+	}
+	msg := err.Error()
+	for _, needle := range []string{"Please tell me who you are", "unable to auto-detect email address", "no email was given"} {
+		if strings.Contains(msg, needle) {
+			return fmt.Errorf("git identity is not configured on the host: run git config --global user.name \"…\" and git config --global user.email \"…\" for the account running the server: %w", err)
+		}
+	}
+	return nil
 }
 
 // IsAncestor reports whether commit is an ancestor of (or is) of in the clone at dir.

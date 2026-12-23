@@ -402,6 +402,42 @@ func TestLand_RebaseFailsWithoutConflict(t *testing.T) {
 	}
 }
 
+func TestLand_NoGitIdentity(t *testing.T) {
+	bare, dir := landing(t)
+	testgit.Commit(t, bare, "main", "OTHER.md", "other")
+	gitErr := errors.New("*** Please tell me who you are.\nfatal: no email was given and auto-detection is disabled")
+	stubGit(t, func(args []string) (bool, string, error) {
+		if args[0] == "rebase" && args[1] == "refs/remotes/origin/main" {
+			return true, "", gitErr
+		}
+		return false, "", nil
+	})
+	_, err := (Exec{}).Land(context.Background(), dir, "card", io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "git identity is not configured on the host") ||
+		!strings.Contains(err.Error(), "git config --global user.name") || !strings.Contains(err.Error(), "Please tell me who you are") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestIdentityError(t *testing.T) {
+	if err := identityError(nil); err != nil {
+		t.Errorf("identityError(nil) = %v", err)
+	}
+	if err := identityError(errors.New("unrelated failure")); err != nil {
+		t.Errorf("identityError(unrelated) = %v", err)
+	}
+	for _, text := range []string{
+		"*** Please tell me who you are.",
+		"fatal: unable to auto-detect email address",
+		"fatal: no email was given and auto-detection is disabled",
+	} {
+		got := identityError(errors.New(text))
+		if got == nil || !strings.Contains(got.Error(), "git identity is not configured on the host") || !strings.Contains(got.Error(), text) {
+			t.Errorf("identityError(%q) = %v", text, got)
+		}
+	}
+}
+
 func TestLand_PushRace(t *testing.T) {
 	bare, dir := landing(t)
 	pushes := 0
@@ -960,6 +996,22 @@ func TestRebase_FailsWithoutConflict(t *testing.T) {
 	})
 	_, err := (Exec{}).Rebase(context.Background(), dir, "card")
 	if err == nil || err.Error() != "rebase of card onto origin/main failed: no identity" {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestRebase_NoGitIdentity(t *testing.T) {
+	_, dir := landing(t)
+	gitErr := errors.New("*** Please tell me who you are.\nfatal: no email was given and auto-detection is disabled")
+	stubGit(t, func(args []string) (bool, string, error) {
+		if args[0] == "rebase" {
+			return true, "", gitErr
+		}
+		return false, "", nil
+	})
+	_, err := (Exec{}).Rebase(context.Background(), dir, "card")
+	if err == nil || !strings.Contains(err.Error(), "git identity is not configured on the host") ||
+		!strings.Contains(err.Error(), "git config --global user.name") || !strings.Contains(err.Error(), "Please tell me who you are") {
 		t.Fatalf("err = %v", err)
 	}
 }
