@@ -88,6 +88,16 @@ export function paletteItems({ cards, boards, agents, focused } = {}, query = ""
   return hits.map((h) => h.item);
 }
 
+// actionTarget resolves the card a palette action applies to. The open drawer card only names
+// the target when it is that card; otherwise the board index or short id does.
+export function actionTarget({ focused = null, selected = null, card = null, index = null } = {}) {
+  const id = focused || selected || null;
+  if (!id) return { id: null, card: null };
+  if (card && card.id === id) return { id, card };
+  const title = index?.get?.(id)?.title || short(id);
+  return { id, card: { title } };
+}
+
 export function paletteHTML(items, active = 0) {
   const list = items || [];
   if (!list.length) return `<div class="palette-empty">No matches</div>`;

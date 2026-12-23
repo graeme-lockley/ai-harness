@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { paletteHTML, paletteItems } from "../src/palette";
+import { actionTarget, paletteHTML, paletteItems } from "../src/palette";
 
 const ID = "386573dd-aaaa-bbbb-cccc-000000000001";
 const OTHER = "95448d32-aaaa-bbbb-cccc-000000000002";
@@ -76,6 +76,26 @@ describe("paletteItems", () => {
       hint: "386573dd",
     });
     expect(paletteItems({ cards: new Map(), boards: [] }, "zzz")).toEqual([]);
+  });
+});
+
+describe("actionTarget", () => {
+  test("names the focused card, not the card left open in the drawer", () => {
+    const open = { id: OTHER, title: "Show agents as seats" };
+    expect(actionTarget({ focused: ID, selected: OTHER, card: open, index: cards })).toEqual({
+      id: ID,
+      card: { title: "Rework the card drawer" },
+    });
+    expect(actionTarget({ focused: null, selected: ID, card: { id: ID, title: "Opened" }, index: cards })).toEqual({
+      id: ID,
+      card: { id: ID, title: "Opened" },
+    });
+    expect(actionTarget({ focused: "deadbeef-aaaa-bbbb-cccc-000000000004", index: cards })).toEqual({
+      id: "deadbeef-aaaa-bbbb-cccc-000000000004",
+      card: { title: "deadbeef" },
+    });
+    expect(actionTarget({})).toEqual({ id: null, card: null });
+    expect(actionTarget()).toEqual({ id: null, card: null });
   });
 });
 

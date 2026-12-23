@@ -15,7 +15,7 @@ import { api, isStale, saveCard, wsURL } from "./api";
 import { guard, setAsk } from "./edits";
 import { confirmHTML, confirmSpec } from "./confirm";
 import { showNotice } from "./notice";
-import { paletteHTML, paletteItems } from "./palette";
+import { actionTarget, paletteHTML, paletteItems } from "./palette";
 import { boardCards, moveColumn, moveFocus } from "./focus";
 import { keyAction, shortcutHTML } from "./keys";
 
@@ -660,7 +660,12 @@ async function choosePaletteItem(item) {
     return;
   }
   if (item.kind !== "action") return;
-  const targetId = state.focus?.cardId || state.selected;
+  const target = actionTarget({
+    focused: state.focus?.cardId,
+    selected: state.selected,
+    card: state.card,
+    index: state.index,
+  });
   switch (item.data.action) {
     case "new-card":
       closePalette();
@@ -668,15 +673,15 @@ async function choosePaletteItem(item) {
       return;
     case "submit":
       closePalette();
-      await runAction("submit", targetId, state.card);
+      await runAction("submit", target.id, target.card);
       return;
     case "restart":
       closePalette();
-      await runAction("restart", targetId, state.card);
+      await runAction("restart", target.id, target.card);
       return;
     case "delete":
       closePalette();
-      await runAction("delete", targetId, state.card);
+      await runAction("delete", target.id, target.card);
       return;
     case "resize-pool":
       showPaletteSlots();
