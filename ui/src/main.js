@@ -24,14 +24,12 @@ import { ansiHTML } from "./ansi";
 import { entryHTML, exitCodeText, logBodyClass, nearBottom } from "./transcript";
 import { icon } from "./icons";
 import { clampWidth, defaultPanel, loadPanel, savePanel } from "./panel";
-import { closeTab as closeTabModel, openTab, reorderTabs, restoreTabs, tabModel, tabStripHTML, tabsToIds } from "./tabs";
+import { chatTab, closeTab as closeTabModel, openTab, reorderTabs, restoreTabs, tabModel, tabStripHTML, tabsToIds } from "./tabs";
 import { defaultTreeState, gitMark, treeNodes, filtered, toggleExpand, setChildren, setLoading, treeHTML, defaultChangesState, changesHTML } from "./files";
 import { defaultTabState, extOf, fileTabHTML, isRasterImage, languageFor, modeFor, tabReduce } from "./filetab";
 import { matchAndSort, quickopenHTML, rank, walk } from "./quickopen";
 import { makeEditor, editorSpec } from "./editor";
 import { tree as apiTree, file as apiFile, diff as apiDiff, writeFile as apiWriteFile, status as apiStatus, statusReduce, recheckPaths } from "./session";
-import { closeTab as closeTabModel, openTab, reorderTabs, restoreTabs, tabModel, tabStripHTML, tabsToIds } from "./tabs";
-import { chatTab, closeTab as closeTabModel, openTab, reorderTabs, restoreTabs, tabModel, tabStripHTML, tabsToIds } from "./tabs";
 import { chatEntryHTML, composerMode, historyPush, historyRecall, loadDraft, messageBody, parseSlash, saveDraft, slashCompletions, truncatedRow, unreadCue } from "./chat";
 import { sessionModels, sessionViewModel } from "./session";
 
@@ -562,19 +560,6 @@ function activeState() {
 }
 
 function tabModels() {
-  return state.panel.tabIds
-    .filter((id) => state.tabs.has(id) || id === "files" || state.fileTabs.has(id))
-    .map((id) => {
-      if (id === "files") return tabModel("files", "files", "Files");
-      if (state.fileTabs.has(id)) {
-        const ft = state.fileTabs.get(id);
-        const name = (id || "").split("/").pop() || id;
-        const mark = ft?.dirty ? `${name} •` : name;
-        return tabModel(id, "file", mark);
-      }
-  return state.panel.tabIds
-    .filter((id) => state.tabs.has(id))
-    .map((id) => {
   const models = [chatTab()];
   for (const id of state.panel.tabIds) {
     if (id === "chat") continue;
@@ -679,32 +664,6 @@ function activateTab(toId) {
   renderActiveTab();
   const next = activeState();
   $("card-tab").hidden = !next;
-  if (!next) {
-    showMessage("");
-    renderStrip();
-    persistPanel();
-    return;
-  }
-  if (prevId !== toId) {
-    showMessage("");
-    $("d-reload").hidden = !next.stale;
-    renderStrip();
-    renderRuns();
-    renderCard();
-  }
-  if (state.panel.open) switchTab(state.tab);
-  const isChat = state.activeTab === "chat";
-  $("chat-tab").hidden = !isChat;
-  const next = activeState();
-  $("card-tab").hidden = isChat || !next;
-  if (isChat) {
-    state.chat.cue = null;
-    renderStrip();
-    paintChatControls();
-    if (state.chat.follow) followChat();
-    persistPanel();
-    return;
-  }
   if (!next) {
     showMessage("");
     renderStrip();
