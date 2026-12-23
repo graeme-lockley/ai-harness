@@ -328,3 +328,126 @@ func TestCheck_DepStateError(t *testing.T) {
 		t.Errorf("check with corrupt fields = %v", err)
 	}
 }
+
+// resolvedBoard has a plan column whose shape card gate demands that depends_on resolves.
+const resolvedBoard = `id: build
+version: 1
+entry: intake
+columns:
+  - id: intake
+    wip: unlimited
+    action: { type: human }
+  - id: plan
+    wip: unlimited
+    action: { type: command, run: make, attempts: 2 }
+    gates:
+      - { id: shape, type: card, require: { resolved: [depends_on] } }
+`
+
+// resolvedTemplate declares depends_on so the shape gate has a list field to resolve.
+const resolvedTemplate = "---\nid: story\nversion: 1\nfields:\n  - { name: depends_on, type: list }\nsections:\n  - { heading: Scope }\n---\n"
+
+func resolvedFixture(t *testing.T) *fixture {
+	t.Helper()
+	f := newFixture(t)
+	f.useBoard(t, resolvedBoard)
+	tp, errs := template.Parse("story", []byte(resolvedTemplate))
+	if len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	f.defs.d.Templates = map[string]template.Loaded{"story": {Template: tp}}
+	f.defs.d.Remote = "remote"
+	f.svc.SetWorkspaces(Workspaces{Agents: 2, Dir: "/ws", RunLogs: "/runs"})
+	return f
+}
+
+// inPlan creates a card at plan/doing, at step 1 (the shape card gate after the action).
+func (f *fixture) inPlan(t *testing.T, content string) string {
+	t.Helper()
+	c, err := f.svc.New(context.Background(), NewRequest{Board: "build", Template: "story", Submit: true, Content: content})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.exec(t, `UPDATE cards SET column_id = 'plan' WHERE id = ?`, c.ID)
+	must(t, f.svc.Start(context.Background(), c.ID))
+	f.exec(t, `UPDATE cards SET step = 1 WHERE id = ?`, c.ID)
+	return c.ID
+}
+
+func TestCheck_FailsOnUnknownDependency(t *testing.T) {
+	ctx := context.Background()
+	f := resolvedFixture(t)
+	id := f.inPlan(t, "---\ndepends_on: [\"zzzz\"]\n---\nbody\n")
+	if err := f.svc.Check(ctx, id); err != nil {
+		t.Fatalf("check = %v, want nil (never ErrWaiting)", err)
+	}
+	c := f.position(t, id)
+	if c.Step != 0 || c.Attempts != 1 || c.Failed {
+		t.Errorf("after a failed check: %+v", c)
+	}
+	if c.LastRun == nil || c.LastRun.Outcome != execute.Stuck || c.LastRun.Summary != `depends_on: unknown dependency "zzzz"` {
+		t.Errorf("last run = %+v", c.LastRun)
+	}
+	recs := f.records(t, "card checked")
+	if len(recs) != 1 || recs[0]["outcome"] != execute.Stuck || recs[0]["unmet"] != float64(1) {
+		t.Errorf("card checked = %v", recs)
+	}
+}
+
+func TestCheck_FailsOnAmbiguousDependency(t *testing.T) {
+	ctx := context.Background()
+	f := resolvedFixture(t)
+	for _, id := range []string{
+		"000000aa-0000-4000-8000-000000000001",
+		"000000aa-0000-4000-8000-000000000002",
+	} {
+		if _, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Submit: true,
+			Content: "---\nid: \"" + id + "\"\n---\nbody\n"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := f.inPlan(t, "---\ndepends_on: [\"000000aa\"]\n---\nbody\n")
+	must(t, f.svc.Check(ctx, id))
+	if c := f.position(t, id); c.LastRun == nil || c.LastRun.Summary != `depends_on: ambiguous dependency "000000aa"` {
+		t.Errorf("last run = %+v", c.LastRun)
+	}
+}
+
+func TestCheck_FailsOnSelfDependency(t *testing.T) {
+	ctx := context.Background()
+	f := resolvedFixture(t)
+	id := f.inPlan(t, "---\nid: \"2d8e06e3-0000-4000-8000-000000000000\"\ndepends_on: [\"2d8e06e3\"]\n---\nbody\n")
+	must(t, f.svc.Check(ctx, id))
+	if c := f.position(t, id); c.LastRun == nil || c.LastRun.Summary != `depends_on: dependency "2d8e06e3" is the card itself` {
+		t.Errorf("last run = %+v", c.LastRun)
+	}
+}
+
+func TestCheck_PassesWithResolvedOpenDependency(t *testing.T) {
+	ctx := context.Background()
+	f := resolvedFixture(t)
+	dep, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Submit: true, Content: "body\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := f.inPlan(t, "---\ndepends_on: [\""+dep.ID[:8]+"\"]\n---\nbody\n")
+	must(t, f.svc.Check(ctx, id))
+	c := f.position(t, id)
+	if c.Step != 2 || c.Attempts != 0 || c.LastRun == nil || c.LastRun.Outcome != execute.OK || c.LastRun.Summary != "" {
+		t.Errorf("after pass: %+v %+v", c, c.LastRun)
+	}
+}
+
+func TestCheck_ResolvedReadError(t *testing.T) {
+	ctx := context.Background()
+	f := resolvedFixture(t)
+	other, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Submit: true, Content: "body\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.exec(t, `UPDATE cards SET fields = 'nope' WHERE id = ?`, other.ID)
+	id := f.inPlan(t, "---\ndepends_on: [\""+other.ID[:8]+"\"]\n---\nbody\n")
+	if err := f.svc.Check(ctx, id); err == nil || !strings.Contains(err.Error(), "fields") {
+		t.Errorf("check with corrupt fields = %v", err)
+	}
+}

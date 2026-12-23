@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/graeme-lockley/ai-harness/internal/board"
+	"github.com/graeme-lockley/ai-harness/internal/depends"
 	"github.com/graeme-lockley/ai-harness/internal/execute"
 	"github.com/graeme-lockley/ai-harness/internal/project"
 	"github.com/graeme-lockley/ai-harness/internal/requirements"
@@ -43,6 +44,17 @@ func (s *Service) Check(ctx context.Context, id string) error {
 		}
 	}
 	unmet := req.Check(g, c.Fields, c.Body)
+	if len(g.Resolved) > 0 {
+		all, err := s.boardCards(ctx, c.ProjectID, c.Board)
+		if err != nil {
+			return err
+		}
+		for _, f := range g.Resolved {
+			for _, msg := range depends.Unresolved(all, c.ID, depends.ListRefs(c.Fields, f.Name)) {
+				unmet = append(unmet, f.Name+": "+msg)
+			}
+		}
+	}
 
 	from, attempt := c.Step, c.Attempts+1
 	fromPos := c.Position
