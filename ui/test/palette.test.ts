@@ -23,6 +23,7 @@ describe("paletteItems", () => {
     expect(items.filter((i) => i.kind === "card")).toHaveLength(3);
     expect(items.filter((i) => i.kind === "board")).toHaveLength(2);
     expect(items.filter((i) => i.kind === "action").map((i) => i.id)).toEqual([
+      "focus-chat",
       "new-card",
       "submit",
       "restart",
@@ -71,6 +72,7 @@ describe("paletteItems", () => {
 
   test("empty state, missing query, plain object cards and no focused card are handled", () => {
     expect(paletteItems({}, undefined).map((i) => i.id)).toEqual([
+      "focus-chat",
       "new-card",
       "submit",
       "restart",
@@ -120,7 +122,7 @@ describe("paletteHTML", () => {
     expect(html).toContain(`class="palette-item" data-kind="card" data-id="${ID}"`);
     expect(html).not.toContain("<img");
     expect(html).toContain("&lt;img src=x onerror=alert(1)&gt;");
-    expect(html).toContain(`class="palette-item active" data-kind="action" data-id="new-card"`);
+    expect(html).toContain(`class="palette-item active" data-kind="action" data-id="focus-chat"`);
     expect(html).toContain(`aria-selected="true"`);
     expect(html).toContain(`<span class="palette-hint">`);
   });

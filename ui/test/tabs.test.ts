@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   KINDS,
+  chatTab,
   closeTab,
   focusTab,
   openTab,
@@ -40,8 +41,17 @@ describe("kind registry and tabModel", () => {
     expect(tabLabel(tab3)).toBe("");
   });
 
+  test("the chat kind is registered, pinned and not closable", () => {
+    expect(KINDS.chat.icon).toBe("message-square");
+    expect(KINDS.chat.pinned).toBe(true);
+    expect(KINDS.chat.closable).toBe(false);
+    const chat = chatTab();
+    expect(chat).toEqual({ id: "chat", kind: "chat", title: "Chat", icon: "message-square" });
+    expect(tabLabel(chat)).toBe("Chat");
+  });
+
   test("an unknown kind has no icon and falls back to the short id", () => {
-    const tab = tabModel(ID, "chat", "Chat");
+    const tab = tabModel(ID, "unknown_kind", "Custom");
     expect(tab.icon).toBeNull();
     expect(tabLabel(tab)).toBe("9b41c6e2");
     expect(tabLabel(tabModel(ID, "card", ""))).toBe("9b41c6e2");
@@ -79,6 +89,11 @@ describe("closeTab", () => {
   const a = cardTab(ID);
   const b = cardTab(OTHER);
   const c = cardTab("c-00000000");
+
+  test("closing a non-closable tab is a no-op", () => {
+    const chat = chatTab();
+    expect(closeTab([chat, a], "chat", "chat")).toEqual({ tabs: [chat, a], active: "chat" });
+  });
 
   test("closing the active tab picks the right neighbour, then the left", () => {
     expect(closeTab([a, b, c], OTHER, OTHER)).toEqual({ tabs: [a, c], active: "c-00000000" });
@@ -152,7 +167,10 @@ describe("restoreTabs", () => {
 
 describe("tabStripHTML", () => {
   test("renders icon, label, close button, active class and data-id", () => {
-    const html = tabStripHTML([cardTab(ID, "Rework"), cardTab(OTHER, "Seats")], OTHER);
+    const chat = chatTab();
+    const html = tabStripHTML([chat, cardTab(ID, "Rework"), cardTab(OTHER, "Seats")], OTHER);
+    expect(html).toContain(`class="tab-item pinned" data-id="chat"`);
+    expect(html).not.toContain(`data-close="chat"`);
     expect(html).toContain(`class="tab-item" data-id="${ID}"`);
     expect(html).toContain(`class="tab-item active" data-id="${OTHER}"`);
     expect(html).toContain("lucide-sticky-note");
@@ -173,7 +191,7 @@ describe("tabStripHTML", () => {
     expect(html).toContain("&lt;img src=x onerror=alert(1)&gt;");
     expect(html).toContain("aria-label=\"Close &lt;img src=x onerror=alert(1)&gt;\"");
 
-    const unknown = tabModel(OTHER, "chat", "Chat");
+    const unknown = tabModel(OTHER, "unknown", "Custom");
     const plain = tabStripHTML([unknown], null);
     expect(plain).not.toContain("lucide-");
     expect(plain).toContain("386573dd");

@@ -26,6 +26,7 @@ describe("shortcutMap", () => {
       "palette",
       "quick-open",
       "save",
+      "focus-chat",
       "next",
       "prev",
       "next-column",
@@ -41,6 +42,9 @@ describe("shortcutMap", () => {
   test("both meta-K and ctrl-K open the palette and modifiers suppress plain keys", () => {
     expect(keyAction(ev("k", { metaKey: true }))).toBe("palette");
     expect(keyAction(ev("k", { ctrlKey: true }))).toBe("palette");
+    expect(keyAction(ev("l", { metaKey: true }))).toBe("focus-chat");
+    expect(keyAction(ev("l", { ctrlKey: true }))).toBe("focus-chat");
+    expect(keyAction(ev("l"))).toBe("next-column");
     expect(keyAction(ev("j", { metaKey: true }))).toBeNull();
     expect(keyAction(ev("j", { altKey: true }))).toBeNull();
     expect(keyAction({})).toBeNull();

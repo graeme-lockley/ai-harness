@@ -24,6 +24,7 @@ describe("icons", () => {
       "hand",
       "link",
       "log-in",
+      "message-square",
       "panel-left",
       "refresh-cw",
       "rotate-ccw",

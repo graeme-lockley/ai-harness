@@ -7,6 +7,14 @@ export const KINDS = Object.freeze({
   card: Object.freeze({
     icon: "sticky-note",
     label: (t) => t?.title || short(t?.id || ""),
+    closable: true,
+    pinned: false,
+  }),
+  chat: Object.freeze({
+    icon: "message-square",
+    label: (t) => t?.title || "Chat",
+    closable: false,
+    pinned: true,
   }),
   files: Object.freeze({
     icon: "files",
@@ -17,6 +25,10 @@ export const KINDS = Object.freeze({
     label: (t) => t?.title || (t?.id || "").split("/").pop() || t?.id || "",
   }),
 });
+
+export function chatTab() {
+  return tabModel("chat", "chat", "Chat");
+}
 
 export function tabModel(id, kind, title) {
   const spec = KINDS[kind];
@@ -37,6 +49,9 @@ export function openTab(tabs, tab) {
 
 export function closeTab(tabs, id, active = null) {
   const list = tabs || [];
+  const tab = list.find((t) => t.id === id);
+  const spec = KINDS[tab?.kind];
+  if (spec && spec.closable === false) return { tabs: list, active };
   const index = list.findIndex((t) => t.id === id);
   if (index < 0) return { tabs: list, active };
   const next = list.filter((t) => t.id !== id);
@@ -86,8 +101,13 @@ export function tabStripHTML(tabs, active = null) {
       const mark = spec ? icon(spec.icon, { size: 14 }) : "";
       const label = tabLabel(t);
       const on = t.id === active;
-      const cls = `tab-item${on ? " active" : ""}`;
-      return `<div class="${cls}" data-id="${esc(t.id)}" title="${esc(label)}" role="tab" draggable="true" aria-selected="${on}">${mark}<span class="tab-label">${esc(label)}</span><button class="tab-close" data-close="${esc(t.id)}" title="Close" aria-label="Close ${esc(label)}">×</button></div>`;
+      const closable = spec ? spec.closable !== false : true;
+      const closeBtn = closable
+        ? `<button class="tab-close" data-close="${esc(t.id)}" title="Close" aria-label="Close ${esc(label)}">×</button>`
+        : "";
+      const draggable = spec ? !spec.pinned : true;
+      const cls = `tab-item${on ? " active" : ""}${spec?.pinned ? " pinned" : ""}`;
+      return `<div class="${cls}" data-id="${esc(t.id)}" title="${esc(label)}" role="tab" draggable="${draggable}" aria-selected="${on}">${mark}<span class="tab-label">${esc(label)}</span>${closeBtn}</div>`;
     })
     .join("");
 }

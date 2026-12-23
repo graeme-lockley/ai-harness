@@ -3,6 +3,7 @@
 import { esc, short } from "./html";
 
 const ACTIONS = [
+  { id: "focus-chat", label: "Focus chat", hint: "chat" },
   { id: "new-card", label: "New card", hint: "create a card" },
   { id: "submit", label: "Submit focused card", hint: "draft" },
   { id: "restart", label: "Restart focused card", hint: "failed" },
