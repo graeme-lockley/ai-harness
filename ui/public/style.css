@@ -93,11 +93,23 @@ main { flex: 1; overflow: auto; display: flex; gap: 12px; padding: var(--space-4
 @keyframes flash { from { background: var(--ochre-soft); } to { background: var(--card); } }
 .card .t { font-weight: 600; font-size: 13px; }
 .card .m { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; display: flex; gap: var(--space-1) var(--space-2); flex-wrap: wrap; margin-top: 2px; }
-.tag { display: inline-flex; align-items: center; line-height: 18px; padding: 0 5px; border-radius: 4px; background: var(--well); }
-.tag.high { background: var(--muted); color: var(--card); } .tag.fail { background: var(--rust); color: var(--card); }
-.tag.wait { background: var(--ochre-soft); color: var(--ochre); position: relative; } .tag.run { background: var(--pine-soft); color: var(--pine); }
-.tag.wait .wait-full { display: none; position: absolute; left: 0; top: 100%; z-index: 2; padding: 4px 6px; border-radius: 4px; background: var(--card); color: var(--ink); border: 1px solid var(--hairline); box-shadow: var(--shadow-raised); white-space: nowrap; }
-.tag.wait:hover .wait-full, .tag.wait:focus-visible .wait-full, .tag.wait:focus-within .wait-full { display: block; }
+.card .m .sep { color: var(--faint); }
+.card .m .model, .card .m .step, .card .m .outcome { color: var(--muted); }
+.card .m .elapsed { font-variant-numeric: tabular-nums; color: var(--ink); }
+.card .m .attempt { font-variant-numeric: tabular-nums; color: var(--rust); }
+.prio { display: inline-block; width: 6px; height: 6px; border-radius: 999px; background: var(--ochre); }
+.dep-count { display: inline-flex; align-items: center; gap: 2px; font-variant-numeric: tabular-nums; color: var(--muted); }
+.state { display: inline-flex; align-items: center; }
+.state.awaiting { color: var(--ochre); }
+.state.done { color: var(--moss); }
+.state.published { color: var(--fjord); }
+.state.failed { color: var(--rust); }
+.fact { display: inline-flex; align-items: center; gap: 2px; }
+.fact.branch { color: var(--ink); }
+.fact.sha { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; }
+.fact.url { color: var(--muted); }
+.fact.url a { color: inherit; text-decoration: none; display: inline-flex; align-items: center; gap: 2px; }
+.fact.kv { color: var(--muted); }
 .dep { display: inline-flex; align-items: center; line-height: 18px; padding: 0 5px; border-radius: 4px; border: 1px solid var(--hairline); background: var(--well); color: var(--muted); }
 .dep.ok { background: var(--card); border-color: var(--moss); color: var(--moss); }
 .dep.wait { background: var(--ochre-soft); border-color: var(--ochre); color: var(--ochre); }

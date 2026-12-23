@@ -87,8 +87,11 @@ describe("state colour", () => {
     expect(decl(".card.running", "border-left")).toBe("4px solid var(--pine)");
     expect(decl(".seat.held", "background")).toBe("var(--pine)");
     expect(decl(".card.awaiting", "border-left")).toBe("4px solid var(--ochre)");
-    expect(decl(".tag.wait", "color")).toBe("var(--ochre)");
+    expect(decl(".state.awaiting", "color")).toBe("var(--ochre)");
     expect(decl(".card.failed", "border-left")).toBe("4px solid var(--rust)");
+    expect(decl(".state.failed", "color")).toBe("var(--rust)");
+    expect(decl(".state.done", "color")).toBe("var(--moss)");
+    expect(decl(".state.published", "color")).toBe("var(--fjord)");
     expect(decl(".pill.bad", "background")).toBe("var(--rust)");
     expect(decl(".pill.ok", "background")).toBe("var(--moss)");
     expect(decl(".dep.ok", "color")).toBe("var(--moss)");
@@ -101,15 +104,34 @@ describe("state colour", () => {
     expect(decl(".tabs button.active", "border-bottom-color")).toBe("var(--pine)");
   });
 
-  test("the full waiting list is hidden until hover or focus", () => {
-    expect(decl(".tag.wait .wait-full", "display")).toBe("none");
-    for (const selector of [
-      ".tag.wait:hover .wait-full",
-      ".tag.wait:focus-visible .wait-full",
-      ".tag.wait:focus-within .wait-full",
-    ]) {
-      expect(decl(selector, "display")).toBe("block");
-    }
+  test("the old tag family is gone", () => {
+    expect(css).not.toContain(".tag");
+  });
+});
+
+describe("card faces", () => {
+  test("priority, dependency count and fact gems paint from tokens", () => {
+    expect(decl(".prio", "background")).toBe("var(--ochre)");
+    expect(decl(".prio", "display")).toBe("inline-block");
+    expect(decl(".dep-count", "color")).toBe("var(--muted)");
+    expect(decl(".dep-count", "display")).toBe("inline-flex");
+    expect(decl(".fact", "display")).toBe("inline-flex");
+    expect(decl(".fact.branch", "color")).toBe("var(--ink)");
+    expect(decl(".fact.sha", "font-variant-numeric")).toBe("tabular-nums");
+    expect(decl(".fact.url", "color")).toBe("var(--muted)");
+    expect(decl(".fact.url a", "color")).toBe("inherit");
+    expect(decl(".fact.kv", "color")).toBe("var(--muted)");
+  });
+
+  test("the hero meta line styles each part and keeps elapsed tabular", () => {
+    expect(decl(".card .m .sep", "color")).toBe("var(--faint)");
+    expect(decl(".card .m .model", "color")).toBe("var(--muted)");
+    expect(decl(".card .m .step", "color")).toBe("var(--muted)");
+    expect(decl(".card .m .outcome", "color")).toBe("var(--muted)");
+    expect(decl(".card .m .elapsed", "color")).toBe("var(--ink)");
+    expect(decl(".card .m .elapsed", "font-variant-numeric")).toBe("tabular-nums");
+    expect(decl(".card .m .attempt", "color")).toBe("var(--rust)");
+    expect(decl(".card .m .attempt", "font-variant-numeric")).toBe("tabular-nums");
   });
 });
 
@@ -130,8 +152,8 @@ describe("column header", () => {
 });
 
 describe("centring", () => {
-  test("pills, slot chips, tags and deps sit on their line's centre", () => {
-    for (const selector of [".pill", ".seat", ".tag", ".dep"]) {
+  test("pills, slot chips and deps sit on their line's centre", () => {
+    for (const selector of [".pill", ".seat", ".dep"]) {
       expect(decl(selector, "display")).toBe("inline-flex");
       expect(decl(selector, "align-items")).toBe("center");
       expect(decl(selector, "line-height")).toBe("18px");
