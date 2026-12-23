@@ -11,6 +11,7 @@ describe("icons", () => {
       "git-branch",
       "git-merge",
       "hand",
+      "link",
       "log-in",
       "refresh-cw",
       "settings",
