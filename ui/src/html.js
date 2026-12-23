@@ -2,6 +2,7 @@
 // instead of closing over the module-level state, so `bun test` can drive them without a DOM.
 import { seatModel, truncate } from "./seats";
 import { actionMark, displayName, fill, gateSummary, wipText } from "./column";
+import { face, factEntries, shortBranch, subOf, truncate } from "./card";
 import { icon } from "./icons";
 
 export const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
@@ -60,13 +61,6 @@ export function depIndex(board) {
   return index;
 }
 
-function depChip(ref, index) {
-  const [, d] = depMatch(ref, index);
-  const cls = d?.closed ? "dep ok" : "dep wait";
-  const title = d ? `${d.title} · ${d.position}` : `unknown ${ref}`;
-  return `<span class="${cls}" data-dep="${esc(ref)}" title="${esc(title)}">${esc(short(ref))}</span>`;
-}
-
 function depItem(ref, index) {
   const [id, d] = depMatch(ref, index);
   if (!d) return `<li class="dep wait" data-id="${esc(ref)}"><span class="unresolved">unknown</span> ${esc(short(ref))}</li>`;
@@ -90,14 +84,6 @@ export function waitingReasons(card, index) {
   });
 }
 
-export function waitTagHTML(card, index) {
-  const reasons = waitingReasons(card, index);
-  if (!reasons.length) return "";
-  const full = reasons.map((r) => (r.known ? `${r.label} · ${r.position}` : r.label)).join("; ");
-  const rest = reasons.length > 1 ? ` +${reasons.length - 1}` : "";
-  return `<span class="tag wait" tabindex="0" title="waiting on: ${esc(full)}">wait ${reasons.length} · ${esc(reasons[0].label)}${rest}<span class="wait-full">waiting on: ${esc(full)}</span></span>`;
-}
-
 export function waitingHTML(card, index) {
   const reasons = waitingReasons(card, index);
   if (!reasons.length) return "";
@@ -117,26 +103,82 @@ export function blocksHTML(card, index) {
   return depList("Blocks", blocks?.get(card.id) || [], index);
 }
 
-export function cardHTML(c, where, { selected, positions, index = new Map() }) {
+const SEP = '<span class="sep">·</span>';
+const joinBits = (bits) => bits.join(SEP);
+
+export function factMark(entries) {
+  return entries
+    .map((e) => {
+      if (e.kind === "branch") {
+        return `<span class="fact branch">${icon("git-branch", { size: 14 })}${esc(shortBranch(e.value))}</span>`;
+      }
+      if (e.kind === "sha") {
+        return `<span class="fact sha" title="${esc(e.value)}">${esc(String(e.value).slice(0, 7))}</span>`;
+      }
+      if (e.kind === "url") {
+        return `<span class="fact url"><a href="${esc(e.value)}" target="_blank" rel="noopener noreferrer">${icon("link", { size: 14 })}${esc(e.host)}${esc(e.path)}</a></span>`;
+      }
+      return `<span class="fact kv">${esc(e.key)}: ${esc(truncate(e.value))}</span>`;
+    })
+    .join("");
+}
+
+export function cardHTML(c, where, { selected, positions, now = Date.now() } = {}) {
   const prev = positions.get(c.id);
   const moved = prev !== undefined && prev !== where;
   positions.set(c.id, where);
-  const cls = ["card"];
-  if (c.failed) cls.push("failed");
-  else if (c.running) cls.push("running");
-  else if (c.awaiting) cls.push("awaiting");
+  const live = timedRun(c);
+  const run = c.last_run;
+  const sub = subOf(where);
+  const f = face(c, sub, live !== null);
+  const cls = ["card", `face-${f}`];
+  if (f === "failed") cls.push("failed");
+  else if (f === "hero") cls.push("running");
+  else if (f === "awaiting") cls.push("awaiting");
   if (c.id === selected) cls.push("sel");
   if (moved) cls.push("flash");
-  const tags = [`<span>${short(c.id)}</span>`];
-  if (c.priority === "high") tags.push(`<span class="tag high">high</span>`);
-  if (c.failed) tags.push(`<span class="tag fail">failed</span>`);
-  if (c.running) tags.push(`<span class="tag run">▶ ${esc(c.running)}</span>`);
-  if (c.awaiting) tags.push(`<span class="tag wait">awaits ${esc(c.awaiting)}</span>`);
-  const waiting = waitTagHTML(c, index);
-  if (waiting) tags.push(waiting);
-  for (const ref of c.depends_on || []) tags.push(depChip(ref, index));
-  if (c.attempts) tags.push(`<span class="tag">tries ${c.attempts}</span>`);
-  return `<div class="${cls.join(" ")}" data-id="${c.id}"><div class="t">${esc(c.title)}</div><div class="m">${tags.join("")}</div></div>`;
+
+  let meta = "";
+  if (f === "compact") {
+    const bits = [];
+    if (c.priority === "high") bits.push('<span class="prio" aria-label="high"></span>');
+    if (c.depends_on?.length) {
+      bits.push(
+        `<span class="dep-count" title="${c.depends_on.length} dependencies">${icon("link", { size: 14 })}${c.depends_on.length}</span>`,
+      );
+    }
+    meta = bits.join("");
+  } else if (f === "hero") {
+    const bits = [];
+    if (run.model) bits.push(`<span class="model">${esc(run.model)}</span>`);
+    bits.push(`<span class="step">${esc(displayName(run.step))}</span>`);
+    bits.push(
+      `<span class="elapsed" data-started-at="${esc(run.started_at)}">${esc(elapsedText(run, now))}</span>`,
+    );
+    if (run.attempt > 1) bits.push(`<span class="attempt" title="attempt ${run.attempt}">×${run.attempt}</span>`);
+    meta = joinBits(bits);
+  } else if (f === "awaiting") {
+    meta = `<span class="state awaiting">${icon("hand", { size: 14 })}</span><span>${esc(displayName(c.awaiting))}</span>`;
+  } else if (f === "evidence") {
+    const entries = factEntries(c.facts);
+    if (entries.length) {
+      const state = sub === "published" ? "published" : "done";
+      const stateIcon = state === "published" ? "upload" : "check";
+      meta = `<span class="state ${state}">${icon(stateIcon, { size: 14 })}</span>${factMark(entries)}`;
+    }
+  } else {
+    const bits = [`<span class="state failed">${icon("x", { size: 14 })}</span>`];
+    if (run) {
+      bits.push(`<span class="outcome">${esc(run.outcome)}</span>`);
+      bits.push(`<span class="step">${esc(displayName(run.step))}</span>`);
+    }
+    if (c.attempts > 1) bits.push(`<span class="attempt" title="attempt ${c.attempts}">×${c.attempts}</span>`);
+    const gems = factMark(factEntries(c.facts));
+    if (gems) bits.push(gems);
+    meta = joinBits(bits);
+  }
+  const metaHTML = meta ? `<div class="m">${meta}</div>` : "";
+  return `<div class="${cls.join(" ")}" data-id="${c.id}"><div class="t">${esc(c.title)}</div>${metaHTML}</div>`;
 }
 
 // The per-state icon table. The header stepper carries the icons and counts; the body shows
@@ -182,19 +224,18 @@ function columnHeadHTML(col, board) {
 }
 
 export function boardHTML(b, ctx) {
-  const indexed = { ...ctx, index: ctx.index || depIndex(b) };
-  const parts = [holdingHTML("draft", b.draft, indexed)];
+  const parts = [holdingHTML("draft", b.draft, ctx)];
   for (const col of b.columns) {
     const subs = shownStates(col);
     const pct = fill(col);
     const style = pct == null ? "" : ` style="--fill: ${pct}%"`;
     parts.push(`<div class="column${col.full ? " at-limit" : ""}"${style}>
       ${columnHeadHTML(col, b)}
-      ${subs.map((s) => subHTML(col, s, indexed)).join("")}
+      ${subs.map((s) => subHTML(col, s, ctx)).join("")}
     </div>`);
   }
-  parts.push(holdingHTML("closed", b.closed, indexed));
-  if (b.stranded?.length) parts.push(holdingHTML("stranded", b.stranded, indexed));
+  parts.push(holdingHTML("closed", b.closed, ctx));
+  if (b.stranded?.length) parts.push(holdingHTML("stranded", b.stranded, ctx));
   return parts.join("");
 }
 

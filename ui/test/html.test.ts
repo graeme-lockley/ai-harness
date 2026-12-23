@@ -15,7 +15,6 @@ import {
   subHTML,
   waitingHTML,
   waitingReasons,
-  waitTagHTML,
   where,
 } from "../src/html";
 
@@ -39,9 +38,10 @@ const ref = (over: Record<string, unknown> = {}) => {
   return rest;
 };
 
-const ctx = (selected: string | null = null, prev: Record<string, string> = {}) => ({
+const ctx = (selected: string | null = null, prev: Record<string, string> = {}, now?: number) => ({
   selected,
   positions: new Map<string, string>(Object.entries(prev)),
+  now,
 });
 
 describe("esc, short, where, metaBits", () => {
@@ -65,30 +65,148 @@ describe("esc, short, where, metaBits", () => {
 });
 
 describe("cardHTML, listHTML, holdingHTML", () => {
-  test("cards carry the failed, running, awaiting, selected and flash classes and tags", () => {
-    const failed = card({ title: `<img src=x onerror=alert(1)>`, priority: "high", failed: true, attempts: 2 });
-    const html = cardHTML(failed, "build/doing", ctx(ID, { [ID]: "build/ready" }));
-    expect(html).toContain(`class="card failed sel flash"`);
-    expect(html).not.toContain("<img");
-    expect(html).toContain("&lt;img src=x onerror=alert(1)&gt;");
-    expect(html).toContain(`<span class="tag high">high</span>`);
-    expect(html).toContain(`<span class="tag fail">failed</span>`);
-    expect(html).toContain(`tries 2`);
+  const RUN = {
+    id: "run-1",
+    column: "build",
+    step: "build-step",
+    kind: "action",
+    attempt: 1,
+    started_at: "2026-12-21T19:47:46Z",
+    ended_at: "",
+    outcome: "passed",
+    model: "pi/claude-sonnet",
+  };
+  const NOW = Date.parse("2026-12-21T19:59:50Z");
 
-    const running = cardHTML(card({ running: "build" }), "build/doing", ctx());
-    expect(running).toContain(`class="card running"`);
-    expect(running).toContain("▶ build");
+  test("compact ready faces are title-only until priority or dependencies add marks", () => {
+    const plain = cardHTML(card({ position: { column: "build", sub_column: "ready" } }), "build/ready", ctx());
+    expect(plain).toBe(`<div class="card face-compact" data-id="${ID}"><div class="t">Make the web UI testable</div></div>`);
+    expect(plain).not.toContain(`>${short(ID)}<`);
+    expect(plain).not.toContain("tries");
+    expect(plain).not.toContain(">high<");
 
-    const awaiting = cardHTML(card({ awaiting: "review" }), "review", ctx());
-    expect(awaiting).toContain(`class="card awaiting"`);
-    expect(awaiting).toContain("awaits review");
+    const marked = cardHTML(card({ priority: "high", depends_on: ["a", "b"] }), "build/ready", ctx());
+    expect(marked).toContain(`class="card face-compact"`);
+    expect(marked).toContain(`<span class="prio" aria-label="high"></span>`);
+    expect(marked).toContain(`<span class="dep-count" title="2 dependencies">`);
+    expect(marked).toContain("lucide-link");
+    expect(marked).toContain(">2</span>");
+    expect(marked).not.toContain("high</span>");
+  });
+
+  test("compact faces also cover doing cards without a live run and keep selection and flash", () => {
+    const html = cardHTML(card({ running: "build" }), "build/doing", ctx(ID, { [ID]: "build/ready" }));
+    expect(html).toContain(`class="card face-compact sel flash"`);
+    expect(html).not.toContain("running");
+    expect(html).not.toContain("▶");
 
     const plain = ctx();
     const same = cardHTML(card(), "build/doing", plain);
-    expect(same).toContain(`class="card"`);
+    expect(same).toContain(`class="card face-compact"`);
     expect(same).not.toContain("flash");
     expect(plain.positions.get(ID)).toBe("build/doing");
     expect(cardHTML(card(), "build/doing", plain)).not.toContain("flash");
+  });
+
+  test("hero faces show model, step, elapsed and only an attempt over one", () => {
+    const hero = cardHTML(card({ running: "build", last_run: RUN }), "build/doing", ctx(null, {}, NOW));
+    expect(hero).toContain(`class="card face-hero running"`);
+    expect(hero).toContain(`<span class="model">pi/claude-sonnet</span>`);
+    expect(hero).toContain(`<span class="step">Build Step</span>`);
+    expect(hero).toContain(`<span class="elapsed" data-started-at="2026-12-21T19:47:46Z">12m 04s</span>`);
+    expect(hero).not.toContain("attempt");
+    expect(hero).not.toContain(`>${short(ID)}<`);
+
+    const command = cardHTML(
+      card({ running: "build", last_run: { ...RUN, model: "", step: "check", attempt: 2 } }),
+      "build/doing",
+      ctx(null, {}, NOW),
+    );
+    expect(command).not.toContain(`class="model"`);
+    expect(command).toContain(`<span class="step">Check</span>`);
+    expect(command).toContain(`<span class="attempt" title="attempt 2">×2</span>`);
+  });
+
+  test("awaiting faces carry the ochre state mark and the display name", () => {
+    const html = cardHTML(card({ awaiting: "review" }), "review/doing", ctx());
+    expect(html).toContain(`class="card face-awaiting awaiting"`);
+    expect(html).toContain(`<span class="state awaiting">`);
+    expect(html).toContain("lucide-hand");
+    expect(html).toContain("<span>Review</span>");
+    expect(html).not.toContain("awaits");
+    expect(html).not.toContain("tries");
+  });
+
+  test("evidence faces show the state icon then fact gems, and no facts is title only", () => {
+    const empty = cardHTML(card(), "build/done", ctx());
+    expect(empty).toBe(`<div class="card face-evidence" data-id="${ID}"><div class="t">Make the web UI testable</div></div>`);
+
+    const facts = {
+      branch: "feat/very-long-branch",
+      sha: "abcdef1234567890",
+      url: "https://example.com/owner/tools",
+      note: "quiet value",
+    };
+    const done = cardHTML(card({ facts }), "build/done", ctx());
+    expect(done).toContain(`class="card face-evidence"`);
+    expect(done).toContain(`<span class="state done">`);
+    expect(done).toContain("lucide-check");
+    expect(done).toContain(`<span class="fact branch">`);
+    expect(done).toContain("lucide-git-branch");
+    expect(done).toContain("very-long-branch");
+    expect(done).toContain(`<span class="fact sha" title="abcdef1234567890">abcdef1</span>`);
+    expect(done).toContain(`<a href="https://example.com/owner/tools" target="_blank" rel="noopener noreferrer">`);
+    expect(done).toContain("lucide-link");
+    expect(done).toContain("example.com/owner/tools");
+    expect(done).toContain(`<span class="fact kv">note: quiet value</span>`);
+    expect(done).not.toContain(`>${short(ID)}<`);
+    expect(done).not.toContain("tries");
+
+    const published = cardHTML(card({ facts: { sha: "abcdef1234567890" } }), "land/published", ctx());
+    expect(published).toContain(`<span class="state published">`);
+    expect(published).toContain("lucide-upload");
+    expect(published).not.toContain("lucide-check");
+  });
+
+  test("failed faces show x, run outcome, attempts over one and fact gems", () => {
+    const run = { ...RUN, ended_at: "2026-12-21T19:49:00Z", outcome: "failed", step: "go-test" };
+    const html = cardHTML(
+      card({ failed: true, attempts: 2, last_run: run, facts: { branch: "fix/x" } }),
+      "build/doing",
+      ctx(),
+    );
+    expect(html).toContain(`class="card face-failed failed"`);
+    expect(html).toContain(`<span class="state failed">`);
+    expect(html).toContain("lucide-x");
+    expect(html).toContain(`<span class="outcome">failed</span>`);
+    expect(html).toContain(`<span class="step">Go Test</span>`);
+    expect(html).toContain(`<span class="attempt" title="attempt 2">×2</span>`);
+    expect(html).toContain(`<span class="fact branch">`);
+    expect(html).not.toContain("tries");
+
+    const bare = cardHTML(card({ failed: true }), "build/done", ctx());
+    expect(bare).toContain(`class="card face-failed failed"`);
+    expect(bare).not.toContain(`class="outcome"`);
+    expect(bare).not.toContain(`class="attempt"`);
+    expect(bare).not.toContain(`class="step"`);
+  });
+
+  test("hostile titles and fact values are escaped and javascript URLs stay quiet", () => {
+    const hostile = card({
+      title: `<img src=x onerror=alert(1)>`,
+      facts: {
+        note: `<img src=y onerror=alert(2)>`,
+        danger: "javascript:alert(1)",
+        long: "x".repeat(40),
+      },
+    });
+    const html = cardHTML(hostile, "build/done", ctx());
+    expect(html).not.toContain("<img");
+    expect(html).toContain("&lt;img src=x onerror=alert(1)&gt;");
+    expect(html).toContain("&lt;img src=y onerror=alert(2)&gt;");
+    expect(html).not.toContain(`<a href="javascript:`);
+    expect(html).toContain(`<span class="fact kv">danger: javascript:alert(1)</span>`);
+    expect(html).toContain(`<span class="fact kv">long: ${"x".repeat(32)}…</span>`);
   });
 
   test("an empty list renders the placeholder and a non-empty list renders the cards", () => {
@@ -406,60 +524,18 @@ describe("dependency chips, index and drawer lists", () => {
     expect(depIndex({}).size).toBe(0);
   });
 
-  test("cardHTML draws a closed or open dep chip and a wait badge, and boardHTML passes the index", () => {
-    const index = depIndex(depBoard());
-    const html = cardHTML(depBoard().columns[0].doing[0], "deps/doing", {
-      selected: null,
-      positions: new Map<string, string>(),
-      index,
-    });
-    expect(html).toContain(`<span class="dep ok" data-dep="${short(A)}" title="Done dep · closed">aaaaaaaa</span>`);
-    expect(html).toContain(`<span class="dep wait" data-dep="${B}" title="Open dep · build / ready">bbbbbbbb</span>`);
-    expect(html).toContain(`<span class="dep wait" data-dep="ffffffff" title="unknown ffffffff">ffffffff</span>`);
-    const wait = `<span class="tag wait" tabindex="0" title="waiting on: Open dep · build / ready; unknown: ffffffff">wait 2 · Open dep +1<span class="wait-full">waiting on: Open dep · build / ready; unknown: ffffffff</span></span>`;
-    expect(html).toContain(wait);
-    const board = boardHTML(depBoard(), ctx());
-    expect(board).toContain(`title="Open dep · build / ready"`);
-    expect(board).toContain(wait);
-  });
-
-  test("waitTagHTML names the first reason, counts the rest and escapes a hostile title", () => {
+  test("faces count dependencies instead of drawing dep chips or wait tags", () => {
     const board = depBoard();
-    const index = depIndex(board);
-    const single = waitTagHTML(card({ waiting_on: [B] }), index);
-    expect(single).toBe(
-      `<span class="tag wait" tabindex="0" title="waiting on: Open dep · build / ready">wait 1 · Open dep<span class="wait-full">waiting on: Open dep · build / ready</span></span>`,
-    );
-    const hostile = ref({ id: "eeeeeeee-1111-2222-3333-444444444444", title: `<img src=x onerror="alert(1)">` });
-    const hostileBoard = {
-      columns: [{ id: "build", ready: [hostile], doing: [], done: [], published: [] }],
-      closed: [],
-    };
-    const hostileIndex = depIndex(hostileBoard);
-    const html = waitTagHTML(card({ waiting_on: [hostile.id, "ffffffff"] }), hostileIndex);
-    expect(html).not.toContain("<img");
-    expect(html).toContain("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;");
-    expect(html).toContain("wait 2 · &lt;img");
-    expect(html).toContain("+1");
-  });
-
-  test("waitTagHTML is empty when nothing waits", () => {
-    const index = depIndex(depBoard());
-    expect(waitTagHTML(card(), index)).toBe("");
-    expect(waitTagHTML(card({ waiting_on: [] }), index)).toBe("");
-  });
-
-  test("cardHTML shows the waiting reason on the face and boardHTML passes the index", () => {
-    const board = depBoard();
-    const index = depIndex(board);
     const html = cardHTML(board.columns[0].doing[0], "deps/doing", {
       selected: null,
       positions: new Map<string, string>(),
-      index,
     });
-    expect(html).toContain(`wait 2 · Open dep +1`);
-    expect(html).toContain(`title="waiting on: Open dep · build / ready; unknown: ffffffff"`);
-    expect(boardHTML(board, ctx())).toContain(`title="waiting on: Open dep · build / ready; unknown: ffffffff"`);
+    expect(html).toContain(`<span class="dep-count" title="3 dependencies">`);
+    expect(html).not.toContain("data-dep=");
+    const rendered = boardHTML(board, ctx());
+    expect(rendered).not.toContain("data-dep=");
+    expect(rendered).not.toContain("waiting on:");
+    expect(rendered).not.toContain("wait 2");
   });
 
   test("dependsHTML lists resolved and unresolved dependencies, and blocksHTML lists dependents", () => {
@@ -561,12 +637,12 @@ describe("dependency chips, index and drawer lists", () => {
     const html = dependsHTML(board.columns[0].ready[0], index);
     expect(html).toContain(`<li class="dep wait" data-id="abcdef01"><span class="unresolved">unknown</span> abcdef01</li>`);
     expect(blocksHTML(board.columns[0].doing[0], index)).toBe("");
-    const chip = cardHTML(board.columns[0].ready[0], "deps/ready", {
+    const faceHtml = cardHTML(board.columns[0].ready[0], "deps/ready", {
       selected: null,
       positions: new Map<string, string>(),
-      index,
     });
-    expect(chip).toContain(`<span class="dep wait" data-dep="abcdef01" title="unknown abcdef01">abcdef01</span>`);
+    expect(faceHtml).toContain(`<span class="dep-count" title="1 dependencies">`);
+    expect(faceHtml).not.toContain("data-dep=");
   });
 });
 
