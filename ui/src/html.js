@@ -146,7 +146,9 @@ export function cardHTML(c, where, { selected, positions, now = Date.now() } = {
 
   let meta = "";
   if (f === "compact") {
-    if (c.depends_on?.length) {
+    if (sub === "doing" && run?.outcome === "unavailable") {
+      meta = `<span class="state unavailable">${icon("unplug", { size: 14 })}</span><span>Waiting for model</span>`;
+    } else if (c.depends_on?.length) {
       meta = `<span class="dep-count" title="${c.depends_on.length} dependencies">${icon("link", { size: 14 })}${c.depends_on.length}</span>`;
     }
   } else if (f === "hero") {

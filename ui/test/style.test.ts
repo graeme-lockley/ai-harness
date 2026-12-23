@@ -95,6 +95,7 @@ describe("state colour", () => {
     expect(decl(".seat.held", "background")).toBe("var(--pine)");
     expect(decl(".card.awaiting", "border-left")).toBe("4px solid var(--ochre)");
     expect(decl(".state.awaiting", "color")).toBe("var(--ochre)");
+    expect(decl(".state.unavailable", "color")).toBe("var(--ochre)");
     expect(decl(".card.failed", "border-left")).toBe("4px solid var(--rust)");
     expect(decl(".state.failed", "color")).toBe("var(--rust)");
     expect(decl(".state.done", "color")).toBe("var(--moss)");
@@ -179,6 +180,7 @@ describe("run picker and timed header", () => {
     expect(decl(".run-state.live", "color")).toBe("var(--pine)");
     expect(decl(".run-state.ok", "color")).toBe("var(--moss)");
     expect(decl(".run-state.bad", "color")).toBe("var(--rust)");
+    expect(decl(".run-state.unavailable", "color")).toBe("var(--ochre)");
     expect(decl(".run.active", "background")).toBe("var(--pine-soft)");
     expect(decl(".run-head .elapsed", "font-variant-numeric")).toBe("tabular-nums");
   });

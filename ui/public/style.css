@@ -104,6 +104,7 @@ button:focus-visible, [tabindex]:focus-visible, .card:focus-visible, .seat:focus
 .dep-count { display: inline-flex; align-items: center; gap: 2px; font-variant-numeric: tabular-nums; color: var(--muted); }
 .state { display: inline-flex; align-items: center; }
 .state.awaiting { color: var(--ochre); }
+.state.unavailable { color: var(--ochre); }
 .state.done { color: var(--moss); }
 .state.published { color: var(--fjord); }
 .state.failed { color: var(--rust); }
@@ -220,6 +221,7 @@ pre#d-raw { margin: 0; font: 12px/1.45 ui-monospace, Menlo, monospace; white-spa
 .run-state.live { color: var(--pine); }
 .run-state.ok { color: var(--moss); }
 .run-state.bad { color: var(--rust); }
+.run-state.unavailable { color: var(--ochre); }
 .run-head { position: relative; padding: 6px 28px 6px 8px; border: 1px solid var(--hairline); border-radius: var(--r-ctl); background: var(--card); font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .run-head .run-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); }
 .run-head .sep { color: var(--faint); }

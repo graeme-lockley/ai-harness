@@ -100,6 +100,18 @@ describe("cardHTML, listHTML, holdingHTML", () => {
     expect(cardHTML(card({ running: "build", last_run: RUN }), "build/doing", ctx(null, {}, NOW))).not.toContain("prio");
   });
 
+  test("a doing card whose last run was unavailable says it is waiting for the model", () => {
+    const unavailable = { ...RUN, ended_at: "2026-12-21T19:49:00Z", outcome: "unavailable" };
+    const html = cardHTML(card({ last_run: unavailable, depends_on: ["a", "b"] }), "build/doing", ctx());
+    expect(html).toContain(`class="card face-compact"`);
+    expect(html).toContain(`<span class="state unavailable">`);
+    expect(html).toContain("lucide-unplug");
+    expect(html).toContain("<span>Waiting for model</span>");
+    expect(html).not.toContain(`class="dep-count"`);
+    expect(cardHTML(card({ last_run: unavailable }), "build/ready", ctx())).not.toContain("Waiting for model");
+    expect(cardHTML(card({ last_run: { ...unavailable, outcome: "stuck" } }), "build/doing", ctx())).not.toContain("Waiting for model");
+  });
+
   test("compact faces also cover doing cards without a live run and keep selection and flash", () => {
     const html = cardHTML(card({ running: "build" }), "build/doing", ctx(ID, { [ID]: "build/ready" }));
     expect(html).toContain(`class="card face-compact sel flash"`);

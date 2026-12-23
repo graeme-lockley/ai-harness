@@ -140,6 +140,8 @@ red danger, and the issue-page drawer.
   every face leads its title with the ochre priority dot iff high;
   ready/holding compact (title, dependency count);
   doing hero (pine edge, model · step · live elapsed, `×n` past attempt 1);
+  a doing card whose latest run is `unavailable` stays compact with the ochre
+  unplug mark and `Waiting for model` until the coordinator retries it;
   done/published evidence (state icon + fact gems); failed (rust edge,
   `outcome · step`, `×n` past attempts 1, facts); awaiting (ochre edge, hand
   icon + step display name). A doing card carries one `.cover` shell under
