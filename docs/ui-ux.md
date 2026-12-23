@@ -73,7 +73,7 @@ card's own diagrams *are* the picture.
 | What is stuck? | Failed as rust plus the `last_run` summary line, not a `failed` chip |
 | What is the evidence? | Fact vocabulary on the card (`branch`, `sha`, …); never JSON on the face |
 | How is the work shaped? | Task-graph / mermaid thumbnail when the body has one |
-| Who depends on whom? | Threads across the board, not a purple outline |
+| Who depends on whom? | Passively-drawn SVG threads: pine when satisfied, ochre while waiting, end-caps for off-board targets |
 | Can this column take more? | WIP as a vessel fill (`2 / 3`), not a `full` badge |
 | What is this column *for*? | Icon from `action.type`; gate count, not the gate id list |
 
@@ -136,7 +136,13 @@ red danger, and the issue-page drawer.
   `outcome · step`, `×n` past attempts 1, facts); awaiting (ochre edge, hand
   icon + step display name). The short UUID and tag pile are gone; id stays in
   the drawer and on `data-id`. Selected = 2px pine outline. Hover = a grey
-  shadow. Move = flash.
+  shadow. Move = flash. Cards are focusable (`tabindex="0"`); hovering or
+  focusing one draws dependency **threads** in a passive `#threads` SVG overlay:
+  pine to closed dependencies and satisfied blockers, ochre to open ones, from
+  either direction. A dependency that is off-screen or unresolved becomes a
+  small stacked end-cap on the card's right edge with its `title · position`
+  (or `unknown <short>`) on hover. The overlay never intercepts clicks, and
+  redraws on board pushes, hover/focus, scroll and resize.
 - **Drawer.** Up to 62vw / 900px, GitHub-issue layout: title, `id · column ·
   priority · rev N` meta line, a row of action buttons, a frontmatter HTML
   table, then markdown. Tabs: Card / Edit / Log / Facts & run. Edit is a raw
@@ -465,7 +471,7 @@ follow in the face cards.
 | Failed | `x` in a circle, 12px | rust |
 | Fact `branch` | `git-branch` | ink |
 | Fact `sha` | no icon; 7 tabular glyphs | ink |
-| Depends-on unresolved | thread + `link-2` in the drawer | ochre thread |
+| Depends-on unresolved | end-cap on the card + unresolved text in the drawer | ochre |
 | Agent slot free | empty ~28px seat | hairline |
 | Agent slot held | same seat + pine breath + elapsed | |
 | WIP | occupancy wash; the fraction *is* the icon | pine → rust at limit |
@@ -502,7 +508,7 @@ panel".
 | Drawer open | 200ms ease-out translateX; respect `prefers-reduced-motion` |
 | WIP hits limit | Well darkens 160ms |
 | Agent slot take/release | Cross-fade 160ms |
-| Dependency threads | Stroke draw 180ms on hover/select |
+| Dependency threads | Redraw on hover/focus, board push, scroll and resize |
 | Drag | Origin stays, 40% opacity; overlay on the ghost; **no tilt** |
 
 No `flash` keyframe. No bounce. No Trello 4° tilt. No confetti.
@@ -576,10 +582,15 @@ within the peek — not buried behind a dialog until the operator commits.
 Hidden until hover, copy, or drawer: UUID, `rev N`, the word `high`,
 raw gate ids. Space peeks the hero face for a compact card.
 
-Selected card: pine ring. Dependencies are **threads**: a hairline from
-this card to each `depends_on` (pine if closed, ochre if `waiting_on`).
-That is the visually rich replacement for a purple box-shadow. Cards
-without edges stay still.
+Selected card: pine ring. Dependencies are **threads**: a hairline SVG path
+from the focused card to each resolved `depends_on` and to each card that
+depends on it, pine when the dependency is closed and ochre otherwise. A
+target that is not on the rendered, visible board (closed, scrolled out, or
+an unknown/ambiguous ref) becomes a stacked end-cap on the focus card's
+right edge, labelled `title · position` or `unknown <short>` in an SVG
+`<title>`. The overlay is `pointer-events: none` and redraws on board render,
+hover/focus change, `main#board` scroll and window resize. Cards without
+edges stay still.
 
 Linear's "descriptions are not on cards" is **refused**. The description
 here is a task graph and a live run. Those belong on the face.
@@ -764,6 +775,20 @@ Out of scope for this document to land; constraints for whoever does:
   hero elapsed tick lives in coverage-exempt `ui/src/main.js`, with
   `elapsed.test.ts` and the `data-started-at` markup test proving the timer
   can recompute it without a board re-render.
+- **Dependency threads shipped as an SVG overlay.** `ui/src/html.js` exposes
+  `depMatch` and `blocksOf` alongside `depIndex`, and `ui/src/threads.js`
+  holds the pure edge and geometry vocabulary (`threadEdges`, `anchors`,
+  `threadPath`, `threadsSVG`) with no DOM or measurement. `ui/src/main.js`
+  keeps only the coverage-exempt wiring: `paintThreads()` measures the focus
+  and visible target cards against `main#board`, creates or reuses the single
+  `#threads` SVG child, and redraws on board render, hover/focus, scroll
+  (one `requestAnimationFrame`) and resize. `pointer-events: none` keeps
+  clicks on cards; end-caps carry the target label in an escaped SVG
+  `<title>`. `threads.test.ts` pins edges (depends and blocks, satisfied
+  pine vs ochre, prefixes, duplicate refs, unknown/ambiguous refs), anchor
+  edges, path clamps and end-cap stacking; `html.test.ts` covers `depMatch`
+  and `blocksOf`; `style.test.ts` pins the overlay and thread/end-cap tokens
+  and the removal of the old `.card.dep-of`/`.card.blocks` highlight.
 - **Card prose is ours.** `ui/public/prose.css` styles `.prose` in the same
   tokens, replacing `github-markdown-css`; keep DOMPurify + strict Mermaid
   (`ui/src/main.js`). Mermaid on the *board* (thumbnails) uses the same
@@ -788,9 +813,6 @@ Out of scope for this document to land; constraints for whoever does:
 - Hero-card diagrams: lazy-fetch the card body only when a diagram
   thumbnail is needed. (`CardRef.last_run` is settled: the snapshot
   carries the compact run summary.)
-- Dependency threads as SVG across the scroller vs highlight-only. Threads
-  are the visually rich default; fall back to rings if the scroller makes
-  edges unreadable.
 - Dark theme: not v1.
 - Holding-column treatment for 28+ closed cards: collapse vs virtualised
   stack. Settle when closed is measured against a real night's board.
