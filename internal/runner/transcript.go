@@ -1,8 +1,10 @@
 package runner
 
 import (
+	"bufio"
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -23,6 +25,7 @@ type transcript struct {
 	now      func() time.Time
 	text     strings.Builder
 	thinking strings.Builder
+	entries  int
 }
 
 func newTranscript(w io.Writer, now func() time.Time) *transcript {
@@ -39,6 +42,7 @@ func (t *transcript) write(e api.TranscriptEntry) {
 		e.At = t.at()
 	}
 	execute.WriteEntry(t.w, e)
+	t.entries++
 }
 
 func (t *transcript) emit(kind api.TranscriptEntryKind, text string) {
@@ -118,6 +122,66 @@ func (t *transcript) flush() {
 		t.emit(api.TranscriptEntryKindThinking, t.thinking.String())
 		t.thinking.Reset()
 	}
+}
+
+// errWriter remembers the first write error so a rebuild fails instead of silently dropping an
+// entry.
+type errWriter struct {
+	w   io.Writer
+	err error
+}
+
+func (e *errWriter) Write(p []byte) (int, error) {
+	if e.err != nil {
+		return 0, e.err
+	}
+	n, err := e.w.Write(p)
+	e.err = err
+	return n, err
+}
+
+// readEventLines reads every JSONL line from r without a scanner token limit.
+func readEventLines(r io.Reader) ([][]byte, error) {
+	br := bufio.NewReader(r)
+	var lines [][]byte
+	for {
+		line, err := br.ReadBytes('\n')
+		if len(line) > 0 {
+			lines = append(lines, line)
+		}
+		if errors.Is(err, io.EOF) {
+			return lines, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+}
+
+// eventTime spreads events evenly between start and end by index; one event, or an end not
+// after start, puts every entry at start.
+func eventTime(start, end time.Time, i, n int) time.Time {
+	if n <= 1 || !end.After(start) {
+		return start
+	}
+	return start.Add(time.Duration(int64(end.Sub(start)) * int64(i) / int64(n-1)))
+}
+
+// RebuildTranscript converts one run's Pi events into the structured transcript, spreading
+// entry times between start and end in event order, and returns how many entries it wrote. The
+// events stream is JSONL; a malformed line is skipped, not fatal.
+func RebuildTranscript(events io.Reader, w io.Writer, start, end time.Time) (int, error) {
+	lines, err := readEventLines(events)
+	if err != nil {
+		return 0, err
+	}
+	ew := &errWriter{w: w}
+	tr := newTranscript(ew, nil)
+	for i, line := range lines {
+		tr.now = func() time.Time { return eventTime(start, end, i, len(lines)) }
+		tr.event(json.RawMessage(line))
+	}
+	return tr.entries, ew.err
 }
 
 func (t *transcript) stderr(line string) { t.emit(api.TranscriptEntryKindStderr, line) }

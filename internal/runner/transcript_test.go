@@ -3,6 +3,8 @@ package runner
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -101,4 +103,113 @@ func TestTranscriptNilWriterIsNoOp(t *testing.T) {
 	tr.event(json.RawMessage(`{"type":"tool_execution_start","toolName":"bash"}`))
 	tr.stderr("line")
 	tr.note("note")
+}
+
+func TestRebuildTranscript(t *testing.T) {
+	start := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	end := start.Add(10 * time.Second)
+	events := `{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"one"}]}}` + "\n" +
+		`not json` + "\n" +
+		`{"type":"agent_settled"}` + "\n"
+	var b bytes.Buffer
+	n, err := RebuildTranscript(strings.NewReader(events), &b, start, end)
+	if err != nil || n != 2 {
+		t.Fatalf("n=%d err=%v", n, err)
+	}
+	got := decodeEntries(t, b.String())
+	want := []api.TranscriptEntry{
+		{At: start.Format(time.RFC3339Nano), Kind: api.TranscriptEntryKindText, Text: "one"},
+		{At: end.Format(time.RFC3339Nano), Kind: api.TranscriptEntryKindSettled},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %d entries, want %d: %s", len(got), len(want), b.String())
+	}
+	for i := range want {
+		if !reflect.DeepEqual(got[i], want[i]) {
+			t.Errorf("entry %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
+
+func TestRebuildTranscript_SingleAndInverted(t *testing.T) {
+	start := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	end := start.Add(10 * time.Second)
+	one := `{"type":"agent_settled"}` + "\n"
+	for name, times := range map[string][2]time.Time{
+		"one event": {start, end},
+		"inverted":  {start, start.Add(-time.Second)},
+		"same":      {start, start},
+	} {
+		var b bytes.Buffer
+		n, err := RebuildTranscript(strings.NewReader(one), &b, times[0], times[1])
+		if err != nil || n != 1 {
+			t.Fatalf("%s: n=%d err=%v", name, n, err)
+		}
+		if got := decodeEntries(t, b.String()); len(got) != 1 || got[0].At != start.Format(time.RFC3339Nano) {
+			t.Errorf("%s: entries %+v, want at start", name, got)
+		}
+	}
+	// Two events with an inverted end are both at start.
+	var b bytes.Buffer
+	n, err := RebuildTranscript(strings.NewReader(one+one), &b, start, start.Add(-time.Second))
+	if err != nil || n != 2 {
+		t.Fatalf("two inverted: n=%d err=%v", n, err)
+	}
+	for i, e := range decodeEntries(t, b.String()) {
+		if e.At != start.Format(time.RFC3339Nano) {
+			t.Errorf("inverted entry %d at %s, want start", i, e.At)
+		}
+	}
+}
+
+func TestRebuildTranscript_EmptyAndMalformed(t *testing.T) {
+	var b bytes.Buffer
+	n, err := RebuildTranscript(strings.NewReader(""), &b, time.Now(), time.Now())
+	if err != nil || n != 0 || b.Len() != 0 {
+		t.Fatalf("empty: n=%d err=%v out=%q", n, err, b.String())
+	}
+	n, err = RebuildTranscript(strings.NewReader("not json\n{bad}\n"), &b, time.Now(), time.Now())
+	if err != nil || n != 0 || b.Len() != 0 {
+		t.Fatalf("malformed: n=%d err=%v out=%q", n, err, b.String())
+	}
+}
+
+type failWriter struct{ calls int }
+
+func (f *failWriter) Write(p []byte) (int, error) {
+	f.calls++
+	return 0, errors.New("disk full")
+}
+
+func TestRebuildTranscript_WriteFailure(t *testing.T) {
+	events := `{"type":"agent_settled"}` + "\n" + `{"type":"agent_settled"}` + "\n"
+	fw := &failWriter{}
+	n, err := RebuildTranscript(strings.NewReader(events), fw, time.Now(), time.Now())
+	if err == nil || err.Error() != "disk full" || n != 2 || fw.calls != 1 {
+		t.Errorf("n=%d err=%v calls=%d", n, err, fw.calls)
+	}
+}
+
+type failReader struct{ err error }
+
+func (f failReader) Read([]byte) (int, error) { return 0, f.err }
+
+func TestRebuildTranscript_ReadFailure(t *testing.T) {
+	boom := errors.New("read failed")
+	if _, err := RebuildTranscript(failReader{boom}, &bytes.Buffer{}, time.Now(), time.Now()); err != boom {
+		t.Errorf("err = %v, want read failed", err)
+	}
+}
+
+func TestRebuildTranscript_LargeLine(t *testing.T) {
+	big := strings.Repeat("x", 200000)
+	events := `{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"` + big + `"}]}}` + "\n"
+	var b bytes.Buffer
+	n, err := RebuildTranscript(strings.NewReader(events), &b, time.Now(), time.Now())
+	if err != nil || n != 1 {
+		t.Fatalf("n=%d err=%v", n, err)
+	}
+	if got := decodeEntries(t, b.String()); len(got) != 1 || got[0].Text != big {
+		t.Errorf("large line was not read whole")
+	}
 }
