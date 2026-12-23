@@ -111,6 +111,30 @@ func (e CardRefPriority) Valid() bool {
 	}
 }
 
+// Defines values for CardRefRunKind.
+const (
+	CardRefRunKindAction  CardRefRunKind = "action"
+	CardRefRunKindGate    CardRefRunKind = "gate"
+	CardRefRunKindLand    CardRefRunKind = "land"
+	CardRefRunKindPublish CardRefRunKind = "publish"
+)
+
+// Valid indicates whether the value is a known member of the CardRefRunKind enum.
+func (e CardRefRunKind) Valid() bool {
+	switch e {
+	case CardRefRunKindAction:
+		return true
+	case CardRefRunKindGate:
+		return true
+	case CardRefRunKindLand:
+		return true
+	case CardRefRunKindPublish:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CardReorderRequestTo.
 const (
 	CardReorderRequestToDown CardReorderRequestTo = "down"
@@ -499,7 +523,12 @@ type CardRef struct {
 	Failed bool `json:"failed"`
 
 	// Id Card GUID
-	Id       string          `json:"id"`
+	Id string `json:"id"`
+
+	// LastRun A compact summary of the card's latest run for its board face; absent when the card has
+	// never run. Deliberately omits summary, log and exit code so no card content or host
+	// path reaches the board snapshot.
+	LastRun  *CardRefRun     `json:"last_run,omitempty"`
 	Priority CardRefPriority `json:"priority"`
 
 	// Running The step of the command or agent run in flight: `action`, a gate id or `publish`; empty otherwise
@@ -512,6 +541,37 @@ type CardRef struct {
 
 // CardRefPriority defines model for CardRef.Priority.
 type CardRefPriority string
+
+// CardRefRun A compact summary of the card's latest run for its board face; absent when the card has
+// never run. Deliberately omits summary, log and exit code so no card content or host
+// path reaches the board snapshot.
+type CardRefRun struct {
+	Attempt int    `json:"attempt"`
+	Column  string `json:"column"`
+
+	// EndedAt RFC 3339; empty while the run is in flight
+	EndedAt string `json:"ended_at"`
+	Id      string `json:"id"`
+
+	// Kind `land` is a `publish` step that lands the card branch onto `main`
+	Kind CardRefRunKind `json:"kind"`
+
+	// Model The agent run's Pi model (`provider/id`), from the escalation rung its attempt falls
+	// in; empty for a command, a card gate, or Pi's default model
+	Model string `json:"model"`
+
+	// Outcome `ok`, `stuck` or `interrupted`; empty while the run is in flight
+	Outcome string `json:"outcome"`
+
+	// StartedAt RFC 3339
+	StartedAt string `json:"started_at"`
+
+	// Step `action`, a gate id or `publish`
+	Step string `json:"step"`
+}
+
+// CardRefRunKind `land` is a `publish` step that lands the card branch onto `main`
+type CardRefRunKind string
 
 // CardReorderRequest defines model for CardReorderRequest.
 type CardReorderRequest struct {

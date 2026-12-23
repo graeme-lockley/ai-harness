@@ -987,6 +987,45 @@ components:
           items:
             type: string
           description: "Dependencies not yet `closed`, unresolved, ambiguous or cyclic; empty when none"
+        last_run:
+          $ref: "#/components/schemas/CardRefRun"
+          x-go-type-skip-optional-pointer: false
+
+    CardRefRun:
+      type: object
+      description: |
+        A compact summary of the card's latest run for its board face; absent when the card has
+        never run. Deliberately omits summary, log and exit code so no card content or host
+        path reaches the board snapshot.
+      required: [id, column, step, kind, attempt, started_at, ended_at, outcome, model]
+      properties:
+        id:
+          type: string
+        column:
+          type: string
+        step:
+          type: string
+          description: "`action`, a gate id or `publish`"
+        kind:
+          type: string
+          description: "`land` is a `publish` step that lands the card branch onto `main`"
+          enum: [action, gate, publish, land]
+        attempt:
+          type: integer
+        started_at:
+          type: string
+          description: RFC 3339
+        ended_at:
+          type: string
+          description: RFC 3339; empty while the run is in flight
+        outcome:
+          type: string
+          description: "`ok`, `stuck` or `interrupted`; empty while the run is in flight"
+        model:
+          type: string
+          description: |
+            The agent run's Pi model (`provider/id`), from the escalation rung its attempt falls
+            in; empty for a command, a card gate, or Pi's default model
 
     CardNewRequest:
       type: object
