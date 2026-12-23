@@ -1305,28 +1305,31 @@ run({ model, prompt, workspace, budget, output_schema }) → { text, structured,
 ## CLI
 
 ```
-harness server --repos <github-url>,... --agents N # start the server
+harness server --repos <github-url>,... --agents N # planned: start the server
+harness health                                     # liveness and runtime detail
 harness agents set <N>                             # pool size; lowering burns down (no kill)
 harness status                                     # boards, columns, full/failed/waiting
 harness agents                                     # running agents and the card each holds
-harness logs <agent|card> -f                       # tail a run log
+harness logs <slot|card> -f                        # tail a run log
 harness answer <card> --pass|--fail --note "..." [--fact k=v]...  # human action/gate/publish + optional facts
 harness reorder <card> --top|--up|--down           # change rank inside a sub-column
 harness restart <card> [--to-action] [--fact k=v]...  # clear failed and attempts; in done retry only publish unless --to-action (back to ready, discards workspace); --fact merges facts
-harness card new --board <id> --template <name> [--from <file|->] [--submit]   # create a card in draft
+harness card new --board <id> --template <name> [--project owner/repo] [--from <file|->] [--submit]   # create a card in draft
 harness card submit <card>                         # draft → entry column's ready: the card is finished
 harness card delete <card>                         # delete a draft card and its events
-harness card edit <card> [--from <file|->]         # write store + rematerialize workspace
-harness card show <card>                           # card file (header, fields, facts, body) and position
+harness card edit <card> [--from <file|->]         # replace a card's content (any column; refused while a command runs)
+harness card show <card> [--json]                  # card file (header, fields, facts, body) and position
 harness card check [--file <path>]                 # check a card file against $HARNESS_REQUIREMENTS; local, no server
-harness park <card>                                # pause after the current delegated phase
-harness interrupt <card>                           # kill Pi now; harvest; awaiting_human; then edit
-harness move <card> --column <id>                  # stranded → that column's ready
+harness branch check [--branch <name>] [--dir <path>]  # check the branch rebases cleanly onto origin/main (0 clean, 1 conflicts, 2 cannot check)
+harness branch rebase [--branch <name>] [--dir <path>] # rebase onto origin/main and push the branch with a lease
+harness park <card>                                # planned: pause after the current delegated phase
+harness interrupt <card>                           # planned: kill Pi now; harvest; awaiting_human; then edit
+harness move <card> --column <id>                  # planned: stranded → that column's ready
 harness project add <github-url>                   # clone definitions; register in store if needed; serve
-harness project remove <name>                      # soft: drain current columns, no pull/start; mark removed
-harness pause / resume                             # drain allocations; stay up / allocate again
-harness stop                                       # drain, then bring the server down
-harness terminate                                  # hard-stop agents, then bring the server down
+harness project remove <name>                      # planned: soft: drain current columns, no pull/start; mark removed
+harness pause / resume                             # planned: drain allocations; stay up / allocate again
+harness stop                                       # planned: drain, then bring the server down
+harness terminate                                  # planned: hard-stop agents, then bring the server down
 ```
 
 `<card>` is a GUID or any unique prefix of one. Every command above except `card check` is a thin

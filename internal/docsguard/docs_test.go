@@ -127,3 +127,96 @@ func TestConceptualSaysWhenEditsAreRefused(t *testing.T) {
 	assertContains(t, "docs/conceptual-design.md", "refused while a run is in flight", "Every dispatch writes the current card")
 	assertAbsent(t, "docs/conceptual-design.md", "Pi run is in progress")
 }
+
+// harnessUsage returns the text of the usage literal in cmd/harness/main.go.
+func harnessUsage(t *testing.T) string {
+	t.Helper()
+	src := read(t, "cmd/harness/main.go")
+	const marker = "fmt.Fprintf(w, `"
+	start := strings.Index(src, marker)
+	if start < 0 {
+		t.Fatal("cmd/harness/main.go: missing usage literal")
+	}
+	rest := src[start+len(marker):]
+	end := strings.Index(rest, "`")
+	if end < 0 {
+		t.Fatal("cmd/harness/main.go: unterminated usage literal")
+	}
+	return rest[:end]
+}
+
+// commandToken returns the command a line invokes after the leading "harness ".
+func commandToken(line string) string {
+	fields := strings.Fields(strings.TrimPrefix(strings.TrimSpace(line), "harness "))
+	if len(fields) == 0 {
+		return ""
+	}
+	switch fields[0] {
+	case "card", "branch", "project":
+		if len(fields) > 1 && !strings.HasPrefix(fields[1], "-") && !strings.HasPrefix(fields[1], "<") {
+			return fields[0] + " " + fields[1]
+		}
+	case "agents":
+		if len(fields) > 1 && fields[1] == "set" {
+			return "agents set"
+		}
+	}
+	return fields[0]
+}
+
+func TestConceptualCLIMatchesHarnessUsage(t *testing.T) {
+	usage := harnessUsage(t)
+	if i := strings.Index(usage, "\nEnvironment:"); i >= 0 {
+		usage = usage[:i]
+	}
+	shipped := map[string]bool{}
+	for _, line := range strings.Split(usage, "\n") {
+		if !strings.HasPrefix(line, "  ") || strings.HasPrefix(line, "   ") {
+			continue
+		}
+		if cmd := commandToken(line); cmd != "" {
+			shipped[cmd] = true
+		}
+	}
+
+	conceptual := read(t, "docs/conceptual-design.md")
+	start := strings.Index(conceptual, "## CLI")
+	if start < 0 {
+		t.Fatal("conceptual-design.md: missing CLI section")
+	}
+	open := strings.Index(conceptual[start:], "```")
+	if open < 0 {
+		t.Fatal("conceptual-design.md: missing CLI block")
+	}
+	rest := conceptual[start+open+3:]
+	if nl := strings.Index(rest, "\n"); nl >= 0 {
+		rest = rest[nl+1:]
+	}
+	end := strings.Index(rest, "```")
+	if end < 0 {
+		t.Fatal("conceptual-design.md: unterminated CLI block")
+	}
+	block := rest[:end]
+
+	inBlock := map[string]bool{}
+	for _, line := range strings.Split(block, "\n") {
+		if !strings.HasPrefix(line, "harness ") {
+			continue
+		}
+		cmd := commandToken(line)
+		inBlock[cmd] = true
+		if strings.Contains(line, "planned") {
+			continue
+		}
+		if !shipped[cmd] {
+			t.Errorf("conceptual CLI block lists unshipped command %q without a planned marker: %s", cmd, line)
+		}
+	}
+	for cmd := range shipped {
+		if !inBlock[cmd] {
+			t.Errorf("conceptual CLI block does not list shipped command %q", cmd)
+		}
+	}
+	assertContains(t, "docs/conceptual-design.md", "harness logs <slot|card>")
+	assertAbsent(t, "docs/conceptual-design.md", "harness logs <agent|card>")
+}
