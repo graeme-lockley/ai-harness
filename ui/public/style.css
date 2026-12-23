@@ -47,10 +47,11 @@ button:disabled { opacity: .5; cursor: default; }
 .slot .elapsed { font-variant-numeric: tabular-nums; opacity: .85; margin-left: 4px; }
 
 main { flex: 1; overflow: auto; display: flex; gap: 12px; padding: var(--space-4); align-items: flex-start; }
-.column { min-width: 248px; width: 248px; background: var(--well); border-radius: var(--r-col); padding: var(--space-3); flex-shrink: 0; }
+.column { min-width: 296px; width: 296px; background: var(--well); border-radius: var(--r-col); padding: var(--space-3); flex-shrink: 0; }
+.column.at-limit { background: var(--hairline); }
 .column.holding { background: var(--canvas); border: 1px dashed var(--hairline); }
 .column h2 { margin: 0 0 4px; font-size: 14px; display: flex; justify-content: space-between; }
-.chead { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); margin-bottom: var(--space-2); }
+.chead { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); margin-bottom: var(--space-2); background-image: linear-gradient(to right, var(--pine-soft) 0 var(--fill), transparent var(--fill)); }
 .chead:focus { outline: 2px solid var(--pine); outline-offset: 2px; border-radius: var(--r-ctl); }
 .cact, .centry, .cpub { display: inline-flex; align-items: center; color: var(--muted); }
 .cname { font-size: 12px; font-weight: 500; letter-spacing: .02em; flex: 1; }

@@ -206,6 +206,38 @@ describe("boardHTML", () => {
     expect(html).not.toContain("⤵");
   });
 
+  test("an unlimited column reads 2 / ∞ and carries no occupancy wash", () => {
+    const html = boardHTML(
+      {
+        draft: [],
+        entry: "build",
+        columns: [
+          column({
+            id: "land",
+            action: "command",
+            wip: null,
+            gates: [],
+            publish: "land",
+            ready: [ref(), ref({ id: "11111111-aaaa-bbbb-cccc-000000000002" })],
+          }),
+        ],
+        closed: [],
+      },
+      ctx(),
+    );
+    expect(html).toContain(`<span class="cwip">2 / ∞</span>`);
+    expect(html).not.toContain("--fill");
+  });
+
+  test("a limited column carries --fill proportional to occupancy", () => {
+    const html = boardHTML(
+      { draft: [], entry: "build", columns: [column({ wip: 3, ready: [ref()] })], closed: [] },
+      ctx(),
+    );
+    expect(html).toContain(`<span class="cwip">1 / 3</span>`);
+    expect(html).toContain(`<div class="column" style="--fill: 33%">`);
+  });
+
   test("a column at its limit marks the fraction and the well and drops the full badge", () => {
     const html = boardHTML(
       { draft: [], entry: "build", columns: [column({ full: true, wip: 1, ready: [ref()] })], closed: [] },

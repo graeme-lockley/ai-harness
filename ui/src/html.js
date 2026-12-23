@@ -1,7 +1,7 @@
 // Pure HTML builders for the board page. They take the state they need as an argument
 // instead of closing over the module-level state, so `bun test` can drive them without a DOM.
 import { elapsedText, runTitle, timedRun } from "./elapsed";
-import { actionMark, displayName, wipText } from "./column";
+import { actionMark, displayName, fill, wipText } from "./column";
 import { icon } from "./icons";
 
 export const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
@@ -185,7 +185,9 @@ export function boardHTML(b, ctx) {
   const parts = [holdingHTML("draft", b.draft, indexed)];
   for (const col of b.columns) {
     const subs = shownStates(col);
-    parts.push(`<div class="column${col.full ? " at-limit" : ""}">
+    const pct = fill(col);
+    const style = pct == null ? "" : ` style="--fill: ${pct}%"`;
+    parts.push(`<div class="column${col.full ? " at-limit" : ""}"${style}>
       ${columnHeadHTML(col, b)}
       ${subs.map((s) => subHTML(col, s, indexed)).join("")}
     </div>`);

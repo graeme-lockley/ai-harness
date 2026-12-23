@@ -113,6 +113,16 @@ describe("state colour", () => {
   });
 });
 
+describe("column header", () => {
+  test("the column header paints occupancy and marks the limit", () => {
+    expect(decl(".chead", "background-image")).toBe(
+      "linear-gradient(to right, var(--pine-soft) 0 var(--fill), transparent var(--fill))",
+    );
+    expect(decl(".cwip.limit", "color")).toBe("var(--rust)");
+    expect(decl(".column.at-limit", "background")).toBe("var(--hairline)");
+  });
+});
+
 describe("centring", () => {
   test("pills, slot chips, tags and deps sit on their line's centre", () => {
     for (const selector of [".pill", ".slot", ".tag", ".dep"]) {
@@ -189,11 +199,14 @@ describe("rails and spacing", () => {
     expect(decl(".sub + .sub", "border-top")).toBe("1px solid var(--hairline)");
   });
 
+  test("columns are 296px", () => {
+    expect(decl(".column", "width")).toBe("296px");
+    expect(decl(".column", "min-width")).toBe("296px");
+  });
+
   test("the board spacing is the tuned one", () => {
     expect(decl("main", "gap")).toBe("12px");
     expect(decl("main", "padding")).toBe("var(--space-4)");
-    expect(decl(".column", "width")).toBe("248px");
-    expect(decl(".column", "min-width")).toBe("248px");
     expect(decl(".column", "padding")).toBe("var(--space-3)");
     expect(decl(".card", "padding")).toBe("7px 9px");
     expect(decl(".card", "margin-bottom")).toBe("var(--space-2)");
