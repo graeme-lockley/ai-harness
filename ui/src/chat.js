@@ -1,5 +1,8 @@
 // Chat composer, slash command and draft models.
 
+import { esc } from "./html";
+import { entryHTML } from "./transcript";
+
 export function draftKey(project) {
   return `harness:draft:${project || ""}`;
 }
@@ -136,3 +139,18 @@ export function unreadCue({ working = false, replied = false } = {}) {
   if (replied) return "replied";
   return null;
 }
+
+export function chatEntryHTML(entry, opts = {}) {
+  if (!entry || !entry.kind) return "";
+  if (entry.kind === "user") {
+    const text = entry.text ?? "";
+    const lines = text.split("\n").map(esc).join("<br>");
+    return `<div class="entry chat-user"><div class="chat-bubble prose">${lines}</div></div>`;
+  }
+  return entryHTML(entry, opts);
+}
+
+export function truncatedRow() {
+  return `<div class="entry chat-truncated"><span class="chat-truncated-notice">Earlier messages not shown</span></div>`;
+}
+

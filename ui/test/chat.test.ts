@@ -10,6 +10,8 @@ import {
   saveDraft,
   slashCompletions,
   unreadCue,
+  chatEntryHTML,
+  truncatedRow,
 } from "../src/chat";
 
 describe("draftKey, loadDraft, saveDraft", () => {
@@ -181,3 +183,45 @@ describe("unreadCue", () => {
     expect(unreadCue()).toBeNull();
   });
 });
+
+describe("chatEntryHTML and truncatedRow", () => {
+  test("returns empty string for null, undefined, or missing kind", () => {
+    expect(chatEntryHTML(null)).toBe("");
+    expect(chatEntryHTML(undefined)).toBe("");
+    expect(chatEntryHTML({} as any)).toBe("");
+  });
+
+  test("renders user entry as bubble with escaped text", () => {
+    const html = chatEntryHTML({ kind: "user", text: "hello <world>\nsecond line" });
+    expect(html).toBe(
+      '<div class="entry chat-user"><div class="chat-bubble prose">hello &lt;world&gt;<br>second line</div></div>'
+    );
+  });
+
+  test("renders user entry with empty or null text safely", () => {
+    const html = chatEntryHTML({ kind: "user" } as any);
+    expect(html).toBe('<div class="entry chat-user"><div class="chat-bubble prose"></div></div>');
+  });
+
+  test("delegates other kinds to entryHTML", () => {
+    const textHtml = chatEntryHTML({ kind: "text", text: "Assistant response" });
+    expect(textHtml).toContain('class="entry text"');
+    expect(textHtml).toContain("Assistant response");
+
+    const toolHtml = chatEntryHTML({
+      kind: "tool",
+      name: "bash",
+      args: { command: "echo hi" },
+    });
+    expect(toolHtml).toContain('class="entry tool');
+    expect(toolHtml).toContain("echo hi");
+  });
+
+  test("truncatedRow renders quiet notice", () => {
+    const row = truncatedRow();
+    expect(row).toBe(
+      '<div class="entry chat-truncated"><span class="chat-truncated-notice">Earlier messages not shown</span></div>'
+    );
+  });
+});
+
