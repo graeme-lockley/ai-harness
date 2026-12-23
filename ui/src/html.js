@@ -182,7 +182,7 @@ export function cardHTML(c, where, { selected, positions, now = Date.now() } = {
     meta = joinBits(bits);
   }
   const metaHTML = meta ? `<div class="m">${meta}</div>` : "";
-  return `<div class="${cls.join(" ")}" data-id="${c.id}"><div class="t">${esc(c.title)}</div>${metaHTML}</div>`;
+  return `<div class="${cls.join(" ")}" data-id="${c.id}" tabindex="0"><div class="t">${esc(c.title)}</div>${metaHTML}</div>`;
 }
 
 // The per-state icon table. The header stepper carries the icons and counts; the body shows

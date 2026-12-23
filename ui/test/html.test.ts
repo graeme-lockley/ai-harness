@@ -82,7 +82,8 @@ describe("cardHTML, listHTML, holdingHTML", () => {
 
   test("compact ready faces are title-only until priority or dependencies add marks", () => {
     const plain = cardHTML(card({ position: { column: "build", sub_column: "ready" } }), "build/ready", ctx());
-    expect(plain).toBe(`<div class="card face-compact" data-id="${ID}"><div class="t">Make the web UI testable</div></div>`);
+    expect(plain).toBe(`<div class="card face-compact" data-id="${ID}" tabindex="0"><div class="t">Make the web UI testable</div></div>`);
+    expect(plain).toContain(`tabindex="0"`);
     expect(plain).not.toContain(`>${short(ID)}<`);
     expect(plain).not.toContain("tries");
     expect(plain).not.toContain(">high<");
@@ -141,7 +142,7 @@ describe("cardHTML, listHTML, holdingHTML", () => {
 
   test("evidence faces show the state icon then fact gems, and no facts is title only", () => {
     const empty = cardHTML(card(), "build/done", ctx());
-    expect(empty).toBe(`<div class="card face-evidence" data-id="${ID}"><div class="t">Make the web UI testable</div></div>`);
+    expect(empty).toBe(`<div class="card face-evidence" data-id="${ID}" tabindex="0"><div class="t">Make the web UI testable</div></div>`);
 
     const facts = {
       branch: "feat/very-long-branch",
