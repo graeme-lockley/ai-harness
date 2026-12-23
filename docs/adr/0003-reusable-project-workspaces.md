@@ -42,3 +42,5 @@ pool; it is not the primary disk strategy.
 - Freshen is destructive to local uncommitted state by design; agents must commit/push what must
   survive.
 - `land` and agent git still run in the bound workspace (ADR-0002 unchanged).
+- A project's **session workspace** is not in this pool ([ADR-0009](0009-project-sessions.md));
+  card start must not freshen it.

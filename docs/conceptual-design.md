@@ -11,9 +11,10 @@ designed, is in [README.md](README.md).
 Run one or more kanban-style boards against application repositories. Board definitions,
 templates, and project harness config live in the project under `.ai-harness/`; a board belongs
 to exactly one project and is never shared. Cards and mutable board state live in a **harness
-store** owned by the server — not in the project repo. Every agent run is **Pi**
-([pi.dev](https://pi.dev)), spawned by the server inside the card's workspace through one thin
-runner wrapper. A second backend is not a product requirement.
+store** owned by the server — not in the project repo. Every Pi process is **Pi**
+([pi.dev](https://pi.dev)), spawned by the server through one thin runner wrapper: a **board
+agent** inside a card's workspace, or a **session agent** inside that project's session
+workspace. A second backend is not a product requirement.
 
 Two flows share one card model:
 
@@ -47,20 +48,21 @@ Three runnable pieces. The server is the only one that holds the store or touche
 ```
                      ┌────────────────────────────┐
         CLI ──API───►│  server                    │
-        web ──API───►│    coordinator loop        │──► project repos
-       native──API──►│    agent pool              │──► harness store
+    web ──API───►│    coordinator loop        │──► project repos
+   native──API──►│    agent pool              │──► harness store
                      │    store (cards + state)   │
+                     │    sessions                │
                      │    run logs                │
                      └────────────────────────────┘
 ```
 
-- **Server.** Hosts the coordinator loop, the agent pool, the harness store, and run logs. It is
+- **Server.** Hosts the coordinator loop, the agent pool, project sessions, the harness store, and run logs. It is
   the only writer of the store. It exposes an API. Humans push board definitions; they do not
   write the store.
 - **CLI.** A client. Starts and configures the server, performs human transitions, shows running
-  agents, tails their logs.
-- **Web app.** A client. Same API: board visualisation, live agent activity, and the human
-  commands.
+  agents, tails their logs, talks to a project session.
+- **Web app.** A client. Same API: board visualisation, live agent activity, the human
+  commands, and the project session (chat, files, card tabs beside the board).
 - **Native apps** (e.g. iOS). Clients of the same API. Same queries and commands as the CLI and
   web app.
 
@@ -75,7 +77,9 @@ Queries:
 - boards, cards (content from the store), positions and facts;
 - running agents, and which card each holds;
 - one card's history (required; event shape is an open decision);
-- an agent's run log.
+- an agent's run log, and a card's runs;
+- a project's session (whether Pi is live, model, branch, dirty tree);
+- files in the session workspace: tree, one file, git status and diff.
 
 Commands:
 
@@ -85,6 +89,8 @@ Commands:
 - `card delete` — remove a draft card and its events;
 - `answer` (optional facts), `reorder`, `restart`, `park`, `interrupt`, `move`;
 - `project add`, soft `project remove` (drain then mark removed; purge later); set the agent count;
+- session: send a message, abort the turn, `/new` (discard the conversation), `/reset` [`branch`],
+  `/model`, `/compact`; write a file in the session workspace (refused if stale);
 - `pause`, `resume`, `stop`, `terminate` — server lifecycle (see **Server lifecycle**).
 
 Nothing here fixes a transport. Keeping a board view current and following a log as it grows are
@@ -121,7 +127,7 @@ do not guess paths.
 
 | Variable | Meaning |
 |---|---|
-| **`$PROJECT_HOME`** | Root of the project under development — the card workspace clone. |
+| **`$PROJECT_HOME`** | Root of the clone the process is running in — the card workspace, or the session workspace for a session agent. |
 | **`$SYSTEM_HOME`** | Harness root (e.g. `~/.ai-harness`). Exported on purpose; an agent that needs the harness root must not invent it. |
 | **`$HARNESS_CARD`** | Path to the materialized card file (gitignored under the workspace; not a product path). |
 | **`$HARNESS_FACTS`** | The card's facts as JSON. |
@@ -129,8 +135,13 @@ do not guess paths.
 | **`$HARNESS_OUTPUT`** | Path where a command (or wrapper collection) may write structured `{ "summary", "facts" }` (and emit/verdict shapes as applicable). |
 
 Not part of this contract: a dedicated store-path variable, board mutation credentials, or any
-handle that lets a process write the harness store. Agents never see the board (invariant 5);
-`$SYSTEM_HOME` may contain the store on disk, but the store is not an agent API.
+handle that lets a process write the harness store. **Board agents** never see the board
+(invariant 5); `$SYSTEM_HOME` may contain the store on disk, but the store is not an agent API.
+A **session agent** inherits `$HARNESS_ADDR` (and the rest of the operator's environment the
+CLI uses) so it can call the same API the operator uses; it still has no store-write handle
+(invariant 1). Card-run variables (`$HARNESS_CARD`, `$HARNESS_FACTS`, `$HARNESS_REQUIREMENTS`,
+`$HARNESS_OUTPUT`) are absent on a session. For a session, `$PROJECT_HOME` is the **session
+workspace**.
 
 ## Language
 
@@ -147,8 +158,13 @@ deliberately rejects; using one of them is a defect in the document, not a style
 | **coordinator** | the loop inside the server: selection, transitions, the only writer of the store | scheduler, controller, daemon |
 | **store** | server-owned board data: card content and state. Not in the project repo | database, backlog, repo |
 | **runner** | the server's Pi wrapper: spawn, stream, collect. The only agent backend | provider, adapter, Cursor |
-| **agent** | one running Pi process, allocated to a card | worker |
-| **agent slot** | one unit of agent capacity in the pool | worker slot |
+| **agent** | one running Pi process: a **board agent** allocated to a card, or a **session agent** allocated to a project's session | worker |
+| **board agent** | Pi handed one card, one column action, one card workspace; never sees the board | worker |
+| **session agent** | Pi in a project's session workspace; the operator's interactive conversation with that project | copilot, assistant |
+| **session** | the one conversation a project may have: Pi session file + session workspace. Not a card | chat, thread |
+| **session workspace** | a persistent full clone of the project, one per project, never pooled with card workspaces | worktree, sandbox |
+| **session seat** | dedicated capacity for that project's session agent; not an **agent slot** and not counted against N | worker slot |
+| **agent slot** | one unit of board-agent capacity in the pool | worker slot |
 | **project** | one git repo containing `.ai-harness/` definitions | app |
 | **board** | one flow definition inside a project | pipeline, workflow |
 | **column** | a position on a board: one action, zero or more gates, an optional publish, a `next` | lane, stage |
@@ -161,7 +177,7 @@ deliberately rejects; using one of them is a defect in the document, not a style
 | **id** | a GUID on every card, with no semantic value | number, key |
 | **fact** | evidence the coordinator records on a card, from the coordinator itself or an action's output. Never edited through the card | field, metadata, meta, attribute |
 | **model** | a named Pi configuration in server setup (`cheap`, `strong`, …). Boards only use the name | provider model id, LLM |
-| **`$PROJECT_HOME`** | env: root of the project under development (the card workspace) | |
+| **`$PROJECT_HOME`** | env: root of the clone the process is running in (card workspace or session workspace) | |
 | **`$SYSTEM_HOME`** | env: harness root (e.g. `~/.ai-harness`) | |
 | **action** | the work performed at a column | step, task |
 | **publish** | the action that turns `done` into `published`, or moves an emitting card to `closed` | post-step, handoff |
@@ -172,7 +188,7 @@ deliberately rejects; using one of them is a defect in the document, not a style
 | **stranded** | holding column for cards whose column disappeared | failed, orphan, lost |
 | **draft** | holding column for cards their author has not finished; where `card new` puts a card | backlog, inbox, pending |
 | **gate** | an executable acceptance criterion | check, test |
-| **workspace** | a reusable full clone of the **project**. Bound to at most one card while allocated; freshened on start. Not a worktree | worktree, sandbox, per-card forever clone |
+| **workspace** | a reusable full clone of the **project**, pooled for **cards**. Bound to at most one card while allocated; freshened on start. Not a worktree and not the **session workspace** | worktree, sandbox, per-card forever clone |
 | **state** | positions, facts, flags, and allocations inside the store | status, state.yaml |
 | **status** | the output of `harness status` | state |
 
@@ -237,9 +253,11 @@ harness-server --repos https://github.com/acme/aurora,https://github.com/acme/ri
 │       ├── templates/*.md
 │       └── harness.yaml            # which boards, in what order
 ├── workspaces/<project>/<ws>/      # pool of full clones of the project — reused across cards
-│   ├── …                           # project under development; agent work and land happen here
+│   ├── …                           # project under development; board-agent work and land happen here
 │   └── .harness/card.md            # gitignored copy of the bound card; never a product commit
+├── workspaces/<project>/session/   # persistent session workspace — not in the pool (ADR-0009)
 ├── runs/<project>/<card>/          # run records, logs, gate evidence — never committed
+├── runs/<project>/session/         # session conversation (Pi session file, transcript)
 └── logs/server.log                 # the server's own operational log
 ```
 
@@ -257,7 +275,9 @@ and freshen are in **Workspace lifetime** and [ADR-0003](adr/0003-reusable-proje
   (action, gates, publish — including `land` when that is the publish). No new **start** from
   `ready`, and no new cards into the project (`card new` / emit targets refused). When every
   in-flight column has drained, the project is **marked removed**: it is no longer served.
-  Store, `repos/<project>/`, workspaces, and runs stay on disk. A later **`project purge`**
+  Store, `repos/<project>/`, card workspaces, the session workspace, and runs stay on disk.
+  Once the project is no longer served, new session messages are refused; the conversation and
+  tree remain until purge. A later **`project purge`**
   (not in this document’s command set as a hard requirement yet) deletes those traces; it is not
   implied by soft remove.
 - **The project repo carries definitions and product code.** The store carries the board. A git
@@ -271,14 +291,17 @@ and freshen are in **Workspace lifetime** and [ADR-0003](adr/0003-reusable-proje
   project**, reused across cards (not one forever-clone per card). While allocated, a card is
   bound to one workspace; agents work there without worktree restrictions: any branch, push
   `main`, or a PR. Coordinator **`land`** runs in that bound workspace, not in `repos/<project>/`.
-  The card file in a workspace is a gitignored copy. Neither clone holds board state. See
+  The card file in a workspace is a gitignored copy. Neither clone holds board state. Each
+  project also has a **session workspace** (`workspaces/<project>/session/`), a persistent
+  clone that is not in the pool ([ADR-0009](adr/0009-project-sessions.md)). See
   [ADR-0002](adr/0002-land-in-workspace-repos-pull-only.md) and
   [ADR-0003](adr/0003-reusable-project-workspaces.md).
 - **Projects are served in the order you list them.** A `--repos` list naming the `ledger` repo
   before the `aurora` repo serves `ledger` first; within a project, board priority decides. **Selection** is the whole order.
 - **Repository access is `git` and `gh`**, with whatever rights the host has granted them.
 - **Agent runs are Pi**, installed on the host. The server spawns them through the runner wrapper
-  in each card's workspace; see **Runner wrapper (Pi)**.
+  in each card's workspace, and the project's session agent in its session workspace; see
+  **Runner wrapper (Pi)** and **Session**.
 - **Several servers are fine across disjoint repos**, which is the escape hatch when a project
   needs dedicated attention. They share machine resources, so two servers do not double your
   agent capacity. One store per server; two servers must not share a `$SYSTEM_HOME`.
@@ -378,9 +401,13 @@ These are the load-bearing rules. Everything else is negotiable.
 4. **Cards are self-contained context packets.** Everything the work needs — the fields and
    sections its template declares, such as scope, tasks and acceptance criteria — is in the card.
    An agent needs no conversational memory to work one.
-5. **Agents never see the board.** An agent is handed one materialized card, one column's action,
-   one workspace. It does not know or care what else is in flight, and it does not call the API
-   for board mutations.
+5. **Board agents never see the board.** A board agent is handed one materialized card, one
+    column's action, one card workspace. It does not know or care what else is in flight, and it
+    does not call the API for board mutations. A **session agent** is not a board agent: it is
+    the operator's interactive Pi in the project's session workspace. It may call the same API
+    the operator uses (cards, answer, restart, agents, git including `main`) because it is acting
+    as the operator. It still never writes the store except through the API (invariant 1).
+    Binding: [ADR-0009](adr/0009-project-sessions.md).
 6. **Agents do; the coordinator verifies.** Gates never run inside the agent's run.
 7. **WIP gates entry, and `unlimited` disables it.** All four sub-columns count. No card enters a
    column while its total is at `wip`. A column at its limit is **full**, which is what makes
@@ -412,10 +439,13 @@ These are the load-bearing rules. Everything else is negotiable.
     only when its publish action succeeds. A gate may also **wait**: waiting leaves the card where
     it is, counts no attempt and never marks it `failed`, and never bypasses WIP.
 14. **Pi only, behind the runner wrapper.** The coordinator never shells to `pi` itself and never
-    embeds a second agent product. Every agent action, agent publish, and `llm` gate goes through
-    one wrapper the server owns: spawn Pi in the card workspace, stream events, collect structured
-    output. Values crossing that boundary are structured; prose stays inside the card. A later
-    backend is allowed only if it implements that same wrapper — it is not planned.
+    embeds a second agent product. Every board-agent action, agent publish, and `llm` gate goes
+    through one wrapper the server owns: spawn Pi in the card workspace, stream events, collect
+    structured output. A **session** uses the same wrapper in interactive mode: spawn (or resume)
+    Pi in the session workspace, stream events, accept further prompts; there is no
+    `output_schema` because the operator is the collector. Values a board agent returns are
+    structured; prose stays inside the card. A later backend is allowed only if it implements
+    that same wrapper — it is not planned.
 15. **Recovery is replay.** Every effect is idempotent, and every irreversible transition records
     an intent before it runs. Startup reconciles the store against git for product effects and
     resolves open intents; it never guesses. Replay of an open apply intent creates the children
@@ -446,12 +476,21 @@ These are the load-bearing rules. Everything else is negotiable.
     rematerializes so both stay in sync. Content never waits on a product merge. Ordinary
     `card edit` is refused while a run is in flight; `interrupt` then `card edit` is the
     stop-now path. Every dispatch writes the current card to the workspace card file.
-19. **Workspaces are reusable project clones.** They are full clones of the project (not
+19. **Card workspaces are reusable project clones.** They are full clones of the project (not
     worktrees), pooled and bound to a card only while allocated. On **start**, the coordinator
     **freshens** the workspace (discard uncommitted changes; clear prior card file and that
     workspace’s run logs; check out the needed branch and pull; materialize the card). When the
     allocation ends, the workspace returns to the pool. Disk is managed by reuse; operator purge
     may shrink the pool but is not the primary valve. See [ADR-0003](adr/0003-reusable-project-workspaces.md).
+    A project's **session workspace** is not in this pool (invariant 20).
+20. **One session per project.** A served project has at most one session. Its workspace is a
+    dedicated full clone, never pooled with card workspaces and never freshened by a card start;
+    uncommitted work persists until `/reset`. Its Pi occupies a **session seat**, not an agent
+    slot, so chatting never counts against N or WIP. Closing a client does not end the session;
+    Pi may idle-exit and resume from the session file on the next message. `/new` discards only
+    the conversation. `/reset` [`branch`] always fetches, then discards uncommitted and untracked
+    files and checks out `origin/main` or `origin/<branch>`. Tree, read, write, status and diff
+    are confined to that clone. Binding: [ADR-0009](adr/0009-project-sessions.md).
 
 ## Domain model
 
@@ -472,15 +511,18 @@ These are the load-bearing rules. Everything else is negotiable.
 | **Holding column** | `draft`, `closed` and `stranded`. Outside the flow, not subject to WIP. |
 | **failed** | A flag on a card that cannot continue. It stays in its sub-column and keeps its WIP and its workspace and branch after the runner is dead; an agent slot is kept only while it is in `doing`, and released when the card reaches `done`. A human clears it with `restart` (retrying only the publish in `done`, or with `--to-action` sending it back to its column's action and discarding the workspace; `--fact` merges facts). An exhausted column with `rework` sends the card back instead while its bound allows; at the bound or when the target is full the flag is set in place. |
 | **Runner** | The server's Pi wrapper. Only agent backend. |
-| **Agent** | One running Pi process, allocated to a card. |
-| **Agent slot** | One unit of pool capacity. |
+| **Agent** | One running Pi process: a board agent (a card) or a session agent (a project's session). |
+| **Agent slot** | One unit of board-agent pool capacity. Not a session seat. |
+| **Session** | The one interactive conversation a project may have. Not a card. |
+| **Session workspace** | Persistent full clone for that session. Not a pooled card workspace. |
+| **Session seat** | Dedicated capacity for the session agent; not counted against N. |
 | **Action** | The work performed at a column: `human`, `agent`, or `command`. |
 | **Publish** | Runs after the gates. Default `keep`. May be `command`, `agent`, `human`, or `land`, and may emit cards. `land` integrates the card's commits onto `main` in the card workspace for a `branch` project. An emit moves the parent to `closed` in the store. |
 | **Integration** | Project choice: `branch` (coordinator `land`) or `main` (the agent may push `main`). |
 | **Gate** | An executable acceptance criterion: `card`, `command`, `human`, or `llm`. |
 | **Attempt** | One action run for a card in a column. Counted per column, reset on pull. |
 | **Allocation** | `(card → workspace, branch, agent slot?, started_at)`. Taken at `ready → doing`; the workspace is held until the card is `published`, the agent slot only until the card reaches `done`. Reserves the slot and owns the workspace WIP; it does **not** mean Pi is running the whole time. |
-| **Workspace** | A reusable full clone of the project. Bound to a card while allocated; freshened on start; returned to the pool when the allocation ends. Not a worktree. |
+| **Workspace** | A reusable full clone of the project, pooled for cards. Bound to a card while allocated; freshened on start; returned to the pool when the allocation ends. Not a worktree and not the session workspace. |
 | **Held emit** | A validated emit recorded on the card until every target has room. Applied once. The action is not run again. |
 | **Verdict** | Structured output of an `llm` gate: pass/fail + reasons. |
 
@@ -919,6 +961,39 @@ creates the named store entries and does not mint new ids. Nothing has to be cou
 A full GUID is unusable on a command line, so every `harness` command accepts any unique prefix
 of an id; the examples below abbreviate ids to eight characters.
 
+## Session
+
+A **session** is the operator's interactive conversation with one project. It is not a card, not
+an allocation, and not a column. Binding: [ADR-0009](adr/0009-project-sessions.md).
+
+- **One per project.** Two clients share it; either may send. There is no second conversation
+  on the same project.
+- **Session workspace.** A dedicated full clone, never pooled with card workspaces
+  ([ADR-0003](adr/0003-reusable-project-workspaces.md) does not apply). Uncommitted work
+  persists until `/reset`. Pi or the operator may check out any branch. The clone is not a
+  land working tree for a card.
+- **Session seat.** The session agent does not hold an **agent slot**. N and WIP are unchanged.
+- **Unrestricted.** The session may run a shell, commit and push (including to `main`), and call
+  every harness command the operator can. Board mutations go through the API (invariant 1). This
+  deliberately bypasses the board's gates when the operator (or Pi acting as them) pushes `main`;
+  contention with card branches is ordinary git (invariant 2).
+- **Pi is not the session.** Closing a client, an idle exit, `pause`, and a process crash that
+  recovery restarts do not discard the conversation or the tree. `stop` / `terminate` kill Pi;
+  the session file and workspace remain. The next message resumes Pi from the session file.
+  Default model is the server-defined `reasoning`; `/model` switches.
+- **`/new`** discards the conversation and starts empty. The workspace is untouched. There is no
+  archive.
+- **`/reset`** always fetches, then discards every uncommitted change and untracked file, and
+  checks out `origin/main`. **`/reset <branch>`** does the same for `origin/<branch>`. A client
+  confirms when there is something to lose (including unsaved editor buffers).
+- **`/compact`** shrinks the conversation's context. It does not change the tree.
+- **Files.** Tree, read, write, git status and diff are confined to the session workspace. A
+  write is refused when the file has changed since the client last read it. Path traversal and
+  symlink escape are refused. Binaries and oversized files are bounded (Technical design).
+- **Prompt.** The session prompt (and any session skill) is project config, read from the
+  session workspace like other prompts: how to create cards, how to maintain the harness, and
+  that `/reset` is the discard.
+
 ## State
 
 State is the positions, facts, flags, and allocations inside the store. The sketch below is
@@ -1255,7 +1330,8 @@ The server’s agent pool size **N** is runtime config (`--agents` at start; cha
 API). **N** caps how many **agent slots** may be held at once. A held slot is a reservation; it
 is not a continuously running Pi process. Pi is spawned through the runner wrapper **only when
 there is agent or `llm` work** for that card; between phases the slot can stay held while the
-**workspace** keeps the work in progress.
+**workspace** keeps the work in progress. A **session seat** is not an agent slot and is not
+capped by N (invariant 20). Each served project may hold one session Pi besides the board pool.
 
 - A column **consumes a slot** when it runs an agent — an agent action, an `llm` gate, or an
   agent publish. That slot is taken at `ready → doing` and released when the card reaches
@@ -1282,7 +1358,9 @@ Three ways to idle or leave, distinct from parking a single card:
 | **`terminate`** | Hard-stop all agents immediately, then bring the server down. No drain. |
 
 `pause` / `resume` do not clear `failed` or `awaiting_human` cards. They only stop and restart
-allocation. `stop` and `terminate` are how the operator leaves; recovery on the next start is
+allocation. They do not stop a session. `stop` and `terminate` are how the operator leaves:
+`terminate` kills session Pi as it does board agents; `stop` drains board work and then stops
+session Pi. The session file and session workspace survive; recovery on the next start is
 unchanged.
 
 ## Runner wrapper (Pi)
@@ -1292,13 +1370,18 @@ wrapper and nothing else for agent work.
 
 ```
 run({ model, prompt, workspace, budget, output_schema }) → { text, structured, events }
+session({ model, workspace, session_dir }) → stream of events; further prompt / abort
 ```
 
-- One path for agent actions, agent publishes, and `llm` gates. Command actions and command gates
-  are plain processes and never touch it.
-- The wrapper spawns Pi in the card's workspace clone (`cwd` = that clone) with the
-  **Environment** contract. Pi does not see the board or other cards and does not write the
-  store. The agent is unrestricted inside the clone, the way a person with a local checkout is.
+- One path for board-agent actions, agent publishes, and `llm` gates (`run`). Command actions and
+  command gates are plain processes and never touch it. A **session** uses `session`: the same
+  wrapper, interactive, no `output_schema`, no budget by default (Technical design may idle-exit
+  Pi and resume from the session file).
+- For `run`, the wrapper spawns Pi in the card's workspace clone (`cwd` = that clone) with the
+  **Environment** contract. That Pi does not see the board or other cards and does not write the
+  store. The board agent is unrestricted inside the clone, the way a person with a local checkout is.
+  For `session`, `cwd` is the session workspace; the session agent inherits `$HARNESS_ADDR` and
+  may call the API.
 - `model` on the call is a server-defined name. The wrapper resolves it through server model
   definitions before invoking Pi. Prompt paths are resolved inside the workspace (or via
   `$PROJECT_HOME` / `$SYSTEM_HOME`) and read by the coordinator; the wrapper receives the prompt
@@ -1348,12 +1431,18 @@ harness project remove <name>                      # planned: soft: drain curren
 harness pause / resume                             # planned: drain allocations; stay up / allocate again
 harness stop                                       # planned: drain, then bring the server down
 harness terminate                                  # planned: hard-stop agents, then bring the server down
+harness session [--project owner/repo]             # planned: session status (live, model, branch, dirty)
+harness session send [--project owner/repo] -- <text>  # planned: send a message
+harness session abort [--project owner/repo]       # planned: stop the turn in flight
+harness session new [--project owner/repo]         # planned: discard the conversation
+harness session reset [--project owner/repo] [--branch <name>]  # planned: fetch, discard tree, checkout origin/main or origin/<branch>
 ```
 
 `<card>` is a GUID or any unique prefix of one. Every command above except `card check` is a thin
 call against the server's API — none of them reads or writes a repo, or the store, directly.
 `card check` reads only a card file and `$HARNESS_REQUIREMENTS`, so it works inside a workspace
-without board access. `status`, `agents`, `logs`, `card show` and `card check` are reads and
+without board access. `status`, `agents`, `logs`, `card show`, `card check` and `session` (without
+`send` / `abort` / `new` / `reset`) are reads and
 change nothing; the rest are commands. `move` is legal only from
 `stranded`. `card edit` is refused while a run is in flight unless the card is already
 `awaiting_human` (`park` or `interrupt`). Card content shown to a client comes from the store via
@@ -1374,6 +1463,7 @@ invariants above; if an invariant must move, it moves here first.
 | Open question | Why it is open | Responsible |
 |---|---|---|
 | History storage and retention (Architecture: event kinds frozen) | Event kinds in Architecture; engine/retention not. | Technical design |
+| Session idle-exit duration, file size caps, and the exact runner prompt/abort messages | Bound in invariant 20 and [ADR-0009](adr/0009-project-sessions.md); numbers and wire wait on the slice. | Technical design; API package / runner protocol |
 | Normative wire API: OpenAPI on HTTP (sync), AsyncAPI on WebSocket (async) | Protocols ([ADR-0001](adr/0001-http-websocket-transport.md)); package grows by slice ([ADR-0004](adr/0004-incremental-api-package.md)); framework in [api/](api/). | API package; Technical design realises it |
 | Predicate expression language for `next.when` (facts, content, operators) | First-match exclusive successor is frozen; the expression syntax is not. | Technical design |
 | Whether agent forge credentials differ from the coordinator’s | Isolation principle in Architecture; concrete creds not. | Technical design |
@@ -1384,7 +1474,11 @@ invariants above; if an invariant must move, it moves here first.
   of this document set.
 - Not a review tool — review is whatever a column's action and gates say it is.
 - Not a sandbox. Pi has no permission prompts by design, so isolation has to come from the
-  environment the coordinator runs in (workspace boundaries, what the wrapper exposes).
+  environment the coordinator runs in (workspace boundaries, what the wrapper exposes). A
+  session agent is the operator: it may push `main` and mutate the board through the API. File
+  APIs are still confined to the session workspace.
+- Not a second product besides the board. A session is how the operator talks to a project
+  while watching that project's board. Presentation of the panel is [Web UI / UX](ui-ux.md).
 - Not a multi-backend agent platform. Pi is the only runner; Cursor and others are not supported.
 - Not a job graph or workflow DAG. A card occupies exactly one column. `next` is exclusive
   choice when leaving `published` — including back to a preceding column for rework — not

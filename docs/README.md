@@ -12,7 +12,7 @@ package; they do not re-specify every operation in prose. UI/UX does not constra
 | [Technical design](technical-design.md) | How is each part built? Language, process model, persistence, concurrency, and how the server realises the wire packages. | Accepted — Go + TS runner; **SQLite + goose** store ([ADR-0007](adr/0007-sqlite-goose-store.md)); infra target, not v0; product surface by slice |
 | **[API package](api/)** (`docs/api/`) | Client ↔ server wire. Framework first; endpoints by slice ([ADR-0004](adr/0004-incremental-api-package.md)). | Shipped HTTP paths, schemas and WebSocket channels; [api/README.md](api/README.md) is the live catalogue |
 | **[Runner protocol](runner/)** (`docs/runner/`) | Server ↔ spawned Pi runner wire ([ADR-0006](adr/0006-typescript-pi-runner-wire.md)). | Shipped sync and async messages; [runner/README.md](runner/README.md) is the live catalogue |
-| **[Web UI / UX](ui-ux.md)** | How the web client presents the API: visual language, card/column anatomy, colour, icons, keyboard. Data-driven, AI-native, visually rich. Not the wire and not the domain model. | Proposed — linen-and-pine chrome; hero cards for live work; current UI is GitHub Primer |
+| **[Web UI / UX](ui-ux.md)** | How the web client presents the API: visual language, card/column anatomy, colour, icons, keyboard, and the project panel (chat, files, card tabs beside the board). Data-driven, AI-native, visually rich. Not the wire and not the domain model. | Proposed — linen-and-pine chrome; hero cards for live work; project panel to the right of the board |
 
 Presentation is outside the conceptual / architecture / technical spine. The web
 client still holds no business logic; this document only constrains how it looks
@@ -92,6 +92,7 @@ or re-litigate a settled ADR.
 | [0006](adr/0006-typescript-pi-runner-wire.md) | TypeScript Pi runner + in-repo wire protocol |
 | [0007](adr/0007-sqlite-goose-store.md) | SQLite + goose store (target infrastructure) |
 | [0008](adr/0008-injected-slog-server-log.md) | Injected slog for the server log, separate from history events |
+| [0009](adr/0009-project-sessions.md) | One interactive Pi per project (dedicated seat, persistent workspace) |
 
 ## Conventions
 

@@ -39,8 +39,8 @@ Same-host only (Architecture). No cluster auth in this package.
 
 ## Dropping in an async channel
 
-1. Confirm Architecture lists the need (board stream, agents stream, or log follow — or a
-   justified new channel).
+1. Confirm Architecture lists the need (board stream, agents stream, log follow, or session
+   stream — or a justified new channel).
 2. Add the channel and message payloads to `asyncapi.yaml`.
 3. Realise subscription/publish in the server; catch-up remains sync snapshot + stream (or resume
    tokens if/when defined here).

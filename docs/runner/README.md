@@ -18,6 +18,11 @@ The server **spawns** a runner process for a Pi run. The runner is not a daemon:
 the run, **connects back** to the server over **WebSocket**, speaks this protocol for the life
 of the run, and exits on completion or kill.
 
+A **project session** ([ADR-0009](../adr/0009-project-sessions.md)) uses the same runner in
+**interactive** mode: further `prompt` / abort after the first turn, a Pi session file under
+`runs/<project>/session/`, no `output_schema`. Those messages drop in when the session slice is
+built — this tree stays the shipped one-shot catalog until then.
+
 ## Sync and async
 
 Same split as the client API, on one runner WebSocket:

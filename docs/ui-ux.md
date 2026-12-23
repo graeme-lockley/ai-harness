@@ -10,19 +10,23 @@ not chrome.
 
 ## Purpose
 
-The web app is the operator's room: a live board of cards, the agent pool, and
-the human commands (submit, answer, restart, reorder). Today it works. It also
+The web app is the operator's room: a live board of cards, the agent pool, the
+human commands (submit, answer, restart, reorder), and a **project session**
+beside the board (chat, files, card tabs). Today the board works. It also
 looks like GitHub's developer chrome was pasted onto a Kanban. The target is
 the opposite of that: a **WOW**, Scandinavian, sophisticated surface — calm
 paper, one accent used as meaning, icons as a second language — that is
-**data-driven, AI-native, and visually rich**.
+**data-driven, AI-native, and visually rich**. The board stays on screen;
+the panel is optional and closable.
 
 This document:
 
 1. Audits what shipped (`ui/public/style.css`, `ui/src/html.js`, `ui/src/main.js`).
 2. Records what the best boards actually do, from first-party sources.
 3. Sets a visual and interaction language for *this* product, which is not
-   Jira, not Trello, and not Linear.
+   Jira, not Trello, and not Linear — including the **project panel** to the
+   right of the board (chat, files, card tabs). The panel is not shipped;
+   **Project panel** is the north star.
 
 ## Three qualities
 
@@ -41,11 +45,14 @@ a field the face needs, the [API package](api/) changes first — see
 **Implementation notes**.
 
 **AI-native.** Agents are the default actors. The human is the releaser, the
-answerer, and the exception handler. A card in `doing` with a run in flight is
-a *studio*, not a ticket that happens to be blue: live elapsed, model, the
-step it is on, a ribbon of the log, interrupt within reach. The pool is seats
-of presence, not a count. Linear and Jira are human-coordination tools with
-optional automation; this board is the other way around.
+answerer, the exception handler, and the person talking to the **project
+session** — a dedicated Pi for this project, not a board slot. A card in
+`doing` with a run in flight is a *studio*, not a ticket that happens to be
+blue: live elapsed, model, the step it is on, a ribbon of the log, interrupt
+within reach. The pool is seats of presence, not a count. The session is a
+conversation in the project's own checkout, with the board still visible.
+Linear and Jira are human-coordination tools with optional automation; this
+board is the other way around.
 
 **Visually rich.** Richness is the work showing through, the Josef Frank
 exception made structural: diagrams, evidence, live ink, and relationship
@@ -397,6 +404,10 @@ cannot unsee.
 9. **The view is derived.** Column and card faces are computed from the
    snapshot. No special-case paint for `plan` vs `build`. A new board
    definition gets a correct-looking board for free.
+10. **The board is always available.** The project panel is to the right of
+    the board, not a second product. It closes in one chord and restores
+    exactly. Chrome in the panel recedes the same way the header does; live
+    work (Pi speaking, a dirty file) is allowed to compete.
 
 ### Colour
 
@@ -652,20 +663,79 @@ The pool is the heartbeat. It is a presence strip, not a GitHub label row.
 
 - N seats in the header, ~28×28, hairline. Free seats are empty paper.
 - Held seats show: pine breath, tabular elapsed, and on hover (or always
-  if N ≤ 4) the card title truncated. Click opens the card as a hero
-  drawer on the live log.
+  if N ≤ 4) the card title truncated. Click opens the card as a tab in the
+  project panel (today: the studio sheet) on the live log.
+- The **session seat** (when Pi is live) sits beside the pool, visually
+  distinct (not numbered with N). Clicking it opens the panel on Chat. When
+  the panel is closed, a small session mark in the header carries the same
+  breath / "replied" cue.
 - The occupied seat and the hero card on the board are the same object
   visually (same breath, same elapsed). Do not repeat the UUID in both.
 - Model is on the card, not on the seat.
 - Resize ships as the header − / + stepper, never `prompt()`; the planned
   `a` then a number chord is deferred to a later card. A rejected resize shows
   an inline notice that fades, never `alert()`.
-- Restart is on the card drawer and in the palette, not a hidden slot menu;
-  interrupt, if the API allows it, is not shipped yet.
+- Restart is on the card surface (today the drawer; later the card tab) and in
+  the palette, not a hidden slot menu; interrupt, if the API allows it, is not
+  shipped yet.
+
+### Project panel
+
+North star. The board stays on the left. A resizable panel on the right holds
+**everything that is not the board**: the project session, files, and open
+cards. Closing it maximises the board. Binding of the session itself is
+Conceptual invariant 20 and [ADR-0009](adr/0009-project-sessions.md); this
+section is presentation only.
+
+```
+  [ board, always visible ]   │  [ tabs: Chat · Files · foo.ts · card title ]
+                              │  [ active tab body ]
+```
+
+- **Toggle.** A header button, `⌘\` / `Ctrl-\`, or the command palette closes
+  and opens the panel. Closing pauses nothing: Pi keeps working, unsaved
+  buffers and open tabs stay. Reopening restores width, tabs and the active
+  tab. Default for a project that has never opened the panel is **closed**.
+- **Compact board.** While the panel is open, columns narrow, empty ones fold
+  to a thin labelled strip, and doing cards keep their hero faces. Closing
+  the panel restores 296px columns.
+- **Tabs, not panes.** Everything in the panel is a tab:
+  - **Chat** — permanent, cannot be closed (only the panel can). One
+    conversation per project (`/new` discards it). Streaming replies, Stop,
+    steering mid-turn, slash commands (`/new`, `/reset` [`branch`], `/model`,
+    `/compact`). A context chip above the composer names the selected card
+    and the active file tab; either can be removed. `@file` and `@card`
+    mentions still work. While Chat is in the background, its tab shows pine
+    breath while Pi is working and an ochre mark when it has replied or
+    needs the operator.
+  - **Files** — the session workspace tree, dirty marks from git status.
+    Opening a file opens another tab.
+  - **File tabs** — one per open file. Formatted (markdown, mermaid,
+    syntax-highlighted code), raw, diff of uncommitted changes, and edit.
+    Save uses the files API and refuses if the file changed on disk (Pi
+    edited it); the newer version is shown. Unsaved buffers use the same
+    discard guard as card edit, including before `/reset`.
+  - **Code views** — whole-workspace views (uncommitted changes; later
+    search) as tabs.
+  - **Card tabs** — one per open card, holding what the studio sheet holds
+    today (header, now strip, evidence, Plan / Body / Edit / Log / Raw).
+    Opening a card, a file, or Focus chat **reopens the panel** on that tab
+    if it was closed. Nothing covers the board: the sheet is retired when
+    card tabs ship.
+- **Chat is a tab, so opening a file hides the conversation.** That is
+  accepted. The Chat tab's background cue, and the context chip when you
+  return, keep the loop. Split-pane (chat beside a file) is out of the first
+  slice; the tab model must not preclude it.
+- **Quick open.** `⌘P` / `Ctrl-P` opens a file into a tab (and the panel).
+- **State** is remembered per project: open/closed, width, tabs, active tab.
+- **Session seat and header mark.** See **Agent pool**. Two browser tabs on
+  the same project share the session; either may send.
 
 ### Drawer
 
-A studio sheet, not a GitHub issue. The live surface is the first thing you
+Shipped today as a studio sheet over the board. The north star replaces it
+with **card tabs** in the project panel (above); until that slice lands, this
+is the card surface. The live surface is the first thing you
 see; the full log stays one tab away. `ui/src/drawer.js` owns every drawer
 decision as pure DOM-free builders (`drawerTitle`, `drawerMeta`, `nowStrip`,
 `tailLines`, `factList`, `runOutcome`, `evidenceHTML`, `sections`,
@@ -748,8 +818,8 @@ Parity with the mouse for the verbs we already have.
 | `k` / `↑` | Previous card |
 | `l` / `→` | Next column |
 | `h` / `←` | Previous column |
-| `Enter` | Open the focused card's drawer |
-| `Escape` | Close the shortcuts overlay, then the palette, then the drawer (keeping the unsaved-edit guard) |
+| `Enter` | Open the focused card's drawer (becomes a card tab when the panel ships) |
+| `Escape` | Close the shortcuts overlay, then the palette, then the drawer (keeping the unsaved-edit guard). After card tabs: confirm dialogs only; the panel stays unless toggled |
 | `n` | New card |
 | `?` | Toggle the shortcuts overlay |
 
@@ -760,8 +830,11 @@ arrows inside the palette input. Linear's lesson: board and list share a map;
 we have one view, so one map.
 
 **Deferred to a later card** (listed here so they are not advertised as live):
-`Space` peek, `⌘S` save edit, `⌘Enter` submit / Pass when awaiting, `[` / `]`
-reorder, `g` then `c` jump to closed, and `a` then a number pool resize.
+`Space` peek, `⌘S` save edit (file tab and card edit), `⌘Enter` submit / Pass
+when awaiting, `[` / `]` reorder, `g` then `c` jump to closed, `a` then a
+number pool resize, split-pane (chat beside a file), and with the panel
+slice: `⌘\` / `Ctrl-\` toggle panel, `⌘P` / `Ctrl-P` quick-open a file, palette
+rows for open file / focus chat / toggle panel.
 
 ### What we will not copy
 
@@ -773,8 +846,11 @@ reorder, `g` then `c` jump to closed, and `a` then a number pool resize.
 - Monday rainbow columns and equal-loud everything. Visually rich ≠
   colourful chrome.
 - GitHub Primer, including `github-markdown-css` as the card body.
-- A second view (list, timeline, calendar). This product *is* the board.
-  Richness happens *on* the board.
+- A second view (list, timeline, calendar) **instead of** the board. This
+  product *is* the board. Richness happens *on* the board. The project panel
+  is not a second product: it is the operator's conversation and files
+  **beside** the board, and it closes. A Cursor-like studio that hides the
+  board is refused.
 
 ## Implementation notes
 
@@ -907,14 +983,30 @@ Out of scope for this document to land; constraints for whoever does:
   header gauge and the hero card's task-graph cover and log ribbon.
 - Light is v1. Dark is a later generation from the same three knobs, not a
   second hand-authored sheet.
+- **Project panel is design, not shipped.** Conceptual and
+  [ADR-0009](adr/0009-project-sessions.md) bind the session; this document
+  binds the chrome (right of the board, tabs, closable, compact board,
+  card tabs retiring the sheet). Implementation waits on the session API,
+  the files API, interactive runner mode, and the logging transcript /
+  console-renderer cards for Chat. Logic belongs in tested modules
+  (`panel.js`, `tabs.js`, `files.js`, `chat.js`); `main.js` stays wiring.
+  File highlighting has no CDN. The files API must never serve a path
+  outside the session workspace.
 
 ## Open decisions
 
-- Peek (`Space`) vs only the drawer. Recommended: both, with peek = hero
-  face.
+- Peek (`Space`) vs only the card tab (today: the drawer). Recommended: both,
+  with peek = hero face.
 - Command palette: settled — shipped in v1 with card/board/action search,
   focused-card submit/restart/delete and agent-slot resize. Pass/fail stays in
-  the drawer, and interrupt waits on an API verb.
+  the card surface, and interrupt waits on an API verb. Open file / focus
+  chat / toggle panel join the palette with the panel slice.
+- **Project panel layout: settled.** Right of the board; everything is a tab
+  (Chat permanent, Files, file tabs, code views, card tabs); closable;
+  compact board while open; remembered per project. Chat is not pinned to
+  the bottom and not a third column. Split-pane is later.
+- Session chrome: settled as above; wire and runner messages wait on the
+  session slice (Technical **Open Technical topics**).
 - Hero-card covers are **settled**: only `doing` cards lazy-fetch
   `GET /cards/{id}` once and cache it until they leave doing (`ui/src/covers.js`
   extracts the task-graph thumbnail and `n / m` ticked Tasks); a running card

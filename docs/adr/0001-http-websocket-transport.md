@@ -1,8 +1,8 @@
 # HTTP for sync, WebSocket for async
 
-Sync client–server traffic uses **HTTP**. Async streams (board, agents, log follow) use
-**WebSocket**. OpenAPI describes the HTTP surface; AsyncAPI (or an async companion) describes
-the WebSocket streams.
+Sync client–server traffic uses **HTTP**. Async streams (board, agents, log follow, and, when
+wired, the session stream) use **WebSocket**. OpenAPI describes the HTTP surface; AsyncAPI (or
+an async companion) describes the WebSocket streams.
 
 **Status:** accepted
 

@@ -46,7 +46,8 @@ surface; vertical slices (spec + implementation together).
 
 **TypeScript** for the **Pi runner** process. Binding: [ADR-0006](adr/0006-typescript-pi-runner-wire.md).
 
-- Server **spawns** the runner for each Pi run (not a standing daemon).
+- Server **spawns** the runner for each Pi run (not a standing daemon), including a project's
+  session agent when that session has a live turn.
 - Runner **dials back** over **WebSocket** and speaks sync + async on that connection.
 - Runner drives Pi’s machine/RPC surface; it does not write the store.
 - Plain command actions/gates do not use the runner (Conceptual).
@@ -121,8 +122,8 @@ The server log (Architecture **Server log**) follows one standard so every slice
 | Level | Use for | Examples |
 |---|---|---|
 | `ERROR` | The server cannot do its job | store will not open; serve fails |
-| `WARN` | Something failed and the server carries on | pull fails for a registered project; registration refused; board invalid; project config invalid; a coordinator pass failed; a card failed; a rework target was full; a run was interrupted by a stop; a run's result or card file was refused; a land failed or was refused; a land closed its card despite an invalid board; an agent's runner failed to connect; a board names an escalation model `server.yaml` does not define; a request was refused by the host/origin guard; shutdown did not complete cleanly |
-| `INFO` | Lifecycle and every state change | start/stop; pi probed; runner probed; server config loaded; store opened (schema version from/to); project registered (new or existing); repo cloned; repo pulled; board loaded; template loaded; card created, submitted, edited, answered, checked, waited, reordered, moved, restarted or reworked; board or agents stream subscribed or closed; agent pool resized; run log followed or follow closed; workspace bound, created, freshened or released; agent slot taken or released; run started or finished; card landed; agent started or finished; coordinator started/stopped; mutating requests such as `POST /projects` |
+| `WARN` | Something failed and the server carries on | pull fails for a registered project; registration refused; board invalid; project config invalid; a coordinator pass failed; a card failed; a rework target was full; a run was interrupted by a stop; a run's result or card file was refused; a land failed or was refused; a land closed its card despite an invalid board; an agent's runner failed to connect; a session runner failed to connect; a board names an escalation model `server.yaml` does not define; a request was refused by the host/origin guard; a session file write was refused as stale or escaped; shutdown did not complete cleanly |
+| `INFO` | Lifecycle and every state change | start/stop; pi probed; runner probed; server config loaded; store opened (schema version from/to); project registered (new or existing); repo cloned; repo pulled; board loaded; template loaded; card created, submitted, edited, answered, checked, waited, reordered, moved, restarted or reworked; board or agents stream subscribed or closed; agent pool resized; run log followed or follow closed; workspace bound, created, freshened or released; agent slot taken or released; run started or finished; card landed; agent started or finished; session started, stopped, reset, or sent a message; session stream subscribed or closed; coordinator started/stopped; mutating requests such as `POST /projects` |
 | `DEBUG` | Detail | exact git command lines; read-only requests such as `GET /health`; timings |
 
 - **Messages** are short lowercase event names (`clone`, `pull`, `project registered`); detail
@@ -132,10 +133,11 @@ The server log (Architecture **Server log**) follows one standard so every slice
   `board`, `columns`, `errors`, `duration_ms`, `err`, `card`, `template`, `column`, `sub_column` (sub-column a card restart or strand left it in), `revision`, `step`,
   `outcome`, `attempt`, `attempts`, `kind`, `branch`, `run_id`, `workspace`, `exit_code`, `unmet` (a count; the
   unmet requirements themselves are card content), `waiting` (a count on `card waiting`; the unresolved
-  dependencies themselves are shown on the card), `since` and `seq` (store seqs), `reason` (`bad_host` or `bad_origin` on a request refused by the host/origin guard; `config_unloadable` on `land refused`; `board_invalid` on `land closed with invalid board`; a stream close reason elsewhere; why a card waits at a dependency gate on `card waiting`), `slot` (agent slot index), `model` (Pi model, `provider/id`), `models` (names defined in `server.yaml`), `pid`, `after` (a duration), `held` (agent slots held), `tries` (pushes a land made), `already` (a land found its branch already on main), `marker` (the landed marker ref that proved a land), `count` (rework hops on `card reworked`), `fact_keys` (sorted fact keys merged or cleared, never values), `stream` (`board` or `agents`), `bytes` (log bytes sent). `from` and `to` on `card moved` are positions written
+  dependencies themselves are shown on the card), `since` and `seq` (store seqs), `reason` (`bad_host` or `bad_origin` on a request refused by the host/origin guard; `config_unloadable` on `land refused`; `board_invalid` on `land closed with invalid board`; a stream close reason elsewhere; why a card waits at a dependency gate on `card waiting`), `slot` (agent slot index), `model` (Pi model, `provider/id`), `models` (names defined in `server.yaml`), `pid`, `after` (a duration), `held` (agent slots held), `tries` (pushes a land made), `already` (a land found its branch already on main), `marker` (the landed marker ref that proved a land), `count` (rework hops on `card reworked`), `fact_keys` (sorted fact keys merged or cleared, never values), `stream` (`board`, `agents` or, when wired, `session`), `bytes` (log bytes sent), `session` (the project's session). `from` and `to` on `card moved` are positions written
   `column/sub_column`, or the holding column alone; `to` on `card restarted` is `publish` or `action`.
 - **Never logged:** credentials (including tokens embedded in URLs and runner tokens) and card
-  content (an answer's note is card content; so is an agent's prompt). URLs pass
+  content (an answer's note is card content; so is an agent's prompt; so is a session message and
+  any session file body). URLs pass
   through `githubrepo.Redact` before they are logged or echoed; request bodies are not logged.
 - **Every slice** adds `INFO` records for the state changes it introduces, with tests that assert
   them.
@@ -185,8 +187,9 @@ not because we plan to swap foundations later.
 | **Predicate expression language** | First board that needs non-default `next.when` |
 | **History storage and retention** | First **history** query/API slice (event kinds frozen) |
 | **Agent vs coordinator forge credentials** | First dual-cred push/land need |
+| **Project session** | First session slice: interactive runner messages, session resource, workspace file API (tree / read / stale write / git status and diff, confined to `workspaces/<owner>/<repo>/session`), `/reset` git steps, idle-exit and resume from `runs/<owner>/<repo>/session/`. Wire paths drop in then ([ADR-0004](adr/0004-incremental-api-package.md)); Conceptual and [ADR-0009](adr/0009-project-sessions.md) already bind the behaviour. Logging: `INFO session started` / `stopped` / `reset` / `message` with `project`, `session`, `model`, `branch`; never prompt or file content. `$SYSTEM_HOME` layout already names `workspaces/` and `runs/`; session uses `session` as the workspace name beside `ws<n>` and `session` as the run directory beside card ids. |
 
-Do not block module init or `/health` on freshen, predicates, history, or forge split.
+Do not block module init or `/health` on freshen, predicates, history, forge split, or sessions.
 
 ## What this is not
 
