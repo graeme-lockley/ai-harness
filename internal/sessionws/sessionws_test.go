@@ -39,6 +39,14 @@ type fakeGit struct {
 	status    Status
 	statusErr error
 	statuses  []string
+
+	resetCommit string
+	resetErr    error
+	resets      []resetCall
+}
+
+type resetCall struct {
+	dir, branch string
 }
 
 func (f *fakeGit) Clone(_ context.Context, remote, dir string) (string, error) {
@@ -58,6 +66,11 @@ func (f *fakeGit) Clone(_ context.Context, remote, dir string) (string, error) {
 func (f *fakeGit) Status(_ context.Context, dir string) (Status, error) {
 	f.statuses = append(f.statuses, dir)
 	return f.status, f.statusErr
+}
+
+func (f *fakeGit) Reset(_ context.Context, dir, branch string) (string, error) {
+	f.resets = append(f.resets, resetCall{dir: dir, branch: branch})
+	return f.resetCommit, f.resetErr
 }
 
 func TestEnsure_ClonesOnFirstUse(t *testing.T) {
@@ -333,4 +346,110 @@ func TestExec_StatusError(t *testing.T) {
 func rev(t *testing.T, dir, ref string) string {
 	t.Helper()
 	return strings.TrimSpace(testgit.Run(t, dir, "rev-parse", ref))
+}
+
+func TestSession_ResetDefaultsToMain(t *testing.T) {
+	ctx := context.Background()
+	log, buf := logger()
+	g := &fakeGit{resetCommit: "c2", status: Status{Branch: "main", Commit: "c2"}}
+	s := &Session{dir: "/ws/session", spec: Spec{Name: "acme/tools"}, git: g, log: log}
+
+	st, err := s.Reset(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(g.resets, []resetCall{{dir: "/ws/session", branch: "main"}}) {
+		t.Errorf("resets = %+v, want main", g.resets)
+	}
+	if !reflect.DeepEqual(st, Status{Branch: "main", Commit: "c2"}) {
+		t.Errorf("status = %+v, want the fresh status from after the reset", st)
+	}
+	logs := buf.String()
+	for _, want := range []string{
+		`"msg":"session workspace reset"`, `"project":"acme/tools"`, `"branch":"main"`, `"commit":"c2"`,
+	} {
+		if !strings.Contains(logs, want) {
+			t.Errorf("log missing %q:\n%s", want, logs)
+		}
+	}
+}
+
+func TestSession_ResetExplicitBranch(t *testing.T) {
+	ctx := context.Background()
+	log, buf := logger()
+	g := &fakeGit{resetCommit: "c3", status: Status{Branch: "feature", Commit: "c3"}}
+	s := &Session{dir: "/ws/session", spec: Spec{Name: "acme/tools"}, git: g, log: log}
+
+	st, err := s.Reset(ctx, "feature")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(g.resets, []resetCall{{dir: "/ws/session", branch: "feature"}}) {
+		t.Errorf("resets = %+v, want feature", g.resets)
+	}
+	if st.Branch != "feature" || st.Commit != "c3" {
+		t.Errorf("status = %+v", st)
+	}
+	if !strings.Contains(buf.String(), `"branch":"feature"`) {
+		t.Errorf("log = %s", buf.String())
+	}
+}
+
+func TestSession_ResetGitErrorLogsNothing(t *testing.T) {
+	log, buf := logger()
+	g := &fakeGit{resetErr: errors.New("reset failed")}
+	s := &Session{dir: "/ws/session", spec: Spec{Name: "acme/tools"}, git: g, log: log}
+	if _, err := s.Reset(context.Background(), "main"); err == nil || err.Error() != "reset failed" {
+		t.Fatalf("err = %v, want reset failed", err)
+	}
+	if buf.Len() != 0 {
+		t.Errorf("failed reset logged %s", buf.String())
+	}
+	if len(g.statuses) != 0 {
+		t.Errorf("failed reset read status: %v", g.statuses)
+	}
+}
+
+func TestSession_ResetStatusErrorLogsNothing(t *testing.T) {
+	log, buf := logger()
+	g := &fakeGit{resetCommit: "c2", statusErr: errors.New("status failed")}
+	s := &Session{dir: "/ws/session", spec: Spec{Name: "acme/tools"}, git: g, log: log}
+	if _, err := s.Reset(context.Background(), "main"); err == nil || err.Error() != "status failed" {
+		t.Fatalf("err = %v, want status failed", err)
+	}
+	if buf.Len() != 0 {
+		t.Errorf("reset with unreadable status logged %s", buf.String())
+	}
+}
+
+func TestExec_Reset(t *testing.T) {
+	ctx := context.Background()
+	bare := testgit.Bare(t, "main", testgit.HarnessFiles)
+	dir := filepath.Join(t.TempDir(), "session")
+	if _, err := (Exec{}).Clone(ctx, bare, dir); err != nil {
+		t.Fatal(err)
+	}
+	testgit.Write(t, filepath.Join(dir, "scratch.txt"), "x\n")
+	testgit.Write(t, filepath.Join(dir, ".ai-harness", "harness.yaml"), "dirty\n")
+	testgit.Commit(t, bare, "main", "REMOTE.md", "r\n")
+
+	commit, err := (Exec{}).Reset(ctx, dir, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := rev(t, bare, "main"); commit != want {
+		t.Errorf("reset commit = %q, want %q", commit, want)
+	}
+	if rev(t, dir, "HEAD") != commit {
+		t.Errorf("HEAD = %q, want %q", rev(t, dir, "HEAD"), commit)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "scratch.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("untracked file survived reset: %v", err)
+	}
+	if body, _ := os.ReadFile(filepath.Join(dir, ".ai-harness", "harness.yaml")); strings.Contains(string(body), "dirty") {
+		t.Errorf("local change survived reset: %q", body)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "REMOTE.md")); err != nil {
+		t.Errorf("reset did not take origin's main: %v", err)
+	}
 }

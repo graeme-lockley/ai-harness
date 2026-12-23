@@ -28,6 +28,7 @@ type Spec struct {
 type Git interface {
 	Clone(ctx context.Context, remote, dir string) (commit string, err error)
 	Status(ctx context.Context, dir string) (Status, error)
+	Reset(ctx context.Context, dir, branch string) (commit string, err error)
 }
 
 // Projects looks a served project up by name.
@@ -84,6 +85,26 @@ func (s *Session) Dir() string { return s.dir }
 // cheap enough to call after every Pi tool call.
 func (s *Session) Status(ctx context.Context) (Status, error) {
 	return s.git.Status(ctx, s.dir)
+}
+
+// Reset discards all local work in the session clone and takes origin's branch as it is now,
+// returning the fresh status. An empty branch means main.
+func (s *Session) Reset(ctx context.Context, branch string) (Status, error) {
+	if branch == "" {
+		branch = "main"
+	}
+	commit, err := s.git.Reset(ctx, s.dir, branch)
+	if err != nil {
+		return Status{}, err
+	}
+	st, err := s.Status(ctx)
+	if err != nil {
+		return Status{}, err
+	}
+	if s.log != nil {
+		s.log.InfoContext(ctx, "session workspace reset", "project", s.spec.Name, "branch", branch, "commit", commit)
+	}
+	return st, nil
 }
 
 // Ensure returns the served project's session workspace, cloning it on first use. Later calls

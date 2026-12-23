@@ -32,3 +32,7 @@ func (e Exec) Status(ctx context.Context, dir string) (Status, error) {
 		Files:    files,
 	}, nil
 }
+
+func (e Exec) Reset(ctx context.Context, dir, branch string) (string, error) {
+	return e.Exec.Reset(ctx, dir, branch)
+}
