@@ -148,7 +148,7 @@ export function actionsHTML(c) {
     html.push(btn("pass", `Pass (${esc(c.awaiting)})`, "primary"));
     html.push(btn("fail", `Fail (${esc(c.awaiting)})`, "danger"));
   }
-  if (!inDraft && !closed) html.push(btn("restart", "Restart", c.failed ? "primary" : ""));
+  if (c.failed && !inDraft && !closed) html.push(btn("restart", "Restart", "primary"));
   if (!closed) {
     html.push(btn("top", "⇈ Top"), btn("up", "↑ Up"), btn("down", "↓ Down"));
   }

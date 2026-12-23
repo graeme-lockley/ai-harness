@@ -290,28 +290,39 @@ describe("dependency chips, index and drawer lists", () => {
 });
 
 describe("actionsHTML", () => {
-  test("draft cards get submit and reorder, open cards get restart, closed get refresh only", () => {
+  test("draft cards get submit and reorder, closed get refresh only", () => {
     const draft = actionsHTML(card({ position: { column: "draft" } }));
     expect(draft).toContain(`data-act="submit" class="primary"`);
     expect(draft).toContain(`data-act="delete" class="danger"`);
     expect(draft).toContain(`data-act="top"`);
     expect(draft).not.toContain(`data-act="restart"`);
 
+    const closed = actionsHTML(card({ position: { column: "closed" } }));
+    expect(closed).toBe(`<button data-act="refresh" class="ghost">⟳</button>`);
+    expect(closed).not.toContain(`data-act="delete"`);
+  });
+
+  test("a card in the flow that has not failed offers no restart", () => {
     const open = actionsHTML(card({ awaiting: "review" }));
     expect(open).toContain(`data-act="pass" class="primary"`);
     expect(open).toContain(`data-act="fail" class="danger"`);
-    expect(open).toContain(`data-act="restart" class=""`);
     expect(open).toContain(`data-act="up"`);
     expect(open).toContain(`data-act="down"`);
     expect(open).toContain(`data-act="refresh" class="ghost"`);
     expect(open).not.toContain(`data-act="delete"`);
+    expect(open).not.toContain(`data-act="restart"`);
+  });
 
+  test("a failed card offers restart as the primary action", () => {
     const failed = actionsHTML(card({ failed: true }));
     expect(failed).toContain(`data-act="restart" class="primary"`);
+  });
 
-    const closed = actionsHTML(card({ position: { column: "closed" } }));
-    expect(closed).toBe(`<button data-act="refresh" class="ghost">⟳</button>`);
-    expect(closed).not.toContain(`data-act="delete"`);
+  test("a failed draft and a failed closed card still offer no restart", () => {
+    const draft = actionsHTML(card({ failed: true, position: { column: "draft" } }));
+    expect(draft).not.toContain(`data-act="restart"`);
+    const closed = actionsHTML(card({ failed: true, position: { column: "closed" } }));
+    expect(closed).not.toContain(`data-act="restart"`);
   });
 });
 
