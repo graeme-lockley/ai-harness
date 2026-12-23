@@ -5,13 +5,19 @@ import { join } from "node:path";
 const publicDir = join(import.meta.dir, "..", "public");
 
 describe("browser bundles", () => {
-  test("keeps mermaid out of the app bundle and in the on-demand bundle", () => {
+  test("keeps mermaid and editor out of the app bundle and in on-demand bundles", () => {
     const appPath = join(publicDir, "app.js");
     const mermaidPath = join(publicDir, "mermaid.js");
+    const editorPath = join(publicDir, "editor.js");
     const app = readFileSync(appPath, "utf8");
     expect(app).not.toContain("securityLevel");
+    expect(app).not.toContain("basicSetup");
     expect(statSync(appPath).size).toBeLessThan(1.5 * 1024 * 1024);
     expect(statSync(mermaidPath).size).toBeGreaterThan(1024 * 1024);
+    expect(existsSync(editorPath)).toBe(true);
+    expect(statSync(editorPath).size).toBeGreaterThan(100 * 1024);
+    const pkg = JSON.parse(readFileSync(join(import.meta.dir, "..", "package.json"), "utf8"));
+    expect(pkg.dependencies.codemirror).toBeDefined();
   });
 
   test("the bundle ships the self-hosted font and our prose sheet, not github-markdown-css", () => {
