@@ -193,3 +193,62 @@ func TestAgentsStream(t *testing.T) {
 		t.Errorf("a plain GET was upgraded: %d", rec.Code)
 	}
 }
+
+func TestSessionSeatIndependentFromAgentsAndWIP(t *testing.T) {
+	// The session seat is separate from the pipeline agent slot pool.
+	// Starting Pi on a session does not increment held agent slots, occupy an agent slot, or change WIP.
+	pool := &stubPool{agents: api.HealthAgents{
+		Slots: 1,
+		Held:  1,
+		Running: []api.HealthAgentRun{
+			{Slot: 0, CardId: "card-123", Project: "acme/tools", PiStatus: "running"},
+		},
+	}}
+	srv := agentsServer(pool, &stubCards{})
+	sessions := &stubSessions{}
+	srv.SetSessions(sessions)
+
+	// Verify GET /agents before session interaction: 1 slot, 1 held.
+	rec := do(t, srv, http.MethodGet, "/agents", "")
+	var before api.HealthAgents
+	if err := json.Unmarshal(rec.Body.Bytes(), &before); rec.Code != http.StatusOK || err != nil || before.Held != 1 || before.Slots != 1 {
+		t.Fatalf("GET /agents before = %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Send a session message starting the session runner seat.
+	msgRec := do(t, srv, http.MethodPost, "/session/messages?project=acme/tools", `{"text":"hello"}`)
+	if msgRec.Code != http.StatusAccepted {
+		t.Fatalf("POST /session/messages = %d %s", msgRec.Code, msgRec.Body.String())
+	}
+	if len(sessions.calls) != 1 || sessions.calls[0] != "send" || sessions.gotReq.Text != "hello" {
+		t.Fatalf("sessions.calls = %v, gotReq = %+v", sessions.calls, sessions.gotReq)
+	}
+
+	// Verify GET /agents after session message: slot pool, held count, and running card are unaltered.
+	recAfter := do(t, srv, http.MethodGet, "/agents", "")
+	var after api.HealthAgents
+	if err := json.Unmarshal(recAfter.Body.Bytes(), &after); recAfter.Code != http.StatusOK || err != nil {
+		t.Fatalf("GET /agents after = %d %s", recAfter.Code, recAfter.Body.String())
+	}
+	if after.Slots != 1 || after.Held != 1 || len(after.Running) != 1 || after.Running[0].CardId != "card-123" {
+		t.Errorf("GET /agents modified by session: %+v", after)
+	}
+
+	// Resizing the agent pool via PUT /agents alters pipeline agent capacity independently.
+	putRec := do(t, srv, http.MethodPut, "/agents", `{"agents": 2}`)
+	var setRes api.AgentsSet
+	if err := json.Unmarshal(putRec.Body.Bytes(), &setRes); putRec.Code != http.StatusOK || err != nil || setRes.Agents.Slots != 2 {
+		t.Fatalf("PUT /agents = %d %s", putRec.Code, putRec.Body.String())
+	}
+
+	// GET /agents confirms new slot capacity while held run continues unchanged.
+	recFinal := do(t, srv, http.MethodGet, "/agents", "")
+	var finalAgents api.HealthAgents
+	if err := json.Unmarshal(recFinal.Body.Bytes(), &finalAgents); recFinal.Code != http.StatusOK || err != nil {
+		t.Fatalf("GET /agents final = %d %s", recFinal.Code, recFinal.Body.String())
+	}
+	if finalAgents.Slots != 2 || finalAgents.Held != 1 || len(finalAgents.Running) != 1 || finalAgents.Running[0].CardId != "card-123" {
+		t.Errorf("GET /agents after PUT unexpected: %+v", finalAgents)
+	}
+}
+

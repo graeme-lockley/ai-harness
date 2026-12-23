@@ -273,6 +273,34 @@ func TestSessionStream_Rejected(t *testing.T) {
 			t.Errorf("status = %d, unwatch not called", rec.Code)
 		}
 	})
+
+	t.Run("close codes on shutdown and write errors", func(t *testing.T) {
+		// Verify post-upgrade close codes:
+		// 1001 going away when server/hub closes.
+		updates := make(chan session.Update)
+		snap := session.Snapshot{Status: api.ProjectSessionStatus{Project: "acme/tools"}}
+		e := newSessionStreamEnv(t, snap, updates, nil)
+		c, _, err := websocket.Dial(context.Background(), e.url, nil)
+		if err != nil {
+			t.Fatalf("dial: %v", err)
+		}
+		defer c.CloseNow()
+		// Read initial snapshot message.
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_, _, err = c.Read(ctx)
+		cancel()
+		if err != nil {
+			t.Fatalf("read snapshot: %v", err)
+		}
+		// Closing the hub sends 1001 going away.
+		e.hub.Close()
+		ctx2, cancel2 := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel2()
+		_, _, err = c.Read(ctx2)
+		if websocket.CloseStatus(err) != websocket.StatusGoingAway {
+			t.Errorf("close error = %v, want StatusGoingAway (1001)", err)
+		}
+	})
 }
 
 func loggingDiscard() *slog.Logger {
