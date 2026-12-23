@@ -416,7 +416,10 @@ One grotesque, well set. Not Inter (Linear), not system UI (GitHub), not a
 display face shouting on cards.
 
 - **UI and card titles:** [Schibsted Grotesk](https://fonts.google.com/specimen/Schibsted+Grotesk)
-  (SIL OFL; drawn for the Norwegian media house). 13px UI, 13px card title at
+  (SIL OFL; drawn for the Norwegian media house). **Settled** as the UI
+  typeface: one self-hosted variable woff2 (latin subset, `ui/public/font.woff2`,
+  from `@fontsource-variable/schibsted-grotesk`), served by the UI server and
+  embedded in `bin/harness-ui`; no font CDN. 13px UI, 13px card title at
   weight 500, 11px meta, 12px column name at 500 with slight tracking.
 - **IDs, facts, logs, YAML:** a tabular mono. `ui-monospace` is acceptable;
   IBM Plex Mono is the designed alternative.
@@ -424,17 +427,20 @@ display face shouting on cards.
 - Column titles are **display names** (`Plan`, `Release`, `Build`), never
   the raw id with a Unicode arrow.
 
-If Schibsted Grotesk is rejected (licensing, metric, or "too newspaper"),
-the fallback is **Source Serif 4 is wrong**; stay grotesque:
+Schibsted Grotesk is the chosen face; if it ever has to be replaced
+(licensing, metric, or "too newspaper"), **Source Serif 4 is wrong**; stay
+grotesque:
 [Manrope](https://fonts.google.com/specimen/Manrope) or a licensed Northern
 European face (Söhne, National 2, LL Brown). Do not pick Geist or Inter —
 those are someone else's product.
 
 ### Icons
 
-Lucide, 16px in chrome, 14px on cards, `stroke-width` 1.75 at 16px so they
-match Schibsted's weight. One optical size in a given row. No emoji, no
-filled-on-coloured-square.
+Lucide, 16px in chrome, 14px on cards, `stroke-width` 1.5 and `currentColor`
+(clipped from lucide-static v1.96.0, ISC) so they match Schibsted's weight.
+One optical size in a given row. No emoji, no filled-on-coloured-square. The
+first bundled subset ships behind `icon()` in `ui/src/icons.js`; call sites
+follow in the face cards.
 
 | Meaning | Icon (Lucide name) | Colour |
 |---|---|---|
@@ -698,17 +704,28 @@ Out of scope for this document to land; constraints for whoever does:
      (WIP keeps N small) and cache against the board `seq`.
   2. Do not scrape markdown on the client to fake evidence the snapshot
      omitted.
-- **100% UI coverage remains.** `ui/test/style.test.ts` currently pins Primer
-  hexes, 248px columns, 44px header, and Unicode sub-icons. Those tests
-  change with the tokens, they do not get weaker. Hero-card HTML needs
-  tests for each face (ready / doing / done / failed / awaiting).
-- **Replace `github-markdown-css`** with a small card-body stylesheet using
-  the same tokens. Keep DOMPurify + strict Mermaid
+- **Token foundation shipped.** `ui/public/style.css` declares the
+  linen-and-pine palette and the spacing, radius and shadow tokens on `:root`;
+  no colour literal survives outside `:root`, the header sits on the canvas,
+  and colour carries pipeline meaning only (pine/ochre/rust/moss/fjord).
+  Board structure — 248px columns, sub-columns, card faces, drawer tabs — is
+  unchanged for the follow-up face cards. Schibsted Grotesk ships as
+  `font.woff2`, card prose is `ui/public/prose.css`, and the first Lucide
+  subset is behind `icon()` in `ui/src/icons.js`.
+- **100% UI coverage remains.** `ui/test/style.test.ts` asserts the token
+  palette, the no-raw-colour scan, the canvas header, the self-hosted font
+  and the retargeted rails/spacing decisions; `icons.test.ts`,
+  `prose.test.ts`, the binary-asset handler test and `bundle.test.ts` cover
+  the new modules. Hero-card HTML needs tests for each face
+  (ready / doing / done / failed / awaiting).
+- **Card prose is ours.** `ui/public/prose.css` styles `.prose` in the same
+  tokens, replacing `github-markdown-css`; keep DOMPurify + strict Mermaid
   (`ui/src/main.js`). Mermaid on the *board* (thumbnails) uses the same
   chunk and the same sanitiser.
 - **Tokens live in CSS custom properties** on `:root`, named by role
   (`--pine`, `--well`), not by Primer (`--bgColor-accent-emphasis`).
-- **Lucide** via a bundled subset, not a CDN, not the whole set in RAM.
+- **Lucide** via a bundled subset behind `icon()`, not a CDN, not the whole
+  set in RAM; later cards rewire call sites instead of text glyphs.
 - **Column width** may grow for hero cards (something like 280–320px) so
   a diagram and a log ribbon can exist. The current 248px is Primer-issue
   sized and is too tight for this language.
@@ -717,8 +734,6 @@ Out of scope for this document to land; constraints for whoever does:
 
 ## Open decisions
 
-- Typeface: Schibsted Grotesk vs a licensed Northern European grotesque.
-  Settle in the first visual slice by looking at it next to real cards.
 - Collapse-empty-sub-columns: yes for v1 of this language (recommended),
   or keep always-visible bands for teaching the model. The CSS tests today
   assume always-visible bands.
