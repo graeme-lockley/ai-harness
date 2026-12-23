@@ -244,6 +244,72 @@ func TestLand_Clean(t *testing.T) {
 	}
 }
 
+func TestLand_BetweenPushesIsIdempotent(t *testing.T) {
+	ctx := context.Background()
+	bare, dir := landing(t)
+	mainBefore := rev(t, bare, "main")
+	tip := rev(t, dir, "card")
+
+	orig := runGit
+	t.Cleanup(func() { runGit = orig })
+	interrupted := false
+	runGit = func(c context.Context, log *slog.Logger, d string, args ...string) (string, error) {
+		atomic := false
+		for _, a := range args {
+			if a == "--atomic" {
+				atomic = true
+			}
+		}
+		if args[0] == "push" && atomic && !interrupted {
+			interrupted = true
+			return "", context.Canceled
+		}
+		return orig(c, log, d, args...)
+	}
+	if _, err := (Exec{}).Land(ctx, dir, "card", io.Discard); err == nil {
+		t.Fatal("expected the interrupted land to fail")
+	}
+	if !interrupted {
+		t.Fatal("the atomic push was never intercepted")
+	}
+	if got := rev(t, bare, "refs/heads/card"); got != tip {
+		t.Errorf("remote card = %s, want %s", got, tip)
+	}
+	if got := rev(t, bare, "main"); got != mainBefore {
+		t.Errorf("remote main = %s during the interrupted land, want %s", got, mainBefore)
+	}
+	if out := strings.TrimSpace(testgit.Run(t, dir, "ls-remote", "origin", "refs/harness/landed/card")); out != "" {
+		t.Errorf("landed marker exists after the interrupted land: %s", out)
+	}
+
+	runGit = orig
+	var out bytes.Buffer
+	got, err := (Exec{}).Land(ctx, dir, "card", &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != (Landing{Commit: tip, Tries: 1}) {
+		t.Errorf("second land = %+v, want commit %s, Tries 1, not already", got, tip)
+	}
+	if mainNow := rev(t, bare, "main"); mainNow != tip {
+		t.Errorf("main = %s, want branch tip %s", mainNow, tip)
+	}
+	if marker := strings.Fields(testgit.Run(t, dir, "ls-remote", "origin", "refs/harness/landed/card")); len(marker) == 0 || marker[0] != tip {
+		t.Errorf("landed marker = %v, want %s", marker, tip)
+	}
+	if n := strings.TrimSpace(testgit.Run(t, bare, "rev-list", "--count", mainBefore+"..main")); n != "1" {
+		t.Errorf("new commits on main = %s, want 1", n)
+	}
+
+	again, err := (Exec{}).Land(ctx, dir, "card", io.Discard)
+	if err != nil || again != (Landing{Commit: tip, Already: true}) {
+		t.Errorf("third land = %+v, %v; want already at %s", again, err, tip)
+	}
+	if mainNow := rev(t, bare, "main"); mainNow != tip {
+		t.Errorf("third land moved main to %s, want %s", mainNow, tip)
+	}
+}
+
 func TestLand_PushesLandedMarker(t *testing.T) {
 	bare, dir := landing(t)
 	got, err := (Exec{}).Land(context.Background(), dir, "card", io.Discard)
