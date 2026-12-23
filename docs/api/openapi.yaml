@@ -540,6 +540,63 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /cards/{ref}/move:
+    parameters:
+      - $ref: "#/components/parameters/CardRefParam"
+    post:
+      tags: [cards]
+      operationId: moveCard
+      summary: Move a stranded card into an existing column
+      description: |
+        Sends a card in the `stranded` holding column to the bottom of an existing open column's
+        `ready`. The column must be on the card's valid board and have room under its WIP limit.
+        No workspace or agent slot is taken until the coordinator starts the card.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CardMoveRequest"
+      responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Card"
+        "400":
+          description: "`invalid_request` (malformed body or blank column)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "`card_not_found` or `unknown_column`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "`ambiguous_card`, `not_stranded`, `invalid_board`, `column_full` or `wrong_position`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "`store_unavailable`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /cards/{ref}/restart:
     parameters:
       - $ref: "#/components/parameters/CardRefParam"
@@ -583,7 +640,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "409":
-          description: "`ambiguous_card` or `not_failed` — only a failed card can be restarted"
+          description: "`ambiguous_card`, `not_failed` or `wrong_position` (the column is gone; use `move`) — only a failed card can be restarted"
           content:
             application/json:
               schema:
@@ -984,6 +1041,14 @@ components:
         to:
           type: string
           enum: [top, up, down]
+
+    CardMoveRequest:
+      type: object
+      required: [column]
+      properties:
+        column:
+          type: string
+          description: The id of an existing open column on the card's board
 
     CardRestartRequest:
       type: object

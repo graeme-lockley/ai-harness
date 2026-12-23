@@ -442,6 +442,12 @@ type CardContentRequest struct {
 	Revision *int `json:"revision,omitempty"`
 }
 
+// CardMoveRequest defines model for CardMoveRequest.
+type CardMoveRequest struct {
+	// Column The id of an existing open column on the card's board
+	Column string `json:"column"`
+}
+
 // CardNewRequest defines model for CardNewRequest.
 type CardNewRequest struct {
 	Board string `json:"board"`
@@ -841,6 +847,9 @@ type AnswerCardJSONRequestBody = CardAnswerRequest
 // EditCardJSONRequestBody defines body for EditCard for application/json ContentType.
 type EditCardJSONRequestBody = CardContentRequest
 
+// MoveCardJSONRequestBody defines body for MoveCard for application/json ContentType.
+type MoveCardJSONRequestBody = CardMoveRequest
+
 // ReorderCardJSONRequestBody defines body for ReorderCard for application/json ContentType.
 type ReorderCardJSONRequestBody = CardReorderRequest
 
@@ -1064,6 +1073,28 @@ type ClientInterface interface {
 	//
 	// Corresponds with PUT /cards/{ref}/content (the `EditCard` operationId).
 	EditCard(ctx context.Context, ref CardRefParam, body EditCardJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// MoveCardWithBody Move a stranded card into an existing column
+	//
+	// Sends a card in the `stranded` holding column to the bottom of an existing open column's
+	// `ready`. The column must be on the card's valid board and have room under its WIP limit.
+	// No workspace or agent slot is taken until the coordinator starts the card.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /cards/{ref}/move (the `MoveCard` operationId).
+	MoveCardWithBody(ctx context.Context, ref CardRefParam, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// MoveCard Move a stranded card into an existing column
+	//
+	// Sends a card in the `stranded` holding column to the bottom of an existing open column's
+	// `ready`. The column must be on the card's valid board and have room under its WIP limit.
+	// No workspace or agent slot is taken until the coordinator starts the card.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /cards/{ref}/move (the `MoveCard` operationId).
+	MoveCard(ctx context.Context, ref CardRefParam, body MoveCardJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ReorderCardWithBody Move a card within its sub-column
 	//
@@ -1420,6 +1451,48 @@ func (c *Client) EditCardWithBody(ctx context.Context, ref CardRefParam, content
 // Corresponds with PUT /cards/{ref}/content (the `EditCard` operationId).
 func (c *Client) EditCard(ctx context.Context, ref CardRefParam, body EditCardJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewEditCardRequest(c.Server, ref, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// MoveCardWithBody Move a stranded card into an existing column
+//
+// Sends a card in the `stranded` holding column to the bottom of an existing open column's
+// `ready`. The column must be on the card's valid board and have room under its WIP limit.
+// No workspace or agent slot is taken until the coordinator starts the card.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /cards/{ref}/move (the `MoveCard` operationId).
+func (c *Client) MoveCardWithBody(ctx context.Context, ref CardRefParam, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewMoveCardRequestWithBody(c.Server, ref, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// MoveCard Move a stranded card into an existing column
+//
+// Sends a card in the `stranded` holding column to the bottom of an existing open column's
+// `ready`. The column must be on the card's valid board and have room under its WIP limit.
+// No workspace or agent slot is taken until the coordinator starts the card.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /cards/{ref}/move (the `MoveCard` operationId).
+func (c *Client) MoveCard(ctx context.Context, ref CardRefParam, body MoveCardJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewMoveCardRequest(c.Server, ref, body)
 	if err != nil {
 		return nil, err
 	}
@@ -1950,6 +2023,53 @@ func NewEditCardRequestWithBody(server string, ref CardRefParam, contentType str
 	return req, nil
 }
 
+// NewMoveCardRequest calls the generic MoveCard builder with application/json body
+func NewMoveCardRequest(server string, ref CardRefParam, body MoveCardJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewMoveCardRequestWithBody(server, ref, "application/json", bodyReader)
+}
+
+// NewMoveCardRequestWithBody constructs an http.Request for the MoveCard method, with any body, and a specified content type
+func NewMoveCardRequestWithBody(server string, ref CardRefParam, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "ref", ref, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/cards/" + pathParam0 + "/move"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewReorderCardRequest calls the generic ReorderCard builder with application/json body
 func NewReorderCardRequest(server string, ref CardRefParam, body ReorderCardJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -2415,6 +2535,28 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with PUT /cards/{ref}/content (the `EditCard` operationId).
 	EditCardWithResponse(ctx context.Context, ref CardRefParam, body EditCardJSONRequestBody, reqEditors ...RequestEditorFn) (*EditCardResponse, error)
+
+	// MoveCardWithBodyWithResponse Move a stranded card into an existing column
+	//
+	// Sends a card in the `stranded` holding column to the bottom of an existing open column's
+	// `ready`. The column must be on the card's valid board and have room under its WIP limit.
+	// No workspace or agent slot is taken until the coordinator starts the card.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /cards/{ref}/move (the `MoveCard` operationId).
+	MoveCardWithBodyWithResponse(ctx context.Context, ref CardRefParam, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*MoveCardResponse, error)
+
+	// MoveCardWithResponse Move a stranded card into an existing column
+	//
+	// Sends a card in the `stranded` holding column to the bottom of an existing open column's
+	// `ready`. The column must be on the card's valid board and have room under its WIP limit.
+	// No workspace or agent slot is taken until the coordinator starts the card.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /cards/{ref}/move (the `MoveCard` operationId).
+	MoveCardWithResponse(ctx context.Context, ref CardRefParam, body MoveCardJSONRequestBody, reqEditors ...RequestEditorFn) (*MoveCardResponse, error)
 
 	// ReorderCardWithBodyWithResponse Move a card within its sub-column
 	//
@@ -3141,6 +3283,89 @@ func (r EditCardResponse) ContentType() string {
 	return ""
 }
 
+type MoveCardResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Card
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r MoveCardResponse) GetJSON200() *Card {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r MoveCardResponse) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r MoveCardResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r MoveCardResponse) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r MoveCardResponse) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r MoveCardResponse) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r MoveCardResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r MoveCardResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r MoveCardResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r MoveCardResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r MoveCardResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ReorderCardResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -3839,6 +4064,40 @@ func (c *ClientWithResponses) EditCardWithResponse(ctx context.Context, ref Card
 	return ParseEditCardResponse(rsp)
 }
 
+// MoveCardWithBodyWithResponse Move a stranded card into an existing column
+//
+// Sends a card in the `stranded` holding column to the bottom of an existing open column's
+// `ready`. The column must be on the card's valid board and have room under its WIP limit.
+// No workspace or agent slot is taken until the coordinator starts the card.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /cards/{ref}/move (the `MoveCard` operationId).
+func (c *ClientWithResponses) MoveCardWithBodyWithResponse(ctx context.Context, ref CardRefParam, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*MoveCardResponse, error) {
+	rsp, err := c.MoveCardWithBody(ctx, ref, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseMoveCardResponse(rsp)
+}
+
+// MoveCardWithResponse Move a stranded card into an existing column
+//
+// Sends a card in the `stranded` holding column to the bottom of an existing open column's
+// `ready`. The column must be on the card's valid board and have room under its WIP limit.
+// No workspace or agent slot is taken until the coordinator starts the card.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /cards/{ref}/move (the `MoveCard` operationId).
+func (c *ClientWithResponses) MoveCardWithResponse(ctx context.Context, ref CardRefParam, body MoveCardJSONRequestBody, reqEditors ...RequestEditorFn) (*MoveCardResponse, error) {
+	rsp, err := c.MoveCard(ctx, ref, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseMoveCardResponse(rsp)
+}
+
 // ReorderCardWithBodyWithResponse Move a card within its sub-column
 //
 // Moves the card to the top of its position, or one place up or down. A card already at
@@ -4480,6 +4739,74 @@ func ParseEditCardResponse(rsp *http.Response) (*EditCardResponse, error) {
 			return nil, err
 		}
 		response.JSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseMoveCardResponse parses an HTTP response from a MoveCardWithResponse call
+func ParseMoveCardResponse(rsp *http.Response) (*MoveCardResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &MoveCardResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Card
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
 		var dest Error
