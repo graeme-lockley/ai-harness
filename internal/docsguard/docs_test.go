@@ -258,7 +258,7 @@ func TestNoHarnessServerCommandInDocs(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertAbsent(t, "docs/technical-design.md", "on freshen, land, predicates")
-	assertContains(t, "docs/technical-design.md", "harness-server", "Do not block module init or `/health` on freshen, predicates, history, or forge split.")
+	assertContains(t, "docs/technical-design.md", "harness-server", "Do not block module init or `/health` on freshen, predicates, history, forge split, or sessions.")
 }
 
 func TestADR0002UsesPooledWorkspacePath(t *testing.T) {
