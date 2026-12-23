@@ -702,12 +702,14 @@ cards. Closing it maximises the board. Binding of the session itself is
 Conceptual invariant 20 and [ADR-0009](adr/0009-project-sessions.md); this
 section is presentation only.
 
-**Shipped: the shell and card tabs.** The docked, resizable, closable panel,
-per-project persistence, compact board, tab strip (icon + label, close,
-middle-click close, drag reorder, overflow) and card tabs are live; the logic
-lives in `ui/src/panel.js` and `ui/src/tabs.js` while `main.js` stays wiring.
-**Still design: Chat, Files, file tabs and code views** (the tab model's
-`KINDS` registry leaves room for them without reshaping the list).
+**Shipped: the shell, card tabs, Files, file tabs, and code views.** The docked,
+resizable, closable panel, per-project persistence, compact board, tab strip (icon + label,
+close, middle-click close, drag reorder, overflow), card tabs, the Files tree with git marks,
+file tabs (formatted markdown/code/image/binary, raw, diff, and CodeMirror 6 edit with Save),
+and Changes code view are live; the logic lives in `ui/src/panel.js`, `ui/src/tabs.js`,
+`ui/src/files.js`, `ui/src/filetab.js`, `ui/src/quickopen.js`, and `ui/src/editor.js`
+while `main.js` stays wiring. **Still design: Chat** (the tab model's
+`KINDS` registry leaves room for it without reshaping the list).
 
 ```
   [ board, always visible ]   │  [ tabs: Chat · Files · foo.ts · card title ]
@@ -860,14 +862,16 @@ Parity with the mouse for the verbs we already have.
 
 | Key | Action |
 |---|---|
-| `⌘K` / `Ctrl-K` | Command palette: jump to a card by title or id, switch board, new card, submit / restart / delete the focused card, change agent slots |
+| `⌘K` / `Ctrl-K` | Command palette: jump to a card by title or id, switch board, new card, submit / restart / delete the focused card, change agent slots, open Files tab, view Changes, quick open file |
+| `⌘P` / `Ctrl-P` | Quick open file |
+| `⌘S` / `Ctrl-S` | Save active file in editor |
 | `j` / `↓` | Next card |
 | `k` / `↑` | Previous card |
 | `l` / `→` | Next column |
 | `h` / `←` | Previous column |
 | `Enter` | Open the focused card as a tab in the project panel (reopening it if closed) |
 | `⌘\` / `Ctrl-\` | Toggle the project panel |
-| `Escape` | Close overlays and dialogs only (shortcuts overlay, run switch, palette, confirm dialogs); the panel stays unless toggled |
+| `Escape` | Close overlays and dialogs only (shortcuts overlay, run switch, palette, quick open, confirm dialogs); the panel stays unless toggled |
 | `n` | New card |
 | `?` | Toggle the shortcuts overlay |
 
@@ -878,11 +882,9 @@ arrows inside the palette input. Linear's lesson: board and list share a map;
 we have one view, so one map.
 
 **Deferred to a later card** (listed here so they are not advertised as live):
-`Space` peek, `⌘S` save edit (file tab and card edit), `⌘Enter` submit / Pass
-when awaiting, `[` / `]` reorder, `g` then `c` jump to closed, `a` then a
-number pool resize, split-pane (chat beside a file), and with the session
-slice: `⌘P` / `Ctrl-P` quick-open a file and palette rows for open file /
-focus chat.
+`Space` peek, `⌘Enter` submit / Pass when awaiting, `[` / `]` reorder, `g` then
+`c` jump to closed, `a` then a number pool resize, split-pane (chat beside a
+file), and with the chat slice: focus chat and palette row for focus chat.
 
 ### What we will not copy
 
@@ -1049,14 +1051,24 @@ Out of scope for this document to land; constraints for whoever does:
   header gauge and the hero card's task-graph cover and log ribbon.
 - Light is v1. Dark is a later generation from the same three knobs, not a
   second hand-authored sheet.
-- **Project panel shell and card tabs are shipped; Chat and Files wait on
-  their APIs.** Conceptual and [ADR-0009](adr/0009-project-sessions.md) bind
+- **Files, file tabs, code views and editor chunk shipped.**
+  `ui/src/session.js` wraps `/session/*` endpoints (`tree`, `file`, `status`, `diff`, `writeFile`)
+  and status stream reducers (`statusReduce`, `recheckPaths`). `ui/src/files.js` owns the lazy tree
+  vocabulary (`treeNodes`, `toggleExpand`, `setChildren`, `setLoading`, `filtered`, `gitMark`,
+  `treeHTML`) and Changes view (`changesHTML`). `ui/src/filetab.js` manages tab modes (`modeFor`,
+  `languageFor`, `extOf`, `isRasterImage`) and the stale/dirty state machine (`tabReduce`, `fileTabHTML`).
+  `ui/src/quickopen.js` provides fuzzy rank and directory walk (`walk`, `matchAndSort`, `quickopenHTML`).
+  `ui/src/editor.js` wires CodeMirror 6 loaded lazily via on-demand bundle `public/editor.js`
+  (`makeEditor`, `editorSpec`). Keyboard shortcuts `⌘P` / `Ctrl-P` (quick-open) and `⌘S` / `Ctrl-S` (save)
+  are wired into `ui/src/keys.js`.
+- **Project panel shell and card tabs are shipped; Chat waits on
+  its API.** Conceptual and [ADR-0009](adr/0009-project-sessions.md) bind
   the session; this document binds the chrome (right of the board, tabs,
   closable, compact board, card tabs retiring the sheet). The shell, tab
-  model, card tabs and compact board are live in `panel.js`, `tabs.js` and
-  `main.js`; Chat and Files wait on the session API, the files API,
-  interactive runner mode and the logging transcript / console-renderer
-  cards, and plug into `tabs.js`'s `KINDS` registry (`files.js`, `chat.js`).
+  model, card tabs, Files tab, file tabs, and compact board are live in
+  `panel.js`, `tabs.js`, `files.js`, `filetab.js`, `quickopen.js`, `editor.js`
+  and `main.js`; Chat waits on interactive runner mode and plugs into `tabs.js`'s
+  `KINDS` registry (`chat.js`).
   File highlighting has no CDN. The files API must never serve a path
   outside the session workspace.
 
