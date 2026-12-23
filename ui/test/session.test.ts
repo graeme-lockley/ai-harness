@@ -202,7 +202,7 @@ describe("recheckPaths", () => {
   });
 });
 import { describe, expect, test } from "bun:test";
-import { sessionModels, sessionViewModel } from "../src/session";
+import { sessionModels, sessionSeatState, sessionViewModel } from "../src/session";
 
 describe("sessionViewModel", () => {
   test("returns empty defaults when status is null, undefined, or not an object", () => {
@@ -285,3 +285,29 @@ describe("sessionModels", () => {
     expect(health.models).toEqual(["fast", "reasoning"]);
   });
 });
+
+describe("sessionSeatState", () => {
+  test("not live returns idle regardless of busy, replied or seen", () => {
+    expect(sessionSeatState()).toBe("idle");
+    expect(sessionSeatState({ live: false, busy: true, replied: true, seen: false })).toBe("idle");
+    expect(sessionSeatState({ live: false })).toBe("idle");
+  });
+
+  test("busy returns working when live", () => {
+    expect(sessionSeatState({ live: true, busy: true })).toBe("working");
+    expect(sessionSeatState({ live: true, busy: true, replied: true, seen: false })).toBe("working");
+  });
+
+  test("replied and unseen returns replied when live and not busy", () => {
+    expect(sessionSeatState({ live: true, busy: false, replied: true, seen: false })).toBe("replied");
+  });
+
+  test("replied but seen returns idle when live and not busy", () => {
+    expect(sessionSeatState({ live: true, busy: false, replied: true, seen: true })).toBe("idle");
+  });
+
+  test("idle when live, not busy and not replied", () => {
+    expect(sessionSeatState({ live: true, busy: false, replied: false, seen: false })).toBe("idle");
+  });
+});
+

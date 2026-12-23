@@ -278,3 +278,10 @@ export function seatsHTML(agents, { index = new Map(), now = Date.now() } = {}) 
   const wide = model.slots <= 4 ? ' data-wide="1"' : "";
   return `<span class="seats"${wide}><span class="seats-count">${esc(model.held)} / ${esc(model.slots)}</span>${seats}<button class="pool-step" data-pool="-1" title="Remove seat" aria-label="Remove seat">−</button><button class="pool-step" data-pool="1" title="Add seat" aria-label="Add seat">+</button></span>`;
 }
+
+export function sessionSeatHTML(state = "idle") {
+  const valid = state === "working" || state === "replied" ? state : "idle";
+  const label = valid === "working" ? "Session working" : valid === "replied" ? "Session replied" : "Session idle";
+  return `<button class="session-seat ${valid}" aria-label="${label}" title="${label}">${icon("sparkles")}</button>`;
+}
+

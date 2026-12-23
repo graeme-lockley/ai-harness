@@ -13,6 +13,7 @@ import {
   holdingHTML,
   listHTML,
   seatsHTML,
+  sessionSeatHTML,
   short,
   subHTML,
   waitingHTML,
@@ -880,4 +881,24 @@ describe("seatsHTML", () => {
     expect(html).toContain(`<span class="seat-title">386573dd</span>`);
     expect(html).not.toContain("elapsed");
   });
+
+  test("sessionSeatHTML renders distinct button with idle, working, replied states and sparkles icon", () => {
+    const idle = sessionSeatHTML("idle");
+    expect(idle).toContain(`class="session-seat idle"`);
+    expect(idle).toContain(`aria-label="Session idle"`);
+    expect(idle).toContain("lucide-sparkles");
+    expect(idle).not.toContain("data-id");
+
+    const working = sessionSeatHTML("working");
+    expect(working).toContain(`class="session-seat working"`);
+    expect(working).toContain(`aria-label="Session working"`);
+
+    const replied = sessionSeatHTML("replied");
+    expect(replied).toContain(`class="session-seat replied"`);
+    expect(replied).toContain(`aria-label="Session replied"`);
+
+    const fallback = sessionSeatHTML("unknown");
+    expect(fallback).toContain(`class="session-seat idle"`);
+  });
 });
+

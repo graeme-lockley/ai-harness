@@ -57,6 +57,10 @@ button:disabled { opacity: .5; cursor: default; }
 .notice { font-size: 12px; color: var(--rust); white-space: nowrap; }
 .notice[hidden] { display: none; }
 .pool-step { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 28px; padding: 0; border: 1px solid var(--hairline); border-radius: var(--r-ctl); background: var(--canvas); color: var(--muted); }
+.session-seat { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 1px solid var(--hairline); border-radius: var(--r-ctl); background: var(--canvas); color: var(--muted); cursor: pointer; position: relative; }
+.session-seat.idle { border-style: dashed; }
+.session-seat.working { animation: breath 2s ease-in-out infinite; color: var(--pine); border-color: var(--pine); }
+.session-seat.replied::after { content: ""; position: absolute; top: 4px; right: 4px; width: 6px; height: 6px; border-radius: 999px; background: var(--ochre); }
 @media (max-width: 900px) { .seats .seats-count { display: inline-flex; } .seats .seat { display: none; } }
 
 #app { flex: 1; min-height: 0; display: flex; }

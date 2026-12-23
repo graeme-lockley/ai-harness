@@ -119,3 +119,17 @@ export function sessionModels(health) {
   }
   return [...health.models];
 }
+
+// sessionSeatState computes the session seat indicator state:
+// "idle" | "working" | "replied"
+// - not live -> idle
+// - busy -> working
+// - live && !busy && replied && !seen -> replied
+// - else idle
+export function sessionSeatState({ live = false, busy = false, replied = false, seen = false } = {}) {
+  if (!live) return "idle";
+  if (busy) return "working";
+  if (replied && !seen) return "replied";
+  return "idle";
+}
+

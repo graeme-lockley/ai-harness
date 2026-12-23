@@ -517,7 +517,13 @@ describe("seats", () => {
     expect(decl(".seat-title", "display")).toBe("none");
     expect(decl(".seat-where", "display")).toBe("none");
     expect(decl(".seats[data-wide=\"1\"] .seat.held .seat-title", "display")).toBe("inline-block");
+    expect(decl(".session-seat", "width")).toBe("28px");
+    expect(decl(".session-seat", "height")).toBe("28px");
+    expect(decl(".session-seat.idle", "border-style")).toBe("dashed");
+    expect(decl(".session-seat.working", "color")).toBe("var(--pine)");
+    expect(decl(".session-seat.replied::after", "background")).toBe("var(--ochre)");
   });
+
 
   test("the seat count is hidden until the header is narrow", () => {
     expect(decl(".seats-count", "display")).toBe("none");
