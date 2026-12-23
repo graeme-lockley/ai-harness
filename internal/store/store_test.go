@@ -136,6 +136,25 @@ func TestMigrationDown_7To5(t *testing.T) {
 	}
 }
 
+func TestMigrationDown_RefusedWithLandRuns(t *testing.T) {
+	ctx := context.Background()
+	s := openTemp(t)
+	insertProjectAndCard(t, s)
+	if _, err := s.DB().ExecContext(ctx,
+		`INSERT INTO runs (id, card_id, project_id, column_id, step, kind, attempt, started_at, log)
+		 VALUES ('r1','c1','u1','done','land','land',1,'t','')`); err != nil {
+		t.Fatal(err)
+	}
+	p := downProvider(t, s)
+	_, err := p.DownTo(ctx, 5)
+	if err == nil || !strings.Contains(err.Error(), "goose down from 6 would rewrite land runs as publish runs: export or delete them, then retry") {
+		t.Fatalf("DownTo(5) = %v; want the land refusal", err)
+	}
+	if v, err := p.GetDBVersion(ctx); err != nil || v != 6 {
+		t.Fatalf("version = %d, %v; want 6 after the 7 down succeeded and 6 was refused", v, err)
+	}
+}
+
 func TestMutate_AdvancesSeq(t *testing.T) {
 	ctx := context.Background()
 	s := openTemp(t)

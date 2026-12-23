@@ -22,6 +22,17 @@ ALTER TABLE runs_new RENAME TO runs;
 CREATE INDEX runs_card ON runs (card_id, started_at);
 
 -- +goose Down
+-- +goose StatementBegin
+CREATE TEMP TABLE harness_downgrade_guard (reason TEXT);
+-- +goose StatementEnd
+-- +goose StatementBegin
+CREATE TEMP TRIGGER harness_downgrade_refuse BEFORE INSERT ON harness_downgrade_guard
+BEGIN
+    SELECT RAISE(ABORT, 'goose down from 6 would rewrite land runs as publish runs: export or delete them, then retry');
+END;
+-- +goose StatementEnd
+INSERT INTO harness_downgrade_guard (reason) SELECT 'land' FROM runs WHERE kind = 'land' LIMIT 1;
+DROP TABLE harness_downgrade_guard;
 CREATE TABLE runs_old (
     id         TEXT PRIMARY KEY,
     card_id    TEXT NOT NULL REFERENCES cards (id),
