@@ -36,11 +36,13 @@ type FlowCard struct {
 	Rank     int
 	Step     int
 	Attempts int
-	// Failed cards wait for a restart; Running cards wait for their run to complete; Waiting
-	// cards wait for a dependency to close.
-	Failed  bool
-	Running bool
-	Waiting bool
+	// Failed cards wait for a restart; Running cards wait for their run to complete. DepsOpen is
+	// how many declared dependencies are not yet closed (including unknown, ambiguous and cyclic
+	// references); DepsReason is the resolver's reason, empty when DepsOpen is zero.
+	Failed     bool
+	Running    bool
+	DepsOpen   int
+	DepsReason string
 	// Bound cards hold a workspace; Slotted cards hold an agent slot.
 	Bound   bool
 	Slotted bool
@@ -94,7 +96,9 @@ func (s *Service) Flow(ctx context.Context, projectID, boardID string) ([]FlowCa
 		if !r.inFlow {
 			continue
 		}
-		r.card.Waiting = len(states[r.card.ID].WaitingOn) > 0
+		state := states[r.card.ID]
+		r.card.DepsOpen = len(state.WaitingOn)
+		r.card.DepsReason = state.Reason
 		out = append(out, r.card)
 	}
 	return out, rows.Err()

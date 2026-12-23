@@ -584,7 +584,7 @@ func TestFlowList(t *testing.T) {
 	}
 }
 
-func TestFlow_MarksWaiting(t *testing.T) {
+func TestFlow_ReportsDependencyState(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
 	f.useBoard(t, flowBoard)
@@ -598,15 +598,21 @@ func TestFlow_MarksWaiting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 2 || got[0].Waiting || !got[1].Waiting || got[1].ID != b.ID {
+	if len(got) != 2 || got[0].ID != a || got[1].ID != b.ID {
 		t.Fatalf("flow = %+v", got)
+	}
+	if got[0].DepsOpen != 0 || got[0].DepsReason != "" {
+		t.Errorf("dependency = %+v", got[0])
+	}
+	if got[1].DepsOpen != 1 || got[1].DepsReason != "waiting on "+a {
+		t.Errorf("dependent = %+v", got[1])
 	}
 	f.exec(t, `UPDATE cards SET column_id = 'closed', sub_column = NULL WHERE id = ?`, a)
 	got, err = f.svc.Flow(ctx, projectID, "build")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 1 || got[0].Waiting {
+	if len(got) != 1 || got[0].ID != b.ID || got[0].DepsOpen != 0 || got[0].DepsReason != "" {
 		t.Fatalf("after close flow = %+v", got)
 	}
 }
@@ -641,10 +647,10 @@ func TestFlow_ResolvesAcrossHoldingColumns(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("flow = %+v", got)
 	}
-	if got[0].ID != waitsOnClosed.ID || got[0].Waiting {
+	if got[0].ID != waitsOnClosed.ID || got[0].DepsOpen != 0 || got[0].DepsReason != "" {
 		t.Errorf("closed dependency = %+v", got[0])
 	}
-	if got[1].ID != waitsOnDraft.ID || !got[1].Waiting {
+	if got[1].ID != waitsOnDraft.ID || got[1].DepsOpen != 1 || got[1].DepsReason != "waiting on "+draft.ID {
 		t.Errorf("draft dependency = %+v", got[1])
 	}
 }

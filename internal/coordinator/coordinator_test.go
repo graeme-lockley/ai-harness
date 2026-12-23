@@ -849,14 +849,14 @@ func waitFor(t *testing.T, ok func() bool) {
 func TestNextMove_SkipsWaitingCard(t *testing.T) {
 	b := parse(t, withCardGate)
 	waiting := fc("w", "high", "intake", "doing", 0, 1)
-	waiting.Waiting = true
+	waiting.DepsOpen = 1
 	if got, found := NextMove(b, []cards.FlowCard{waiting}, 0, 0); found {
 		t.Errorf("waiting card chosen: %+v", got)
 	}
 	// A waiting card still counts against WIP: the next column is full.
 	full := parse(t, twoHuman)
 	held := fc("x", "normal", "review", "doing", 0, 0)
-	held.Waiting = true
+	held.DepsOpen = 1
 	published := fc("p", "normal", "intake", "published", 1, 0)
 	if got, found := NextMove(full, []cards.FlowCard{held, published}, 0, 0); found {
 		t.Errorf("waiting card did not hold WIP: %+v", got)

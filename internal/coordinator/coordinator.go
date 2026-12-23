@@ -318,7 +318,7 @@ func NextMove(b board.Board, flow []cards.FlowCard, freeWorkspaces, freeSlots in
 	for _, c := range flow {
 		if _, ok := index[c.Position.Column]; ok {
 			totals[c.Position.Column]++
-			if !c.Failed && !c.Running && !c.Waiting {
+			if !c.Failed && !c.Running && c.DepsOpen == 0 {
 				inBoard = append(inBoard, c)
 			}
 			continue
