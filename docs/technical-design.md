@@ -129,10 +129,10 @@ The server log (Architecture **Server log**) follows one standard so every slice
   goes in fields, not in the message text.
 - **Field names** are stable: `project` (`owner/repo`), `project_id`, `url`, `dir`, `commit`,
   `from`, `to`, `up_to_date`, `from_version`, `to_version`, `found`, `path`, `method`, `status`,
-  `board`, `columns`, `errors`, `duration_ms`, `err`, `card`, `template`, `column`, `revision`, `step`,
+  `board`, `columns`, `errors`, `duration_ms`, `err`, `card`, `template`, `column`, `sub_column` (sub-column a card restart left it in), `revision`, `step`,
   `outcome`, `attempt`, `attempts`, `kind`, `branch`, `run_id`, `workspace`, `exit_code`, `unmet` (a count; the
   unmet requirements themselves are card content), `waiting` (a count on `card waiting`; the unresolved
-  dependencies themselves are shown on the card), `since` and `seq` (store seqs), `reason` (`bad_host` or `bad_origin` on a request refused by the host/origin guard; a stream close reason elsewhere; why a card waits at a dependency gate on `card waiting`), `slot` (agent slot index), `model` (Pi model, `provider/id`), `models` (names defined in `server.yaml`), `pid`, `after` (a duration), `held` (agent slots held), `tries` (pushes a land made), `already` (a land found its branch already on main), `count` (rework hops on `card reworked`), `fact_keys` (sorted fact keys merged or cleared, never values), `stream` (`board` or `agents`), `bytes` (log bytes sent). `from` and `to` on `card moved` are positions written
+  dependencies themselves are shown on the card), `since` and `seq` (store seqs), `reason` (`bad_host` or `bad_origin` on a request refused by the host/origin guard; a stream close reason elsewhere; why a card waits at a dependency gate on `card waiting`), `slot` (agent slot index), `model` (Pi model, `provider/id`), `models` (names defined in `server.yaml`), `pid`, `after` (a duration), `held` (agent slots held), `tries` (pushes a land made), `already` (a land found its branch already on main), `marker` (the landed marker ref that proved a land), `count` (rework hops on `card reworked`), `fact_keys` (sorted fact keys merged or cleared, never values), `stream` (`board` or `agents`), `bytes` (log bytes sent). `from` and `to` on `card moved` are positions written
   `column/sub_column`, or the holding column alone; `to` on `card restarted` is `publish` or `action`.
 - **Never logged:** credentials (including tokens embedded in URLs and runner tokens) and card
   content (an answer's note is card content; so is an agent's prompt). URLs pass
