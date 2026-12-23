@@ -53,6 +53,17 @@ export function threadEdges(board, focusId) {
   return edges;
 }
 
+// overlayRect maps a viewport-space rect into the board's scrolled coordinate space, so
+// threads are drawn where the cards actually are, regardless of scrollLeft/scrollTop.
+export function overlayRect(r, origin, scroll) {
+  return {
+    left: r.left - origin.left + scroll.left,
+    top: r.top - origin.top + scroll.top,
+    width: r.width,
+    height: r.height,
+  };
+}
+
 // anchors picks the facing edge midpoints: left/right when the cards are more side-by-side
 // than stacked, otherwise bottom/top.
 export function anchors(a, b) {

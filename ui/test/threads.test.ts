@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { anchors, threadEdges, threadPath, threadsSVG } from "../src/threads";
+import { anchors, overlayRect, threadEdges, threadPath, threadsSVG } from "../src/threads";
 
 const A = "aaaaaaaa-1111-2222-3333-444444444444";
 const B = "bbbbbbbb-1111-2222-3333-444444444444";
@@ -136,6 +136,27 @@ describe("threadEdges", () => {
     expect(threadEdges(board, A).some((e) => e.kind === "blocks")).toBe(true);
     expect(threadEdges(board, "zzzzzzzz")).toEqual([]);
     expect(threadEdges({}, C)).toEqual([]);
+  });
+});
+
+describe("overlayRect", () => {
+  test("adds the scroll offset to a viewport rect", () => {
+    expect(
+      overlayRect({ left: 558, top: 506, width: 296, height: 44 }, { left: 0, top: 0 }, { left: 700, top: 400 }),
+    ).toEqual({ left: 1258, top: 906, width: 296, height: 44 });
+  });
+
+  test("zero scroll is the origin-relative position", () => {
+    expect(
+      overlayRect({ left: 100, top: 80, width: 10, height: 20 }, { left: 0, top: 44 }, { left: 0, top: 0 }),
+    ).toEqual({ left: 100, top: 36, width: 10, height: 20 });
+  });
+
+  test("preserves width and height", () => {
+    const r = { left: 558, top: 506, width: 296, height: 44 };
+    const out = overlayRect(r, { left: 0, top: 0 }, { left: 700, top: 400 });
+    expect(out.width).toBe(296);
+    expect(out.height).toBe(44);
   });
 });
 
