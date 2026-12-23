@@ -29,7 +29,8 @@ func TestRunLog(t *testing.T) {
 	job := f.dispatch(t, b)
 	f.exec(t, `INSERT INTO runs (id, card_id, project_id, column_id, step, kind, attempt, started_at, log)
 	           VALUES ('gate', ?, ?, 'build', 'shape', 'gate', 1, '9999', '')`, b, projectID)
-	want := LogRun{Card: b, Run: job.RunID, Step: "action", Path: job.Log, Transcript: execute.TranscriptFile(job.Log), Running: true}
+	want := LogRun{Card: b, Run: job.RunID, Step: "action", Path: job.Log, Transcript: execute.TranscriptFile(job.Log),
+		StartedAt: "2026-12-20T09:00:00Z", Running: true}
 	if got, err := f.svc.RunLog(ctx, "", &one); err != nil || got != want {
 		t.Errorf("by slot = %+v %v, want %+v", got, err, want)
 	}
@@ -78,12 +79,14 @@ func TestRunLogByID(t *testing.T) {
 		t.Errorf("a gate run's transcript = %+v %v, want empty", got, err)
 	}
 
-	want := LogRun{Card: b, Run: job.RunID, Step: "action", Path: job.Log, Transcript: execute.TranscriptFile(job.Log), Running: true}
+	want := LogRun{Card: b, Run: job.RunID, Step: "action", Path: job.Log, Transcript: execute.TranscriptFile(job.Log),
+		StartedAt: "2026-12-20T09:00:00Z", Running: true}
 	if got, err := f.svc.RunLogByID(ctx, job.RunID); err != nil || got != want {
 		t.Errorf("in flight = %+v %v, want %+v", got, err, want)
 	}
 	f.complete(t, execute.Result{RunID: job.RunID, Outcome: execute.OK})
 	want.Running = false
+	want.EndedAt = "2026-12-20T09:00:00Z"
 	if got, err := f.svc.RunLogByID(ctx, job.RunID); err != nil || got != want {
 		t.Errorf("ended = %+v %v, want %+v", got, err, want)
 	}
@@ -97,5 +100,27 @@ func TestRunLogByID(t *testing.T) {
 	f.st.Close()
 	if _, err := f.svc.RunLogByID(ctx, job.RunID); err == nil {
 		t.Error("a closed store must fail")
+	}
+}
+
+func TestRecordTranscript(t *testing.T) {
+	ctx := context.Background()
+	f := agentFixture(t, 1)
+	b := f.at(t, "build")
+	must(t, f.svc.Start(ctx, b))
+	job := f.dispatch(t, b)
+
+	if err := f.svc.RecordTranscript(ctx, job.RunID, "/tmp/rebuilt.transcript.jsonl"); err != nil {
+		t.Fatalf("record: %v", err)
+	}
+	if got, err := f.svc.RunLogByID(ctx, job.RunID); err != nil || got.Transcript != "/tmp/rebuilt.transcript.jsonl" {
+		t.Errorf("after record = %+v %v", got, err)
+	}
+	if err := f.svc.RecordTranscript(ctx, "nope", "/tmp/x"); !errors.Is(err, ErrRunNotFound) {
+		t.Errorf("unknown run: %v", err)
+	}
+	f.exec(t, `ALTER TABLE runs RENAME COLUMN transcript TO transcript_gone`)
+	if err := f.svc.RecordTranscript(ctx, job.RunID, "/tmp/x"); err == nil || errors.Is(err, ErrRunNotFound) {
+		t.Errorf("exec error: %v", err)
 	}
 }
