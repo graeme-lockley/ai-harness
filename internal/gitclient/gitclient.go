@@ -92,8 +92,9 @@ type Landing struct {
 // loses a race, up to LandTries pushes. A branch already on main is left alone only when the
 // landed marker names its tip, so landing twice is harmless while a branch that merely looks
 // landed is refused. It refuses `main` itself, a
-// clone with uncommitted changes and a branch the clone does not have; a rebase that
-// conflicts is aborted and its conflicted files named. Each step is written to out.
+// clone with uncommitted tracked changes and a branch the clone does not have; a rebase
+// that conflicts is aborted and its conflicted files named. Untracked files are ignored and
+// noted in out. Each step is written to out.
 func (e Exec) Land(ctx context.Context, dir, branch string, out io.Writer) (Landing, error) {
 	if branch == "" || branch == "main" {
 		return Landing{}, errors.New("no card branch to land: facts.branch is not set")
@@ -102,7 +103,7 @@ func (e Exec) Land(ctx context.Context, dir, branch string, out io.Writer) (Land
 		return Landing{}, fmt.Errorf("invalid branch name %q", branch)
 	}
 	e.clearRebase(ctx, dir, branch, out)
-	status, err := runGit(ctx, e.Log, dir, "status", "--porcelain")
+	status, err := runGit(ctx, e.Log, dir, "status", "--porcelain", "--untracked-files=no")
 	if err != nil {
 		return Landing{}, err
 	}
@@ -112,6 +113,14 @@ func (e Exec) Land(ctx context.Context, dir, branch string, out io.Writer) (Land
 			lines[i] = strings.TrimRight(line, " \t\r")
 		}
 		return Landing{}, fmt.Errorf("workspace has uncommitted changes: %s", strings.Join(lines, ", "))
+	}
+	if others, err := runGit(ctx, e.Log, dir, "ls-files", "--others", "--exclude-standard"); err == nil && others != "" {
+		paths := strings.Split(others, "\n")
+		n := len(paths)
+		if n > 10 {
+			paths = append(paths[:10], "…")
+		}
+		fmt.Fprintf(out, "harness: ignoring %d untracked file(s): %s\n", n, strings.Join(paths, ", "))
 	}
 	if _, err := runGit(ctx, e.Log, dir, "rev-parse", "--verify", ref(branch)); err != nil {
 		return Landing{}, fmt.Errorf("branch %s is not in the workspace", branch)

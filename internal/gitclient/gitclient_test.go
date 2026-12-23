@@ -601,7 +601,7 @@ func TestLand_Refusals(t *testing.T) {
 	testgit.Write(t, filepath.Join(dir, "README.md"), "edited\n")
 	testgit.Write(t, filepath.Join(dir, "new.txt"), "new\n")
 	if _, err := (Exec{}).Land(context.Background(), dir, "card", io.Discard); err == nil ||
-		err.Error() != "workspace has uncommitted changes:  M README.md, ?? new.txt" {
+		err.Error() != "workspace has uncommitted changes:  M README.md" {
 		t.Errorf("dirty: err = %v", err)
 	}
 	if _, err := (Exec{}).Land(context.Background(), t.TempDir(), "card", io.Discard); err == nil {
@@ -617,8 +617,74 @@ func TestLand_DirtyStatusKeepsColumns(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected a dirty workspace to be refused")
 	}
-	if !strings.Contains(err.Error(), " M README.md") || !strings.Contains(err.Error(), "?? new.txt") {
-		t.Errorf("dirty error lost its status columns: %q", err.Error())
+	if !strings.Contains(err.Error(), " M README.md") || strings.Contains(err.Error(), "?? new.txt") {
+		t.Errorf("dirty error = %q; want the tracked column and no untracked path", err.Error())
+	}
+}
+
+func TestLand_IgnoresUntrackedFiles(t *testing.T) {
+	bare, dir := landing(t)
+	testgit.Write(t, filepath.Join(dir, "u.txt"), "new\n")
+	testgit.Write(t, filepath.Join(dir, "d", "n"), "new\n")
+	var out bytes.Buffer
+	got, err := (Exec{}).Land(context.Background(), dir, "card", &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Commit != rev(t, bare, "main") {
+		t.Errorf("landed %s, remote main = %s", got.Commit, rev(t, bare, "main"))
+	}
+	if want := "harness: ignoring 2 untracked file(s): d/n, u.txt"; !strings.Contains(out.String(), want) {
+		t.Errorf("run log missing %q:\n%s", want, out.String())
+	}
+	if _, err := os.Stat(filepath.Join(dir, "u.txt")); err != nil {
+		t.Errorf("land dropped untracked file: %v", err)
+	}
+}
+
+func TestLand_RefusesModifiedTrackedFile(t *testing.T) {
+	_, dir := landing(t)
+	testgit.Write(t, filepath.Join(dir, "README.md"), "edited\n")
+	_, err := (Exec{}).Land(context.Background(), dir, "card", io.Discard)
+	if err == nil || err.Error() != "workspace has uncommitted changes:  M README.md" {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestLand_UntrackedListFails(t *testing.T) {
+	bare, dir := landing(t)
+	testgit.Write(t, filepath.Join(dir, "u.txt"), "new\n")
+	stubGit(t, func(args []string) (bool, string, error) {
+		if args[0] == "ls-files" {
+			return true, "", errors.New("ls-files failed")
+		}
+		return false, "", nil
+	})
+	var out bytes.Buffer
+	got, err := (Exec{}).Land(context.Background(), dir, "card", &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Commit != rev(t, bare, "main") {
+		t.Errorf("landed %s, remote main = %s", got.Commit, rev(t, bare, "main"))
+	}
+	if strings.Contains(out.String(), "ignoring") {
+		t.Errorf("run log named untracked files after ls-files failed:\n%s", out.String())
+	}
+}
+
+func TestLand_UntrackedListTruncated(t *testing.T) {
+	_, dir := landing(t)
+	for _, name := range []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"} {
+		testgit.Write(t, filepath.Join(dir, name+".txt"), "new\n")
+	}
+	var out bytes.Buffer
+	if _, err := (Exec{}).Land(context.Background(), dir, "card", &out); err != nil {
+		t.Fatal(err)
+	}
+	want := "harness: ignoring 11 untracked file(s): a.txt, b.txt, c.txt, d.txt, e.txt, f.txt, g.txt, h.txt, i.txt, j.txt, …"
+	if !strings.Contains(out.String(), want) {
+		t.Errorf("run log missing %q:\n%s", want, out.String())
 	}
 }
 
