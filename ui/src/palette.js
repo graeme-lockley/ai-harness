@@ -1,0 +1,101 @@
+// The command palette model. Matching, ranking and row markup are pure: `main.js` only owns
+// the input events and dispatch, so `bun test` can drive every result without a DOM.
+import { esc, short } from "./html";
+
+const ACTIONS = [
+  { id: "new-card", label: "New card", hint: "create a card" },
+  { id: "submit", label: "Submit focused card", hint: "draft" },
+  { id: "restart", label: "Restart focused card", hint: "failed" },
+  { id: "delete", label: "Delete focused card", hint: "draft" },
+  { id: "resize-pool", label: "Change agent slots", hint: "pool" },
+];
+
+const textRank = (text, q) => {
+  const t = String(text ?? "").toLowerCase();
+  if (t.startsWith(q)) return 0;
+  if (t.includes(q)) return 1;
+  return -1;
+};
+
+const cardRank = (id, card, q) => {
+  const rank = textRank(card?.title, q);
+  if (rank >= 0) return rank;
+  const full = String(id ?? "").toLowerCase();
+  const tiny = short(String(id ?? "")).toLowerCase();
+  if (full.startsWith(q) || tiny.startsWith(q) || full.includes(q) || tiny.includes(q)) return 2;
+  return -1;
+};
+
+const cardItem = (id, card) => {
+  const where = card?.column ? (card.sub_column ? `${card.column} / ${card.sub_column}` : card.column) : "";
+  return {
+    id,
+    kind: "card",
+    label: card?.title || short(id),
+    hint: [short(id), where].filter(Boolean).join(" · "),
+    data: { id },
+  };
+};
+
+const boardItem = (b) => ({
+  id: `${b.project}/${b.board}`,
+  kind: "board",
+  label: `${b.project} · ${b.board}`,
+  hint: "board",
+  data: { project: b.project, board: b.board },
+});
+
+const actionItem = (a, agents) => ({
+  id: a.id,
+  kind: "action",
+  label: a.label,
+  hint: a.id === "resize-pool" && agents?.slots != null ? `${agents.slots} slots` : a.hint,
+  data: { action: a.id },
+});
+
+// paletteItems ranks card and board matches above actions. A blank query shows every card
+// (the focused one first), every board and the action set.
+export function paletteItems({ cards, boards, agents, focused } = {}, query = "") {
+  const q = String(query ?? "").trim().toLowerCase();
+  const entries = cards instanceof Map ? [...cards.entries()] : Object.entries(cards || {});
+  const focusedId = typeof focused === "string" ? focused : focused?.id || null;
+
+  if (!q) {
+    const cardItems = entries.map(([id, card]) => cardItem(id, card));
+    if (focusedId) cardItems.sort((a, b) => Number(b.id === focusedId) - Number(a.id === focusedId));
+    return [
+      ...cardItems,
+      ...(boards || []).map(boardItem),
+      ...ACTIONS.map((a) => actionItem(a, agents)),
+    ];
+  }
+
+  const hits = [];
+  let order = 0;
+  for (const [id, card] of entries) {
+    const rank = cardRank(id, card, q);
+    if (rank >= 0) hits.push({ tier: rank, order: order++, item: cardItem(id, card) });
+  }
+  for (const b of boards || []) {
+    const rank = textRank(`${b.project}/${b.board}`, q);
+    if (rank >= 0) hits.push({ tier: rank, order: order++, item: boardItem(b) });
+  }
+  for (const a of ACTIONS) {
+    const rank = textRank(`${a.id} ${a.label}`, q);
+    if (rank >= 0) hits.push({ tier: 3 + rank, order: order++, item: actionItem(a, agents) });
+  }
+  hits.sort((a, b) => a.tier - b.tier || a.order - b.order);
+  return hits.map((h) => h.item);
+}
+
+export function paletteHTML(items, active = 0) {
+  const list = items || [];
+  if (!list.length) return `<div class="palette-empty">No matches</div>`;
+  return list
+    .map((item, i) => {
+      const cls = `palette-item${i === active ? " active" : ""}`;
+      const hint = item.hint ? `<span class="palette-hint">${esc(item.hint)}</span>` : "";
+      return `<button type="button" class="${cls}" data-kind="${esc(item.kind)}" data-id="${esc(item.id)}" data-index="${i}" role="option" aria-selected="${i === active}"><span class="palette-label">${esc(item.label)}</span>${hint}</button>`;
+    })
+    .join("");
+}

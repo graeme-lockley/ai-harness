@@ -1,0 +1,103 @@
+import { describe, expect, test } from "bun:test";
+import { paletteHTML, paletteItems } from "../src/palette";
+
+const ID = "386573dd-aaaa-bbbb-cccc-000000000001";
+const OTHER = "95448d32-aaaa-bbbb-cccc-000000000002";
+const RUN_ID = "11111111-aaaa-bbbb-cccc-000000000003";
+
+const cards = new Map<string, Record<string, unknown>>([
+  [ID, { title: "Rework the card drawer", column: "build", sub_column: "doing", last_run: null }],
+  [OTHER, { title: "Show agents as seats", column: "build", sub_column: "ready", last_run: null }],
+  [RUN_ID, { title: "Fix login", column: "review", sub_column: "done", last_run: null }],
+]);
+
+const boards = [
+  { project: "ai-harness", board: "build" },
+  { project: "other", board: "ops" },
+];
+
+describe("paletteItems", () => {
+  test("blank query shows actions plus every card and board, focused card first", () => {
+    const items = paletteItems({ cards, boards, focused: OTHER }, "");
+    expect(items[0]).toMatchObject({ id: OTHER, kind: "card", label: "Show agents as seats" });
+    expect(items.filter((i) => i.kind === "card")).toHaveLength(3);
+    expect(items.filter((i) => i.kind === "board")).toHaveLength(2);
+    expect(items.filter((i) => i.kind === "action").map((i) => i.id)).toEqual([
+      "new-card",
+      "submit",
+      "restart",
+      "delete",
+      "resize-pool",
+    ]);
+    const blank = paletteItems({ cards, boards, focused: { id: ID } }, "   ");
+    expect(blank[0].id).toBe(ID);
+  });
+
+  test("prefix beats substring beats id-only and actions rank last", () => {
+    const titlePrefix = paletteItems({ cards, boards, focused: null }, "rework");
+    expect(titlePrefix[0]).toMatchObject({ id: ID, kind: "card" });
+    expect(titlePrefix.some((i) => i.kind === "action")).toBe(false);
+
+    const titleSubstring = paletteItems({ cards, boards, focused: null }, "agents");
+    expect(titleSubstring[0]).toMatchObject({ id: OTHER, kind: "card" });
+
+    const idOnly = paletteItems({ cards, boards, focused: null }, "386573dd");
+    expect(idOnly[0]).toMatchObject({ id: ID, kind: "card" });
+
+    const mixed = paletteItems({ cards, boards, focused: null }, "b");
+    const kinds = mixed.map((i) => i.kind);
+    const firstAction = kinds.indexOf("action");
+    expect(firstAction).toBeGreaterThan(0);
+    expect(kinds.slice(firstAction).every((k) => k === "action")).toBe(true);
+  });
+
+  test("boards match by project or board id and carry their selection data", () => {
+    const items = paletteItems({ cards, boards, focused: null }, "ops");
+    expect(items[0]).toMatchObject({ id: "other/ops", kind: "board", data: { project: "other", board: "ops" } });
+  });
+
+  test("actions include the live slot count when agents are known", () => {
+    const items = paletteItems({ cards: new Map(), boards: [], agents: { slots: 3 }, focused: null }, "");
+    expect(items.find((i) => i.id === "resize-pool")?.hint).toBe("3 slots");
+    expect(items.find((i) => i.id === "new-card")?.hint).toBe("create a card");
+  });
+
+  test("empty state, missing query, plain object cards and no focused card are handled", () => {
+    expect(paletteItems({}, undefined).map((i) => i.id)).toEqual([
+      "new-card",
+      "submit",
+      "restart",
+      "delete",
+      "resize-pool",
+    ]);
+    expect(paletteItems({ cards: { [ID]: { title: "Only card" } }, boards: [] }, "only")[0]).toMatchObject({
+      id: ID,
+      label: "Only card",
+      hint: "386573dd",
+    });
+    expect(paletteItems({ cards: new Map(), boards: [] }, "zzz")).toEqual([]);
+  });
+});
+
+describe("paletteHTML", () => {
+  test("renders rows with kind, id and the active marker, escaping hostile titles", () => {
+    const items = paletteItems(
+      { cards: new Map([[ID, { title: "<img src=x onerror=alert(1)>" }]]), boards: [], focused: null },
+      "",
+    );
+    const html = paletteHTML(items, 1);
+    expect(html).toContain(`class="palette-item" data-kind="card" data-id="${ID}"`);
+    expect(html).not.toContain("<img");
+    expect(html).toContain("&lt;img src=x onerror=alert(1)&gt;");
+    expect(html).toContain(`class="palette-item active" data-kind="action" data-id="new-card"`);
+    expect(html).toContain(`aria-selected="true"`);
+    expect(html).toContain(`<span class="palette-hint">`);
+  });
+
+  test("an empty list says so and an unknown kind is escaped as data", () => {
+    expect(paletteHTML([])).toBe(`<div class="palette-empty">No matches</div>`);
+    const html = paletteHTML([{ id: "x", kind: "weird", label: "Odd", hint: "", data: {} }], 0);
+    expect(html).toContain(`data-kind="weird"`);
+    expect(html).not.toContain("palette-hint");
+  });
+});
