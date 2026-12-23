@@ -299,6 +299,9 @@ func (s *Service) Dispatch(ctx context.Context, id string) (execute.Job, error) 
 		}
 	}
 	job.Log = filepath.Join(s.ws.RunLogs, filepath.FromSlash(c.ProjectName), c.ID, job.RunID+".log")
+	if st.Kind == board.Agent {
+		job.Transcript = execute.TranscriptFile(job.Log)
+	}
 	bound := false
 	var slot *int
 	at := s.now().UTC()
@@ -319,10 +322,10 @@ func (s *Service) Dispatch(ctx context.Context, id string) (execute.Job, error) 
 			return err
 		}
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO runs (id, card_id, project_id, column_id, step, kind, attempt, started_at, log, model)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO runs (id, card_id, project_id, column_id, step, kind, attempt, started_at, log, transcript, model)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			job.RunID, c.ID, c.ProjectID, col.ID, st.Name, kind, c.Attempts+1, at.Format(time.RFC3339Nano), job.Log,
-			job.Model); err != nil {
+			job.Transcript, job.Model); err != nil {
 			return err
 		}
 		err = tx.QueryRowContext(ctx,

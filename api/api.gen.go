@@ -360,6 +360,24 @@ func (e ProjectState) Valid() bool {
 	}
 }
 
+// Defines values for RunLogReadFormat.
+const (
+	RunLogReadFormatText       RunLogReadFormat = "text"
+	RunLogReadFormatTranscript RunLogReadFormat = "transcript"
+)
+
+// Valid indicates whether the value is a known member of the RunLogReadFormat enum.
+func (e RunLogReadFormat) Valid() bool {
+	switch e {
+	case RunLogReadFormatText:
+		return true
+	case RunLogReadFormatTranscript:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for TranscriptEntryKind.
 const (
 	TranscriptEntryKindError    TranscriptEntryKind = "error"
@@ -390,6 +408,24 @@ func (e TranscriptEntryKind) Valid() bool {
 	case TranscriptEntryKindThinking:
 		return true
 	case TranscriptEntryKindTool:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ReadRunLogParamsFormat.
+const (
+	ReadRunLogParamsFormatText       ReadRunLogParamsFormat = "text"
+	ReadRunLogParamsFormatTranscript ReadRunLogParamsFormat = "transcript"
+)
+
+// Valid indicates whether the value is a known member of the ReadRunLogParamsFormat enum.
+func (e ReadRunLogParamsFormat) Valid() bool {
+	switch e {
+	case ReadRunLogParamsFormatText:
+		return true
+	case ReadRunLogParamsFormatTranscript:
 		return true
 	default:
 		return false
@@ -949,8 +985,16 @@ type ProjectBoards struct {
 // RunLogRead defines model for RunLogRead.
 type RunLogRead struct {
 	// Card Card GUID
-	Card    string `json:"card"`
+	Card string `json:"card"`
+
+	// Content The text log; empty for a transcript read
 	Content string `json:"content"`
+
+	// Entries Transcript entries; empty for a text read
+	Entries []TranscriptEntry `json:"entries"`
+
+	// Format The format actually returned (`text` also when a transcript read fell back)
+	Format RunLogReadFormat `json:"format"`
 
 	// Run Run id
 	Run string `json:"run"`
@@ -958,15 +1002,18 @@ type RunLogRead struct {
 	// Running The run is in flight, so the log may still grow
 	Running bool `json:"running"`
 
-	// Size Size of the whole log in bytes
+	// Size Size of the whole log or transcript in bytes
 	Size int64 `json:"size"`
 
 	// Step `action`, a gate id or `publish`
 	Step string `json:"step"`
 
-	// Truncated Content is only the end of the log
+	// Truncated Content is only the end of the log (false for a transcript)
 	Truncated bool `json:"truncated"`
 }
+
+// RunLogReadFormat The format actually returned (`text` also when a transcript read fell back)
+type RunLogReadFormat string
 
 // TranscriptEntry One finished element of an agent run's transcript (`<run>.transcript.jsonl`): a line
 // of the file and one entry served by `GET /logs?format=transcript` or
@@ -1047,9 +1094,15 @@ type ReadRunLogParams struct {
 	// Run A full run id
 	Run *string `form:"run,omitempty" json:"run,omitempty"`
 
-	// Limit Most bytes returned, from the end of the log (default and maximum 1048576)
+	// Limit Most bytes returned, from the end of the log (default and maximum 1048576; text only)
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// Format `text` (the default) or `transcript`
+	Format *ReadRunLogParamsFormat `form:"format,omitempty" json:"format,omitempty"`
 }
+
+// ReadRunLogParamsFormat defines parameters for ReadRunLog.
+type ReadRunLogParamsFormat string
 
 // SetAgentsJSONRequestBody defines body for SetAgents for application/json ContentType.
 type SetAgentsJSONRequestBody = AgentsSetRequest
@@ -1394,8 +1447,15 @@ type ClientInterface interface {
 	// Reads the log of one run: the run in flight of the card (by `card`) or of the card
 	// holding an agent slot (by `slot`), else that card's latest run that has a log (a card
 	// gate's check has none); or one run by its id (by `run`). Exactly one of `card`, `slot`
-	// and `run` is required. At most the last `limit` bytes are returned; when they start part
-	// way through a line, that line is dropped unless nothing follows it. A log not yet created
+	// and `run` is required.
+	//
+	// `format` is `text` (the default) or `transcript`. `transcript` returns an agent run's
+	// structured entries instead of text; a command, gate or land run has no transcript and
+	// falls back to the text log with `format: "text"`. On a transcript read `limit` is
+	// ignored, `content` is empty and a transcript file not yet created reads as empty entries.
+	//
+	// For a text read at most the last `limit` bytes are returned; when they start part way
+	// through a line, that line is dropped unless nothing follows it. A log not yet created
 	// reads as empty. `GET /ws/logs` follows a run as it grows.
 	//
 	// Corresponds with GET /logs (the `ReadRunLog` operationId).
@@ -1879,8 +1939,15 @@ func (c *Client) GetHealth(ctx context.Context, reqEditors ...RequestEditorFn) (
 // Reads the log of one run: the run in flight of the card (by `card`) or of the card
 // holding an agent slot (by `slot`), else that card's latest run that has a log (a card
 // gate's check has none); or one run by its id (by `run`). Exactly one of `card`, `slot`
-// and `run` is required. At most the last `limit` bytes are returned; when they start part
-// way through a line, that line is dropped unless nothing follows it. A log not yet created
+// and `run` is required.
+//
+// `format` is `text` (the default) or `transcript`. `transcript` returns an agent run's
+// structured entries instead of text; a command, gate or land run has no transcript and
+// falls back to the text log with `format: "text"`. On a transcript read `limit` is
+// ignored, `content` is empty and a transcript file not yet created reads as empty entries.
+//
+// For a text read at most the last `limit` bytes are returned; when they start part way
+// through a line, that line is dropped unless nothing follows it. A log not yet created
 // reads as empty. `GET /ws/logs` follows a run as it grows.
 //
 // Corresponds with GET /logs (the `ReadRunLog` operationId).
@@ -2577,6 +2644,18 @@ func NewReadRunLogRequest(server string, params *ReadRunLogParams) (*http.Reques
 
 		}
 
+		if params.Format != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "format", *params.Format, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
 		if encoded := queryValues.Encode(); encoded != "" {
 			rawQueryFragments = append(rawQueryFragments, encoded)
 		}
@@ -2934,8 +3013,15 @@ type ClientWithResponsesInterface interface {
 	// Reads the log of one run: the run in flight of the card (by `card`) or of the card
 	// holding an agent slot (by `slot`), else that card's latest run that has a log (a card
 	// gate's check has none); or one run by its id (by `run`). Exactly one of `card`, `slot`
-	// and `run` is required. At most the last `limit` bytes are returned; when they start part
-	// way through a line, that line is dropped unless nothing follows it. A log not yet created
+	// and `run` is required.
+	//
+	// `format` is `text` (the default) or `transcript`. `transcript` returns an agent run's
+	// structured entries instead of text; a command, gate or land run has no transcript and
+	// falls back to the text log with `format: "text"`. On a transcript read `limit` is
+	// ignored, `content` is empty and a transcript file not yet created reads as empty entries.
+	//
+	// For a text read at most the last `limit` bytes are returned; when they start part way
+	// through a line, that line is dropped unless nothing follows it. A log not yet created
 	// reads as empty. `GET /ws/logs` follows a run as it grows.
 	//
 	// Returns a wrapper object for the known response body format(s).
@@ -4602,8 +4688,15 @@ func (c *ClientWithResponses) GetHealthWithResponse(ctx context.Context, reqEdit
 // Reads the log of one run: the run in flight of the card (by `card`) or of the card
 // holding an agent slot (by `slot`), else that card's latest run that has a log (a card
 // gate's check has none); or one run by its id (by `run`). Exactly one of `card`, `slot`
-// and `run` is required. At most the last `limit` bytes are returned; when they start part
-// way through a line, that line is dropped unless nothing follows it. A log not yet created
+// and `run` is required.
+//
+// `format` is `text` (the default) or `transcript`. `transcript` returns an agent run's
+// structured entries instead of text; a command, gate or land run has no transcript and
+// falls back to the text log with `format: "text"`. On a transcript read `limit` is
+// ignored, `content` is empty and a transcript file not yet created reads as empty entries.
+//
+// For a text read at most the last `limit` bytes are returned; when they start part way
+// through a line, that line is dropped unless nothing follows it. A log not yet created
 // reads as empty. `GET /ws/logs` follows a run as it grows.
 //
 // Returns a wrapper object for the known response body format(s).

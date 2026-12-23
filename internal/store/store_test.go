@@ -34,8 +34,8 @@ func TestOpen_MigratesAndIsIdempotent(t *testing.T) {
 	if s.Path() != path {
 		t.Errorf("Path = %q", s.Path())
 	}
-	if from, to := s.Migrated(); from != 0 || to != 8 {
-		t.Errorf("first open Migrated = %d, %d; want 0, 8", from, to)
+	if from, to := s.Migrated(); from != 0 || to != 9 {
+		t.Errorf("first open Migrated = %d, %d; want 0, 9", from, to)
 	}
 	if _, err := s.DB().ExecContext(ctx,
 		`INSERT INTO projects (id, name, url, position, state, created_at) VALUES ('u1','a/b','https://github.com/a/b',0,'serving','t')`); err != nil {
@@ -57,8 +57,8 @@ func TestOpen_MigratesAndIsIdempotent(t *testing.T) {
 		t.Fatalf("reopen: %v", err)
 	}
 	defer s2.Close()
-	if from, to := s2.Migrated(); from != 8 || to != 8 {
-		t.Errorf("reopen Migrated = %d, %d; want 8, 8", from, to)
+	if from, to := s2.Migrated(); from != 9 || to != 9 {
+		t.Errorf("reopen Migrated = %d, %d; want 9, 9", from, to)
 	}
 	var n int
 	if err := s2.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM projects`).Scan(&n); err != nil || n != 1 {
@@ -196,6 +196,45 @@ func TestMigrationDown_FactsCleanRuns(t *testing.T) {
 	}
 	if v, err := p.GetDBVersion(ctx); err != nil || v != 7 {
 		t.Fatalf("version = %d, %v; want 7", v, err)
+	}
+}
+
+func TestMigration09_TranscriptColumn(t *testing.T) {
+	ctx := context.Background()
+	s := openTemp(t)
+	insertProjectAndCard(t, s)
+	if _, err := s.DB().ExecContext(ctx,
+		`INSERT INTO runs (id, card_id, project_id, column_id, step, kind, attempt, started_at, log)
+		 VALUES ('r1','c1','u1','done','action','action',1,'t','')`); err != nil {
+		t.Fatal(err)
+	}
+	var transcript string
+	if err := s.DB().QueryRowContext(ctx, `SELECT transcript FROM runs WHERE id = 'r1'`).Scan(&transcript); err != nil || transcript != "" {
+		t.Fatalf("transcript default = %q, %v", transcript, err)
+	}
+	p := downProvider(t, s)
+	if _, err := p.DownTo(ctx, 8); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := s.DB().QueryContext(ctx, `PRAGMA table_info(runs)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name, typ string
+		var notnull, pk int
+		var dflt any
+		if err := rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk); err != nil {
+			t.Fatal(err)
+		}
+		if name == "transcript" {
+			t.Error("transcript column survived the down migration")
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
 	}
 }
 

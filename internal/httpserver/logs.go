@@ -3,6 +3,7 @@ package httpserver
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
@@ -86,6 +87,14 @@ func (s *Server) findLog(w http.ResponseWriter, r *http.Request) (cards.LogRun, 
 }
 
 func (s *Server) handleReadLog(w http.ResponseWriter, r *http.Request) {
+	format := api.RunLogReadFormat(r.URL.Query().Get("format"))
+	if format == "" {
+		format = api.RunLogReadFormatText
+	}
+	if !format.Valid() {
+		writeError(w, http.StatusBadRequest, "invalid_request", "format must be text or transcript")
+		return
+	}
 	limit := MaxLogRead
 	if arg := r.URL.Query().Get("limit"); arg != "" {
 		n, err := strconv.Atoi(arg)
@@ -99,12 +108,47 @@ func (s *Server) handleReadLog(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	out := api.RunLogRead{Card: run.Card, Run: run.Run, Step: run.Step, Running: run.Running}
-	if err := readTail(run.Path, int64(limit), &out); err != nil {
+	out := api.RunLogRead{Card: run.Card, Run: run.Run, Step: run.Step, Running: run.Running,
+		Format: api.RunLogReadFormatText, Entries: []api.TranscriptEntry{}}
+	if format == api.RunLogReadFormatTranscript && run.Transcript != "" {
+		out.Format = api.RunLogReadFormatTranscript
+		if err := readTranscript(run.Transcript, &out); err != nil {
+			writeError(w, http.StatusInternalServerError, "internal", err.Error())
+			return
+		}
+	} else if err := readTail(run.Path, int64(limit), &out); err != nil {
 		writeError(w, http.StatusInternalServerError, "internal", err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// readTranscript reads the whole transcript at path into out. A transcript not yet created is
+// empty; a malformed line fails the read.
+func readTranscript(path string, out *api.RunLogRead) error {
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	out.Size = int64(len(b))
+	for _, line := range bytes.Split(b, []byte("\n")) {
+		line = bytes.TrimSpace(line)
+		if len(line) == 0 {
+			continue
+		}
+		var e api.TranscriptEntry
+		if err := json.Unmarshal(line, &e); err != nil {
+			return err
+		}
+		if e.At == "" || !e.Kind.Valid() {
+			return errors.New("malformed transcript entry")
+		}
+		out.Entries = append(out.Entries, e)
+	}
+	return nil
 }
 
 // readTail reads at most the last limit bytes of the log at path into out. When that starts part

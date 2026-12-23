@@ -22,9 +22,11 @@ type LogRun struct {
 	Card string
 	Run  string
 	Step string
-	// Path is the log file.
-	Path    string
-	Running bool
+	// Path is the log file; Transcript is the agent run's transcript path, empty when the run
+	// has none (a command, gate or land run).
+	Path       string
+	Transcript string
+	Running    bool
 }
 
 // RunLog finds the run log of the card holding agent slot *slot or, when slot is nil, of the
@@ -48,8 +50,8 @@ func (s *Service) RunLog(ctx context.Context, ref string, slot *int) (LogRun, er
 	}
 	r := LogRun{Card: card}
 	err := s.store.DB().QueryRowContext(ctx,
-		`SELECT id, step, log, ended_at IS NULL FROM runs WHERE card_id = ? AND log != ''
-		 ORDER BY started_at DESC, rowid DESC LIMIT 1`, card).Scan(&r.Run, &r.Step, &r.Path, &r.Running)
+		`SELECT id, step, log, transcript, ended_at IS NULL FROM runs WHERE card_id = ? AND log != ''
+		 ORDER BY started_at DESC, rowid DESC LIMIT 1`, card).Scan(&r.Run, &r.Step, &r.Path, &r.Transcript, &r.Running)
 	if errors.Is(err, sql.ErrNoRows) {
 		return LogRun{}, fmt.Errorf("%w: card %s has no run with a log", ErrNoRunLog, card)
 	}
@@ -61,8 +63,8 @@ func (s *Service) RunLog(ctx context.Context, ref string, slot *int) (LogRun, er
 func (s *Service) RunLogByID(ctx context.Context, id string) (LogRun, error) {
 	var r LogRun
 	err := s.store.DB().QueryRowContext(ctx,
-		`SELECT card_id, id, step, log, ended_at IS NULL FROM runs WHERE id = ?`, id).
-		Scan(&r.Card, &r.Run, &r.Step, &r.Path, &r.Running)
+		`SELECT card_id, id, step, log, transcript, ended_at IS NULL FROM runs WHERE id = ?`, id).
+		Scan(&r.Card, &r.Run, &r.Step, &r.Path, &r.Transcript, &r.Running)
 	if errors.Is(err, sql.ErrNoRows) {
 		return LogRun{}, fmt.Errorf("%w: run %s", ErrRunNotFound, id)
 	}

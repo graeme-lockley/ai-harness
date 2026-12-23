@@ -29,7 +29,7 @@ func TestRunLog(t *testing.T) {
 	job := f.dispatch(t, b)
 	f.exec(t, `INSERT INTO runs (id, card_id, project_id, column_id, step, kind, attempt, started_at, log)
 	           VALUES ('gate', ?, ?, 'build', 'shape', 'gate', 1, '9999', '')`, b, projectID)
-	want := LogRun{Card: b, Run: job.RunID, Step: "action", Path: job.Log, Running: true}
+	want := LogRun{Card: b, Run: job.RunID, Step: "action", Path: job.Log, Transcript: execute.TranscriptFile(job.Log), Running: true}
 	if got, err := f.svc.RunLog(ctx, "", &one); err != nil || got != want {
 		t.Errorf("by slot = %+v %v, want %+v", got, err, want)
 	}
@@ -72,8 +72,13 @@ func TestRunLogByID(t *testing.T) {
 	if _, err := f.svc.RunLogByID(ctx, "gate"); !errors.Is(err, ErrNoRunLog) {
 		t.Errorf("a gate run has no log: %v", err)
 	}
+	f.exec(t, `INSERT INTO runs (id, card_id, project_id, column_id, step, kind, attempt, started_at, log)
+	           VALUES ('gate-log', ?, ?, 'build', 'shape', 'gate', 1, '9999', '/tmp/gate.log')`, b, projectID)
+	if got, err := f.svc.RunLogByID(ctx, "gate-log"); err != nil || got.Transcript != "" {
+		t.Errorf("a gate run's transcript = %+v %v, want empty", got, err)
+	}
 
-	want := LogRun{Card: b, Run: job.RunID, Step: "action", Path: job.Log, Running: true}
+	want := LogRun{Card: b, Run: job.RunID, Step: "action", Path: job.Log, Transcript: execute.TranscriptFile(job.Log), Running: true}
 	if got, err := f.svc.RunLogByID(ctx, job.RunID); err != nil || got != want {
 		t.Errorf("in flight = %+v %v, want %+v", got, err, want)
 	}

@@ -790,8 +790,15 @@ paths:
         Reads the log of one run: the run in flight of the card (by `card`) or of the card
         holding an agent slot (by `slot`), else that card's latest run that has a log (a card
         gate's check has none); or one run by its id (by `run`). Exactly one of `card`, `slot`
-        and `run` is required. At most the last `limit` bytes are returned; when they start part
-        way through a line, that line is dropped unless nothing follows it. A log not yet created
+        and `run` is required.
+
+        `format` is `text` (the default) or `transcript`. `transcript` returns an agent run's
+        structured entries instead of text; a command, gate or land run has no transcript and
+        falls back to the text log with `format: "text"`. On a transcript read `limit` is
+        ignored, `content` is empty and a transcript file not yet created reads as empty entries.
+
+        For a text read at most the last `limit` bytes are returned; when they start part way
+        through a line, that line is dropped unless nothing follows it. A log not yet created
         reads as empty. `GET /ws/logs` follows a run as it grows.
       parameters:
         - name: card
@@ -816,10 +823,17 @@ paths:
         - name: limit
           in: query
           x-go-type-skip-optional-pointer: false
-          description: Most bytes returned, from the end of the log (default and maximum 1048576)
+          description: Most bytes returned, from the end of the log (default and maximum 1048576; text only)
           schema:
             type: integer
             minimum: 1
+        - name: format
+          in: query
+          x-go-type-skip-optional-pointer: false
+          description: "`text` (the default) or `transcript`"
+          schema:
+            type: string
+            enum: [text, transcript]
       responses:
         "403":
           $ref: "#/components/responses/Forbidden"
@@ -830,7 +844,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/RunLogRead"
         "400":
-          description: "`invalid_request` — neither or more than one of card, slot and run, or a bad number"
+          description: "`invalid_request` — neither or more than one of card, slot and run, a bad number or an unknown format"
           content:
             application/json:
               schema:
@@ -1538,7 +1552,7 @@ components:
 
     RunLogRead:
       type: object
-      required: [card, run, step, running, size, truncated, content]
+      required: [card, run, step, running, size, truncated, content, format, entries]
       properties:
         card:
           type: string
@@ -1555,12 +1569,22 @@ components:
         size:
           type: integer
           format: int64
-          description: Size of the whole log in bytes
+          description: Size of the whole log or transcript in bytes
         truncated:
           type: boolean
-          description: Content is only the end of the log
+          description: Content is only the end of the log (false for a transcript)
         content:
           type: string
+          description: The text log; empty for a transcript read
+        format:
+          type: string
+          enum: [text, transcript]
+          description: The format actually returned (`text` also when a transcript read fell back)
+        entries:
+          type: array
+          description: Transcript entries; empty for a text read
+          items:
+            $ref: "#/components/schemas/TranscriptEntry"
 
     HealthAgents:
       type: object

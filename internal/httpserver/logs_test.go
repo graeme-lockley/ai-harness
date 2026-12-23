@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -94,9 +95,10 @@ func TestReadLog(t *testing.T) {
 	logs := &stubLogs{run: cards.LogRun{Card: "c1", Run: "r1", Step: "action", Path: writeLog(t, "one\ntwo\nthree\n"), Running: true}}
 	srv := logsServer(logs)
 	got := readLog(t, srv, "card=c1")
-	want := api.RunLogRead{Card: "c1", Run: "r1", Step: "action", Running: true, Size: 14, Content: "one\ntwo\nthree\n"}
-	if got != want {
-		t.Errorf("whole = %+v", got)
+	want := api.RunLogRead{Card: "c1", Run: "r1", Step: "action", Running: true, Size: 14, Content: "one\ntwo\nthree\n",
+		Format: api.RunLogReadFormatText, Entries: []api.TranscriptEntry{}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("whole = %+v, want %+v", got, want)
 	}
 	if got := readLog(t, srv, "slot=0&limit=8"); !got.Truncated || got.Content != "three\n" || got.Size != 14 {
 		t.Errorf("tail = %+v", got)
@@ -131,12 +133,72 @@ func TestReadLog_RunSelector(t *testing.T) {
 	logs := &stubLogs{byID: cards.LogRun{Card: "c1", Run: "r9", Step: "gate", Path: writeLog(t, "nine\n"), Running: true}}
 	srv := logsServer(logs)
 	got := readLog(t, srv, "run=r9")
-	want := api.RunLogRead{Card: "c1", Run: "r9", Step: "gate", Running: true, Size: 5, Content: "nine\n"}
-	if got != want {
+	want := api.RunLogRead{Card: "c1", Run: "r9", Step: "gate", Running: true, Size: 5, Content: "nine\n",
+		Format: api.RunLogReadFormatText, Entries: []api.TranscriptEntry{}}
+	if !reflect.DeepEqual(got, want) {
 		t.Errorf("run log = %+v, want %+v", got, want)
 	}
 	if fmt.Sprint(logs.asked) != "[run r9]" {
 		t.Errorf("asked %v", logs.asked)
+	}
+}
+
+func writeTranscript(t *testing.T, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "r1.transcript.jsonl")
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestReadLog_Transcript(t *testing.T) {
+	content := `{"at":"t1","kind":"text","text":"hello"}` + "\n" +
+		`{"at":"t2","kind":"tool","call_id":"c1","name":"bash","args":{"command":"ls"},"started_at":"t2"}` + "\n"
+	logs := &stubLogs{run: cards.LogRun{Card: "c1", Run: "r1", Step: "action",
+		Path: writeLog(t, "plain log\n"), Transcript: writeTranscript(t, content), Running: true}}
+	srv := logsServer(logs)
+	want := api.RunLogRead{Card: "c1", Run: "r1", Step: "action", Running: true, Size: int64(len(content)),
+		Format: api.RunLogReadFormatTranscript,
+		Entries: []api.TranscriptEntry{
+			{At: "t1", Kind: api.TranscriptEntryKindText, Text: "hello"},
+			{At: "t2", Kind: api.TranscriptEntryKindTool, CallId: "c1", Name: "bash", Args: map[string]any{"command": "ls"}, StartedAt: "t2"},
+		}}
+	got := readLog(t, srv, "card=c1&format=transcript")
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("transcript = %+v, want %+v", got, want)
+	}
+	if got := readLog(t, srv, "card=c1&format=transcript&limit=1"); !reflect.DeepEqual(got, want) {
+		t.Errorf("limit applies to text only: %+v", got)
+	}
+	if got := readLog(t, srv, "card=c1&format=text"); got.Format != api.RunLogReadFormatText || got.Content != "plain log\n" || len(got.Entries) != 0 {
+		t.Errorf("explicit text = %+v", got)
+	}
+
+	logs.run.Transcript = filepath.Join(t.TempDir(), "missing.transcript.jsonl")
+	got = readLog(t, srv, "card=c1&format=transcript")
+	if got.Format != api.RunLogReadFormatTranscript || got.Size != 0 || got.Content != "" || got.Entries == nil || len(got.Entries) != 0 {
+		t.Errorf("missing transcript = %+v", got)
+	}
+
+	logs.run = cards.LogRun{Card: "c1", Run: "r1", Step: "action", Path: writeLog(t, "command out\n")}
+	got = readLog(t, srv, "card=c1&format=transcript")
+	if got.Format != api.RunLogReadFormatText || got.Content != "command out\n" || got.Size != 12 || len(got.Entries) != 0 {
+		t.Errorf("fallback = %+v", got)
+	}
+}
+
+func TestReadLog_TranscriptErrors(t *testing.T) {
+	for name, path := range map[string]string{
+		"not json":     writeTranscript(t, "not json\n"),
+		"missing at":   writeTranscript(t, `{"kind":"text","text":"hi"}`+"\n"),
+		"unknown kind": writeTranscript(t, `{"at":"t","kind":"bogus"}`+"\n"),
+		"unreadable":   t.TempDir(),
+	} {
+		logs := &stubLogs{run: cards.LogRun{Card: "c1", Run: "r1", Path: writeLog(t, "x"), Transcript: path}}
+		if got := errorCode(get(t, logsServer(logs), "/logs?card=c1&format=transcript")); got != "500 internal" {
+			t.Errorf("%s: got %q, want 500 internal", name, got)
+		}
 	}
 }
 
@@ -157,6 +219,7 @@ func TestReadLog_Errors(t *testing.T) {
 		{"bad slot", logsServer(&stubLogs{}), "slot=x", "400 invalid_request"},
 		{"negative slot", logsServer(&stubLogs{}), "slot=-1", "400 invalid_request"},
 		{"bad limit", logsServer(&stubLogs{}), "card=c1&limit=0", "400 invalid_request"},
+		{"bad format", logsServer(&stubLogs{run: cards.LogRun{Card: "c1", Run: "r1", Path: writeLog(t, "x")}}), "card=c1&format=json", "400 invalid_request"},
 		{"not found", logsServer(&stubLogs{err: fmt.Errorf("%w: c9", cards.ErrCardNotFound)}), "card=c9", "404 card_not_found"},
 		{"slot free", logsServer(&stubLogs{err: fmt.Errorf("%w: 3", cards.ErrSlotFree)}), "slot=3", "404 slot_free"},
 		{"run not found", logsServer(&stubLogs{err: fmt.Errorf("%w: r9", cards.ErrRunNotFound)}), "run=r9", "404 run_not_found"},
