@@ -224,7 +224,9 @@ func TestGetBoards(t *testing.T) {
 	cs := &stubCards{positions: map[string]cards.Positions{
 		"build": {
 			{Column: "intake", SubColumn: "ready"}: {{ID: "c1", Title: "One", Priority: "high", Attempts: 1, Awaiting: "action",
-				Running: "unit", Facts: map[string]any{"pr": "7"}}, {ID: "c2"}},
+				Running: "unit", Facts: map[string]any{"pr": "7"},
+				LastRun: &cards.RefRun{ID: "r1", Column: "intake", Step: "action", Kind: "action", Attempt: 2,
+					StartedAt: "2026-12-20T09:00:00Z", EndedAt: "2026-12-20T09:05:00Z", Outcome: "ok", Model: "litellm/auto"}}, {ID: "c2"}},
 			{Column: "implement", SubColumn: "doing"}: {{ID: "c3", Failed: true}, {ID: "c4"}},
 			{Column: cards.Draft}:                     {{ID: "d1"}},
 			{Column: cards.Closed}:                    {{ID: "x1"}},
@@ -264,9 +266,39 @@ func TestGetBoards(t *testing.T) {
 		t.Errorf("implement cards = %+v", impl)
 	}
 	want := api.CardRef{Id: "c1", Title: "One", Priority: api.CardRefPriorityHigh, Attempts: 1, Awaiting: "action", Running: "unit",
-		Facts: map[string]any{"pr": "7"}, DependsOn: []string{}, WaitingOn: []string{}}
+		Facts: map[string]any{"pr": "7"}, DependsOn: []string{}, WaitingOn: []string{},
+		LastRun: &api.CardRefRun{Id: "r1", Column: "intake", Step: "action", Kind: api.CardRefRunKindAction, Attempt: 2,
+			StartedAt: "2026-12-20T09:00:00Z", EndedAt: "2026-12-20T09:05:00Z", Outcome: "ok", Model: "litellm/auto"}}
 	if !reflect.DeepEqual(intake.Ready[0], want) || intake.Ready[1].Facts == nil {
 		t.Errorf("card refs = %+v", intake.Ready)
+	}
+	if intake.Ready[1].LastRun != nil {
+		t.Errorf("a never-run ref carries last_run: %+v", intake.Ready[1].LastRun)
+	}
+	var raw struct {
+		Projects []struct {
+			Boards []struct {
+				Columns []struct {
+					Ready []map[string]any `json:"ready"`
+				} `json:"columns"`
+			} `json:"boards"`
+		} `json:"projects"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+		t.Fatal(err)
+	}
+	ready := raw.Projects[0].Boards[0].Columns[0].Ready
+	run, ok := ready[0]["last_run"].(map[string]any)
+	if !ok {
+		t.Fatalf("c1 has no last_run: %v", ready[0])
+	}
+	for _, key := range []string{"summary", "log", "exit_code"} {
+		if _, ok := run[key]; ok {
+			t.Errorf("last_run leaks %q: %v", key, run)
+		}
+	}
+	if _, ok := ready[1]["last_run"]; ok {
+		t.Errorf("a never-run ref serialised last_run: %v", ready[1])
 	}
 	if intake.Full || !impl.Full || archive.Full {
 		t.Errorf("full: intake %v implement %v archive %v", intake.Full, impl.Full, archive.Full)

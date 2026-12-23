@@ -95,11 +95,20 @@ func refs(in []cards.Ref) []api.CardRef {
 		if waitingOn == nil {
 			waitingOn = []string{}
 		}
-		out = append(out, api.CardRef{
+		ref := api.CardRef{
 			Id: r.ID, Title: r.Title, Priority: api.CardRefPriority(r.Priority), Attempts: r.Attempts,
 			Failed: r.Failed, Awaiting: r.Awaiting, Running: r.Running, Facts: facts,
 			DependsOn: dependsOn, WaitingOn: waitingOn,
-		})
+		}
+		if r.LastRun != nil {
+			ref.LastRun = &api.CardRefRun{
+				Id: r.LastRun.ID, Column: r.LastRun.Column, Step: r.LastRun.Step,
+				Kind: api.CardRefRunKind(r.LastRun.Kind), Attempt: r.LastRun.Attempt,
+				StartedAt: r.LastRun.StartedAt, EndedAt: r.LastRun.EndedAt,
+				Outcome: r.LastRun.Outcome, Model: r.LastRun.Model,
+			}
+		}
+		out = append(out, ref)
 	}
 	return out
 }
