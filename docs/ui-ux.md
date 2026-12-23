@@ -178,9 +178,10 @@ fourth tab) instead of drawn.
 - UUIDs and `rev N` as standing copy on cards (fixed: faces derive by state and sub-column; the full id stays in the drawer and on `data-id`).
 - Status as a pile of badges instead of one mark.
 - `prompt("Agent slots:")` and `alert(err.message)` for pool resize and
-  errors.
+  errors (fixed: the stepper, inline notice and in-app confirmation dialog).
 - Empty state as italic grey (`nothing here`).
-- No keyboard map beyond Escape; no command palette; no drag.
+- No keyboard map beyond Escape; no command palette; no drag (fixed: command
+  palette, keyboard flow and `?` overlay; drag stays forbidden).
 - Markdown rendered as GitHub's readme, including Primer link blue `#0969da`.
 
 ## Research
@@ -592,7 +593,8 @@ name (`release`, `review`, a gate id as a display name), and Pass/Fail
 within the peek — not buried behind a dialog until the operator commits.
 
 Hidden until hover, copy, or drawer: UUID, `rev N`, the word `high`,
-raw gate ids. Space peeks the hero face for a compact card.
+raw gate ids. A hover peek (`Space`) is deferred to a later card; the drawer
+is the only card surface today.
 
 Selected card: pine ring. Dependencies are **threads**: a hairline SVG path
 from the focused card to each resolved `depends_on` and to each card that
@@ -647,10 +649,11 @@ The pool is the heartbeat. It is a presence strip, not a GitHub label row.
 - The occupied seat and the hero card on the board are the same object
   visually (same breath, same elapsed). Do not repeat the UUID in both.
 - Model is on the card, not on the seat.
-- Resize is a command (`a` then a number) or a stepper, never `prompt()`;
-  a rejected resize shows an inline notice that fades, never `alert()`.
-- Interrupt, if the API allows it, is on the hero card and in the
-  palette, not a hidden slot menu.
+- Resize ships as the header − / + stepper, never `prompt()`; the planned
+  `a` then a number chord is deferred to a later card. A rejected resize shows
+  an inline notice that fades, never `alert()`.
+- Restart is on the card drawer and in the palette, not a hidden slot menu;
+  interrupt, if the API allows it, is not shipped yet.
 
 ### Drawer
 
@@ -691,8 +694,9 @@ decision as pure DOM-free builders (`drawerTitle`, `drawerMeta`, `nowStrip`,
 
 Pine marks the active tab; the Primer coral underline is gone.
 
-Peek (`Space`) is a floating hero card: diagram or log + Pass if
-awaiting, without committing to the sheet.
+Peek (`Space`) is deferred to a later card: it would show a floating hero
+card with the diagram or log + Pass if awaiting, without committing to the
+sheet.
 
 New card: title + template chips. Raw markdown is an advanced
 disclosure. Creating opens Edit.
@@ -709,25 +713,31 @@ Empty is a designed sentence, not italic grey.
 
 No humour. No mascots. Craft, not cute.
 
-### Keyboard (v1)
+### Keyboard (shipped)
 
 Parity with the mouse for the verbs we already have.
 
 | Key | Action |
 |---|---|
-| `⌘K` / `Ctrl-K` | Command palette (open card, new card, resize pool, pass/fail, restart) |
-| `j` / `k` | Next / previous card in the column |
-| `h` / `l` | Adjacent column |
-| `Enter` | Open drawer |
-| `Space` | Peek (hover card, no drawer) |
-| `Escape` | Close peek / drawer / palette (keep unsaved-edit guard) |
-| `⌘S` | Save edit |
-| `⌘Enter` | Submit draft / Pass when awaiting |
-| `[` / `]` | Reorder up / down |
-| `g` then `c` | Jump to closed |
+| `⌘K` / `Ctrl-K` | Command palette: jump to a card by title or id, switch board, new card, submit / restart / delete the focused card, change agent slots |
+| `j` / `↓` | Next card |
+| `k` / `↑` | Previous card |
+| `l` / `→` | Next column |
+| `h` / `←` | Previous column |
+| `Enter` | Open the focused card's drawer |
+| `Escape` | Close the shortcuts overlay, then the palette, then the drawer (keeping the unsaved-edit guard) |
+| `n` | New card |
+| `?` | Toggle the shortcuts overlay |
 
-Document this on a `?` overlay. Linear's lesson: board and list share a
-map; we have one view, so one map.
+The `?` overlay is generated from the same binding table (`ui/src/keys.js`)
+the handler reads, so the map and the overlay cannot drift. Keys are suppressed
+while focus is in an input, textarea or contenteditable, except `Escape` and the
+arrows inside the palette input. Linear's lesson: board and list share a map;
+we have one view, so one map.
+
+**Deferred to a later card** (listed here so they are not advertised as live):
+`Space` peek, `⌘S` save edit, `⌘Enter` submit / Pass when awaiting, `[` / `]`
+reorder, `g` then `c` jump to closed, and `a` then a number pool resize.
 
 ### What we will not copy
 
@@ -803,6 +813,21 @@ Out of scope for this document to land; constraints for whoever does:
   hero elapsed tick lives in coverage-exempt `ui/src/main.js`, with
   `elapsed.test.ts` and the `data-started-at` markup test proving the timer
   can recompute it without a board re-render.
+- **Command palette and keyboard flow shipped; browser dialogs retired.**
+  `ui/src/palette.js` owns pure ranking and row markup (`paletteItems`,
+  `paletteHTML`), `ui/src/focus.js` owns board traversal and clamping
+  (`boardCards`, `columnOrder`, `moveFocus`, `moveColumn`), `ui/src/keys.js`
+  owns the one binding table behind both `keyAction` and `shortcutHTML`, and
+  `ui/src/confirm.js` owns the delete / restart / discard descriptors and
+  dialog body. `main.js` wires ⌘K / Ctrl-K, `j`/`k`/`h`/`l`/arrows, Enter, `n`,
+  `?` and Escape, paints `.card.focus` and scrolls it into view, and runs
+  palette actions through the drawer's shared action runner. `guard` in
+  `ui/src/edits.js` is async and swappable via `setAsk`; `#d-actions` delete
+  and restart open the in-app `#dlg-confirm` dialog instead of native
+  `confirm()`, and a failed new-card POST uses `showNotice` on `#notice`
+  instead of `alert()`. `palette.test.ts`, `focus.test.ts`, `keys.test.ts`,
+  `confirm.test.ts`, `edits.test.ts` and `style.test.ts` pin the behaviour,
+  the escape paths and the pine focus rings / overlay plane tokens.
 - **Dependency threads shipped as an SVG overlay.** `ui/src/html.js` exposes
   `depMatch` and `blocksOf` alongside `depIndex`, and `ui/src/threads.js`
   holds the pure edge and geometry vocabulary (`threadEdges`, `anchors`,
@@ -846,10 +871,9 @@ Out of scope for this document to land; constraints for whoever does:
 
 - Peek (`Space`) vs only the drawer. Recommended: both, with peek = hero
   face.
-- Command palette: v1 or v1.1. Recommended: v1, as the AI-native home
-  for interrupt / pass and the remaining `confirm()` delete/restart
-  dialogs. The agent-pool stepper and inline notice already replaced
-  `prompt()` / `alert()` for resize, so the palette no longer owns that.
+- Command palette: settled — shipped in v1 with card/board/action search,
+  focused-card submit/restart/delete and agent-slot resize. Pass/fail stays in
+  the drawer, and interrupt waits on an API verb.
 - Hero-card diagrams: lazy-fetch the card body only when a diagram
   thumbnail is needed. (`CardRef.last_run` is settled: the snapshot
   carries the compact run summary.)
