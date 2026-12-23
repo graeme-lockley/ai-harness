@@ -1,6 +1,7 @@
 // Pure HTML builders for the board page. They take the state they need as an argument
 // instead of closing over the module-level state, so `bun test` can drive them without a DOM.
-import { seatModel, truncate } from "./seats";
+import { elapsedText, timedRun } from "./elapsed";
+import { seatModel, truncate as truncateSeat } from "./seats";
 import { actionMark, displayName, fill, gateSummary, wipText } from "./column";
 import { face, factEntries, shortBranch, subOf, truncate } from "./card";
 import { icon } from "./icons";
@@ -267,7 +268,7 @@ export function seatsHTML(agents, { index = new Map(), now = Date.now() } = {}) 
       if (!s.held) {
         return `<button class="seat free" aria-label="slot ${s.i} free">${icon("circle")}</button>`;
       }
-      const title = truncate(s.title);
+      const title = truncateSeat(s.title);
       const bits = [title, s.column, s.elapsed].filter(Boolean);
       const elapsed = s.elapsed ? `<span class="elapsed">${esc(s.elapsed)}</span>` : "";
       return `<button class="seat held ${esc(s.piStatus)}" data-id="${esc(s.cardId)}" title="${esc(bits.join(" · "))}"><span class="seat-title">${esc(title)}</span><span class="seat-where">${esc(s.column)}</span>${elapsed}</button>`;
