@@ -237,7 +237,7 @@ func TestParseBoard_Invalid(t *testing.T) {
 		{"gate type", "b", "id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    gates:\n      - { id: g, type: vibes }\n",
 			`gate "g" type must be command, human, llm or card, not "vibes"`},
 		{"card gate without require", "b", "id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    gates:\n      - { id: g, type: card }\n",
-			`gate "g": a card gate needs require with at least one field, section, checklist or closed name`},
+			`gate "g": a card gate needs require with at least one field, section, checklist, closed or resolved name`},
 		{"card gate with an empty require", "b", "id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    gates:\n      - { id: g, type: card, require: {} }\n",
 			`a card gate needs require`},
 		{"require on a command gate", "b", "id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    gates:\n      - { id: g, type: command, run: x, require: { sections: [S] } }\n",
@@ -398,5 +398,35 @@ func TestParseBoard_RequireClosedDuplicate(t *testing.T) {
 	want := `gate "g": require closed: "depends_on" is listed twice`
 	if !strings.Contains(strings.Join(errs, "\n"), want) {
 		t.Errorf("errors = %v, want %q", errs, want)
+	}
+}
+
+func TestParseBoard_RequireResolved(t *testing.T) {
+	b, errs := ParseBoard("b", []byte("id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    gates:\n      - { id: g, type: card, require: { resolved: [depends_on] } }\n"))
+	if len(errs) != 0 {
+		t.Fatalf("errors = %v", errs)
+	}
+	if got := b.Columns[0].Gates[0].Require.Resolved; len(got) != 1 || got[0] != "depends_on" {
+		t.Errorf("resolved = %v", got)
+	}
+}
+
+func TestValidate_RequireResolvedOnly(t *testing.T) {
+	_, errs := ParseBoard("b", []byte("id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    gates:\n      - { id: g, type: card, require: { resolved: [depends_on] } }\n"))
+	if len(errs) != 0 {
+		t.Errorf("errors = %v", errs)
+	}
+}
+
+func TestValidate_RequireResolvedEmptyAndDuplicate(t *testing.T) {
+	_, errs := ParseBoard("b", []byte("id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    gates:\n      - { id: g, type: card, require: { resolved: [\" \", depends_on, depends_on] } }\n"))
+	got := strings.Join(errs, "\n")
+	for _, want := range []string{
+		`gate "g": require resolved: a name is empty`,
+		`gate "g": require resolved: "depends_on" is listed twice`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("errors = %v, want %q", errs, want)
+		}
 	}
 }

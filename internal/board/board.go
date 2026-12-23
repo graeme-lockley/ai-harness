@@ -134,12 +134,14 @@ type Gate struct {
 }
 
 // Require names the template fields, sections and checklist sections a `card` gate checks,
-// and the list fields whose named cards must be closed.
+// the list fields whose named cards must be closed, and the list fields whose entries must
+// resolve to exactly one existing card.
 type Require struct {
 	Fields     []string `yaml:"fields" json:"fields"`
 	Sections   []string `yaml:"sections" json:"sections"`
 	Checklists []string `yaml:"checklists" json:"checklists"`
 	Closed     []string `yaml:"closed" json:"closed"`
+	Resolved   []string `yaml:"resolved" json:"resolved"`
 }
 
 // Publish turns done into published.
@@ -389,14 +391,14 @@ func require(add func(string, ...any), label string, g Gate) {
 		return
 	case g.Type != Card:
 		return
-	case g.Require == nil || len(g.Require.Fields)+len(g.Require.Sections)+len(g.Require.Checklists)+len(g.Require.Closed) == 0:
-		add("%s: a card gate needs require with at least one field, section, checklist or closed name", label)
+	case g.Require == nil || len(g.Require.Fields)+len(g.Require.Sections)+len(g.Require.Checklists)+len(g.Require.Closed)+len(g.Require.Resolved) == 0:
+		add("%s: a card gate needs require with at least one field, section, checklist, closed or resolved name", label)
 		return
 	}
 	lists := []struct {
 		kind  string
 		names []string
-	}{{"fields", g.Require.Fields}, {"sections", g.Require.Sections}, {"checklists", g.Require.Checklists}, {"closed", g.Require.Closed}}
+	}{{"fields", g.Require.Fields}, {"sections", g.Require.Sections}, {"checklists", g.Require.Checklists}, {"closed", g.Require.Closed}, {"resolved", g.Require.Resolved}}
 	for _, l := range lists {
 		seen := map[string]bool{}
 		for _, n := range l.names {
