@@ -17,7 +17,7 @@ never touch or inspect the internal store directly.
 
 ## Command reference
 
-Verify commands with `harness <command> --help`.
+Verify flags and subcommands against the usage reference or CLI help.
 
 ### Status and monitoring
 

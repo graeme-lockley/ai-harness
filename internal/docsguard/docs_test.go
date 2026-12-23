@@ -164,7 +164,9 @@ func commandToken(line string) string {
 	return fields[0]
 }
 
-func TestConceptualCLIMatchesHarnessUsage(t *testing.T) {
+// shippedCommands returns the map of commands shipped by cmd/harness/main.go.
+func shippedCommands(t *testing.T) map[string]bool {
+	t.Helper()
 	usage := harnessUsage(t)
 	if i := strings.Index(usage, "\nEnvironment:"); i >= 0 {
 		usage = usage[:i]
@@ -178,6 +180,11 @@ func TestConceptualCLIMatchesHarnessUsage(t *testing.T) {
 			shipped[cmd] = true
 		}
 	}
+	return shipped
+}
+
+func TestConceptualCLIMatchesHarnessUsage(t *testing.T) {
+	shipped := shippedCommands(t)
 
 	conceptual := read(t, "docs/conceptual-design.md")
 	start := strings.Index(conceptual, "## CLI")
@@ -305,3 +312,86 @@ func TestStoryTemplateSeparatesBuildsOnFromDependsOn(t *testing.T) {
 		"leave empty",
 	)
 }
+
+func TestSessionPromptTeachesTheOperatorRole(t *testing.T) {
+	const rel = ".ai-harness/prompts/session.md"
+	assertContains(t, rel,
+		"not a board agent",
+		"not bound to a card",
+		"before pushing `main`",
+		"what you pushed",
+		"`$HARNESS_ADDR`",
+		"never the store",
+		"`/reset` is the operator's discard",
+		"`git clean`",
+		"`git reset --hard`",
+		"`harness-planning`",
+		"`.ai-harness/templates/story.md`",
+		"`depends_on` card ids only",
+	)
+	assertAbsent(t, rel, "harness logs <agent|card>", "sqlite", "harness.db")
+}
+
+func TestSessionPromptAndSkillCiteOnlyShippedCommands(t *testing.T) {
+	shipped := shippedCommands(t)
+	files := []string{".ai-harness/prompts/session.md", ".pi/skills/harness-session/SKILL.md"}
+
+	for _, rel := range files {
+		text := read(t, rel)
+		// scan text for occurrences of `harness <cmd>`
+		// 1) backtick spans: `harness ...`
+		// 2) indented lines / code block lines: harness ...
+		for _, line := range strings.Split(text, "\n") {
+			trimmed := strings.TrimSpace(line)
+			var candidates []string
+			if strings.HasPrefix(trimmed, "harness ") {
+				candidates = append(candidates, trimmed)
+			}
+			idx := 0
+			for {
+				start := strings.Index(line[idx:], "`harness ")
+				if start < 0 {
+					break
+				}
+				sub := line[idx+start+1:]
+				end := strings.Index(sub, "`")
+				if end < 0 {
+					break
+				}
+				candidates = append(candidates, sub[:end])
+				idx += start + 1 + end + 1
+			}
+
+			for _, c := range candidates {
+				token := commandToken(c)
+				if token == "" {
+					continue
+				}
+				if !shipped[token] {
+					t.Errorf("%s: cites unshipped command %q in %q", rel, token, c)
+				}
+			}
+		}
+	}
+
+	required := []string{
+		"card show", "card new", "card edit", "card submit",
+		"answer", "restart", "move", "agents", "logs", "runs", "status",
+		"branch check", "branch rebase",
+	}
+	combined := read(t, files[0]) + "\n" + read(t, files[1])
+	for _, req := range required {
+		if !strings.Contains(combined, "harness "+req) {
+			t.Errorf("session prompt and skill combined missing required command %q", "harness "+req)
+		}
+	}
+}
+
+func TestAgentsListsSessionSkill(t *testing.T) {
+	assertContains(t, "AGENTS.md", "harness-session")
+}
+
+func TestReadmeDescribesSessionPrompt(t *testing.T) {
+	assertContains(t, ".ai-harness/README.md", "session", ".ai-harness/prompts/session.md")
+}
+
