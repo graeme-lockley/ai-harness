@@ -2,13 +2,16 @@
 # Not the client API — see docs/api/.
 # Grown incrementally — docs/runner/README.md, ADR-0006.
 
-version: 0.2.0
+version: 0.3.0
 title: ai-harness runner protocol
 
 description: |
   Bidirectional sync + async messages between the Go server and a spawned TypeScript Pi
   runner over WebSocket (runner connects back to the server). One runner process, one
-  connection and one run: the runner exits when the run ends or the connection closes.
+  connection: in one-shot mode (`run`) the runner exits when the run ends or the connection
+  closes; in session mode (`session`) it keeps a long-lived Pi for further prompts, aborts,
+  commands and `end` until ended or the connection closes. Session mode never sends `result`
+  on its own.
 
 transport:
   kind: websocket
@@ -17,9 +20,9 @@ transport:
   url_env: HARNESS_RUNNER_URL
   auth: |
     `Authorization: Bearer <token>`, the token in HARNESS_RUNNER_TOKEN. The server makes 32
-    random bytes, hex-encoded, for each run; a token works for one connection and dies with
-    its run. A missing, unknown or used token gets 401. The path is on the server's listener
-    but is not part of the client API.
+    random bytes, hex-encoded, for each runner process; a token works for one connection and
+    dies when it closes. A missing, unknown or used token gets 401. The path is on the
+    server's listener but is not part of the client API.
 
 envelope:
   type: object
@@ -47,7 +50,7 @@ sync:
   messages:
     run:
       direction: server_to_runner
-      description: Start Pi in the workspace with the prompt. Sent once, after `ready`.
+      description: Start Pi in the workspace with the prompt (one-shot mode). Sent once, after `ready`.
       payload:
         type: object
         required: [prompt, cwd]
@@ -61,6 +64,69 @@ sync:
           cwd:
             type: string
             description: The card workspace
+    session:
+      direction: server_to_runner
+      description: |
+        Start a long-lived Pi project session (session mode). Sent instead of `run`, after
+        `ready`; the runner keeps Pi alive across turns. In session mode the runner never
+        sends `result` on its own: an unexpected Pi exit is reported as `exited`.
+      payload:
+        type: object
+        required: [cwd, session_dir, resume]
+        properties:
+          cwd:
+            type: string
+            description: The session workspace
+          model:
+            type: string
+            description: Pi model as provider/id; absent or empty for Pi's default
+          session_dir:
+            type: string
+            description: Directory where Pi keeps the conversation (runs/<owner>/<repo>/session/pi)
+          append_prompt:
+            type: string
+            description: Path of a file whose contents are appended to Pi's system prompt
+          resume:
+            type: boolean
+            description: Continue the most recent conversation in session_dir (--continue)
+    prompt:
+      direction: server_to_runner
+      description: Send a user prompt to the live session Pi; acked on receipt.
+      payload:
+        type: object
+        required: [text, mode]
+        properties:
+          text:
+            type: string
+            description: The prompt text
+          mode:
+            type: string
+            enum: [prompt, steer, follow_up]
+            description: Forwarded as Pi's prompt, steer or follow_up RPC command
+    abort:
+      direction: server_to_runner
+      description: Abort the turn in flight; Pi stays alive. No payload.
+    command:
+      direction: server_to_runner
+      description: |
+        Run a Pi session RPC command. The envelope id is reused as Pi's command id, and the
+        matching `response` comes back as `command_result` with the same id.
+      payload:
+        type: object
+        required: [name]
+        properties:
+          name:
+            type: string
+            enum: [new_session, compact, set_model, get_state, get_session_stats]
+            description: Pi RPC command name
+          args:
+            type: object
+            description: Extra command fields merged into Pi's RPC command (e.g. provider/modelId)
+    end:
+      direction: server_to_runner
+      description: |
+        End the session: ack, close Pi's stdin, wait the grace period, SIGKILL if needed,
+        close the connection and exit 0. No payload.
     cancel:
       direction: server_to_runner
       description: |
@@ -116,3 +182,39 @@ async:
         properties:
           line:
             type: string
+    command_result:
+      direction: runner_to_server
+      description: |
+        Answer to a `command` ack-ed by the runner, correlated by id with the `command` and
+        Pi's RPC response. The envelope id repeats the command id; the payload carries the
+        id, success, optional data and optional error.
+      payload:
+        type: object
+        required: [id, success]
+        properties:
+          id:
+            type: string
+            description: The `command` envelope id
+          success:
+            type: boolean
+            description: Pi's RPC response success
+          data:
+            description: Pi's RPC response data when present
+          error:
+            type: string
+            description: Pi's RPC error when the command was refused
+    exited:
+      direction: runner_to_server
+      description: |
+        The session Pi exited unexpectedly (not after `end`). The runner then closes the
+        connection. A spawn failure sends a `pi_stderr` line and `exited` with code 1.
+      payload:
+        type: object
+        required: [code]
+        properties:
+          code:
+            type: integer
+            description: Pi's exit code
+          signal:
+            type: string
+            description: The signal that killed Pi, when it exited by signal

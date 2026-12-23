@@ -19,9 +19,11 @@ the run, **connects back** to the server over **WebSocket**, speaks this protoco
 of the run, and exits on completion or kill.
 
 A **project session** ([ADR-0009](../adr/0009-project-sessions.md)) uses the same runner in
-**interactive** mode: further `prompt` / abort after the first turn, a Pi session file under
-`runs/<project>/session/`, no `output_schema`. Those messages drop in when the session slice is
-built — this tree stays the shipped one-shot catalog until then.
+**interactive** mode (`HARNESS_RUNNER_MODE=session`): the server sends `session` instead of
+`run`, then further `prompt` / `abort` / `command` messages against the same live Pi, and
+`end` when it is done. Pi keeps its conversation under `session_dir`
+(`runs/<owner>/<repo>/session/pi`) and resumes it when the server asks. In session mode the
+runner never sends `result` on its own; an unexpected Pi exit is reported as `exited`.
 
 ## Sync and async
 
@@ -29,8 +31,17 @@ Same split as the client API, on one runner WebSocket:
 
 | Mode | Meaning | Messages |
 |---|---|---|
-| **Sync** | Request/response correlated by id, answered with `ack` | `run` and `cancel` (server → runner), `result` (runner → server) |
-| **Async** | Pushed events, no 1:1 reply required | `ready`, `pi_event` (one Pi RPC record), `pi_stderr` (runner → server) |
+| **Sync** | Request/response correlated by id, answered with `ack` | one-shot `run` and `cancel`; session `session`, `prompt`, `abort`, `command`, `end` (server → runner); one-shot `result` (runner → server) |
+| **Async** | Pushed events, no 1:1 reply required | `ready`, `pi_event` (one Pi RPC record), `pi_stderr`, `command_result` (answers a `command` by id) and `exited` (runner → server) |
+
+In session mode the server sends `session` with `cwd`, optional `model`, `session_dir`, optional
+`append_prompt` (a file path) and `resume` (a bool). `prompt` carries `text` and `mode` (`prompt`,
+`steer` or `follow_up`); `abort` stops the turn in flight and leaves Pi alive; `command` names one
+of `new_session`, `compact`, `set_model`, `get_state` or `get_session_stats` with optional `args`,
+and its envelope id is reused for Pi's RPC command so the matching `response` returns as
+`command_result` (`id`, `success`, `data`, `error`). `end` acks, closes Pi's stdin, waits the
+grace period, SIGKILLs if needed, closes the connection and exits 0. A spawn failure reports a
+`pi_stderr` line and `exited` with code 1.
 
 This is more moving parts than “spawn and read stdout,” but it matches how Pi actually runs:
 streaming events plus a final structured outcome, with server-initiated interrupt.
@@ -60,13 +71,16 @@ Absent message types are not implemented. No empty stubs for future Pi features.
 
 ## Implementation
 
-- **Runner:** [`runner/`](../../runner/) (Bun). `src/session.ts` speaks this protocol and
-  `src/pi.ts` drives `pi --mode rpc`. `bun test` holds it to 100% coverage; `scripts/build.sh`
-  compiles it to `bin/harness-runner`.
+- **Runner:** [`runner/`](../../runner/) (Bun). `src/session.ts` speaks this protocol (one-shot
+  `runSession` and interactive `runProjectSession`, selected by `entry` from
+  `HARNESS_RUNNER_MODE=session`) and `src/pi.ts` drives `pi --mode rpc`. `bun test` holds it to
+  100% coverage; `scripts/build.sh` compiles it to `bin/harness-runner`.
 - **Server:** `internal/runner` (the hub at `/runner`, spawn, log rendering, budget) and
   `internal/execute` (prompt and result). Technical design rows **Agent runs** and **Runner
   protocol** hold the rules.
 
 ## Status
 
-First run messages in place: one Pi run per runner, with result, cancel and Pi's event stream.
+Protocol `0.3.0`: one-shot run messages (`run`, `cancel`, `result`) and the interactive session
+set (`session`, `prompt`, `abort`, `command`, `command_result`, `end`, `exited`), with `ready`,
+`pi_event` and `pi_stderr` shared by both modes.
