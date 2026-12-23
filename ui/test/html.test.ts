@@ -2,10 +2,12 @@ import { describe, expect, test } from "bun:test";
 import {
   actionsHTML,
   blocksHTML,
+  blocksOf,
   boardHTML,
   cardHTML,
   dependsHTML,
   depIndex,
+  depMatch,
   esc,
   holdingHTML,
   listHTML,
@@ -522,6 +524,34 @@ describe("dependency chips, index and drawer lists", () => {
     expect(index.get(C)).toEqual({ title: "Child", position: "deps / doing", closed: false });
     expect(index.get("ffffffff")).toBeUndefined();
     expect(depIndex({}).size).toBe(0);
+  });
+
+  test("depMatch resolves exact then unique prefix and rejects unknown or ambiguous refs", () => {
+    const index = depIndex(depBoard());
+    expect(depMatch(A, index)[0]).toBe(A);
+    expect(depMatch(short(B), index)[0]).toBe(B);
+    expect(depMatch("ffffffff", index)).toEqual([null, null]);
+    const ambiguous = depIndex({
+      columns: [
+        {
+          id: "deps",
+          ready: [ref({ id: "abcdef01-0000-0000-0000-000000000001" })],
+          doing: [ref({ id: "abcdef01-0000-0000-0000-000000000002" })],
+          done: [],
+          published: [],
+        },
+      ],
+      closed: [],
+    });
+    expect(depMatch("abcdef01", ambiguous)).toEqual([null, null]);
+  });
+
+  test("blocksOf returns reverse edges for a known card and empty for an unknown card or bare index", () => {
+    const index = depIndex(depBoard());
+    expect(blocksOf(index, A)).toEqual([C, B]);
+    expect(blocksOf(index, C)).toEqual([D]);
+    expect(blocksOf(index, "zzzzzzzz")).toEqual([]);
+    expect(blocksOf(new Map(), A)).toEqual([]);
   });
 
   test("faces count dependencies instead of drawing dep chips or wait tags", () => {

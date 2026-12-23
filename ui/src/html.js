@@ -25,7 +25,7 @@ export function metaBits(card) {
 const blocksIndex = new WeakMap();
 
 // depMatch resolves a declared dependency (a full id or unique prefix) against index.
-function depMatch(ref, index) {
+export function depMatch(ref, index) {
   if (index.has(ref)) return [ref, index.get(ref)];
   const hits = [];
   for (const [id, entry] of index) if (id.startsWith(ref)) hits.push([id, entry]);
@@ -99,9 +99,12 @@ export function dependsHTML(card, index) {
   return depList("Depends on", card?.depends_on || [], index);
 }
 
+export function blocksOf(index, id) {
+  return blocksIndex.get(index)?.get(id) || [];
+}
+
 export function blocksHTML(card, index) {
-  const blocks = blocksIndex.get(index);
-  return depList("Blocks", blocks?.get(card.id) || [], index);
+  return depList("Blocks", blocksOf(index, card.id), index);
 }
 
 const SEP = '<span class="sep">·</span>';
