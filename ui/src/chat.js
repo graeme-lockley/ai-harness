@@ -1,6 +1,9 @@
 // Chat composer, slash command and draft models.
 
-import { esc } from "./html";
+import { esc, short } from "./html";
+import { linkifyCardIds } from "./links";
+import { mentionChipHTML, parseMentions } from "./mentions";
+import { harnessTouch, resolveTouch } from "./pulse";
 import { entryHTML } from "./transcript";
 
 export function draftKey(project) {
@@ -140,14 +143,53 @@ export function unreadCue({ working = false, replied = false } = {}) {
   return null;
 }
 
-export function chatEntryHTML(entry, opts = {}) {
-  if (!entry || !entry.kind) return "";
-  if (entry.kind === "user") {
-    const text = entry.text ?? "";
+export function chatUserHTML(text = "", cardIndex = new Map()) {
+  const mentions = parseMentions(text);
+  if (!mentions.length) {
     const lines = text.split("\n").map(esc).join("<br>");
     return `<div class="entry chat-user"><div class="chat-bubble prose">${lines}</div></div>`;
   }
-  return entryHTML(entry, opts);
+
+  // Replace mention tokens with chips, preserving regular text escaped
+  let html = "";
+  let lastIndex = 0;
+  for (const m of mentions) {
+    if (m.start > lastIndex) {
+      const chunk = text.slice(lastIndex, m.start);
+      html += chunk.split("\n").map(esc).join("<br>");
+    }
+    html += mentionChipHTML(m.kind, m.ref, cardIndex);
+    lastIndex = m.end;
+  }
+  if (lastIndex < text.length) {
+    const chunk = text.slice(lastIndex);
+    html += chunk.split("\n").map(esc).join("<br>");
+  }
+
+  return `<div class="entry chat-user"><div class="chat-bubble prose">${html}</div></div>`;
+}
+
+export function chatEntryHTML(entry, opts = {}) {
+  if (!entry || !entry.kind) return "";
+  const cardIndex = opts?.cardIndex || new Map();
+  if (entry.kind === "user") {
+    return chatUserHTML(entry.text ?? "", cardIndex);
+  }
+
+  const enhancedOpts = {
+    ...opts,
+    textTransform: (raw) => linkifyCardIds(raw, cardIndex),
+    toolLinks: (toolEntry) => {
+      const touch = harnessTouch(toolEntry);
+      if (!touch) return "";
+      const resolved = resolveTouch(touch, cardIndex);
+      const target = resolved || touch.ref;
+      if (!target) return "";
+      return `<a class="tool-card-link" href="#card/${esc(target)}" title="Open card">${esc(short(target))}</a>`;
+    },
+  };
+
+  return entryHTML(entry, enhancedOpts);
 }
 
 export function truncatedRow() {

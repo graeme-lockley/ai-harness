@@ -217,6 +217,47 @@ describe("chatEntryHTML and truncatedRow", () => {
     expect(toolHtml).toContain("echo hi");
   });
 
+  test("renders user entry with mention chips resolved against cardIndex", () => {
+    const cardIndex = new Map([
+      ["386573dd-1111-2222-3333-444455556666", { title: "Fix bug", position: "build / doing", closed: false }],
+    ]);
+    const html = chatEntryHTML(
+      {
+        kind: "user",
+        text: "Please see @card 386573dd and @file ui/src/chat.js thanks",
+      },
+      { cardIndex } as any,
+    );
+    expect(html).toContain('class="mention-chip card"');
+    expect(html).toContain('href="#card/386573dd-1111-2222-3333-444455556666"');
+    expect(html).toContain("Fix bug");
+    expect(html).toContain('class="mention-chip file"');
+    expect(html).toContain("ui/src/chat.js");
+  });
+
+  test("linkifies card IDs in assistant text and renders tool card link for harness commands", () => {
+    const cardIndex = new Map([
+      ["386573dd-1111-2222-3333-444455556666", { title: "Fix bug", position: "build / doing", closed: false }],
+    ]);
+    const textHtml = chatEntryHTML(
+      { kind: "text", text: "Look at card 386573dd" },
+      { cardIndex } as any,
+    );
+    expect(textHtml).toContain('<a href="#card/386573dd-1111-2222-3333-444455556666">386573dd</a>');
+
+    const toolHtml = chatEntryHTML(
+      {
+        kind: "tool",
+        name: "bash",
+        args: { command: "harness move 386573dd" },
+      },
+      { cardIndex } as any,
+    );
+    expect(toolHtml).toContain('class="tool-card-link"');
+    expect(toolHtml).toContain('href="#card/386573dd-1111-2222-3333-444455556666"');
+    expect(toolHtml).toContain("386573dd");
+  });
+
   test("truncatedRow renders quiet notice", () => {
     const row = truncatedRow();
     expect(row).toBe(
