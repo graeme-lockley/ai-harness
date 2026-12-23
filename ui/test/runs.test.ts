@@ -31,6 +31,7 @@ describe("runState", () => {
     expect(runState(run({ ended_at: "2026-12-21T19:59:50Z", outcome: "ok" }))).toBe("ok");
     expect(runState(run({ ended_at: "2026-12-21T19:59:50Z", outcome: "stuck" }))).toBe("bad");
     expect(runState(run({ ended_at: "2026-12-21T19:59:50Z", outcome: "interrupted" }))).toBe("bad");
+    expect(runState(run({ ended_at: "2026-12-21T19:59:50Z", outcome: "unavailable" }))).toBe("unavailable");
     expect(runState(run({ ended_at: "2026-12-21T19:59:50Z", outcome: "" }))).toBe("");
     expect(runState(null)).toBe("");
     expect(runState(undefined)).toBe("");
@@ -53,6 +54,11 @@ describe("runMark", () => {
     expect(stuck).toContain(`class="run-state bad"`);
     expect(stuck).toContain("lucide-x");
     expect(stuck).toContain(`title="stuck" aria-label="stuck"`);
+
+    const unavailable = runMark(run({ ended_at: "2026-12-21T19:59:50Z", outcome: "unavailable" }));
+    expect(unavailable).toContain(`class="run-state unavailable"`);
+    expect(unavailable).toContain("lucide-unplug");
+    expect(unavailable).toContain(`title="unavailable" aria-label="unavailable"`);
   });
 
   test("returns nothing for an ended run with no known outcome or a missing run", () => {
@@ -158,6 +164,10 @@ describe("runHeaderHTML", () => {
     const ok = runHeaderHTML(run({ ended_at: "2026-12-21T19:59:50Z", outcome: "ok" }), NOW);
     expect(ok).toContain(`class="run-state ok"`);
     expect(ok).toContain("lucide-check");
+
+    const unavailable = runHeaderHTML(run({ ended_at: "2026-12-21T19:59:50Z", outcome: "unavailable" }), NOW);
+    expect(unavailable).toContain(`class="run-state unavailable"`);
+    expect(unavailable).toContain("lucide-unplug");
 
     const bare = runHeaderHTML(run({ ended_at: "2026-12-21T19:59:50Z", outcome: "" }), NOW);
     expect(bare).toContain("ended ");

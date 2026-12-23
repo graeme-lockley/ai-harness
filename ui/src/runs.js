@@ -8,22 +8,25 @@ import { icon } from "./icons";
 const SEP = '<span class="sep">·</span>';
 const joinBits = (bits) => bits.join(SEP);
 
-// runState classifies a run for the picker mark: in flight, ok, bad or no mark at all.
+// runState classifies a run for the picker mark: in flight, ok, bad, unavailable or no mark.
 export function runState(run) {
   if (!run) return "";
   if (!run.ended_at) return "live";
   if (run.outcome === "ok") return "ok";
   if (run.outcome === "stuck" || run.outcome === "interrupted") return "bad";
+  if (run.outcome === "unavailable") return "unavailable";
   return "";
 }
 
 const MARKS = {
   live: { icon: "circle-dot", label: "in flight" },
   ok: { icon: "check", label: "ok" },
+  unavailable: { icon: "unplug", label: "unavailable" },
 };
 
 // runMark returns the styled state mark for a run: circle-dot pine while live, check moss when
-// ok, x rust when stuck or interrupted. The class is the token hook, never a colour literal.
+// ok, unplug when the model could not serve it, x rust when stuck or interrupted. The class is
+// the token hook, never a colour literal.
 export function runMark(run) {
   const state = runState(run);
   if (!state) return "";
