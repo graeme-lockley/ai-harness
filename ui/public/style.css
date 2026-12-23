@@ -26,8 +26,9 @@
   --shadow-overlay: 0 8px 24px rgba(31,28,24,.12);
   --header-h: 44px;
 }
+@font-face { font-family: "Schibsted Grotesk"; src: url(/font.woff2) format("woff2"); font-weight: 400 700; font-display: swap; }
 * { box-sizing: border-box; }
-body { margin: 0; font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: var(--ink); background: var(--canvas); height: 100vh; display: flex; flex-direction: column; }
+body { margin: 0; font: 14px/1.4 "Schibsted Grotesk", system-ui, sans-serif; color: var(--ink); background: var(--canvas); height: 100vh; display: flex; flex-direction: column; }
 header { display: flex; align-items: center; gap: 12px; padding: 8px 16px; background: var(--canvas); color: var(--ink); border-bottom: 1px solid var(--hairline); height: var(--header-h); flex-wrap: nowrap; min-width: 0; overflow: hidden; }
 header strong { flex-shrink: 0; }
 header select { padding: 4px 6px; max-width: 200px; }
@@ -41,7 +42,7 @@ button:disabled { opacity: .5; cursor: default; }
 .pill { display: inline-flex; align-items: center; line-height: 18px; font-size: 12px; padding: 1px 8px; border-radius: 10px; background: var(--well); color: var(--muted); }
 .pill.ok { background: var(--moss); color: var(--card); } .pill.bad { background: var(--rust); color: var(--card); }
 .agents { display: flex; align-items: center; gap: 6px; font-size: 12px; flex-wrap: nowrap; min-width: 0; overflow: hidden; }
-.slot { display: inline-flex; align-items: center; line-height: 18px; padding: 1px 6px; border-radius: 4px; background: var(--well); color: var(--muted); cursor: pointer; }
+.slot { display: inline-flex; align-items: center; line-height: 18px; font-variant-numeric: tabular-nums; padding: 1px 6px; border-radius: 4px; background: var(--well); color: var(--muted); cursor: pointer; }
 .slot.running { background: var(--pine); color: var(--card); } .slot.starting { background: var(--pine-soft); color: var(--pine); } .slot.idle { background: var(--well); color: var(--muted); }
 .slot .elapsed { font-variant-numeric: tabular-nums; opacity: .85; margin-left: 4px; }
 
@@ -66,12 +67,12 @@ main { flex: 1; overflow: auto; display: flex; gap: 12px; padding: var(--space-4
 .card.flash { animation: flash 1.2s; }
 @keyframes flash { from { background: var(--ochre-soft); } to { background: var(--card); } }
 .card .t { font-weight: 600; font-size: 13px; }
-.card .m { font-size: 11px; color: var(--muted); display: flex; gap: var(--space-1) var(--space-2); flex-wrap: wrap; margin-top: 2px; }
+.card .m { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; display: flex; gap: var(--space-1) var(--space-2); flex-wrap: wrap; margin-top: 2px; }
 .tag { display: inline-flex; align-items: center; line-height: 18px; padding: 0 5px; border-radius: 4px; background: var(--well); }
 .tag.high { background: var(--muted); color: var(--card); } .tag.fail { background: var(--rust); color: var(--card); }
 .tag.wait { background: var(--ochre-soft); color: var(--ochre); } .tag.run { background: var(--pine-soft); color: var(--pine); }
 .dep { display: inline-flex; align-items: center; line-height: 18px; padding: 0 5px; border-radius: 4px; border: 1px solid var(--hairline); background: var(--well); color: var(--muted); }
-.sub-count { display: inline-flex; align-items: center; line-height: 18px; margin-left: auto; }
+.sub-count { display: inline-flex; align-items: center; line-height: 18px; font-variant-numeric: tabular-nums; margin-left: auto; }
 .dep.ok { background: var(--card); border-color: var(--moss); color: var(--moss); }
 .dep.wait { background: var(--ochre-soft); border-color: var(--ochre); color: var(--ochre); }
 .card.dep-of, .card.blocks { box-shadow: 0 0 0 2px var(--fjord); }

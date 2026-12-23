@@ -5,10 +5,11 @@
   "//dompurify": "Pinned to 3.4.7: 3.4.8+ relies on live-tree mutation tracking that happy-dom does not implement, and returns empty output under the test setup.",
   "//": "Use `bun run test` (not bare `bun test`): the generated bundle in public/ must exist before ui/test/guard.test.ts spawns server.ts.",
   "scripts": {
-    "bundle": "bun build src/main.js --outfile public/app.js --target browser --minify && bun build src/mermaid-entry.js --outfile public/mermaid.js --target browser --minify && cp node_modules/github-markdown-css/github-markdown-light.css public/markdown.css",
+    "bundle": "bun build src/main.js --outfile public/app.js --target browser --minify && bun build src/mermaid-entry.js --outfile public/mermaid.js --target browser --minify && cp node_modules/@fontsource-variable/schibsted-grotesk/files/schibsted-grotesk-latin-wght-normal.woff2 public/font.woff2 && cp node_modules/github-markdown-css/github-markdown-light.css public/markdown.css",
     "test": "bun run bundle && bun test"
   },
   "dependencies": {
+    "@fontsource-variable/schibsted-grotesk": "^5.3.1",
     "dompurify": "3.4.7",
     "github-markdown-css": "^5.9.0",
     "marked": "^12.0.2",

@@ -5,6 +5,7 @@ import { parseCSS, withoutRoot } from "./css";
 // The stylesheet contract: only the decisions the card fixed are asserted here, never every
 // declaration.
 const raw = readFileSync(new URL("../public/style.css", import.meta.url), "utf8");
+const indexHTML = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
 const css = raw.replace(/\/\*[\s\S]*?\*\//g, "");
 const rules = parseCSS(raw);
 const decl = (selector: string, prop: string) => rules.get(selector)?.get(prop);
@@ -108,6 +109,28 @@ describe("centring", () => {
       expect(decl(selector, "align-items")).toBe("center");
       expect(decl(selector, "line-height")).toBe("18px");
     }
+  });
+});
+
+describe("type", () => {
+  test("the UI self-hosts one grotesk and never links a font CDN", () => {
+    expect(decl("@font-face", "font-family")).toBe('"Schibsted Grotesk"');
+    expect(decl("@font-face", "src")).toBe('url(/font.woff2) format("woff2")');
+    expect(decl("@font-face", "font-weight")).toBe("400 700");
+    expect(decl("@font-face", "font-display")).toBe("swap");
+    expect(decl("body", "font")).toMatch(/^14px\/1\.4 "Schibsted Grotesk",/);
+    expect(css).not.toContain("fonts.google");
+    expect(css).not.toContain("gstatic");
+    expect(indexHTML).not.toContain("fonts.google");
+    expect(indexHTML).not.toContain("gstatic");
+    expect(indexHTML).not.toMatch(/<link[^>]*href="(https?:)?\/\//);
+  });
+
+  test("counts, elapsed and ids use tabular figures", () => {
+    expect(decl(".sub-count", "font-variant-numeric")).toBe("tabular-nums");
+    expect(decl(".slot", "font-variant-numeric")).toBe("tabular-nums");
+    expect(decl(".slot .elapsed", "font-variant-numeric")).toBe("tabular-nums");
+    expect(decl(".card .m", "font-variant-numeric")).toBe("tabular-nums");
   });
 });
 
