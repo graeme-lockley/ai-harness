@@ -70,6 +70,7 @@ two-word command name (hyphenate it as `harness-server`) — a docs guard reject
 | `ui/src/notice.js` | Fading inline notice | `showNotice` | injected timer functions in `bun test` | timer seam only |
 | `ui/src/panel.js` | Project panel chrome model: open/closed, width clamp, per-project storage | `panelKey`, `clampWidth`, `loadPanel`, `savePanel` | `bun test` pure with a stub storage | `main.js` only applies the values to the DOM |
 | `ui/src/palette.js` | Command palette model, matching and row markup | palette model, row builders | `bun test` pure | `main.js` owns input and dispatch |
+| `ui/src/quickopen.js` | Quick-open fuzzy search and capped server tree walk | `rank`, `matchAndSort`, `walk`, `quickopenHTML` | `bun test` pure | textRank ranking, bounded BFS |
 | `ui/src/runs.js` | Log tab run picker and timed run header vocabulary | run/picker builders | `bun test` pure | `main.js` owns sockets and timers |
 | `ui/src/seats.js` | Agent pool seat rules and stepper | `seatModel`, stepper helpers | `bun test` pure with injected clock/board | no per-card fetches |
 | `ui/src/session.js` | Session files API client and status reducer | `tree`, `file`, `status`, `diff`, `writeFile`, `statusReduce`, `recheckPaths` | `bun test` pure with mock fetch | pure adapter over `/session/*` and `/ws/session` |
