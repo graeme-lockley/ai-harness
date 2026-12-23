@@ -79,21 +79,14 @@ func (c Column) CardGates() []Gate {
 	return gates
 }
 
-// PublishCommand is the column's `command` publish as a step, when it has one.
-func (c Column) PublishCommand() (Step, bool) {
-	if c.Publish == nil || c.Publish.Type != Command {
+// PublishStep is the column's publish as a step when it runs one — a `command` publish or a
+// `land` publish, told apart by Step.Kind. A column that keeps, or has no publish, has none.
+func (c Column) PublishStep() (Step, bool) {
+	if c.Publish == nil || (c.Publish.Type != Command && c.Publish.Type != Land) {
 		return Step{}, false
 	}
-	return Step{Name: "publish", Kind: Command, Run: c.Publish.Run, Timeout: timeout(c.Publish.Timeout)}, true
-}
-
-// PublishLand is the column's `land` publish as a step, when it has one. It is bounded by the
-// publish's timeout like a command publish.
-func (c Column) PublishLand() (Step, bool) {
-	if c.Publish == nil || c.Publish.Type != Land {
-		return Step{}, false
-	}
-	return Step{Name: "publish", Kind: Land, Timeout: timeout(c.Publish.Timeout)}, true
+	return Step{Name: "publish", Kind: c.Publish.Type, Run: c.Publish.Run,
+		Timeout: timeout(c.Publish.Timeout)}, true
 }
 
 // Attempts is how many times the column's action may be tried before the card is failed: the
@@ -156,10 +149,7 @@ func (c Column) Workable() bool {
 // NeedsWorkspace reports whether a card in this column runs a command, an agent or a land, and
 // so binds a workspace from start until it is published.
 func (c Column) NeedsWorkspace() bool {
-	if _, ok := c.PublishCommand(); ok {
-		return true
-	}
-	if _, ok := c.PublishLand(); ok {
+	if _, ok := c.PublishStep(); ok {
 		return true
 	}
 	for _, s := range c.Steps() {
@@ -171,7 +161,7 @@ func (c Column) NeedsWorkspace() bool {
 }
 
 // NeedsSlot reports whether the column runs an agent, and so holds an agent slot from start
-// until the card is published.
+// until the card reaches done.
 func (c Column) NeedsSlot() bool {
 	return c.Action != nil && c.Action.Type == Agent
 }

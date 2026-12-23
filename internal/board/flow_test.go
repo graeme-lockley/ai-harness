@@ -88,21 +88,18 @@ func TestColumnCardGates(t *testing.T) {
 
 func TestColumnPublishAndAttempts(t *testing.T) {
 	c := Column{Action: &Action{Type: "command", Attempts: 3}, Publish: &Publish{Type: "command", Run: "ship", Timeout: "1m"}}
-	if s, ok := c.PublishCommand(); !ok || s != (Step{Name: "publish", Kind: Command, Run: "ship", Timeout: time.Minute}) {
+	if s, ok := c.PublishStep(); !ok || s != (Step{Name: "publish", Kind: Command, Run: "ship", Timeout: time.Minute}) {
 		t.Errorf("publish = %+v %v", s, ok)
 	}
-	if _, ok := (Column{Publish: &Publish{Type: "keep"}}).PublishCommand(); ok {
-		t.Error("keep is not a command publish")
+	if _, ok := (Column{Publish: &Publish{Type: "keep"}}).PublishStep(); ok {
+		t.Error("keep is not a publish step")
 	}
 	land := Column{Publish: &Publish{Type: "land", Timeout: "2m"}}
-	if s, ok := land.PublishLand(); !ok || s != (Step{Name: "publish", Kind: Land, Timeout: 2 * time.Minute}) {
+	if s, ok := land.PublishStep(); !ok || s != (Step{Name: "publish", Kind: Land, Timeout: 2 * time.Minute}) {
 		t.Errorf("land publish = %+v %v", s, ok)
 	}
-	if _, ok := c.PublishLand(); ok {
-		t.Error("a command publish is not a land")
-	}
-	if _, ok := (Column{}).PublishLand(); ok {
-		t.Error("no publish is not a land")
+	if _, ok := (Column{}).PublishStep(); ok {
+		t.Error("no publish is not a publish step")
 	}
 	if c.Attempts() != 3 || (Column{}).Attempts() != 1 || (Column{Action: &Action{Type: "human"}}).Attempts() != 1 {
 		t.Error("attempts default to 1 and come from the action")

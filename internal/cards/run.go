@@ -184,11 +184,15 @@ func commandStep(b board.Board, col board.Column, c Card) (board.Step, string, b
 		return board.Step{}, "", false
 	}
 	if c.Position.SubColumn == Done {
-		if st, ok := col.PublishLand(); ok {
-			return st, KindLand, col.Workable()
+		st, ok := col.PublishStep()
+		if !ok {
+			return board.Step{}, KindPublish, false
 		}
-		st, ok := col.PublishCommand()
-		return st, KindPublish, ok && col.Workable()
+		kind := KindPublish
+		if st.Kind == board.Land {
+			kind = KindLand
+		}
+		return st, kind, col.Workable()
 	}
 	st, ok := current(b, c)
 	kind := KindGate
