@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/graeme-lockley/ai-harness/api"
 	"github.com/graeme-lockley/ai-harness/internal/project"
@@ -154,5 +155,34 @@ func TestHealth_Agents(t *testing.T) {
 	s.SetAgents(stubAgents{err: errors.New("locked")})
 	if h := s.Health(context.Background()); h.Status != api.HealthStatusUnavailable || h.Store.Error != "locked" {
 		t.Errorf("agents failing = %+v", h)
+	}
+}
+
+func TestHealth_ProjectMirror(t *testing.T) {
+	at := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
+	s := New("127.0.0.1:8741", 1, "", "")
+	s.SetStore("/db", nil, stubLister{ps: []project.Project{
+		{ID: "u1", Name: "acme/unpulled", URL: "https://github.com/acme/unpulled", State: project.StateServing},
+		{ID: "u2", Name: "acme/broken", URL: "https://github.com/acme/broken", State: project.StateServing,
+			Mirror: project.MirrorStatus{At: at, Error: "git failed: offline"}},
+		{ID: "u3", Name: "acme/healthy", URL: "https://github.com/acme/healthy", State: project.StateServing,
+			Mirror: project.MirrorStatus{At: at}},
+	}})
+	h := s.Health(context.Background())
+	if len(h.Projects) != 3 {
+		t.Fatalf("projects = %+v", h.Projects)
+	}
+	if h.Projects[0].Mirror != nil {
+		t.Errorf("unpulled mirror = %+v, want nil", h.Projects[0].Mirror)
+	}
+	broken := h.Projects[1].Mirror
+	if broken == nil || broken.State != api.HealthProjectMirrorStateFailed || broken.Error != "git failed: offline" ||
+		broken.At != at.Format(time.RFC3339) {
+		t.Errorf("broken mirror = %+v", broken)
+	}
+	healthy := h.Projects[2].Mirror
+	if healthy == nil || healthy.State != api.HealthProjectMirrorStateOk || healthy.Error != "" ||
+		healthy.At != at.Format(time.RFC3339) {
+		t.Errorf("healthy mirror = %+v", healthy)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"os/exec"
 	"sync"
+	"time"
 
 	"github.com/graeme-lockley/ai-harness/api"
 	"github.com/graeme-lockley/ai-harness/internal/project"
@@ -121,9 +122,18 @@ func (s *Snapshot) Health(ctx context.Context) api.Health {
 			storeErr = err.Error()
 		}
 		for _, p := range ps {
-			h.Projects = append(h.Projects, api.HealthProject{
+			hp := api.HealthProject{
 				Id: api.ID(p.ID), Name: p.Name, Url: p.URL, State: api.HealthProjectState(p.State), Error: p.Error, Boards: p.Boards,
-			})
+			}
+			if !p.Mirror.At.IsZero() {
+				m := &api.HealthProjectMirror{State: api.HealthProjectMirrorStateOk, At: p.Mirror.At.Format(time.RFC3339)}
+				if p.Mirror.Error != "" {
+					m.State = api.HealthProjectMirrorStateFailed
+					m.Error = p.Mirror.Error
+				}
+				hp.Mirror = m
+			}
+			h.Projects = append(h.Projects, hp)
 		}
 		if err := s.addAgents(ctx, &h); err != nil {
 			storeErr = err.Error()
