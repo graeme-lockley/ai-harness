@@ -55,6 +55,50 @@ describe("tokens", () => {
   test("withoutRoot strips the token block before scanning chrome", () => {
     expect(withoutRoot(":root { --a: #fff; } body { color: #000; }")).toBe(" body { color: #000; }");
   });
+
+  test("no colour literal survives outside :root", () => {
+    const chrome = withoutRoot(raw);
+    expect(chrome.match(/#[0-9a-fA-F]{3,8}\b/g)).toBeNull();
+    expect(chrome.match(/\brgba?\(/g)).toBeNull();
+  });
+
+  test("chrome uses the tokens instead of Primer values", () => {
+    expect(decl("body", "background")).toBe("var(--canvas)");
+    expect(decl("body", "color")).toBe("var(--ink)");
+    expect(decl(".column", "background")).toBe("var(--well)");
+    expect(decl(".card", "background")).toBe("var(--card)");
+    expect(decl("aside#drawer", "background")).toBe("var(--card)");
+    expect(decl(".column", "border-radius")).toBe("var(--r-col)");
+    expect(decl(".card", "border-radius")).toBe("var(--r-card)");
+    expect(decl("button", "border-radius")).toBe("var(--r-ctl)");
+    expect(decl(".card:hover", "box-shadow")).toBe("var(--shadow-raised)");
+    expect(decl("aside#drawer", "box-shadow")).toBe("var(--shadow-overlay)");
+    expect(decl("button.primary", "background")).toBe("var(--moss)");
+    expect(decl("button.danger", "background")).toBe("var(--rust)");
+    for (const primer of ["#24292f", "#0969da", "#1f883d", "#cf222e", "#8250df", "#fd8c73"]) {
+      expect(css.toLowerCase()).not.toContain(primer);
+    }
+  });
+});
+
+describe("state colour", () => {
+  test("running, awaiting, failed, done and mechanical resolve to their tokens", () => {
+    expect(decl(".card.running", "border-left")).toBe("4px solid var(--pine)");
+    expect(decl(".slot.running", "background")).toBe("var(--pine)");
+    expect(decl(".card.awaiting", "border-left")).toBe("4px solid var(--ochre)");
+    expect(decl(".tag.wait", "color")).toBe("var(--ochre)");
+    expect(decl(".card.failed", "border-left")).toBe("4px solid var(--rust)");
+    expect(decl(".pill.bad", "background")).toBe("var(--rust)");
+    expect(decl(".pill.ok", "background")).toBe("var(--moss)");
+    expect(decl(".dep.ok", "color")).toBe("var(--moss)");
+    expect(decl(".sub-done", "border-left-color")).toBe("var(--moss)");
+    expect(decl(".sub-published", "border-left-color")).toBe("var(--fjord)");
+  });
+
+  test("selection and the active tab use pine, not coral or blue", () => {
+    expect(decl(".card.sel", "outline")).toBe("2px solid var(--pine)");
+    expect(decl(".tabs button.active", "border-bottom-color")).toBe("var(--pine)");
+  });
 });
 
 describe("centring", () => {
@@ -83,29 +127,29 @@ describe("header", () => {
 
 describe("rails and spacing", () => {
   test("each sub-column carries a distinct quiet rail that cannot be mistaken for a card state", () => {
-    expect(decl(".sub", "border-left")).toBe("3px solid #d0d7de");
-    expect(decl(".sub", "padding-left")).toBe("6px");
+    expect(decl(".sub", "border-left")).toBe("3px solid var(--hairline)");
+    expect(decl(".sub", "padding-left")).toBe("var(--space-2)");
     const rails = [".sub-ready", ".sub-doing", ".sub-done", ".sub-published"].map((sel) => decl(sel, "border-left-color"));
-    expect(rails.every((colour) => /^#[0-9a-f]{6}$/.test(colour || ""))).toBe(true);
+    expect(rails.every((colour) => /^var\(--[a-z-]+\)$/.test(colour || ""))).toBe(true);
     expect(new Set(rails).size).toBe(4);
-    for (const colour of rails) expect(["#cf222e", "#bf8700", "#0969da"]).not.toContain(colour);
+    for (const colour of rails) expect(["var(--rust)", "var(--ochre)", "var(--pine)"]).not.toContain(colour);
   });
 
   test("the band label centres its icon and pushes the count right", () => {
     expect(decl(".sub-name", "display")).toBe("flex");
     expect(decl(".sub-name", "align-items")).toBe("center");
-    expect(decl(".sub-name", "gap")).toBe("4px");
+    expect(decl(".sub-name", "gap")).toBe("var(--space-1)");
     expect(decl(".sub-count", "margin-left")).toBe("auto");
   });
 
   test("the board spacing is the tuned one", () => {
     expect(decl("main", "gap")).toBe("12px");
-    expect(decl("main", "padding")).toBe("16px");
+    expect(decl("main", "padding")).toBe("var(--space-4)");
     expect(decl(".column", "width")).toBe("248px");
     expect(decl(".column", "min-width")).toBe("248px");
-    expect(decl(".column", "padding")).toBe("10px");
+    expect(decl(".column", "padding")).toBe("var(--space-3)");
     expect(decl(".card", "padding")).toBe("7px 9px");
-    expect(decl(".card", "margin-bottom")).toBe("6px");
-    expect(decl(".card .m", "gap")).toBe("4px 6px");
+    expect(decl(".card", "margin-bottom")).toBe("var(--space-2)");
+    expect(decl(".card .m", "gap")).toBe("var(--space-1) var(--space-2)");
   });
 });
