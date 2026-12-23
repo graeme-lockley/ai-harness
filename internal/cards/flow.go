@@ -269,6 +269,63 @@ func (s *Service) Pull(ctx context.Context, id string) error {
 	return err
 }
 
+// Move sends a stranded card to the bottom of an existing open column's ready. It is the only
+// way out of stranded.
+func (s *Service) Move(ctx context.Context, ref, column string) (Card, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, err := s.Get(ctx, ref)
+	if err != nil {
+		return Card{}, err
+	}
+	if c.Position.Column != Stranded {
+		return Card{}, fmt.Errorf("%w: card %s is in %s, not stranded", ErrNotStranded, c.ID, label(c.Position))
+	}
+	d, err := s.defs.Lookup(ctx, c.ProjectID, c.Board)
+	if err != nil {
+		return Card{}, err
+	}
+	if !d.Board.Valid() {
+		return Card{}, fmt.Errorf("%w: board %q has errors", ErrInvalidBoard, c.Board)
+	}
+	col, _, ok := d.Board.Board.Column(column)
+	if !ok {
+		return Card{}, fmt.Errorf("%w: %q is not a column of board %q", ErrUnknownColumn, column, c.Board)
+	}
+	at := s.now().UTC().Format(time.RFC3339)
+	var rank int
+	if _, err := s.store.Mutate(ctx, func(tx *sql.Tx, seq int64) error {
+		total, err := countColumn(ctx, tx, c.ProjectID, c.Board, column)
+		if err != nil {
+			return err
+		}
+		if !col.Open(total) {
+			return fmt.Errorf("%w: column %q", ErrColumnFull, column)
+		}
+		err = tx.QueryRowContext(ctx,
+			`UPDATE cards SET column_id = ?, sub_column = 'ready', rank = `+nextRank+`,
+			        step = 0, attempts = 0, failed = 0
+			 WHERE id = ? AND column_id = 'stranded' RETURNING rank`,
+			column, c.ProjectID, c.Board, column, Ready, c.ID).Scan(&rank)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: card %s moved", ErrWrongPosition, c.ID)
+		}
+		if err != nil {
+			return err
+		}
+		return addEvents(ctx, tx, c.ID, seq, at, []event{{"transition", map[string]any{
+			"from": Stranded, "to": column, "sub_column": Ready,
+		}}})
+	}); err != nil {
+		return Card{}, err
+	}
+	c.Position, c.Rank, c.Step, c.Attempts, c.Failed = Position{Column: column, SubColumn: Ready}, rank, 0, 0, false
+	s.log.InfoContext(ctx, "card moved", "card", c.ID, "from", Stranded, "to", label(c.Position))
+	s.notify(c.ProjectID)
+	s.decorate(ctx, &c)
+	return c, nil
+}
+
 // advance runs one coordinator transition under the lock: the card must be in sub-column from
 // of a column on its valid board; target picks the position, and guard, when set, checks it
 // inside the store write.

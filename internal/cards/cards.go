@@ -52,6 +52,10 @@ var (
 	ErrLadderExhausted = errors.New("escalation ladder exhausted")
 	// ErrNotFailed: restart is only for failed cards.
 	ErrNotFailed = errors.New("not failed")
+	// ErrNotStranded: move is only for cards in the stranded holding column.
+	ErrNotStranded = errors.New("not stranded")
+	// ErrUnknownColumn: the target column is not on the card's board.
+	ErrUnknownColumn = errors.New("unknown column")
 	// ErrDependedOn: an open card depends on this one.
 	ErrDependedOn = errors.New("depended on")
 	// ErrRunning: a command is running for the card.

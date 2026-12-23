@@ -232,6 +232,104 @@ func TestStrand_Refusals(t *testing.T) {
 	if c := f.position(t, id); c.Position != (Position{"gone", Ready}) || f.free(t) != 0 {
 		t.Errorf("refused strand changed the card: %+v free %d", c.Position, f.free(t))
 	}
+	f.exec(t, `CREATE TRIGGER no_events BEFORE INSERT ON card_events BEGIN SELECT RAISE(ABORT, 'nope'); END`)
+	if err := f.svc.Strand(ctx, id); err == nil || !strings.Contains(err.Error(), "nope") {
+		t.Errorf("event failure: %v", err)
+	}
+	f.exec(t, `DROP TRIGGER no_events`)
+}
+
+func TestMove_IntoReady(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.useBoard(t, flowBoard)
+	var woken []string
+	f.svc.SetNotifier(func(p string) { woken = append(woken, p) })
+	first := f.submitted(t)
+	id := f.submitted(t)
+	f.useBoard(t, "id: build\nversion: 1\nentry: check\ncolumns:\n  - id: check\n    wip: 1\n")
+	must(t, f.svc.Strand(ctx, id))
+	f.useBoard(t, flowBoard)
+	woken = nil
+
+	got, err := f.svc.Move(ctx, id, "intake")
+	must(t, err)
+	if got.Position != (Position{"intake", Ready}) || got.Step != 0 || got.Attempts != 0 || got.Failed || got.Rank <= f.position(t, first).Rank {
+		t.Errorf("moved card = %+v first rank %d", got, f.position(t, first).Rank)
+	}
+	if got.File == "" {
+		t.Error("moved card was not decorated")
+	}
+	if r := f.records(t, "card moved"); len(r) != 1 || r[0]["card"] != id || r[0]["from"] != Stranded ||
+		r[0]["to"] != "intake/ready" || r[0]["level"] != "INFO" {
+		t.Errorf("card moved = %v", r)
+	}
+	if ev := f.events(t, id); !strings.Contains(ev[len(ev)-1], `"from":"stranded"`) ||
+		!strings.Contains(ev[len(ev)-1], `"to":"intake"`) || !strings.Contains(ev[len(ev)-1], `"sub_column":"ready"`) {
+		t.Errorf("events = %v", ev)
+	}
+	if !reflect.DeepEqual(woken, []string{projectID}) {
+		t.Errorf("notified %v", woken)
+	}
+}
+
+func TestMove_Refusals(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.useBoard(t, flowBoard)
+	if _, err := f.svc.Move(ctx, "abc", "intake"); !errors.Is(err, ErrCardNotFound) {
+		t.Errorf("unknown card: %v", err)
+	}
+	a := f.submitted(t)
+	if _, err := f.svc.Move(ctx, a, "intake"); !errors.Is(err, ErrNotStranded) || !strings.Contains(err.Error(), "intake/ready") {
+		t.Errorf("not stranded: %v", err)
+	}
+	b := f.submitted(t)
+	f.exec(t, `UPDATE cards SET column_id = 'stranded', sub_column = NULL WHERE id = ?`, b)
+	if _, err := f.svc.Move(ctx, b, "nope"); !errors.Is(err, ErrUnknownColumn) || !strings.Contains(err.Error(), "nope") ||
+		!strings.Contains(err.Error(), `board "build"`) {
+		t.Errorf("unknown column: %v", err)
+	}
+	f.defs.d.Board.Errors = []string{"broken"}
+	if _, err := f.svc.Move(ctx, b, "intake"); !errors.Is(err, ErrInvalidBoard) {
+		t.Errorf("invalid board: %v", err)
+	}
+	f.defs.d.Board.Errors = nil
+	f.defs.err = errors.New("gone")
+	if _, err := f.svc.Move(ctx, b, "intake"); !errors.Is(err, project.ErrUnknownBoard) {
+		t.Errorf("board lookup failed: %v", err)
+	}
+	f.defs.err = nil
+	f.submitted(t) // now intake holds two cards of its wip 2
+	if _, err := f.svc.Move(ctx, b, "intake"); !errors.Is(err, ErrColumnFull) || !strings.Contains(err.Error(), "intake") {
+		t.Errorf("full column: %v", err)
+	}
+	f.exec(t, `UPDATE cards SET column_id = 'closed', sub_column = NULL WHERE id = ?`, a)
+
+	old := countColumn
+	countColumn = func(context.Context, *sql.Tx, string, string, string) (int, error) {
+		return 0, errors.New("count failed")
+	}
+	if _, err := f.svc.Move(ctx, b, "intake"); err == nil || !strings.Contains(err.Error(), "count failed") {
+		t.Errorf("count failure: %v", err)
+	}
+	countColumn = old
+	f.exec(t, `CREATE TRIGGER race BEFORE UPDATE ON cards BEGIN SELECT RAISE(IGNORE); END`)
+	if _, err := f.svc.Move(ctx, b, "intake"); !errors.Is(err, ErrWrongPosition) || !strings.Contains(err.Error(), "moved") {
+		t.Errorf("lost race: %v", err)
+	}
+	f.exec(t, `DROP TRIGGER race; CREATE TRIGGER no_update BEFORE UPDATE ON cards BEGIN SELECT RAISE(ABORT, 'nope'); END`)
+	if _, err := f.svc.Move(ctx, b, "intake"); err == nil || !strings.Contains(err.Error(), "nope") {
+		t.Errorf("update failure: %v", err)
+	}
+	f.exec(t, `DROP TRIGGER no_update; CREATE TRIGGER no_events BEFORE INSERT ON card_events BEGIN SELECT RAISE(ABORT, 'nope'); END`)
+	if _, err := f.svc.Move(ctx, b, "intake"); err == nil || !strings.Contains(err.Error(), "nope") {
+		t.Errorf("event failure: %v", err)
+	}
+	f.exec(t, `DROP TRIGGER no_events`)
+	if c := f.position(t, b); c.Position.Column != Stranded {
+		t.Errorf("a refused move changed the card: %+v", c.Position)
+	}
 }
 
 func TestFlow_WIP(t *testing.T) {
