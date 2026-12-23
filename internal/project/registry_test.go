@@ -582,6 +582,32 @@ func TestByName(t *testing.T) {
 	}
 }
 
+func TestRegistry_Served(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.remote(t, "acme/tools")
+	p, _, err := f.reg.Register(ctx, "https://github.com/acme/tools")
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, ok, err := f.reg.Served(ctx, p.Name)
+	if err != nil || !ok || spec.Name != "acme/tools" || spec.Remote != f.remotes["acme/tools"] {
+		t.Errorf("Served = %+v, %v, %v", spec, ok, err)
+	}
+	if _, ok, err := f.reg.Served(ctx, "acme/none"); err != nil || ok {
+		t.Errorf("unknown = %v, %v", ok, err)
+	}
+	f.reg.errs[p.ID] = "pull failed"
+	if _, ok, err := f.reg.Served(ctx, p.Name); err != nil || ok {
+		t.Errorf("error state = %v, %v", ok, err)
+	}
+	f2 := newFixture(t)
+	f2.st.Close()
+	if _, ok, err := f2.reg.Served(ctx, p.Name); err == nil || ok {
+		t.Errorf("closed store = %v, %v", ok, err)
+	}
+}
+
 func TestList_Errors(t *testing.T) {
 	ctx := context.Background()
 

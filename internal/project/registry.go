@@ -20,6 +20,7 @@ import (
 	"github.com/graeme-lockley/ai-harness/internal/board"
 	"github.com/graeme-lockley/ai-harness/internal/gitclient"
 	"github.com/graeme-lockley/ai-harness/internal/githubrepo"
+	"github.com/graeme-lockley/ai-harness/internal/sessionws"
 	"github.com/graeme-lockley/ai-harness/internal/store"
 	"github.com/graeme-lockley/ai-harness/internal/template"
 )
@@ -481,6 +482,23 @@ func (r *Registry) ByName(ctx context.Context, name string) (Project, error) {
 		p.Error = msg
 	}
 	return p, nil
+}
+
+// Served returns the spec for a project that is currently serving. It implements
+// sessionws.Projects: an unknown or non-serving project reports ok false.
+func (r *Registry) Served(ctx context.Context, name string) (sessionws.Spec, bool, error) {
+	p, err := r.ByName(ctx, name)
+	if errors.Is(err, ErrUnknownProject) {
+		return sessionws.Spec{}, false, nil
+	}
+	if err != nil {
+		return sessionws.Spec{}, false, err
+	}
+	if p.State != StateServing {
+		return sessionws.Spec{}, false, nil
+	}
+	repo, _ := githubrepo.Parse(p.URL)
+	return sessionws.Spec{Name: p.Name, Remote: r.remoteFor(repo)}, true, nil
 }
 
 // List returns registered projects in serving order.

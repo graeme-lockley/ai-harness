@@ -28,6 +28,11 @@ type AgentsView interface {
 	Agents(ctx context.Context) (api.HealthAgents, error)
 }
 
+// SessionsView reports live project sessions as /health lists them.
+type SessionsView interface {
+	Health() []api.HealthSession
+}
+
 // Snapshot is the process-local view served by GET /health.
 type Snapshot struct {
 	mu sync.RWMutex
@@ -42,6 +47,7 @@ type Snapshot struct {
 	storeErr  string
 	projects  ProjectLister
 	agents    AgentsView
+	sessions  SessionsView
 }
 
 // New returns a snapshot with idle defaults. Until SetStore is called the store is unavailable.
@@ -89,6 +95,13 @@ func (s *Snapshot) SetAgents(agents AgentsView) {
 	s.agents = agents
 }
 
+// SetSessions reports live project sessions; without it /health lists none.
+func (s *Snapshot) SetSessions(sessions SessionsView) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sessions = sessions
+}
+
 // Health builds the wire Health payload.
 func (s *Snapshot) Health(ctx context.Context) api.Health {
 	s.mu.RLock()
@@ -113,6 +126,7 @@ func (s *Snapshot) Health(ctx context.Context) api.Health {
 		Logs:     api.HealthLogs{Root: root, Server: s.ServerLog, Slots: nil},
 		Store:    api.HealthStore{State: api.HealthStoreStateOpen, Path: s.storePath},
 		Projects: []api.HealthProject{},
+		Sessions: []api.HealthSession{},
 	}
 
 	storeErr := s.storeErr
@@ -138,6 +152,9 @@ func (s *Snapshot) Health(ctx context.Context) api.Health {
 		if err := s.addAgents(ctx, &h); err != nil {
 			storeErr = err.Error()
 		}
+	}
+	if s.sessions != nil {
+		h.Sessions = s.sessions.Health()
 	}
 	if storeErr != "" {
 		h.Status = api.HealthStatusUnavailable

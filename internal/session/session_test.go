@@ -710,3 +710,26 @@ func TestEndAll(t *testing.T) {
 	h.runner.shutdown()
 	h.svc.wg.Wait()
 }
+
+type unservedProjects struct{}
+
+func (unservedProjects) Served(context.Context, string) (sessionws.Spec, bool, error) {
+	return sessionws.Spec{}, false, nil
+}
+
+func TestSeamAdapters(t *testing.T) {
+	ctx := context.Background()
+	manager := sessionws.New(nil, unservedProjects{}, t.TempDir(), nil)
+	if _, err := ManagerWorkspaces(manager).Ensure(ctx, "acme/tools"); !errors.Is(err, sessionws.ErrNotServed) {
+		t.Errorf("ManagerWorkspaces.Ensure = %v, want ErrNotServed", err)
+	}
+	hub := runner.New("/no/such/harness-runner", nil)
+	spec := runner.SessionSpec{
+		Project: "acme/tools",
+		Dir:     t.TempDir(),
+		Events:  filepath.Join(t.TempDir(), "events.jsonl"),
+	}
+	if _, err := HubRunner(hub).Session(ctx, spec); err == nil || !strings.Contains(err.Error(), "runner did not start") {
+		t.Errorf("HubRunner.Session = %v, want runner did not start", err)
+	}
+}

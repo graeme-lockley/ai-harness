@@ -88,6 +88,24 @@ type Cards interface {
 	Get(ctx context.Context, ref string) (cards.Card, error)
 }
 
+// ManagerWorkspaces adapts a sessionws.Manager to the Workspaces seam.
+func ManagerWorkspaces(m *sessionws.Manager) Workspaces { return workspacesAdapter{m: m} }
+
+type workspacesAdapter struct{ m *sessionws.Manager }
+
+func (w workspacesAdapter) Ensure(ctx context.Context, name string) (Workspace, error) {
+	return w.m.Ensure(ctx, name)
+}
+
+// HubRunner adapts a runner.Hub to the Runner seam.
+func HubRunner(h *runner.Hub) Runner { return runnerAdapter{h: h} }
+
+type runnerAdapter struct{ h *runner.Hub }
+
+func (r runnerAdapter) Session(ctx context.Context, spec runner.SessionSpec) (Session, error) {
+	return r.h.Session(ctx, spec)
+}
+
 // MessageContext is the short context preamble a message may carry.
 type MessageContext struct {
 	Card string

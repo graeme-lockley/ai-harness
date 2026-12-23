@@ -158,6 +158,27 @@ func TestHealth_Agents(t *testing.T) {
 	}
 }
 
+type stubSessions struct{ sessions []api.HealthSession }
+
+func (s stubSessions) Health() []api.HealthSession { return s.sessions }
+
+func TestHealth_Sessions(t *testing.T) {
+	s := New("127.0.0.1:1", 1, "", "")
+	s.SetStore("/db", nil, stubLister{})
+	if h := s.Health(context.Background()); h.Sessions == nil || len(h.Sessions) != 0 {
+		t.Errorf("no sessions = %v, want empty non-nil", h.Sessions)
+	}
+	live := []api.HealthSession{{
+		Project: "acme/tools", Model: "reasoning", Busy: true,
+		StartedAt:    time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC),
+		LastActivity: time.Date(2026, 3, 4, 5, 7, 8, 0, time.UTC),
+	}}
+	s.SetSessions(stubSessions{sessions: live})
+	if h := s.Health(context.Background()); !reflect.DeepEqual(h.Sessions, live) {
+		t.Errorf("sessions = %+v, want %+v", h.Sessions, live)
+	}
+}
+
 func TestHealth_ProjectMirror(t *testing.T) {
 	at := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
 	s := New("127.0.0.1:8741", 1, "", "")

@@ -726,6 +726,42 @@ func TestRun_PullFailureWarnsAndKeepsServing(t *testing.T) {
 	}
 }
 
+func TestRun_SessionIdlePrecedenceAndHealthSessions(t *testing.T) {
+	cases := []struct {
+		name   string
+		config string
+		args   []string
+		want   string
+	}{
+		{"default", "", nil, "15m0s"},
+		{"config", "session_idle: 30m\n", nil, "30m0s"},
+		{"flag overrides config", "session_idle: 30m\n", []string{"-session-idle", "5m"}, "5m0s"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			if tc.config != "" {
+				if err := os.WriteFile(filepath.Join(home, "server.yaml"), []byte(tc.config), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			d, addrs := testDeps(map[string]string{})
+			args := append([]string{"-home", home, "-log-format", "json"}, tc.args...)
+			r := start(t, args, d, addrs)
+			code, h := health(t, r.addr)
+			if code != http.StatusOK || h.Sessions == nil || len(h.Sessions) != 0 {
+				t.Errorf("health = %d sessions=%v, want 200 empty non-nil", code, h.Sessions)
+			}
+			r.stop(t)
+			recs := jsonRecords(t, r.stderr.String())
+			started := byMsg(recs, "server started")
+			if len(started) != 1 || started[0]["session_idle"] != tc.want {
+				t.Errorf("server started = %v, want session_idle=%s", started, tc.want)
+			}
+		})
+	}
+}
+
 func TestRun_ShutdownFailureWarns(t *testing.T) {
 	d, addrs := testDeps(nil)
 	d.shutdown = func(*http.Server, context.Context) error { return errors.New("stuck") }
@@ -782,6 +818,7 @@ func TestRun_Errors(t *testing.T) {
 	}{
 		{"bad flag", []string{"-not-a-flag"}, nil, 2, ""},
 		{"negative agents", []string{"-agents", "-1"}, nil, 2, "--agents must be >= 0"},
+		{"non-positive session idle", []string{"-session-idle", "0s"}, nil, 2, "--session-idle must be > 0"},
 		{"bad log level", []string{"-log-level", "loud"}, nil, 2, "--log-level"},
 		{"bad log format", []string{"-log-format", "xml"}, nil, 2, "--log-format"},
 		{"log file fails", []string{"-home", t.TempDir()}, func() deps {

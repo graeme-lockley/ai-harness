@@ -353,6 +353,8 @@ func TestWatch_EventStreamEnds(t *testing.T) {
 		h := newHarness(t)
 		fs := h.start(t, "acme/tools")
 		fs.closeEvents()
+		// Let the watcher observe the closed events channel before done closes.
+		time.Sleep(20 * time.Millisecond)
 		fs.finish()
 		h.svc.wg.Wait()
 		if st, err := h.svc.Status(ctx, "acme/tools"); err != nil || st.Live {

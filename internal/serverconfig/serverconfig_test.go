@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLoad(t *testing.T) {
@@ -62,6 +63,28 @@ func TestParse(t *testing.T) {
 		if _, err := Parse([]byte(data)); err == nil || !strings.Contains(err.Error(), want) || !strings.HasPrefix(err.Error(), "server.yaml: ") {
 			t.Errorf("%q: %v, want %q", data, err, want)
 		}
+	}
+}
+
+func TestParse_SessionIdle(t *testing.T) {
+	cfg, err := Parse([]byte("session_idle: 30m\n"))
+	if err != nil || cfg.SessionIdleDuration() != 30*time.Minute {
+		t.Errorf("session_idle = %+v (duration %v) %v", cfg, cfg.SessionIdleDuration(), err)
+	}
+	if cfg, err := Parse(nil); err != nil || cfg.SessionIdleDuration() != DefaultSessionIdle || DefaultSessionIdle != 15*time.Minute {
+		t.Errorf("missing = %+v (duration %v) %v", cfg, cfg.SessionIdleDuration(), err)
+	}
+	for data, want := range map[string]string{
+		"session_idle: soon\n": "session_idle: ",
+		"session_idle: 0s\n":   "session_idle must be positive",
+		"session_idle: -1m\n":  "session_idle must be positive",
+	} {
+		if _, err := Parse([]byte(data)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v, want %q", data, err, want)
+		}
+	}
+	if got := (Config{SessionIdle: "soon"}).SessionIdleDuration(); got != DefaultSessionIdle {
+		t.Errorf("invalid config duration = %v", got)
 	}
 }
 

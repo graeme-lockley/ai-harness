@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -27,7 +28,14 @@ type Config struct {
 	Models map[string]string `yaml:"models"`
 	// Agents is the agent pool size N saved by `harness agents set`; nil when never saved.
 	Agents *int `yaml:"agents"`
+	// SessionIdle is the live project session idle duration as a Go duration string; empty
+	// means DefaultSessionIdle.
+	SessionIdle string `yaml:"session_idle"`
 }
+
+// DefaultSessionIdle is how long a live project session is kept without activity when
+// server.yaml does not set session_idle.
+const DefaultSessionIdle = 15 * time.Minute
 
 // Load reads the config at path. A missing file is an empty config.
 func Load(path string) (Config, error) {
@@ -63,10 +71,31 @@ func Parse(data []byte) (Config, error) {
 	if cfg.Agents != nil && *cfg.Agents < 0 {
 		errs = append(errs, "agents must not be negative")
 	}
+	if cfg.SessionIdle != "" {
+		d, err := time.ParseDuration(cfg.SessionIdle)
+		if err != nil {
+			errs = append(errs, fmt.Sprintf("session_idle: %v", err))
+		} else if d <= 0 {
+			errs = append(errs, "session_idle must be positive")
+		}
+	}
 	if len(errs) > 0 {
 		return Config{}, fmt.Errorf("%s: %s", FileName, strings.Join(errs, "; "))
 	}
 	return cfg, nil
+}
+
+// SessionIdleDuration returns the configured session idle duration, or DefaultSessionIdle
+// when session_idle is unset.
+func (c Config) SessionIdleDuration() time.Duration {
+	if c.SessionIdle == "" {
+		return DefaultSessionIdle
+	}
+	d, err := time.ParseDuration(c.SessionIdle)
+	if err != nil || d <= 0 {
+		return DefaultSessionIdle
+	}
+	return d
 }
 
 // ModelNames lists the configured model names, sorted.

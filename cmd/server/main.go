@@ -29,6 +29,7 @@ import (
 	"github.com/graeme-lockley/ai-harness/internal/runner"
 	"github.com/graeme-lockley/ai-harness/internal/runtime"
 	"github.com/graeme-lockley/ai-harness/internal/serverconfig"
+	"github.com/graeme-lockley/ai-harness/internal/session"
 	"github.com/graeme-lockley/ai-harness/internal/sessionfiles"
 	"github.com/graeme-lockley/ai-harness/internal/sessionws"
 	"github.com/graeme-lockley/ai-harness/internal/store"
@@ -85,6 +86,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 	fs.SetOutput(stderr)
 	listenAddr := fs.String("listen", runtime.DefaultListen, "HTTP listen address")
 	agents := fs.Int("agents", runtime.DefaultAgentSlots, "agent slot pool size (N)")
+	sessionIdle := fs.Duration("session-idle", session.DefaultIdle, "idle duration before a live project session ends")
 	home := fs.String("home", "", "harness root ($SYSTEM_HOME); default $SYSTEM_HOME or ~/.ai-harness")
 	repos := fs.String("repos", "", "comma-separated GitHub URLs to serve, in serving order")
 	logLevel := fs.String("log-level", "info", "server log level: debug, info, warn or error")
@@ -96,6 +98,10 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 	}
 	if *agents < 0 {
 		fmt.Fprintln(stderr, "--agents must be >= 0")
+		return 2
+	}
+	if *sessionIdle <= 0 {
+		fmt.Fprintln(stderr, "--session-idle must be > 0")
 		return 2
 	}
 	if _, err := logging.New(io.Discard, *logLevel, *logFormat); err != nil {
@@ -129,9 +135,20 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 	}
 	log.InfoContext(ctx, "server config loaded", "path", cfgPath, "models", cfg.ModelNames())
 	fromFlag := false
-	fs.Visit(func(f *flag.Flag) { fromFlag = fromFlag || f.Name == "agents" })
+	fromSessionIdleFlag := false
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "agents":
+			fromFlag = true
+		case "session-idle":
+			fromSessionIdleFlag = true
+		}
+	})
 	if !fromFlag && cfg.Agents != nil {
 		*agents = *cfg.Agents
+	}
+	if !fromSessionIdleFlag {
+		*sessionIdle = cfg.SessionIdleDuration()
 	}
 	pool := agentpool.New(*agents, cfgPath, fromFlag, log)
 
@@ -155,6 +172,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 	var runLogs httpserver.RunLogs
 	var sessionFiles *sessionfiles.Service
 	var agentHub *runner.Hub
+	var sessionSvc *session.Service
 	stopLoop := func() {}
 	hub := boardstream.New(log)
 	st, err := d.openStore(ctx, layout.StoreDB())
@@ -188,6 +206,17 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 		sessionFiles = sessionfiles.New(newSessionWorkspaces(sessionManager), log)
 		executor := execute.New(g, layout.Root, log)
 		agentHub = runner.New(*runnerPath, log)
+		sessionSvc = session.New(session.Config{
+			Projects:   reg,
+			Workspaces: session.ManagerWorkspaces(sessionManager),
+			Runner:     session.HubRunner(agentHub),
+			Models:     cfg,
+			Cards:      svc,
+			RunsDir:    layout.RunsDir(),
+			Idle:       *sessionIdle,
+			Log:        log,
+		})
+		snap.SetSessions(sessionSvc)
 		executor.SetAgents(agentHub)
 		executor.SetMirror(reg)
 		pool.SetSlots(svc, agentHub.Status)
@@ -227,6 +256,9 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 	srv.SetGuard(httpserver.NewGuard(ln.Addr().String(), splitOrigins(*uiOrigin)))
 	srv.SetHub(hub)
 	srv.SetAgents(pool)
+	if sessionSvc != nil {
+		srv.SetSessions(sessionSvc)
+	}
 	if runLogs != nil {
 		srv.SetLogs(runLogs)
 	}
@@ -242,7 +274,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 	go func() { serveErr <- hs.Serve(ln) }()
 
 	log.InfoContext(ctx, "server started", "listen", ln.Addr().String(), "home", layout.Root,
-		"agents", *agents, "log_level", *logLevel)
+		"agents", *agents, "session_idle", sessionIdle.String(), "log_level", *logLevel)
 
 	select {
 	case err := <-serveErr:
@@ -250,6 +282,9 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 		return 1
 	case <-ctx.Done():
 		log.Info("server stopping")
+		if sessionSvc != nil {
+			sessionSvc.EndAll()
+		}
 		hub.Close()
 		if agentHub != nil {
 			agentHub.Close()
