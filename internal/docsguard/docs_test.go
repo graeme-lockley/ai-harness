@@ -100,3 +100,8 @@ func TestAPIReadmeMatchesRestartContract(t *testing.T) {
 	assertContains(t, rel, "`CardRef`", "`depends_on`", "`waiting_on`")
 	assertContains(t, "docs/api/openapi.yaml", "CardRestartRequest:", "enum: [action, publish]", "default: publish", "depends_on:", "waiting_on:")
 }
+
+func TestDocsReadmeHasNoTBDStatus(t *testing.T) {
+	assertAbsent(t, "docs/README.md", "TBD")
+	assertContains(t, "docs/README.md", "(api/README.md)", "(runner/README.md)")
+}
