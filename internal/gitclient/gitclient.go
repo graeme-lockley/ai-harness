@@ -169,6 +169,30 @@ func parseStatusHeader(st *Status, rec string) {
 	}
 }
 
+// Reset discards everything local in the clone at dir — changes, untracked and ignored files —
+// and checks out origin's branch as it is now, returning the commit. It fetches first and checks
+// the remote ref exists before discarding anything, so an unknown branch leaves the tree and
+// HEAD untouched.
+func (e Exec) Reset(ctx context.Context, dir, branch string) (string, error) {
+	if _, err := runGit(ctx, e.Log, dir, "fetch", "--prune", "origin"); err != nil {
+		return "", err
+	}
+	remote := "refs/remotes/origin/" + branch
+	if _, err := runGit(ctx, e.Log, dir, "rev-parse", "--verify", remote); err != nil {
+		return "", fmt.Errorf("branch %s is not on origin: %w", branch, err)
+	}
+	for _, args := range [][]string{
+		{"reset", "--hard"},
+		{"clean", "-fdx"},
+		{"checkout", "-B", branch, remote},
+	} {
+		if _, err := runGit(ctx, e.Log, dir, args...); err != nil {
+			return "", err
+		}
+	}
+	return runGit(ctx, e.Log, dir, "rev-parse", "HEAD")
+}
+
 // LandTries bounds how many times Land fetches, rebases and pushes when main moves under it.
 const LandTries = 3
 

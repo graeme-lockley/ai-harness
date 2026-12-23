@@ -1277,3 +1277,122 @@ func TestStatus_MalformedRecordsSkipped(t *testing.T) {
 		t.Errorf("status = %+v", got)
 	}
 }
+
+func TestReset_ToMain(t *testing.T) {
+	ctx := context.Background()
+	bare := testgit.Bare(t, "main", testgit.HarnessFiles)
+	dir := filepath.Join(t.TempDir(), "session")
+	if _, err := (Exec{}).Clone(ctx, bare, dir); err != nil {
+		t.Fatal(err)
+	}
+	testgit.Write(t, filepath.Join(dir, ".ai-harness", "harness.yaml"), "dirty\n")
+	testgit.Write(t, filepath.Join(dir, "scratch.txt"), "untracked\n")
+	testgit.Commit(t, bare, "main", "NEW.md", "new\n")
+
+	commit, err := (Exec{}).Reset(ctx, dir, "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := rev(t, bare, "main"); commit != want {
+		t.Errorf("reset commit = %q, want %q", commit, want)
+	}
+	if rev(t, dir, "HEAD") != commit {
+		t.Errorf("HEAD = %q, want %q", rev(t, dir, "HEAD"), commit)
+	}
+	if body, _ := os.ReadFile(filepath.Join(dir, ".ai-harness", "harness.yaml")); strings.Contains(string(body), "dirty") {
+		t.Errorf("local change survived reset: %q", body)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "scratch.txt")); !os.IsNotExist(err) {
+		t.Errorf("untracked file survived reset: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "NEW.md")); err != nil {
+		t.Errorf("reset did not take origin's main: %v", err)
+	}
+	if branch, err := (Exec{}).CurrentBranch(ctx, dir); err != nil || branch != "main" {
+		t.Errorf("branch after reset = %q, %v; want main", branch, err)
+	}
+}
+
+func TestReset_ToSecondBranch(t *testing.T) {
+	ctx := context.Background()
+	bare := testgit.Bare(t, "main", testgit.HarnessFiles)
+	testgit.Run(t, bare, "branch", "feature", "main")
+	testgit.Commit(t, bare, "feature", "FEATURE.md", "feature\n")
+	dir := filepath.Join(t.TempDir(), "session")
+	if _, err := (Exec{}).Clone(ctx, bare, dir); err != nil {
+		t.Fatal(err)
+	}
+	commit, err := (Exec{}).Reset(ctx, dir, "feature")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := rev(t, bare, "feature"); commit != want {
+		t.Errorf("reset commit = %q, want %q", commit, want)
+	}
+	if branch, err := (Exec{}).CurrentBranch(ctx, dir); err != nil || branch != "feature" {
+		t.Errorf("branch after reset = %q, %v; want feature", branch, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "FEATURE.md")); err != nil {
+		t.Errorf("reset did not take origin's feature: %v", err)
+	}
+}
+
+func TestReset_UnknownBranchLeavesTreeUntouched(t *testing.T) {
+	ctx := context.Background()
+	bare := testgit.Bare(t, "main", testgit.HarnessFiles)
+	dir := filepath.Join(t.TempDir(), "session")
+	if _, err := (Exec{}).Clone(ctx, bare, dir); err != nil {
+		t.Fatal(err)
+	}
+	testgit.Write(t, filepath.Join(dir, ".ai-harness", "harness.yaml"), "dirty\n")
+	testgit.Write(t, filepath.Join(dir, "untracked.txt"), "kept\n")
+	before := rev(t, dir, "HEAD")
+
+	for _, branch := range []string{"nope", "a..b"} {
+		_, err := (Exec{}).Reset(ctx, dir, branch)
+		if err == nil || !strings.Contains(err.Error(), "is not on origin") {
+			t.Errorf("reset %q: err = %v, want a missing-branch error", branch, err)
+		}
+		if rev(t, dir, "HEAD") != before {
+			t.Errorf("reset %q moved HEAD", branch)
+		}
+		if body, _ := os.ReadFile(filepath.Join(dir, ".ai-harness", "harness.yaml")); string(body) != "dirty\n" {
+			t.Errorf("reset %q touched the dirty file: %q", branch, body)
+		}
+		if body, _ := os.ReadFile(filepath.Join(dir, "untracked.txt")); string(body) != "kept\n" {
+			t.Errorf("reset %q touched the untracked file: %q", branch, body)
+		}
+	}
+}
+
+func TestReset_GitErrors(t *testing.T) {
+	ctx := context.Background()
+	bare := testgit.Bare(t, "main", testgit.HarnessFiles)
+	dir := filepath.Join(t.TempDir(), "session")
+	if _, err := (Exec{}).Clone(ctx, bare, dir); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		fail func(args []string) bool
+	}{
+		{"fetch", func(a []string) bool { return a[0] == "fetch" }},
+		{"verify ref", func(a []string) bool { return a[0] == "rev-parse" && a[1] == "--verify" }},
+		{"reset", func(a []string) bool { return a[0] == "reset" }},
+		{"clean", func(a []string) bool { return a[0] == "clean" }},
+		{"checkout", func(a []string) bool { return a[0] == "checkout" }},
+		{"tip", func(a []string) bool { return a[0] == "rev-parse" && a[1] == "HEAD" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stubGit(t, func(args []string) (bool, string, error) {
+				if tc.fail(args) {
+					return true, "", errors.New("boom")
+				}
+				return false, "", nil
+			})
+			if _, err := (Exec{}).Reset(ctx, dir, "main"); err == nil || !strings.Contains(err.Error(), "boom") {
+				t.Errorf("err = %v, want boom", err)
+			}
+		})
+	}
+}
