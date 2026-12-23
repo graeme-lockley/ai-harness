@@ -47,12 +47,17 @@ Do **not** tick Tasks or Quality — those gates run later.
    before”. Quote every label, `A["type(scope): summary"]` — an unquoted `(scope)` breaks the
    diagram, and the `task-graph` gate fails it. No node does two things (code+docs of different packages is two nodes). If the
    graph has more than eight nodes, say so in Risks and keep the first slice shippable.
-5. **Declare dependencies.** Fill the frontmatter `depends_on` list with card ids or unique
-   prefixes this card builds on: every card named in Scope's `Builds on:`, plus any card whose
-   files or spec sections this one must build on. Leave it empty when none; never name a card
-   that is already `closed` (it is already in `main`). The appendix carries each dependency's
-   id, title, position, **Solution** and **Task graph**: read those plans before designing, so
-   you build on the declared dependency rather than a stale `main`.
+5. **Declare dependencies.** The frontmatter `depends_on` list holds **card ids or unique id
+   prefixes only** — never commit shas, branch names, PR numbers or issue numbers; those stay
+   in Scope's `Builds on:` line and contribute nothing to `depends_on`. Include every card
+   named in `Builds on:`, plus any card whose files or spec sections this one must build on.
+   Leave it empty when none; never name a card that is already `closed` (it is already in
+   `main`). The author's list is an assumption: the planner **may add or drop** entries, and
+   when it does it must record one line in **Approach** of the form
+   `Dependencies: added <id> because …; dropped <id> because …` so the human sees it at
+   `release`. The appendix carries each dependency's id, title, position, **Solution** and
+   **Task graph**: read those plans before designing, so you build on the declared dependency
+   rather than a stale `main`.
 6. **Tasks** is the graph in checklist form, same names, in an order that respects the edges.
    Leave every box unticked.
 7. **Acceptance** is what a reviewer can observe without reading your mind. Always include
@@ -77,5 +82,6 @@ If you cannot plan without implementing, write `{"outcome":"stuck","summary":"�
 ## Output
 
 Write `$HARNESS_OUTPUT` as JSON: `{"summary":"one line"}`. `estimate`, `kind`, `pr_title` and
-`depends_on` are frontmatter fields on the card file, not facts — edit them there. Keep `kind`
-as the card already has it unless it is wrong.
+`depends_on` are frontmatter fields on the card file, not facts — edit them there. Any change
+the planner makes to the author's `depends_on` list is also explained in Approach
+(`Dependencies: …`). Keep `kind` as the card already has it unless it is wrong.
