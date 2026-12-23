@@ -1,0 +1,773 @@
+# Web UI / UX
+
+Proposed. This is **presentation**: how the web client shows the API. It does not
+change the conceptual model, the architecture, or the wire. The spine still says
+clients hold no business logic; every mutation is an API call
+([conceptual design](conceptual-design.md)).
+
+The CLI and a future native client are out of scope here. They share operations,
+not chrome.
+
+## Purpose
+
+The web app is the operator's room: a live board of cards, the agent pool, and
+the human commands (submit, answer, restart, reorder). Today it works. It also
+looks like GitHub's developer chrome was pasted onto a Kanban. The target is
+the opposite of that: a **WOW**, Scandinavian, sophisticated surface — calm
+paper, one accent used as meaning, icons as a second language — that is
+**data-driven, AI-native, and visually rich**.
+
+This document:
+
+1. Audits what shipped (`ui/public/style.css`, `ui/src/html.js`, `ui/src/main.js`).
+2. Records what the best boards actually do, from first-party sources.
+3. Sets a visual and interaction language for *this* product, which is not
+   Jira, not Trello, and not Linear.
+
+## Three qualities
+
+These are product requirements on the presentation, not a mood. They change
+the face of the board. They do not change the chrome: linen, pine, receding
+header, no Primer, no Monday rainbow.
+
+**Data-driven.** The view is a function of the board snapshot and the card.
+Column chrome comes from `action.type`, `wip`, gate count, `full` — never from
+a hardcoded "plan is blue". Card chrome comes from `facts`, `running`,
+`awaiting`, `last_run`, `depends_on`, `waiting_on`, and the card body (task
+graph, checklists). Unknown fact keys still render, as a generic chip; known
+shapes (`branch`, `sha`, a URL) have a visual. Configuration text (`publish:
+keep`, the gate id list) is not standing copy. If the snapshot does not carry
+a field the face needs, the [API package](api/) changes first — see
+**Implementation notes**.
+
+**AI-native.** Agents are the default actors. The human is the releaser, the
+answerer, and the exception handler. A card in `doing` with a run in flight is
+a *studio*, not a ticket that happens to be blue: live elapsed, model, the
+step it is on, a ribbon of the log, interrupt within reach. The pool is seats
+of presence, not a count. Linear and Jira are human-coordination tools with
+optional automation; this board is the other way around.
+
+**Visually rich.** Richness is the work showing through, the Josef Frank
+exception made structural: diagrams, evidence, live ink, and relationship
+threads on a calm field — not more badges and not Unsplash. A plan card's
+cover is its task graph. A running card's cover is the log breathing. A
+landed card's cover is the short sha. Empty ready cards stay quiet; life is
+allowed to be dense.
+
+The earlier "title + one glyph, everything else waits" rule is **withdrawn**.
+It was the right critique of badge-soup and the wrong brief for this product.
+
+## This board is not a ticket tracker
+
+Colour and icons encode **pipeline state**, not generic priority/assignee/label.
+
+A column is an action + gates + optional publish, with a WIP limit and four
+sub-columns (`ready`, `doing`, `done`, `published`). Cards are allocated to
+**agent slots**. Humans answer at `human` steps. Facts, run logs, and the
+card's own diagrams *are* the picture.
+
+| What the eye should answer | How |
+|---|---|
+| Where is life? | Hero cards in `doing`: pine wash, breath, log ribbon, model |
+| What needs *me*? | Human-awaiting as ochre, with the step name and a Pass within reach |
+| What is stuck? | Failed as rust plus the `last_run` summary line, not a `failed` chip |
+| What is the evidence? | Fact vocabulary on the card (`branch`, `sha`, …); never JSON on the face |
+| How is the work shaped? | Task-graph / mermaid thumbnail when the body has one |
+| Who depends on whom? | Threads across the board, not a purple outline |
+| Can this column take more? | WIP as a vessel fill (`2 / 3`), not a `full` badge |
+| What is this column *for*? | Icon from `action.type`; gate count, not the gate id list |
+
+## Current experience
+
+Audited against the running UI (loopback, December 2026) and the source.
+
+### It is GitHub Primer
+
+`ui/public/style.css` is a hand-copied Primer light theme. Hex values match
+[Primer color primitives](https://primer.style/product/primitives/color/)
+almost 1:1:
+
+| Ours | Primer token | Hex |
+|---|---|---|
+| `body` background | `--bgColor-inset` / `--bgColor-muted` | `#f6f8fa` |
+| `body` / title text | `--fgColor-default` | `#1f2328` |
+| Header | `--bgColor-emphasis` | `#24292f` (we use this) |
+| Borders, buttons | `--borderColor-default` | `#d0d7de` / `#d1d9e0` |
+| Primary button | `--button-primary-bgColor-rest` | `#1f883d` |
+| Danger | `--bgColor-danger-emphasis` | `#cf222e` |
+| Running / accent | `--fgColor-accent` | `#0969da` |
+| Awaiting | `--bgColor-attention-muted` | `#fff8c5` / `#bf8700` |
+| Failed left rail | `--fgColor-danger` | `#cf222e` |
+| Published rail | `--fgColor-done` | `#8250df` |
+| Tab underline | Primer coral | `#fd8c73` |
+| Card flash | `--bgColor-attention-muted` | `#fff8c5` |
+
+Card markdown is [github-markdown-css](https://www.npmjs.com/package/github-markdown-css)
+(`github-markdown-light.css` copied at bundle time). Type is the system UI
+stack (`-apple-system, BlinkMacSystemFont, "Segoe UI"`). Icons are Unicode
+substitutes (`○ ◐ ✓ ⇪ ▶ ⚙ ⟳ ✕ ⇈ ↑ ↓`).
+
+That is why it reads as a backend engineer wrote it: it *is* GitHub's
+developer aesthetic, including the inverse header, the green primary, the
+red danger, and the issue-page drawer.
+
+### Surfaces
+
+- **Header.** 44px, dark, crowded: product name, `<select>` of
+  `owner/repo · board`, a `live`/`offline` pill, agent slots as grey/blue
+  chips (`#0 d69ee884 running 1m 32s`), a white `New card` button.
+- **Board.** Horizontal row of 248px wells on `#f6f8fa`. Holding columns
+  (draft, closed, stranded) are dashed. Pipeline columns dump the data model
+  into the heading: `agent · wip 3 · gates: not-main, has-commits, clean-tree,
+  coverage, race, golangci, govet, generated, runner-test, ui-test,
+  card-commits, facts-sha, push-branch, done · publish: keep`.
+- **Sub-columns.** Four labelled bands, always, even when empty
+  (`nothing waiting` / `nothing in progress` / `nothing done`), with a 3px
+  coloured rail. Empty bands dominate the viewport when the board is flowing
+  elsewhere.
+- **Cards.** White, 1px `#d0d7de`, 6px radius. Title + a wrap of chips: 8-char
+  id, `high`, `failed`, `▶ build`, `awaits review`, `wait N`, dependency
+  prefixes, `tries N`. Selected = 2px GitHub-blue outline. Hover = a grey
+  shadow. Move = yellow flash.
+- **Drawer.** Up to 62vw / 900px, GitHub-issue layout: title, `id · column ·
+  priority · rev N` meta line, a row of action buttons, a frontmatter HTML
+  table, then markdown. Tabs: Card / Edit / Log / Facts & run. Edit is a raw
+  YAML+markdown `<textarea>`. New card is a modal that asks for a template
+  name and a markdown body.
+
+### What already works
+
+The information architecture is honest, and some of the *data* is already
+on the wire: `CardRef` carries `facts`, `depends_on`, `waiting_on`,
+`running`, `awaiting`. The drawer already renders Mermaid from the body
+and follows the log over WebSocket. Sub-column icons are not colour-only.
+Elapsed time on a running slot is the one number that matters. None of
+that should be thrown away — it is currently labelled (chips, JSON, a
+fourth tab) instead of drawn.
+
+### Engineer-built tells (this UI, specifically)
+
+- Inverse GitHub header on a light board (two products glued together).
+- Every control at the same visual weight: `New card`, `⚙`, `live`, `#1 free`.
+- UUIDs, `rev N`, `wip ∞`, gate id lists, `publish: keep` as standing copy.
+- Status as a pile of badges instead of one mark.
+- `prompt("Agent slots:")` and `alert(err.message)` for pool resize and
+  errors.
+- `full` as a 10px orange chip on the column title.
+- Empty state as italic grey (`nothing here`).
+- No keyboard map beyond Escape; no command palette; no drag.
+- Markdown rendered as GitHub's readme, including Primer link blue `#0969da`.
+
+## Research
+
+Claims below are from first-party product docs, design systems, or the
+product's own engineering write-ups. Secondary roundups are not used as
+sources.
+
+### Cross-cutting patterns
+
+**Card anatomy is a stack, and the face is sparse.** Jira's default card is
+summary, then at most three extra fields, then type/priority/assignee — open
+the item for the rest
+([Customize cards](https://support.atlassian.com/jira-software-cloud/docs/customize-cards/)).
+Linear does not put descriptions on board cards; Space peeks, opening the
+issue shows properties
+([Board layout](https://linear.app/docs/board-layout)).
+Display properties (id, labels, time-in-status, …) are opt-in
+([Display options](https://linear.app/docs/display-options)).
+Trello treats the card as a brand object with a fixed order of cover, label
+dashes, title, badges
+([Trello visual brand guide](https://www.atlassian.com/blog/trello/the-how-and-why-behind-trellos-visual-brand-guide);
+[`<trello-card>` fields](https://developer.atlassian.com/cloud/trello/guides/components/card-components/)).
+
+**Columns are wells; movable cards are raised.** Atlassian's elevation model
+is explicit: the page canvas is `surface` (white); Kanban columns are
+`elevation.surface.sunken`; cards you can move are `surface-raised` +
+`shadow-raised`; column radius `xlarge` (12px), card radius `large` (8px)
+([Elevation](https://atlassian.design/foundations/elevation),
+[DESIGN.md](https://atlassian.design/DESIGN.md),
+[tokens](https://atlassian.design/components/tokens/all-tokens)).
+They warn against the drift of "grey page, white cards" as the *outermost*
+canvas — sunken is a well *inside* a white page.
+
+**WIP is a header fraction, then a column-level warning.** GitHub Projects
+shows count and limit on the column and highlights when exceeded; the limit
+does not hard-block
+([Board layout](https://docs.github.com/en/issues/planning-and-tracking-with-projects/customizing-views-in-your-project/customizing-the-board-layout)).
+Jira paints a column red at max and yellow at min
+([Configuring columns](https://confluence.atlassian.com/jirasoftware/configuring-columns-1688898410.html)).
+Neither dumps the workflow YAML into the heading.
+
+**Colour is a scarce accent in the products people call "designed", and a
+party in the rest.** Linear's 2024 rebuild generates light/dark from three
+LCH knobs — base, accent, contrast — and then *limits how much chrome (their
+blue) leaks into surfaces*, so the UI reads as neutral
+([How we redesigned the Linear UI](https://linear.app/now/how-we-redesigned-the-linear-ui)).
+The 2026 refresh is explicit: *don't compete for attention you haven't
+earned*; icons got smaller and lost coloured team backgrounds; borders were
+softened so "structure should be felt not seen"; the default palette moved
+from cool blue-grey toward a warmer grey that still feels crisp
+([A calmer interface](https://linear.app/now/behind-the-latest-design-refresh)).
+Trello, by contrast, chose bright cheerful colours on purpose to avoid
+"stodgy, dull" PM tools, and gave every hue ten Material-like weights
+([brand guide](https://www.atlassian.com/blog/trello/the-how-and-why-behind-trellos-visual-brand-guide)).
+monday.com is the control case: Kanban columns *are* saturated status
+headers (`Done`, `Working on it`, `Stuck`, `Live`) and "intuitive
+color-coding" is a marketing headline
+([Kanban feature](https://monday.com/features/kanban),
+[Kanban View](https://support.monday.com/hc/en-us/articles/360000661379-The-Kanban-View)).
+That is a valid product, and the opposite of this one.
+
+**Drag is physical, not playful.** Atlassian's DnD spec: implied-draggable
+cards, origin stays at 40% opacity, overlay elevation while dragging,
+preview at most 280×280, **no rotation except Trello at 4°**
+([Pragmatic drag and drop](https://atlassian.design/components/pragmatic-drag-and-drop/design-guidelines/)).
+
+**Density can be a zoom, not more badges.** Taiga documents four zooms
+(compact heat-map → expanded fields) as a personal setting
+([Kanban overview](https://community.taiga.io/t/the-5-min-kanban-module-overview/122)).
+That is the same axis as our compact-ready vs hero-doing faces.
+
+**Keyboard is a first-class view, not a hidden extra.** Linear's board shares
+shortcuts with list: `Cmd-B` layout, `X` select, `Opt-Shift-Up/Down` to top
+or bottom, `T` swimlanes, Space to peek, click-drag empty space to pan
+([Board layout](https://linear.app/docs/board-layout)).
+Plane's table layout advertises keyboard property edits
+([Layouts](https://docs.plane.so/core-concepts/issues/layouts)).
+
+**Empty groups are optional.** Linear lets you hide empty groups and hide
+columns; hidden columns remain drop targets at the far right.
+
+**Age-in-column is a first-class Kanban cue.** Jira's "days in column" dots
+are on by default for Kanban, because stagnation is the failure mode
+([Customize cards](https://support.atlassian.com/jira-software-cloud/docs/customize-cards/)).
+For this harness the analogue is *elapsed on a running agent* and *time
+waiting for a human* — not calendar days in `ready`.
+
+### Product notes (what to steal, what to refuse)
+
+| Product | Steal | Refuse |
+|---|---|---|
+| **Linear** | Receding chrome; LCH themes from three knobs; Mercury White `#F7F8F8` / Nordic Gray `#232326` ([brand](https://linear.app/brand)); peek; `Cmd-K` since 2019; keyboard parity; purpose-built, not a Lego kit ([Method](https://linear.app/method/introduction)) | Cloning Inter + indigo + dark-first. Linear is a US company with a Finnish designer-CEO ([press](https://linear.app/now/press)), not a Swedish HQ. We are light-paper, not Linear-night |
+| **Atlassian / Jira** | Four-plane elevation; card face = title + ≤3 extras; WIP as column colour/count; days-in-column as *one* extra signal | Left-edge rainbow for type/priority; JQL-coloured cards; Unsplash covers |
+| **Trello** | Card as a designed object with a fixed badge order; colourblind patterns on labels | Cheerful Material rainbow; image covers; 4° drag-tilt as personality |
+| **GitHub Projects** | Count/limit in the header; field visibility as a view option; slicing | Primer as *our* brand (we already have this, and it is the problem) |
+| **Plane** | Board + subgroup; display properties as a checklist the user can hide | Showing ID, estimate, labels, attachments, … all at once by default |
+| **Height** | Column as a pipeline; task identity as colour + icon (index excerpt of [product](https://height.app/product); **live fetch failed** Dec 2026) | A 10k-icon library as identity |
+| **Things 3** | "A simple white sheet of paper" so content leads; motion that you would miss if it vanished ([Cultured Code via TapSmart](https://www.tapsmart.com/features/the-classic-app-things/)) | Skeuomorphic booklets; GTD chrome |
+| **Craft** | Fluency and an animation *system*, not one-off CSS; refuse a backend-first UI culture ([Pragmatic Engineer](https://newsletter.pragmaticengineer.com/p/design-first-software-engineering)) | Custom engine as a vanity — we stay on the web stack |
+| **monday.com** | — | Colour *is* the board language (saturated status headers, 40 status colours). The documented anti-pattern for this product |
+| **ClickUp** | Their own warning: "Showing every available field slows scanning" ([Kanban setup](https://help.clickup.com/hc/en-us/articles/40674788220311-Set-up-a-Kanban-board-for-task-tracking)) | Default image covers + stacked fields + property icons |
+| **Superhuman Docs** | Canvas as paper *above* nav; brand colour is a moment, not selection chrome; warm cream panels ([Docs identity](https://blog.superhuman.com/docs-new-visual-identity/)) | Spending pine on every selected row |
+| **Taiga / WeKan / Focalboard** | Taiga: four zooms as a density axis; WIP warns but still allows; archive so done piles do not load | Using them as a visual north star. WeKan is every Kanban switch at once |
+
+### Scandinavian vocabulary
+
+Not "pastel IKEA". The sources are function, nature, light, and craft.
+
+Swedish design, per the Swedish Institute, combines **functionality,
+simplicity and sustainability**, with a "strong relationship to nature and
+materials" — wood, textile, glass used thoughtfully
+([sweden.se](https://sweden.se/culture/arts-design/swedish-design)).
+Ellen Key's *Skönhet för alla* (1899), as retold in SI's ten principles:
+light walls and muted tones give a sense of calm; every element a
+meaningful function
+([10 principles](https://ru.sweden.se/kultura/iskusstvo-i-dizajn/shvedskij-dizajn-10-glavnyh-principov)
+— SI Russian edition; no English twin found on sweden.se).
+Visit Sweden names the same spine: functionalism plus crafts heritage, love
+of nature, and **appreciation of light**; "the beauty of less is more";
+"every line has to be considered and the quality of material and
+craftsmanship has to be beyond reproach"
+([The enduring appeal of Swedish design](https://visitsweden.com/what-to-do/design-architecture/design/enduring-appeal-swedish-design/)).
+Gregor Paulsson's 1919 *Vackrare vardagsvara* ("more beautiful everyday
+objects") is the brief for this UI: the board is an everyday object and
+should be beautiful without becoming a gallery piece.
+
+The NGV's *Nordic Cool* wall texts put a usable list on it: craftsmanship,
+quality, humanity, **restraint**, respect for natural materials
+([Nordic Cool: Modernist Design](https://www.ngv.vic.gov.au/wp-content/uploads/2015/02/NordicCoolLabels-web.pdf)).
+They also record the necessary counterpoint: Josef Frank and Stig Lindberg
+refused monochrome functionalism. Frank's textiles for Svenskt Tenn put
+nature's colours on a calm interior — pattern as life, not as chrome. That
+is the colour *and richness* rule for us: **the work is the pattern**
+(diagrams, evidence, live log, threads); ochre is only the leaf that says a
+human must act. Linen stays the field. A painted dashboard is still wrong.
+
+Transferable rules:
+
+- **Light, not sterile.** Warm off-white, like paper in north light. Cool
+  GitHub grey (`#f6f8fa`) is fluorescent office, not a Swedish room.
+- **One deep accent.** Pine, fjord, or ink — not Primer's simultaneous
+  green, blue, purple, orange, red.
+- **Structure felt, not seen.** Hairlines and whitespace, not boxes in boxes.
+  Linear's 2026 phrasing is the same idea from a software house.
+- **Material.** Paper cards in a quieter well. Wood/stone/water as the
+  *metaphor* for tokens (pine, ochre, rust, ink), never as textures.
+- **Democratic everyday.** No luxury-for-its-own-sake. Beautiful because it
+  is the thing you look at for three hours.
+
+### Engineer-built anti-patterns (general)
+
+These are the moves that make a board look like an internal tool:
+
+1. System / GitHub fonts, GitHub markdown CSS, GitHub colours.
+2. Inverse dark header on a light app (chrome from a different product).
+3. UUIDs, ISO timestamps, `rev N`, raw enum names on the card face.
+4. A badge for every field the API returns.
+5. Thick `#ccc` borders and equal-weight buttons.
+6. Colour as chrome (primary green, danger red, accent blue, all at once).
+7. Empty states that apologise in italic.
+8. `prompt` / `alert` / `confirm` as UI.
+9. No keyboard map, no command palette, no empty-column collapse.
+10. Showing the configuration (gate id lists, publish type) as standing
+    paragraph text — as opposed to showing *live* evidence (the run's model,
+    the sha, the summary).
+11. Hiding the only data that matters behind `JSON.stringify` or a "raw" tab.
+
+We currently hit most of this list.
+
+## Direction
+
+Name: **linen and pine.** Light-first, warm grey, one living green, ochre
+only when a human is on the hook. Craft that you notice after a minute, then
+cannot unsee.
+
+### Principles
+
+1. **Don't compete for attention you haven't earned.** Linear's 2026 rule,
+   applied here: the board is the stage; the header, tabs, and meta recede.
+   Live work is allowed to compete. Chrome is not.
+2. **Colour means pipeline, never decoration.** Agent living = pine. Human
+   needed = ochre. Failed = rust. Command/mechanical = ink. Idle is colourless.
+3. **One *visual* per fact, never a badge pile.** A running card is not a
+   blue rail *and* a `▶ build` chip *and* a UUID pill. It is a pine wash, a
+   breath, elapsed time, and a log ribbon — one composition. A sha is a
+   gem, not `fact: sha` in a table.
+4. **The configuration is not the view; the evidence is.** Gate id lists,
+   `publish: keep`, and `rev N` wait. Facts, `last_run`, diagrams,
+   checklists, and dependency threads do not. Density follows sub-column:
+   `ready` is compact, `doing` is a studio, `done` is evidence-forward.
+5. **Icons are a second language.** Same optical size, same stroke, never
+   emoji, never colour-fills behind them. Lucide's rules are the craft
+   standard: 24×24, 2px stroke, round caps/joins, consistent weight, low
+   density ([design language](https://lucide.dev/contribute/icons/design-principles)).
+6. **Paper, not panels.** White (warm) page, sunken well, raised card. No
+   nested grey. Richness is ink on paper (diagrams, threads, type), not
+   extra chrome.
+7. **Motion is physical and short.** 120–180ms, ease-out, no bounce. A card
+   that starts running *breathes*; the log ribbon ticks. It does not flash
+   yellow.
+8. **Accessible without looking like a warning system.** Colour is never the
+   only cue (already true for sub-column rails). Focus rings match pine.
+   Contrast on linen must hold. Offer a later high-contrast theme the way
+   Linear does with a contrast knob.
+9. **The view is derived.** Column and card faces are computed from the
+   snapshot. No special-case paint for `plan` vs `build`. A new board
+   definition gets a correct-looking board for free.
+
+### Colour
+
+Generate from three LCH/OKLCH knobs, as Linear does: **base** (warm grey),
+**accent** (pine), **contrast**. Do not hand-author 40 hexes that drift.
+
+Proposed light defaults (starting point, to be tuned in the running UI — Linear
+had to iterate "go too warm and it looks muddy"):
+
+| Token | Role | Start (hex) | Notes |
+|---|---|---|---|
+| `--canvas` | Page | `#F6F3EE` | Warm paper. Not `#f6f8fa` |
+| `--well` | Column | `#EBE6DC` | Sunken, still warm |
+| `--card` | Card face | `#FFFdf8` | Paper |
+| `--ink` | Text | `#1F1C18` | Warm black |
+| `--muted` | Secondary | `#6F6A63` | Stone |
+| `--faint` | Empty, hints | `#9A948C` | |
+| `--hairline` | Borders | `#E4DFD6` | Structure felt |
+| `--pine` | Agent living, focus, primary | `#2F5D50` | Deep, not GitHub `#1f883d` |
+| `--pine-soft` | Running wash | `#DCE8E3` | |
+| `--ochre` | Human awaiting | `#B8873A` | The Frank leaf |
+| `--ochre-soft` | Awaiting wash | `#F4E9D2` | |
+| `--rust` | Failed | `#9C4A32` | Terracotta, not `#cf222e` |
+| `--fjord` | Command / mechanical | `#3D5568` | Quiet blue-grey |
+| `--moss` | Done, passed, live-ok | `#5A7A4E` | Receding success |
+
+Rules:
+
+- **Header is canvas**, not inverse black. Connection healthy is a 6px pine
+  dot on the mark, or nothing. Offline is rust, labelled.
+- **Primary button is pine**, not GitHub green. Danger is rust *text* on a
+  ghost button until hover; filled rust is for the one irreversible act
+  (delete draft).
+- **No purple.** Published is a small up-arrow icon, not `#8250df`.
+- **No Primer blue.** Links in card bodies are ink + underline, or pine.
+- **High priority** is a 6px ochre dot before the title, not a `high` chip.
+  Normal priority is nothing.
+- **WIP full** darkens the well a step and sets the fraction in rust. No
+  `full` badge.
+
+Josef Frank exception: ochre is scarce (human attention). Diagrams, threads,
+and live logs are allowed to be abundant — they are the pattern on the
+linen, not a second accent. If more than a handful of cards await a human,
+the header grows a count (`3 need you`) and each card keeps a single ochre
+pin.
+
+### Type
+
+One grotesque, well set. Not Inter (Linear), not system UI (GitHub), not a
+display face shouting on cards.
+
+- **UI and card titles:** [Schibsted Grotesk](https://fonts.google.com/specimen/Schibsted+Grotesk)
+  (SIL OFL; drawn for the Norwegian media house). 13px UI, 13px card title at
+  weight 500, 11px meta, 12px column name at 500 with slight tracking.
+- **IDs, facts, logs, YAML:** a tabular mono. `ui-monospace` is acceptable;
+  IBM Plex Mono is the designed alternative.
+- **Tabular lining figures** on WIP, elapsed, counts, slot indices.
+- Column titles are **display names** (`Plan`, `Release`, `Build`), never
+  the raw id with a Unicode arrow.
+
+If Schibsted Grotesk is rejected (licensing, metric, or "too newspaper"),
+the fallback is **Source Serif 4 is wrong**; stay grotesque:
+[Manrope](https://fonts.google.com/specimen/Manrope) or a licensed Northern
+European face (Söhne, National 2, LL Brown). Do not pick Geist or Inter —
+those are someone else's product.
+
+### Icons
+
+Lucide, 16px in chrome, 14px on cards, `stroke-width` 1.75 at 16px so they
+match Schibsted's weight. One optical size in a given row. No emoji, no
+filled-on-coloured-square.
+
+| Meaning | Icon (Lucide name) | Colour |
+|---|---|---|
+| Column action `agent` | `sparkles` | pine when doing, ink otherwise |
+| Column action `human` | `hand` | ochre if any card awaits, ink otherwise |
+| Column action `command` | `terminal` | fjord / ink |
+| Column gates-only | `gate` / `shield-check` | ink |
+| Publish `land` | `git-merge` | ink |
+| Sub `ready` | `circle` | faint |
+| Sub `doing` | `circle-dot` | pine |
+| Sub `done` | `check` | moss |
+| Sub `published` | `upload` | ink |
+| Running (on card) | breath + log ribbon; not `▶ build` | pine |
+| Awaiting human | `bell` or ochre pin | ochre |
+| Failed | `x` in a circle, 12px | rust |
+| Fact `branch` | `git-branch` | ink |
+| Fact `sha` | no icon; 7 tabular glyphs | ink |
+| Depends-on unresolved | thread + `link-2` in the drawer | ochre thread |
+| Agent slot free | empty ~28px seat | hairline |
+| Agent slot held | same seat + pine breath + elapsed | |
+| WIP | occupancy wash; the fraction *is* the icon | pine → rust at limit |
+| Connection live | none | |
+| Connection down | `unplug` | rust |
+
+Never sit an icon on a coloured pill unless it is the agent-slot occupied
+state. Linear's 2026 refresh removed coloured icon backgrounds for a reason.
+
+### Surfaces and elevation
+
+Follow Atlassian's four planes, with our warmer tokens:
+
+| Plane | Use |
+|---|---|
+| Canvas (`--canvas`) | Page, header |
+| Sunken (`--well`) | Columns |
+| Raised (`--card` + 1px hairline + `0 1px 2px rgba(31,28,24,0.06)`) | Cards |
+| Overlay (card + `0 8px 24px rgba(31,28,24,0.12)`) | Drawer, dialogs, command palette |
+
+Radius: columns 12px, cards 8px, controls 8px, pills (rare) 999px. Drawer
+is a sheet from the right with no 62vw grab — `min(42rem, 100% - 2rem)`,
+hairline left edge, no drop-shadow wall. Overlay, not "GitHub enterprise
+panel".
+
+### Motion
+
+| Event | Motion |
+|---|---|
+| Card selected | Hairline → pine focus ring, 120ms |
+| Card starts running | Grows to hero height 220ms; pine wash; breath 2.4s linear |
+| Log ribbon | New lines fade in; pin to bottom; `prefers-reduced-motion` = static last line |
+| Card moves column | FLIP 220ms ease-out; no yellow flash |
+| Drawer open | 200ms ease-out translateX; respect `prefers-reduced-motion` |
+| WIP hits limit | Well darkens 160ms |
+| Agent slot take/release | Cross-fade 160ms |
+| Dependency threads | Stroke draw 180ms on hover/select |
+| Drag | Origin stays, 40% opacity; overlay on the ghost; **no tilt** |
+
+No `flash` keyframe. No bounce. No Trello 4° tilt. No confetti.
+
+### Fact vocabulary
+
+Facts are evidence. They get a visual registry, not `fact: k` in a table.
+The registry is data-driven from the key (and, when obvious, the value
+shape). Unknown keys still render.
+
+| Key / shape | On the card | In the drawer |
+|---|---|---|
+| `branch` | git-branch icon + short name | copyable full ref |
+| `sha` | 7-char tabular gem | copyable full, `is on main` when the land evidence holds |
+| URL value | link icon, host only | full URL |
+| `awaiting` / current step | already a state mark | step in the column's stepper |
+| everything else | muted key, truncated value | definition list |
+
+Do not invent fact keys in the UI. The coordinator writes them; the view
+only knows how to *show* them.
+
+### Card anatomy (north star)
+
+Density follows sub-column. Same object, three faces.
+
+**Ready (compact)** — waiting work, cheap to scan:
+
+```
+┌──────────────────────────────────┐
+│  ·  Title of the card            │  · = ochre iff high
+│  ⎯⎯⎯⎯  3/8                       │  checklist or step, if any
+│                     sha · 2 →    │  known facts + dep count
+└──────────────────────────────────┘
+```
+
+**Doing (hero)** — the AI-native studio. WIP is small, so these may be
+taller. This is the WOW:
+
+```
+┌──────────────────────────────────┐
+│  ◎  Title                        │  pine breath + title
+│  cheap · action · 12m 04s        │  model · step · elapsed
+│                                  │
+│  ┌────────────────────────────┐  │
+│  │  mermaid / task graph      │  │  cover: diagram if present,
+│  │  or last 3 log lines       │  │  else the live log ribbon
+│  └────────────────────────────┘  │
+│  ████████░░  4/7 gates           │  stepper from the column
+│  branch  sha  ·  1 →             │  fact gems
+└──────────────────────────────────┘
+```
+
+**Done / published (evidence)** — what landed, not that it is "done":
+
+```
+┌──────────────────────────────────┐
+│  Title                           │
+│  ✓  sha  branch                  │  moss check + fact gems
+│  last_run summary, one line      │  receding, two lines max
+└──────────────────────────────────┘
+```
+
+**Failed** is the done face with rust instead of moss, plus the summary
+that tells you *why* (`last_run.summary` / unmet gate lines). Attempts
+as `×2` only when > 1.
+
+**Awaiting human** is the hero face with ochre instead of pine, the step
+name (`release`, `review`, a gate id as a display name), and Pass/Fail
+within the peek — not buried behind a dialog until the operator commits.
+
+Hidden until hover, copy, or drawer: UUID, `rev N`, the word `high`,
+raw gate ids. Space peeks the hero face for a compact card.
+
+Selected card: pine ring. Dependencies are **threads**: a hairline from
+this card to each `depends_on` (pine if closed, ochre if `waiting_on`).
+That is the visually rich replacement for a purple box-shadow. Cards
+without edges stay still.
+
+Linear's "descriptions are not on cards" is **refused**. The description
+here is a task graph and a live run. Those belong on the face.
+
+### Column anatomy
+
+```
+  Plan                         2 / ∞
+  ✦ agent          ○0  ◐2  ✓0  ⇪0
+  ▓▓▓░░░░░░░░░░░░               ← occupancy wash from wip
+  ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈
+  [hero cards in doing]
+  [ready, compact]
+```
+
+- Title + tabular WIP. Occupancy is a wash in the well (data: count /
+  wip). Unlimited columns have no wash.
+- Action type as the Lucide mark + a single word, derived from
+  `action.type`. Gate *count* in the stepper tooltip; not the id list.
+- **Empty sub-columns collapse.** Doing, when present, is the visual
+  centre and is allowed to take height for hero cards.
+- Holding columns stay quiet. Closed collapses toward a count + recent
+  titles; 28 stacked Primer cards is a filing cabinet.
+
+### Agent pool
+
+The pool is the heartbeat. It is a presence strip, not a GitHub label row.
+
+- N seats in the header, ~28×28, hairline. Free seats are empty paper.
+- Held seats show: pine breath, tabular elapsed, and on hover (or always
+  if N ≤ 4) the card title truncated. Click opens the card as a hero
+  drawer on the live log.
+- The occupied seat and the hero card on the board are the same object
+  visually (same breath, same elapsed). Do not repeat the UUID in both.
+- Model is on the card, not on the seat.
+- Resize is a command (`a` then a number) or a stepper, never `prompt()`.
+- Interrupt, if the API allows it, is on the hero card and in the
+  palette, not a hidden slot menu.
+
+### Drawer
+
+A studio sheet, not a GitHub issue. When the card is running, the log is
+part of the first surface, not a fourth tab you have to remember.
+
+1. Title; receding line: column · sub-column · template. Id is a copyable
+   glyph.
+2. **Live region** (if `running` or just-ended): log ribbon + model +
+   elapsed + Interrupt. This is the AI-native pane.
+3. **Actions** as a quiet toolbar. Primary is the one next human act
+   (Pass, Submit, Restart). Reorder is drag or keyboard.
+4. **Body**: markdown + mermaid at full size, designed (not
+   `github-markdown-css`). Fields as a definition list. **Evidence** is
+   the fact vocabulary, not `fact: k` table rows.
+5. **Edit**: the file, same type, sticky `⌘S`. Stale revision is an
+   inline banner.
+6. **Run**: a timeline of `last_run` (and, when the API offers history,
+   the events). Summary, outcome, attempt, model, log path as a
+   designed record. Never `JSON.stringify`.
+
+Tabs recede. If the card is running, Log is the default tab; otherwise
+Body. Primer coral underline is gone.
+
+Peek (`Space`) is a floating hero card: diagram or log + Pass if
+awaiting, without committing to the sheet.
+
+New card: title + template chips. Raw markdown is an advanced
+disclosure. Creating opens Edit.
+
+### Empty states
+
+Empty is a designed sentence, not italic grey.
+
+- Board with no projects: "Nothing is served. Add a project from the CLI."
+- Empty `doing` in an agent column: omit the band.
+- Empty draft: "New card starts here."
+- Empty closed: omit the column.
+- Log with no run: "This card has not run yet."
+
+No humour. No mascots. Craft, not cute.
+
+### Keyboard (v1)
+
+Parity with the mouse for the verbs we already have.
+
+| Key | Action |
+|---|---|
+| `⌘K` / `Ctrl-K` | Command palette (open card, new card, resize pool, pass/fail, restart) |
+| `j` / `k` | Next / previous card in the column |
+| `h` / `l` | Adjacent column |
+| `Enter` | Open drawer |
+| `Space` | Peek (hover card, no drawer) |
+| `Escape` | Close peek / drawer / palette (keep unsaved-edit guard) |
+| `⌘S` | Save edit |
+| `⌘Enter` | Submit draft / Pass when awaiting |
+| `[` / `]` | Reorder up / down |
+| `g` then `c` | Jump to closed |
+
+Document this on a `?` overlay. Linear's lesson: board and list share a
+map; we have one view, so one map.
+
+### What we will not copy
+
+- Trello cheerful palettes, drag-tilt, Unsplash covers. **Do** steal the
+  *idea* of a cover: ours is generated from the card (task graph, live log,
+  sha), never from a stock photo.
+- Jira left-strip rainbow.
+- Linear dark-first indigo, Inter Display, "descriptions are not on cards".
+- Monday rainbow columns and equal-loud everything. Visually rich ≠
+  colourful chrome.
+- GitHub Primer, including `github-markdown-css` as the card body.
+- A second view (list, timeline, calendar). This product *is* the board.
+  Richness happens *on* the board.
+
+## Implementation notes
+
+Out of scope for this document to land; constraints for whoever does:
+
+- **Presentation may need snapshot fields the board face visualises.**
+  `CardRef` already carries `facts`, `depends_on`, `waiting_on`, `running`,
+  `awaiting`, `failed`, `attempts`. It does **not** carry `last_run`, body
+  / diagram, checklist progress, or the column step index. Hero cards
+  cannot be honest without some of that. Options, in order of preference:
+  1. Enrich `CardRef` (API package first) with a small `last_run` summary
+     (`model`, `outcome`, `summary`, `started_at`, `ended_at`, `step`,
+     `kind`) and a `diagram: boolean` or similar.
+  2. Lazy `GET /cards/{id}` for cards in `doing` only (WIP keeps N small)
+     and cache against the board `seq`.
+  3. Do not scrape markdown on the client to fake evidence the snapshot
+     omitted.
+- **100% UI coverage remains.** `ui/test/style.test.ts` currently pins Primer
+  hexes, 248px columns, 44px header, and Unicode sub-icons. Those tests
+  change with the tokens, they do not get weaker. Hero-card HTML needs
+  tests for each face (ready / doing / done / failed / awaiting).
+- **Replace `github-markdown-css`** with a small card-body stylesheet using
+  the same tokens. Keep DOMPurify + strict Mermaid
+  (`ui/src/main.js`). Mermaid on the *board* (thumbnails) uses the same
+  chunk and the same sanitiser.
+- **Tokens live in CSS custom properties** on `:root`, named by role
+  (`--pine`, `--well`), not by Primer (`--bgColor-accent-emphasis`).
+- **Lucide** via a bundled subset, not a CDN, not the whole set in RAM.
+- **Column width** may grow for hero cards (something like 280–320px) so
+  a diagram and a log ribbon can exist. The current 248px is Primer-issue
+  sized and is too tight for this language.
+- Light is v1. Dark is a later generation from the same three knobs, not a
+  second hand-authored sheet.
+
+## Open decisions
+
+- Typeface: Schibsted Grotesk vs a licensed Northern European grotesque.
+  Settle in the first visual slice by looking at it next to real cards.
+- Collapse-empty-sub-columns: yes for v1 of this language (recommended),
+  or keep always-visible bands for teaching the model. The CSS tests today
+  assume always-visible bands.
+- Peek (`Space`) vs only the drawer. Recommended: both, with peek = hero
+  face.
+- Command palette: v1 or v1.1. Recommended: v1, because it replaces
+  `prompt` / `alert` and is the AI-native home for interrupt / pass.
+- How hero cards get `last_run` and diagrams: enrich `CardRef` vs lazy
+  fetch. Recommended: enrich `CardRef` with a short run summary; lazy-fetch
+  the body only when a diagram thumbnail is needed.
+- Dependency threads as SVG across the scroller vs highlight-only. Threads
+  are the visually rich default; fall back to rings if the scroller makes
+  edges unreadable.
+- Dark theme: not v1.
+- Holding-column treatment for 28+ closed cards: collapse vs virtualised
+  stack. Settle when closed is measured against a real night's board.
+
+## Sources
+
+- Linear — [Board layout](https://linear.app/docs/board-layout),
+  [Display options](https://linear.app/docs/display-options),
+  [Brand](https://linear.app/brand),
+  [Method](https://linear.app/method/introduction),
+  [Press](https://linear.app/now/press),
+  [Command menu](https://linear.app/changelog/2019-12-18-new-command-menu),
+  [How we redesigned the Linear UI (2024)](https://linear.app/now/how-we-redesigned-the-linear-ui),
+  [A calmer interface (2026)](https://linear.app/now/behind-the-latest-design-refresh)
+- Atlassian — [Elevation](https://atlassian.design/foundations/elevation),
+  [DESIGN.md](https://atlassian.design/DESIGN.md),
+  [Tokens](https://atlassian.design/components/tokens/all-tokens),
+  [DnD](https://atlassian.design/components/pragmatic-drag-and-drop/design-guidelines/),
+  [Jira customize cards](https://support.atlassian.com/jira-software-cloud/docs/customize-cards/),
+  [Jira configure columns](https://support.atlassian.com/jira-software-cloud/docs/configure-columns/),
+  [Trello card component](https://developer.atlassian.com/cloud/trello/guides/components/card-components/),
+  [Trello brand guide](https://www.atlassian.com/blog/trello/the-how-and-why-behind-trellos-visual-brand-guide)
+- GitHub — [Projects board layout](https://docs.github.com/en/issues/planning-and-tracking-with-projects/customizing-views-in-your-project/customizing-the-board-layout),
+  [Primer color](https://primer.style/product/primitives/color/)
+- Plane — [Layouts](https://docs.plane.so/core-concepts/issues/layouts),
+  [Display options](https://docs.plane.so/core-concepts/issues/display-options)
+- Height — [Product](https://height.app/product) (live fetch failed, Dec 2026)
+- monday.com — [Kanban](https://monday.com/features/kanban),
+  [Kanban View](https://support.monday.com/hc/en-us/articles/360000661379-The-Kanban-View)
+- ClickUp — [Kanban setup](https://help.clickup.com/hc/en-us/articles/40674788220311-Set-up-a-Kanban-board-for-task-tracking)
+- Taiga — [Kanban overview](https://community.taiga.io/t/the-5-min-kanban-module-overview/122)
+- Superhuman — [Docs identity](https://blog.superhuman.com/docs-new-visual-identity/)
+- Lucide — [Design language](https://lucide.dev/contribute/icons/design-principles)
+- Scandinavian — [Swedish design (sweden.se)](https://sweden.se/culture/arts-design/swedish-design),
+  [Visit Sweden](https://visitsweden.com/what-to-do/design-architecture/design/enduring-appeal-swedish-design/),
+  [SI 10 principles](https://ru.sweden.se/kultura/iskusstvo-i-dizajn/shvedskij-dizajn-10-glavnyh-principov),
+  [NGV Nordic Cool](https://www.ngv.vic.gov.au/wp-content/uploads/2015/02/NordicCoolLabels-web.pdf)
+- Craft / Things — [Pragmatic Engineer on Craft](https://newsletter.pragmaticengineer.com/p/design-first-software-engineering),
+  [Cultured Code on Things 3](https://www.tapsmart.com/features/the-classic-app-things/)
+- This repo — `ui/public/style.css`, `ui/public/index.html`, `ui/src/html.js`,
+  `ui/src/main.js`, `ui/package.json`, `ui/test/style.test.ts`

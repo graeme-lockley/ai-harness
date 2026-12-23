@@ -1,8 +1,9 @@
 # Docs
 
 Three design documents, in order of abstraction, plus a separate **API package** that is the
-normative wire contract. Each design document constrains the next. Architecture and technical
-design **reference** the API package; they do not re-specify every operation in prose.
+normative wire contract, a **runner protocol**, and a **web UI / UX** document for presentation.
+Each spine document constrains the next. Architecture and technical design **reference** the API
+package; they do not re-specify every operation in prose. UI/UX does not constrain the spine.
 
 | Document | Answers | Status |
 |---|---|---|
@@ -11,9 +12,11 @@ design **reference** the API package; they do not re-specify every operation in 
 | [Technical design](technical-design.md) | How is each part built? Language, process model, persistence, concurrency, and how the server realises the wire packages. | Accepted — Go + TS runner; **SQLite + goose** store ([ADR-0007](adr/0007-sqlite-goose-store.md)); infra target, not v0; product surface by slice |
 | **[API package](api/)** (`docs/api/`) | Client ↔ server wire. Framework first; endpoints by slice ([ADR-0004](adr/0004-incremental-api-package.md)). | Shipped HTTP paths, schemas and WebSocket channels; [api/README.md](api/README.md) is the live catalogue |
 | **[Runner protocol](runner/)** (`docs/runner/`) | Server ↔ spawned Pi runner wire ([ADR-0006](adr/0006-typescript-pi-runner-wire.md)). | Shipped sync and async messages; [runner/README.md](runner/README.md) is the live catalogue |
+| **[Web UI / UX](ui-ux.md)** | How the web client presents the API: visual language, card/column anatomy, colour, icons, keyboard. Data-driven, AI-native, visually rich. Not the wire and not the domain model. | Proposed — linen-and-pine chrome; hero cards for live work; current UI is GitHub Primer |
 
-There is no UI design document. How CLI, web, or native clients present the API is outside this
-spine.
+Presentation is outside the conceptual / architecture / technical spine. The web
+client still holds no business logic; this document only constrains how it looks
+and behaves. The CLI and native clients are out of scope there.
 
 ## Where the API is designed
 
@@ -54,7 +57,9 @@ running agents, run logs (`-f`). Carried over **WebSocket**; **AsyncAPI** define
 The conceptual design is the reference for the domain. The API package is the reference for the
 wire. Architecture and technical design may add detail but may not contradict conceptual
 invariants or the API package. If an invariant has to change, it changes in the conceptual
-design first. If the wire has to change, it changes in the API package first.
+design first. If the wire has to change, it changes in the API package first. If the web client's
+look and feel has to change, it changes in [Web UI / UX](ui-ux.md); that must not invent
+operations or fields.
 
 ## What each is not
 
@@ -68,6 +73,8 @@ design first. If the wire has to change, it changes in the API package first.
 - **Technical design** is not operational documentation: no runbooks, no dashboards. It is not a
   second copy of the OpenAPI/AsyncAPI specs.
 - **API package** is not domain narrative and not deployment architecture. It is the wire only.
+- **Web UI / UX** is not the conceptual model and not the wire. It does not invent commands or
+  fields. It is how the web client presents what the API already offers.
 
 ## Architecture decision records
 
