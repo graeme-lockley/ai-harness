@@ -260,3 +260,9 @@ func TestNoHarnessServerCommandInDocs(t *testing.T) {
 	assertAbsent(t, "docs/technical-design.md", "on freshen, land, predicates")
 	assertContains(t, "docs/technical-design.md", "harness-server", "Do not block module init or `/health` on freshen, predicates, history, or forge split.")
 }
+
+func TestADR0002UsesPooledWorkspacePath(t *testing.T) {
+	const rel = "docs/adr/0002-land-in-workspace-repos-pull-only.md"
+	assertContains(t, rel, "workspaces/<owner>/<repo>/ws<n>", "ADR-0003")
+	assertAbsent(t, rel, "workspaces/<project>/<card>/")
+}

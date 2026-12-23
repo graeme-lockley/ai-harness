@@ -9,8 +9,9 @@ current.
 
 ## Context
 
-The server keeps one clone per project under `repos/<project>/` for board definitions, and one
-full clone per card under `workspaces/…` for agent work. An earlier sketch treated
+The server keeps one clone per project under `repos/<project>/` for board definitions, and a
+pool of reusable full-clone workspaces under `workspaces/<owner>/<repo>/ws<n>`
+([ADR-0003](0003-reusable-project-workspaces.md)) for agent work. An earlier sketch treated
 `repos/<project>/` as both the definition surface and the place where `land` merged onto
 `main`. That puts a read-every-pass checkout and a mutating integrate on the same working
 tree.
@@ -20,7 +21,7 @@ tree.
 | Clone | Role |
 |---|---|
 | `repos/<project>/` | Definitions + mirror of remote `main`. Harness **fetch/pull** and **read** only. No merge, commit, push, or branch checkout. |
-| `workspaces/<project>/<card>/` | All product git actions for that card: agent work, push, PR prep, and coordinator **`land`**. |
+| `workspaces/<owner>/<repo>/ws<n>` (pooled, [ADR-0003](0003-reusable-project-workspaces.md)) | All product git actions for the card bound to that workspace: agent work, push, PR prep, and coordinator **`land`**. |
 
 After product reaches remote `main` (via `land`, an agent push, or a merged PR), the
 coordinator pulls `repos/<project>/` and confirms on-`main` evidence there.
