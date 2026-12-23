@@ -13,6 +13,7 @@ import {
   metaBits,
   short,
   subHTML,
+  waitingReasons,
   where,
 } from "../src/html";
 
@@ -289,6 +290,53 @@ describe("dependency chips, index and drawer lists", () => {
     expect(blocks).toContain("cccccccc Child");
     expect(blocksHTML(card({ id: "zzzzzzzz" }), index)).toBe("");
     expect(blocksHTML(card({ id: C }), new Map())).toBe("");
+  });
+
+  test("waitingReasons names a known dependency by title and an unknown ref as unknown", () => {
+    const board = depBoard();
+    const index = depIndex(board);
+    expect(waitingReasons(board.columns[0].doing[0], index)).toEqual([
+      { ref: B, id: B, label: "Open dep", position: "build / ready", known: true },
+      { ref: "ffffffff", id: null, label: "unknown: ffffffff", position: "", known: false },
+    ]);
+  });
+
+  test("waitingReasons falls back to the short id when a resolved card has no title", () => {
+    const board = {
+      columns: [{ id: "build", ready: [ref({ id: B, title: "" })], doing: [], done: [], published: [] }],
+      closed: [],
+    };
+    const index = depIndex(board);
+    expect(waitingReasons(card({ waiting_on: [B] }), index)).toEqual([
+      { ref: B, id: B, label: short(B), position: "build / ready", known: true },
+    ]);
+  });
+
+  test("waitingReasons calls an ambiguous prefix unknown", () => {
+    const one = "abcdef01-0000-0000-0000-000000000001";
+    const two = "abcdef01-0000-0000-0000-000000000002";
+    const board = {
+      columns: [
+        {
+          id: "deps",
+          ready: [ref({ id: one, title: "One" })],
+          doing: [ref({ id: two, title: "Two" })],
+          done: [],
+          published: [],
+        },
+      ],
+      closed: [],
+    };
+    const index = depIndex(board);
+    expect(waitingReasons(card({ waiting_on: ["abcdef01"] }), index)).toEqual([
+      { ref: "abcdef01", id: null, label: "unknown: abcdef01", position: "", known: false },
+    ]);
+  });
+
+  test("waitingReasons is empty when waiting_on is absent or empty", () => {
+    const index = depIndex(depBoard());
+    expect(waitingReasons(card(), index)).toEqual([]);
+    expect(waitingReasons(card({ waiting_on: [] }), index)).toEqual([]);
   });
 
   test("an ambiguous prefix stays unresolved", () => {

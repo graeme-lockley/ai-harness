@@ -77,6 +77,17 @@ function depList(title, ids, index) {
   return `<div class="deps"><strong>${title}</strong><ul>${ids.map((ref) => depItem(ref, index)).join("")}</ul></div>`;
 }
 
+// waitingReasons resolves each waiting_on ref against the board index into data, not markup.
+// A ref that matches no card (or is ambiguous) is unknown; a resolved card without a title
+// falls back to its short id.
+export function waitingReasons(card, index) {
+  return (card?.waiting_on || []).map((ref) => {
+    const [id, d] = depMatch(ref, index);
+    if (!d) return { ref, id: null, label: `unknown: ${short(ref)}`, position: "", known: false };
+    return { ref, id, label: d.title || short(id), position: d.position, known: true };
+  });
+}
+
 export function dependsHTML(card, index) {
   return depList("Depends on", card?.depends_on || [], index);
 }
