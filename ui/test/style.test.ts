@@ -141,6 +141,31 @@ describe("card faces", () => {
   });
 });
 
+describe("covers and ribbons", () => {
+  test("an empty cover collapses and a painted cover stays inside the card", () => {
+    expect(decl(".cover", "display")).toBe("flex");
+    expect(decl(".cover:empty", "display")).toBe("none");
+    expect(decl(".cover pre.mermaid", "max-width")).toBe("100%");
+    expect(decl(".cover pre.mermaid", "max-height")).toBe("120px");
+    expect(decl(".cover svg", "max-width")).toBe("100%");
+    expect(decl(".cover svg", "max-height")).toBe("120px");
+  });
+
+  test("progress is tabular and the ribbon is muted mono on one line", () => {
+    expect(decl(".cover-progress", "font-variant-numeric")).toBe("tabular-nums");
+    expect(decl(".ribbon", "font-family")).toContain("ui-monospace");
+    expect(decl(".ribbon", "color")).toBe("var(--muted)");
+    expect(decl(".ribbon", "white-space")).toBe("nowrap");
+    expect(decl(".ribbon", "overflow")).toBe("hidden");
+    expect(decl(".ribbon", "text-overflow")).toBe("ellipsis");
+  });
+
+  test("reduced motion keeps the ribbon static", () => {
+    const reduced = parseCSS(atRule(raw, "@media (prefers-reduced-motion: reduce)"));
+    expect(reduced.get(".ribbon")?.get("animation")).toBe("none");
+  });
+});
+
 
 describe("dependency threads", () => {
   test("the overlay covers the board without intercepting clicks", () => {
