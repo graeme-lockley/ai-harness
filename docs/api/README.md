@@ -71,6 +71,9 @@ store seq the snapshot was read at),
 (a card by id or unique prefix, with its rendered file, position, attempts, failed flag, the
 step it is running and its last run — a card gate's check is a `gate` run with no log, its
 summary listing what is unmet),
+**`GET /cards/{ref}/runs`** (the card's runs, newest first: `id`, `column`, `step`, `kind`,
+`attempt`, `started_at`, `ended_at`, `outcome`, `exit_code`, `model` and `has_log` — no summary,
+log path or log content; `[]` for a card with no runs),
 **`PUT /cards/{ref}/content`** (replace a card's content, in draft or in the flow; `running`
 while a command runs for it),
 **`POST /cards/{ref}/submit`** (move a draft to the bottom of its entry column's `ready`;
@@ -84,11 +87,12 @@ column's `ready`, releasing workspace and slot — and `facts` are merged into t
 other failed card goes back to its column's `ready`, releasing workspace and slot; `not_failed`
 otherwise), **`GET /agents`** (the agent slot pool, as `agents` in `/health`),
 **`PUT /agents`** (resize the pool live and save it to `server.yaml`; lowering it burns down)
-and **`GET /logs?card=|slot=`** (the end of a card's current or latest run log, at most 1 MiB).
+and **`GET /logs?card=|slot=|run=`** (the end of a card's current or latest run log, or one run's
+log by id, at most 1 MiB).
 
 Shipped AsyncAPI channels: **`/ws/board?project=&board=&since=`** (one board: a full snapshot,
 stamped with the store `seq`, whenever it changes after the client's `GET /boards` snapshot at
 `since`; checked before the upgrade with the REST error envelope; pinged every 30s; closed with
 1001, 1008, 1011 or 1013 as `asyncapi.yaml` describes), **`/ws/agents`** (the whole agent slot
-pool on connect and on every change) and **`/ws/logs?card=|slot=`** (one run log from its start
+pool on connect and on every change) and **`/ws/logs?card=|slot=|run=`** (one run log from its start
 as it grows, then an `end` message with the outcome and a 1000 close).

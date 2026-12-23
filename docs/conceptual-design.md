@@ -1327,6 +1327,8 @@ harness agents set <N>                             # pool size; lowering burns d
 harness status                                     # boards, columns, full/failed/waiting
 harness agents                                     # running agents and the card each holds
 harness logs <slot|card> -f                        # tail a run log
+harness logs --run <id> -f                         # tail one run's log by id
+harness runs <card>                                # list a card's runs, newest first
 harness answer <card> --pass|--fail --note "..." [--fact k=v]...  # human action/gate/publish + optional facts
 harness reorder <card> --top|--up|--down           # change rank inside a sub-column
 harness restart <card> [--to-action] [--fact k=v]...  # clear failed and attempts; in done retry only publish unless --to-action (back to ready, discards workspace); --fact merges facts
