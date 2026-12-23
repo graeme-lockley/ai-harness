@@ -67,6 +67,20 @@ columns:
       - { id: shape, type: card, require: { sections: [Scope] } }
 `
 
+// withDepsGate adds a deps column whose single gate requires closed dependencies.
+const withDepsGate = `id: build
+version: 1
+entry: intake
+columns:
+  - id: intake
+    wip: unlimited
+    action: { type: human }
+  - id: deps
+    wip: unlimited
+    gates:
+      - { id: dependencies, type: card, require: { closed: [depends_on] } }
+`
+
 func fc(id, priority, column, sub string, rank, step int) cards.FlowCard {
 	return cards.FlowCard{ID: id, Priority: priority, Position: cards.Position{Column: column, SubColumn: sub}, Rank: rank, Step: step}
 }
@@ -846,28 +860,57 @@ func waitFor(t *testing.T, ok func() bool) {
 	}
 }
 
-func TestNextMove_SkipsWaitingCard(t *testing.T) {
-	b := parse(t, withCardGate)
-	waiting := fc("w", "high", "intake", "doing", 0, 1)
-	waiting.DepsOpen = 1
-	if got, found := NextMove(b, []cards.FlowCard{waiting}, 0, 0); found {
-		t.Errorf("waiting card chosen: %+v", got)
+func TestNextMove_WaitsOnlyAtADependencyGate(t *testing.T) {
+	b := parse(t, withDepsGate)
+	shape := parse(t, withCardGate)
+	open := func(c cards.FlowCard) cards.FlowCard {
+		c.DepsOpen, c.DepsReason = 1, "waiting on d"
+		return c
 	}
-	// A waiting card still counts against WIP: the next column is full.
-	full := parse(t, twoHuman)
-	held := fc("x", "normal", "review", "doing", 0, 0)
-	held.DepsOpen = 1
-	published := fc("p", "normal", "intake", "published", 1, 0)
-	if got, found := NextMove(full, []cards.FlowCard{held, published}, 0, 0); found {
-		t.Errorf("waiting card did not hold WIP: %+v", got)
+	cases := []struct {
+		name  string
+		b     board.Board
+		flow  []cards.FlowCard
+		want  Move
+		found bool
+	}{
+		{"at the dependency gate with an open dependency waits", b, []cards.FlowCard{open(fc("a", "normal", "deps", "doing", 0, 0))}, Move{}, false},
+		{"at the dependency gate with dependencies closed checks", b, []cards.FlowCard{fc("a", "normal", "deps", "doing", 0, 0)}, Move{Check, "a"}, true},
+		{"ready with an open dependency starts", b, []cards.FlowCard{open(fc("a", "normal", "deps", "ready", 0, 0))}, Move{Start, "a"}, true},
+		{"human action with an open dependency leaves a ready card reachable", b, []cards.FlowCard{
+			open(fc("a", "normal", "intake", "doing", 0, 0)), fc("r", "normal", "intake", "ready", 1, 0),
+		}, Move{Start, "r"}, true},
+		{"human action past its steps with an open dependency finishes", b, []cards.FlowCard{open(fc("a", "normal", "intake", "doing", 0, 1))}, Move{Finish, "a"}, true},
+		{"shape gate with an open dependency checks", shape, []cards.FlowCard{open(fc("a", "normal", "intake", "doing", 0, 1))}, Move{Check, "a"}, true},
+		{"done card with an open dependency publishes", b, []cards.FlowCard{open(fc("a", "normal", "intake", "done", 0, 0))}, Move{Publish, "a"}, true},
+		{"published card with an open dependency pulls", b, []cards.FlowCard{open(fc("a", "normal", "intake", "published", 1, 0))}, Move{Pull, "a"}, true},
+	}
+	for _, tc := range cases {
+		got, found := NextMove(tc.b, tc.flow, 0, 0)
+		if got != tc.want || found != tc.found {
+			t.Errorf("%s: got %+v %v, want %+v %v", tc.name, got, found, tc.want, tc.found)
+		}
 	}
 }
 
-func TestNextMove_ChecksOnceDependencyClosed(t *testing.T) {
-	b := parse(t, withCardGate)
-	c := fc("a", "normal", "intake", "doing", 0, 1)
-	if got, found := NextMove(b, []cards.FlowCard{c}, 0, 0); !found || got != (Move{Check, "a"}) {
-		t.Errorf("not waiting: got %+v %v, want check", got, found)
+func TestNextMove_WaitingCardHoldsWIP(t *testing.T) {
+	b := parse(t, `id: build
+version: 1
+entry: intake
+columns:
+  - id: intake
+    wip: unlimited
+    action: { type: human }
+  - id: deps
+    wip: 1
+    gates:
+      - { id: dependencies, type: card, require: { closed: [depends_on] } }
+`)
+	held := fc("x", "normal", "deps", "doing", 0, 0)
+	held.DepsOpen = 1
+	published := fc("p", "normal", "intake", "published", 1, 0)
+	if got, found := NextMove(b, []cards.FlowCard{held, published}, 0, 0); found {
+		t.Errorf("waiting card did not hold WIP: %+v", got)
 	}
 }
 

@@ -8,7 +8,8 @@
 // an agent), waits in doing for each answer or dispatched command, then
 // is finished, published and pulled into its selected next column. Commands run on the
 // executor, off the loop; their results come back through the card resource, which wakes the
-// loop.
+// loop. Dependencies hold a card only at a card gate whose require names closed cards; in every
+// other position open or unresolved dependencies do not stop it.
 package coordinator
 
 import (
@@ -297,16 +298,32 @@ func (l *Loop) apply(ctx context.Context, m Move) error {
 	}
 }
 
+// waitingAtGate reports whether c is in doing at a column step that waits on closed
+// dependencies while at least one declared dependency is still open.
+func waitingAtGate(b board.Board, c cards.FlowCard) bool {
+	if c.Position.SubColumn != cards.Doing {
+		return false
+	}
+	col, _, ok := b.Column(c.Position.Column)
+	if !ok || !col.Workable() {
+		return false
+	}
+	steps := col.Steps()
+	return c.Step < len(steps) && steps[c.Step].WaitsOnDeps() && c.DepsOpen > 0
+}
+
 // NextMove picks the board's next transition: finish a card whose steps have all passed, then
 // check a card at a card gate, then dispatch the command a card in doing is at, then publish a done card (keeping its output, or
 // dispatching its publish command), then pull a published card into an open next column, then
 // start a ready card — in a column that runs commands or an agent only while one of the
 // project's free workspaces is left, and in an agent column only while an agent slot is free. A
 // command or agent is dispatched for a card without a workspace only while one is free, and an
-// agent for a card without a slot only while one is free. Failed cards, cards with a run in
-// flight and cards waiting on a dependency gate are never chosen, though they count against
-// WIP. Within each phase, cards are taken by priority (high first), then further right, then
-// nearer the top.
+// agent for a card without a slot only while one is free. Failed cards and cards with a run in
+// flight are never chosen, though they count against WIP. Dependencies hold a card back only
+// while it is in doing at a card gate whose require names closed cards and one of its declared
+// dependencies is not closed; in every other position open or unresolved dependencies do not
+// affect selection, and a waiting card still counts against WIP. Within each phase, cards are
+// taken by priority (high first), then further right, then nearer the top.
 func NextMove(b board.Board, flow []cards.FlowCard, freeWorkspaces, freeSlots int) (Move, bool) {
 	totals := map[string]int{}
 	index := map[string]int{}
@@ -318,7 +335,7 @@ func NextMove(b board.Board, flow []cards.FlowCard, freeWorkspaces, freeSlots in
 	for _, c := range flow {
 		if _, ok := index[c.Position.Column]; ok {
 			totals[c.Position.Column]++
-			if !c.Failed && !c.Running && c.DepsOpen == 0 {
+			if !c.Failed && !c.Running && !waitingAtGate(b, c) {
 				inBoard = append(inBoard, c)
 			}
 			continue
