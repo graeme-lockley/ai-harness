@@ -248,9 +248,8 @@ func (e Exec) Rebase(ctx context.Context, dir, branch string) (string, error) {
 			if idErr := identityError(err); idErr != nil {
 				return "", idErr
 			}
-			return "", fmt.Errorf("rebase of %s onto origin/main failed: %w", branch, err)
 		}
-		return "", fmt.Errorf("rebase of %s onto origin/main conflicts in: %s", branch, strings.Join(strings.Split(files, "\n"), ", "))
+		return "", conflicted(branch, files, err)
 	}
 	tip, err := runGit(ctx, e.Log, dir, "rev-parse", ref(branch))
 	if err != nil {
@@ -344,6 +343,15 @@ func (e Exec) unmerged(ctx context.Context, dir string) string {
 	return files
 }
 
+// conflicted is the error for a failed rebase of branch: the conflicted paths when git listed
+// any, else the rebase's own cause.
+func conflicted(branch, files string, cause error) error {
+	if files == "" {
+		return fmt.Errorf("rebase of %s onto origin/main failed: %w", branch, cause)
+	}
+	return fmt.Errorf("rebase of %s onto origin/main conflicts in: %s", branch, strings.Join(strings.Split(files, "\n"), ", "))
+}
+
 // conflict aborts a failed rebase of branch and describes it by its conflicted files. A rebase
 // that failed before starting (no identity, say) has nothing to list or abort, so both are best
 // effort and the rebase's own error is the description.
@@ -356,9 +364,8 @@ func (e Exec) conflict(ctx context.Context, dir, branch string, rebaseErr error)
 		if idErr := identityError(rebaseErr); idErr != nil {
 			return idErr
 		}
-		return fmt.Errorf("rebase of %s onto origin/main failed: %w", branch, rebaseErr)
 	}
-	return fmt.Errorf("rebase of %s onto origin/main conflicts in: %s", branch, strings.Join(strings.Split(files, "\n"), ", "))
+	return conflicted(branch, files, rebaseErr)
 }
 
 // identityError reports whether err is git refusing to act because the host has no committer
