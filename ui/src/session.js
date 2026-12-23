@@ -77,3 +77,45 @@ export function recheckPaths(openPaths = [], porcelain = []) {
   );
   return openPaths.filter((path) => dirtySet.has(path));
 }
+// View models for project session status and health models.
+export function sessionViewModel(status) {
+  if (!status || typeof status !== "object") {
+    return {
+      model: "",
+      branch: "",
+      dirty: 0,
+      live: false,
+      busy: false,
+      context: null,
+      startedAt: null,
+      lastActivity: null,
+    };
+  }
+
+  let context = null;
+  if (status.context && typeof status.context === "object") {
+    context = {
+      tokens: Number(status.context.tokens) || 0,
+      limit: Number(status.context.limit) || 0,
+      percent: typeof status.context.percent === "number" ? status.context.percent : 0,
+    };
+  }
+
+  return {
+    model: typeof status.model === "string" ? status.model : "",
+    branch: typeof status.branch === "string" ? status.branch : "",
+    dirty: Number(status.dirty) || 0,
+    live: Boolean(status.live),
+    busy: Boolean(status.busy),
+    context,
+    startedAt: status.started_at ? String(status.started_at) : null,
+    lastActivity: status.last_activity ? String(status.last_activity) : null,
+  };
+}
+
+export function sessionModels(health) {
+  if (!health || !Array.isArray(health.models)) {
+    return [];
+  }
+  return [...health.models];
+}

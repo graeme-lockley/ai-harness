@@ -26,6 +26,39 @@ export async function saveCard(ref, content, revision, opts) {
   return api("PUT", `/cards/${ref}/content`, body, opts);
 }
 
+export async function health(opts) {
+  return api("GET", "/health", undefined, opts);
+}
+
+export async function sessionStatus(project, opts) {
+  return api("GET", `/session?project=${encodeURIComponent(project)}`, undefined, opts);
+}
+
+export async function sessionSend(project, body, opts) {
+  return api("POST", `/session/messages?project=${encodeURIComponent(project)}`, body, opts);
+}
+
+export async function sessionAbort(project, opts) {
+  return api("POST", `/session/abort?project=${encodeURIComponent(project)}`, undefined, opts);
+}
+
+export async function sessionNew(project, opts) {
+  return api("POST", `/session/new?project=${encodeURIComponent(project)}`, undefined, opts);
+}
+
+export async function sessionCompact(project, opts) {
+  return api("POST", `/session/compact?project=${encodeURIComponent(project)}`, undefined, opts);
+}
+
+export async function sessionReset(project, branch, opts) {
+  const body = branch !== undefined && branch !== null ? { branch } : undefined;
+  return api("POST", `/session/reset?project=${encodeURIComponent(project)}`, body, opts);
+}
+
+export async function sessionModel(project, model, opts) {
+  return api("PUT", `/session/model?project=${encodeURIComponent(project)}`, { model }, opts);
+}
+
 export function isStale(err) {
   return err instanceof Error && err.message.startsWith("stale_revision:");
 }

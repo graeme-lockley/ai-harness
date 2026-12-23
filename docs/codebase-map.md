@@ -73,7 +73,7 @@ two-word command name (hyphenate it as `harness-server`) — a docs guard reject
 | `ui/src/quickopen.js` | Quick-open fuzzy search and capped server tree walk | `rank`, `matchAndSort`, `walk`, `quickopenHTML` | `bun test` pure | textRank ranking, bounded BFS |
 | `ui/src/runs.js` | Log tab run picker and timed run header vocabulary | run/picker builders | `bun test` pure | `main.js` owns sockets and timers |
 | `ui/src/seats.js` | Agent pool seat rules and stepper | `seatModel`, stepper helpers | `bun test` pure with injected clock/board | no per-card fetches |
-| `ui/src/session.js` | Session files API client and status reducer | `tree`, `file`, `status`, `diff`, `writeFile`, `statusReduce`, `recheckPaths` | `bun test` pure with mock fetch | pure adapter over `/session/*` and `/ws/session` |
+| `ui/src/session.js` | Session files, status, and health models adapter | `tree`, `file`, `status`, `sessionViewModel`, `sessionModels`, etc. | `bun test` pure with mock fetch | pure adapters and view models for `/session/*` and `/ws/session` |
 | `ui/src/tabs.js` | Tab-list model, kind registry and strip markup | `tabModel`, `openTab`, `closeTab`, `focusTab`, `reorderTabs`, `restoreTabs`, `tabStripHTML` | `bun test` pure | kinds registry leaves room for Chat/Files/file tabs |
 | `ui/src/threads.js` | Dependency-edge SVG geometry for the board overlay | `blocksOf`, edge/overlay helpers | `bun test` pure | `main.js` measures rects |
 | `ui/src/transcript.js` | Transcript entry rendering vocabulary | entry renderers | `bun test` pure | `main.js` appends incrementally |

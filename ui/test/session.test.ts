@@ -201,3 +201,87 @@ describe("recheckPaths", () => {
     expect(recheckPaths(["a"], [null, {}])).toEqual([]);
   });
 });
+import { describe, expect, test } from "bun:test";
+import { sessionModels, sessionViewModel } from "../src/session";
+
+describe("sessionViewModel", () => {
+  test("returns empty defaults when status is null, undefined, or not an object", () => {
+    const empty = {
+      model: "",
+      branch: "",
+      dirty: 0,
+      live: false,
+      busy: false,
+      context: null,
+      startedAt: null,
+      lastActivity: null,
+    };
+    expect(sessionViewModel(null)).toEqual(empty);
+    expect(sessionViewModel(undefined)).toEqual(empty);
+    expect(sessionViewModel("not an object")).toEqual(empty);
+  });
+
+  test("transforms a full status object correctly", () => {
+    const raw = {
+      project: "acme/repo",
+      model: "reasoning",
+      branch: "feat/cool",
+      dirty: 3,
+      live: true,
+      busy: true,
+      context: { tokens: 1200, limit: 8000, percent: 15.0 },
+      started_at: "2026-12-23T10:00:00Z",
+      last_activity: "2026-12-23T10:05:00Z",
+    };
+    expect(sessionViewModel(raw)).toEqual({
+      model: "reasoning",
+      branch: "feat/cool",
+      dirty: 3,
+      live: true,
+      busy: true,
+      context: { tokens: 1200, limit: 8000, percent: 15.0 },
+      startedAt: "2026-12-23T10:00:00Z",
+      lastActivity: "2026-12-23T10:05:00Z",
+    });
+  });
+
+  test("handles minimal status or non-numeric context / invalid fields gracefully", () => {
+    const raw = {
+      model: null,
+      branch: 123,
+      dirty: "abc",
+      live: 0,
+      busy: 1,
+      context: { tokens: "bad", limit: null, percent: "none" },
+      started_at: "",
+      last_activity: null,
+    };
+    expect(sessionViewModel(raw)).toEqual({
+      model: "",
+      branch: "",
+      dirty: 0,
+      live: false,
+      busy: true,
+      context: { tokens: 0, limit: 0, percent: 0 },
+      startedAt: null,
+      lastActivity: null,
+    });
+  });
+});
+
+describe("sessionModels", () => {
+  test("returns an empty array when health is null or models is missing", () => {
+    expect(sessionModels(null)).toEqual([]);
+    expect(sessionModels(undefined)).toEqual([]);
+    expect(sessionModels({})).toEqual([]);
+    expect(sessionModels({ models: "not-array" })).toEqual([]);
+  });
+
+  test("returns a copy of the models array when populated", () => {
+    const health = { models: ["fast", "reasoning"] };
+    const res = sessionModels(health);
+    expect(res).toEqual(["fast", "reasoning"]);
+    res.push("another");
+    expect(health.models).toEqual(["fast", "reasoning"]);
+  });
+});

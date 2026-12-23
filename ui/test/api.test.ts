@@ -1,5 +1,18 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { api, isStale, saveCard, wsURL } from "../src/api";
+import {
+  api,
+  health,
+  isStale,
+  saveCard,
+  sessionAbort,
+  sessionCompact,
+  sessionModel,
+  sessionNew,
+  sessionReset,
+  sessionSend,
+  sessionStatus,
+  wsURL,
+} from "../src/api";
 
 let server: ReturnType<typeof Bun.serve>;
 let origin: string;
@@ -27,6 +40,54 @@ beforeAll(() => {
       }
       if (url.pathname === "/api/boards") {
         return new Response(JSON.stringify({ boards: [] }), { headers: { "content-type": "application/json" } });
+      }
+      if (url.pathname === "/api/health" && req.method === "GET") {
+        return new Response(JSON.stringify({ status: "ok", models: ["fast"] }), {
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.pathname === "/api/session" && req.method === "GET") {
+        return new Response(JSON.stringify({ project: url.searchParams.get("project"), live: false }), {
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.pathname === "/api/session/messages" && req.method === "POST") {
+        return new Response(JSON.stringify({ project: url.searchParams.get("project"), body: await req.json() }), {
+          status: 202,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.pathname === "/api/session/abort" && req.method === "POST") {
+        return new Response(JSON.stringify({ aborted: true, project: url.searchParams.get("project") }), {
+          status: 202,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.pathname === "/api/session/new" && req.method === "POST") {
+        return new Response(JSON.stringify({ newSession: true, project: url.searchParams.get("project") }), {
+          status: 202,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.pathname === "/api/session/compact" && req.method === "POST") {
+        return new Response(JSON.stringify({ compacted: true, project: url.searchParams.get("project") }), {
+          status: 202,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.pathname === "/api/session/reset" && req.method === "POST") {
+        const text = await req.text();
+        const body = text ? JSON.parse(text) : null;
+        return new Response(JSON.stringify({ reset: true, project: url.searchParams.get("project"), body }), {
+          status: 202,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.pathname === "/api/session/model" && req.method === "PUT") {
+        return new Response(JSON.stringify({ model: (await req.json()).model, project: url.searchParams.get("project") }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
       }
       if (url.pathname === "/api/missing") {
         return new Response(JSON.stringify({ error: { code: "not_found", message: "no such card" } }), { status: 404 });
@@ -110,3 +171,49 @@ describe("wsURL", () => {
     expect(wsURL("/ws/logs?card=1", { protocol: "https:", host: "harness.example" })).toBe("wss://harness.example/ws/logs?card=1");
   });
 });
+
+describe("session api wrappers", () => {
+  test("health() fetches /health", async () => {
+    const res = await health({ origin });
+    expect(res).toEqual({ status: "ok", models: ["fast"] });
+  });
+
+  test("sessionStatus() fetches /session?project=", async () => {
+    const res = await sessionStatus("acme/tools", { origin });
+    expect(res).toEqual({ project: "acme/tools", live: false });
+  });
+
+  test("sessionSend() posts /session/messages?project=", async () => {
+    const res = await sessionSend("acme/tools", { text: "hello" }, { origin });
+    expect(res).toEqual({ project: "acme/tools", body: { text: "hello" } });
+  });
+
+  test("sessionAbort() posts /session/abort?project=", async () => {
+    const res = await sessionAbort("acme/tools", { origin });
+    expect(res).toEqual({ aborted: true, project: "acme/tools" });
+  });
+
+  test("sessionNew() posts /session/new?project=", async () => {
+    const res = await sessionNew("acme/tools", { origin });
+    expect(res).toEqual({ newSession: true, project: "acme/tools" });
+  });
+
+  test("sessionCompact() posts /session/compact?project=", async () => {
+    const res = await sessionCompact("acme/tools", { origin });
+    expect(res).toEqual({ compacted: true, project: "acme/tools" });
+  });
+
+  test("sessionReset() posts /session/reset?project= with or without branch", async () => {
+    let res = await sessionReset("acme/tools", undefined, { origin });
+    expect(res).toEqual({ reset: true, project: "acme/tools", body: null });
+
+    res = await sessionReset("acme/tools", "main", { origin });
+    expect(res).toEqual({ reset: true, project: "acme/tools", body: { branch: "main" } });
+  });
+
+  test("sessionModel() puts /session/model?project=", async () => {
+    const res = await sessionModel("acme/tools", "reasoning", { origin });
+    expect(res).toEqual({ model: "reasoning", project: "acme/tools" });
+  });
+});
+
