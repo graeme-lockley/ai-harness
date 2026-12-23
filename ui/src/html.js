@@ -88,6 +88,14 @@ export function waitingReasons(card, index) {
   });
 }
 
+export function waitTagHTML(card, index) {
+  const reasons = waitingReasons(card, index);
+  if (!reasons.length) return "";
+  const full = reasons.map((r) => (r.known ? `${r.label} · ${r.position}` : r.label)).join("; ");
+  const rest = reasons.length > 1 ? ` +${reasons.length - 1}` : "";
+  return `<span class="tag wait" tabindex="0" title="waiting on: ${esc(full)}">wait ${reasons.length} · ${esc(reasons[0].label)}${rest}<span class="wait-full">waiting on: ${esc(full)}</span></span>`;
+}
+
 export function dependsHTML(card, index) {
   return depList("Depends on", card?.depends_on || [], index);
 }
@@ -112,7 +120,8 @@ export function cardHTML(c, where, { selected, positions, index = new Map() }) {
   if (c.failed) tags.push(`<span class="tag fail">failed</span>`);
   if (c.running) tags.push(`<span class="tag run">▶ ${esc(c.running)}</span>`);
   if (c.awaiting) tags.push(`<span class="tag wait">awaits ${esc(c.awaiting)}</span>`);
-  if (c.waiting_on?.length) tags.push(`<span class="tag wait">wait ${c.waiting_on.length}</span>`);
+  const waiting = waitTagHTML(c, index);
+  if (waiting) tags.push(waiting);
   for (const ref of c.depends_on || []) tags.push(depChip(ref, index));
   if (c.attempts) tags.push(`<span class="tag">tries ${c.attempts}</span>`);
   return `<div class="${cls.join(" ")}" data-id="${c.id}"><div class="t">${esc(c.title)}</div><div class="m">${tags.join("")}</div></div>`;

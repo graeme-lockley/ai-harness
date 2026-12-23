@@ -14,6 +14,7 @@ import {
   short,
   subHTML,
   waitingReasons,
+  waitTagHTML,
   where,
 } from "../src/html";
 
@@ -266,10 +267,50 @@ describe("dependency chips, index and drawer lists", () => {
     expect(html).toContain(`<span class="dep ok" data-dep="${short(A)}" title="Done dep · closed">aaaaaaaa</span>`);
     expect(html).toContain(`<span class="dep wait" data-dep="${B}" title="Open dep · build / ready">bbbbbbbb</span>`);
     expect(html).toContain(`<span class="dep wait" data-dep="ffffffff" title="unknown ffffffff">ffffffff</span>`);
-    expect(html).toContain(`<span class="tag wait">wait 2</span>`);
+    const wait = `<span class="tag wait" tabindex="0" title="waiting on: Open dep · build / ready; unknown: ffffffff">wait 2 · Open dep +1<span class="wait-full">waiting on: Open dep · build / ready; unknown: ffffffff</span></span>`;
+    expect(html).toContain(wait);
     const board = boardHTML(depBoard(), ctx());
     expect(board).toContain(`title="Open dep · build / ready"`);
-    expect(board).toContain(`<span class="tag wait">wait 2</span>`);
+    expect(board).toContain(wait);
+  });
+
+  test("waitTagHTML names the first reason, counts the rest and escapes a hostile title", () => {
+    const board = depBoard();
+    const index = depIndex(board);
+    const single = waitTagHTML(card({ waiting_on: [B] }), index);
+    expect(single).toBe(
+      `<span class="tag wait" tabindex="0" title="waiting on: Open dep · build / ready">wait 1 · Open dep<span class="wait-full">waiting on: Open dep · build / ready</span></span>`,
+    );
+    const hostile = ref({ id: "eeeeeeee-1111-2222-3333-444444444444", title: `<img src=x onerror="alert(1)">` });
+    const hostileBoard = {
+      columns: [{ id: "build", ready: [hostile], doing: [], done: [], published: [] }],
+      closed: [],
+    };
+    const hostileIndex = depIndex(hostileBoard);
+    const html = waitTagHTML(card({ waiting_on: [hostile.id, "ffffffff"] }), hostileIndex);
+    expect(html).not.toContain("<img");
+    expect(html).toContain("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;");
+    expect(html).toContain("wait 2 · &lt;img");
+    expect(html).toContain("+1");
+  });
+
+  test("waitTagHTML is empty when nothing waits", () => {
+    const index = depIndex(depBoard());
+    expect(waitTagHTML(card(), index)).toBe("");
+    expect(waitTagHTML(card({ waiting_on: [] }), index)).toBe("");
+  });
+
+  test("cardHTML shows the waiting reason on the face and boardHTML passes the index", () => {
+    const board = depBoard();
+    const index = depIndex(board);
+    const html = cardHTML(board.columns[0].doing[0], "deps/doing", {
+      selected: null,
+      positions: new Map<string, string>(),
+      index,
+    });
+    expect(html).toContain(`wait 2 · Open dep +1`);
+    expect(html).toContain(`title="waiting on: Open dep · build / ready; unknown: ffffffff"`);
+    expect(boardHTML(board, ctx())).toContain(`title="waiting on: Open dep · build / ready; unknown: ffffffff"`);
   });
 
   test("dependsHTML lists resolved and unresolved dependencies, and blocksHTML lists dependents", () => {
