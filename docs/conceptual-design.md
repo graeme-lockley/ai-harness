@@ -607,13 +607,16 @@ Rules:
   requirement at once, and that list is what the retry prompt receives.
 - A `card` gate may require that the cards named by a list field — `require: { closed: [<field>] }` —
   are `closed`, so a card waits in its column until every card it depends on is closed. Unlike
-  every other result, this gate has a third outcome: **waiting**. A waiting card stays where it
-  is, counts no attempt, is not `failed`, binds no workspace and holds no agent slot; the
-  coordinator re-checks it on later passes, so it moves on as usual once every dependency is
-  `closed`. `closed` is the only column that satisfies the dependency; `failed`, `stranded`,
-  `draft` and every flow column keep it waiting. An entry that matches no card or more than one,
-  and a dependency cycle, keep the card waiting with that reason visible on the card. Waiting
-  never bypasses WIP.
+  every other result, this gate has a third outcome: **waiting**. Dependencies hold a card only
+  at this gate: nowhere else on the board — in planning, building, `done` or `published`, or at
+  a `card` gate without a `closed` requirement — do open or unresolved dependencies stop the
+  coordinator from starting, dispatching, checking, finishing, publishing or pulling it. A
+  waiting card stays where it is, counts no attempt, is not `failed`, binds no workspace and
+  holds no agent slot; the coordinator re-checks it on later passes, so it moves on as usual
+  once every dependency is `closed`. `closed` is the only column that satisfies the dependency;
+  `failed`, `stranded`, `draft` and every flow column keep it waiting. An entry that matches no
+  card or more than one, and a dependency cycle, keep the card waiting with that reason visible
+  on the card. Waiting never bypasses WIP.
 - A `card` gate may instead require that every entry of a list field —
   `require: { resolved: [<field>] }` — *resolves* to exactly one existing card on the board, in
   any column, `closed` included. An entry naming no card, several, or the card itself is an
@@ -1195,7 +1198,7 @@ space cannot take every child, the emit is held until it can. It is not applied 
 |---|---|
 | Action returns `stuck` | The action stopped short of `ok`. Count a failed attempt, harvest, retry the action with the summary appended, same allocation |
 | `card` gate fails | Retry the action, with the list of unmet requirements appended |
-| `card` gate waits on `closed` dependencies | The card stays in place: no attempt is counted, it is not `failed`, and it binds no workspace or agent slot. The coordinator re-checks it on later passes and it moves on once every dependency is `closed`; an unknown, ambiguous or cyclic dependency is shown as the waiting reason |
+| `card` gate waits on `closed` dependencies | The card stays in place: no attempt is counted, it is not `failed`, and it binds no workspace or agent slot. Dependencies hold a card only at this gate, nowhere else on the board. The coordinator re-checks it on later passes and it moves on once every dependency is `closed`; an unknown, ambiguous or cyclic dependency is shown as the waiting reason |
 | `command` gate fails | Retry the action, with the gate output appended to the prompt |
 | Branch no longer rebases onto `main` | Build's first step rebases the card branch onto `origin/main` and pushes it with a lease, so the agent resolves the conflict with the card's context. `review` and `pr` check it as a deterministic gate, so a later conflict fails there and goes back to `build` through `rework` naming the conflicted files instead of failing the card in `done` |
 | `llm` gate returns `fail` | Retry the action, with the verdict and reasons appended |
