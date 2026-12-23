@@ -382,6 +382,102 @@ describe("runProjectSession", () => {
   });
 });
 
+describe("runProjectSession commands", () => {
+  test("prompt modes forward as prompt, steer and follow_up", async () => {
+    const { h, dir, exit, start, end } = setupProjectSession("ok");
+    await start();
+    await waitFor("args file", () => existsSync(join(dir, "args.json")));
+    for (const [id, mode, text] of [
+      ["p1", "prompt", "hello"],
+      ["p2", "steer", "wait"],
+      ["p3", "follow_up", "then"],
+    ]) {
+      h.send({ type: "prompt", id, ts: "", payload: { text, mode } });
+      await waitFor(`ack ${id}`, () => h.of("ack").some((m) => m.id === id));
+    }
+    await waitFor("commands", () => existsSync(join(dir, "commands.jsonl")));
+    const cmds = readFileSync(join(dir, "commands.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l));
+    expect(cmds).toEqual([
+      { id: "p1", type: "prompt", message: "hello" },
+      { id: "p2", type: "steer", message: "wait" },
+      { id: "p3", type: "follow_up", message: "then" },
+    ]);
+    expect(cmds.some((c) => c.type === "steer" && c.message === "wait")).toBe(true);
+    await end();
+    expect(await exit).toBe(0);
+  });
+
+  test("abort forwards abort and leaves Pi alive", async () => {
+    const { h, dir, exit, start, end } = setupProjectSession("hang");
+    await start();
+    await waitFor("pid file", () => existsSync(join(dir, "args.json")));
+    h.send({ type: "prompt", id: "p1", ts: "", payload: { text: "work", mode: "prompt" } });
+    await h.waitFor("pi_event");
+    h.send({ type: "abort", id: "a1", ts: "" });
+    await waitFor("ack a1", () => h.of("ack").some((m) => m.id === "a1"));
+    await waitFor("abort command", () => readFileSync(join(dir, "commands.jsonl"), "utf8").includes('"type":"abort"'));
+    const pid = Number(readFileSync(join(dir, "pid"), "utf8"));
+    expect(alive(pid)).toBe(true);
+    const cmds = readFileSync(join(dir, "commands.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    expect(cmds).toContainEqual({ type: "abort" });
+    await end();
+    expect(await exit).toBe(0);
+    await Bun.sleep(30);
+    expect(alive(pid)).toBe(false);
+  });
+
+  test("command forwards args and returns the matching command_result", async () => {
+    const { h, dir, exit, start, end } = setupProjectSession("ok");
+    await start();
+    await waitFor("args file", () => existsSync(join(dir, "args.json")));
+    h.send({
+      type: "command",
+      id: "c1",
+      ts: "",
+      payload: { name: "set_model", args: { provider: "litellm", modelId: "deepseek" } },
+    });
+    await waitFor("command_result c1", () => h.of("command_result").some((m) => m.id === "c1"));
+    expect(h.of("ack").some((m) => m.id === "c1")).toBe(true);
+    const res = h.of("command_result").find((m) => m.id === "c1")!;
+    expect(res.payload).toEqual({ id: "c1", success: true, data: { provider: "litellm", id: "deepseek" } });
+    h.send({ type: "command", id: "c2", ts: "", payload: { name: "get_state" } });
+    await waitFor("command_result c2", () => h.of("command_result").some((m) => m.id === "c2"));
+    expect(h.of("command_result").find((m) => m.id === "c2")!.payload).toEqual({
+      id: "c2",
+      success: true,
+      data: { isStreaming: false },
+    });
+    const cmds = readFileSync(join(dir, "commands.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    expect(cmds).toContainEqual({ provider: "litellm", modelId: "deepseek", id: "c1", type: "set_model" });
+    expect(cmds).toContainEqual({ id: "c2", type: "get_state" });
+    await end();
+    expect(await exit).toBe(0);
+  });
+
+  test("a refused command returns success false with its error", async () => {
+    const { h, exit, start } = setupProjectSession("command-error");
+    await start();
+    h.send({ type: "command", id: "c1", ts: "", payload: { name: "compact", args: { customInstructions: "short" } } });
+    await waitFor("command_result c1", () => h.of("command_result").some((m) => m.id === "c1"));
+    expect(h.of("command_result")[0].payload).toEqual({ id: "c1", success: false, error: "context busy" });
+    h.send({ type: "end", id: "end-1", ts: "" });
+    expect(await exit).toBe(0);
+  });
+
+  test("a command before session starts reports pi is not running", async () => {
+    const { h, exit } = setupProjectSession("ok");
+    await h.waitFor("ready");
+    h.send({ type: "command", id: "c1", ts: "", payload: { name: "get_state" } });
+    await waitFor("command_result c1", () => h.of("command_result").some((m) => m.id === "c1"));
+    expect(h.of("command_result")[0].payload).toEqual({ id: "c1", success: false, error: "pi is not running" });
+    h.send({ type: "end", id: "end-1", ts: "" });
+    expect(await exit).toBe(0);
+  });
+});
+
 test("sessionOptionsFromEnv", () => {
   expect(sessionOptionsFromEnv({ HARNESS_RUNNER_URL: "ws://x/runner", HARNESS_RUNNER_TOKEN: "t", HARNESS_PI: "/bin/pi" })).toEqual({
     url: "ws://x/runner",

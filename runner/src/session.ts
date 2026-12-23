@@ -6,9 +6,12 @@ import { classifyOutcome } from "./outcome";
 import {
   envelope,
   parse,
+  type CommandPayload,
+  type CommandResultPayload,
   type Envelope,
   type ExitedPayload,
   type Outcome,
+  type PromptPayload,
   type RunPayload,
   type SessionPayload,
 } from "./protocol";
@@ -180,6 +183,7 @@ export function runProjectSession(opts: SessionOptions): Promise<number> {
     let ended = false;
     let settled = false;
     const acks = new Map<string, () => void>();
+    const pending = new Set<string>();
 
     const settle = (code: number) => {
       if (settled) return;
@@ -201,6 +205,13 @@ export function runProjectSession(opts: SessionOptions): Promise<number> {
       }
     };
 
+    const commandResult = (id: string, rec: Record<string, unknown>) => {
+      const p: CommandResultPayload = { id, success: rec.success === true };
+      if (rec.data !== undefined) p.data = rec.data;
+      if (typeof rec.error === "string") p.error = rec.error;
+      send(envelope("command_result", "", p, id));
+    };
+
     const start = (p: SessionPayload) => {
       const args = [...opts.pi, "--mode", "rpc", "--approve", "--session-dir", p.session_dir];
       if (p.resume) args.push("--continue");
@@ -210,6 +221,9 @@ export function runProjectSession(opts: SessionOptions): Promise<number> {
         pi = spawnPi(args, p.cwd, {
           onRecord(rec) {
             send(envelope("pi_event", "", rec));
+            if (rec.type === "response" && typeof rec.id === "string" && pending.delete(rec.id)) {
+              commandResult(rec.id, rec);
+            }
           },
           onStderr(line) {
             send(envelope("pi_stderr", "", { line }));
@@ -247,6 +261,28 @@ export function runProjectSession(opts: SessionOptions): Promise<number> {
           send(envelope("ack", "", undefined, m.id));
           if (!pi) start(m.payload as SessionPayload);
           break;
+        case "prompt": {
+          send(envelope("ack", "", undefined, m.id));
+          const p = m.payload as PromptPayload;
+          if (pi) pi.send({ id: m.id, type: p.mode, message: p.text });
+          break;
+        }
+        case "abort":
+          send(envelope("ack", "", undefined, m.id));
+          if (pi) pi.send({ type: "abort" });
+          break;
+        case "command": {
+          send(envelope("ack", "", undefined, m.id));
+          const p = m.payload as CommandPayload;
+          const id = m.id ?? "";
+          if (pi) {
+            pending.add(id);
+            pi.send({ ...(p.args ?? {}), id, type: p.name });
+          } else {
+            commandResult(id, { success: false, error: "pi is not running" });
+          }
+          break;
+        }
         case "end":
           send(envelope("ack", "", undefined, m.id));
           ended = true;

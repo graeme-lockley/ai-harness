@@ -75,8 +75,36 @@ process.stdin.on("data", (chunk) => {
     const cmd = JSON.parse(buf.slice(0, i));
     buf = buf.slice(i + 1);
     appendFileSync(join(dir, "commands.jsonl"), JSON.stringify(cmd) + "\n");
-    if (cmd.type === "prompt") prompt(cmd.id);
-    if (cmd.type === "abort") out({ type: "agent_settled", aborted: true });
+    switch (cmd.type) {
+      case "prompt":
+        prompt(cmd.id);
+        break;
+      case "steer":
+        out({ id: cmd.id, type: "response", command: "steer", success: true, data: { disposition: "queued" } });
+        break;
+      case "follow_up":
+        out({ id: cmd.id, type: "response", command: "follow_up", success: true, data: { disposition: "queued" } });
+        break;
+      case "abort":
+        out({ type: "agent_settled", aborted: true });
+        break;
+      case "new_session":
+        out({ id: cmd.id, type: "response", command: "new_session", success: true, data: { cancelled: false } });
+        break;
+      case "compact":
+        if (mode === "command-error") out({ id: cmd.id, type: "response", command: "compact", success: false, error: "context busy" });
+        else out({ id: cmd.id, type: "response", command: "compact", success: true, data: { summary: "compacted" } });
+        break;
+      case "set_model":
+        out({ id: cmd.id, type: "response", command: "set_model", success: true, data: { provider: cmd.provider, id: cmd.modelId } });
+        break;
+      case "get_state":
+        out({ id: cmd.id, type: "response", command: "get_state", success: true, data: { isStreaming: false } });
+        break;
+      case "get_session_stats":
+        out({ id: cmd.id, type: "response", command: "get_session_stats", success: true, data: { turns: 1 } });
+        break;
+    }
   }
 });
 process.stdin.on("end", () => {
