@@ -13,6 +13,10 @@ This tree is the **definition clock** for dogfooding the harness against itself.
 Pi skills live in [`.pi/skills/`](../.pi/skills/) (not here). Models `reasoning` and `fast`
 must be mapped in `$SYSTEM_HOME/server.yaml` (this host: `litellm/reasoning`, `litellm/fast`).
 
+The project session is the operator's interactive Pi in `workspaces/<project>/session/`,
+and its prompt lives at `.ai-harness/prompts/session.md` with the longer how-to in
+`.pi/skills/harness-session/`.
+
 ## Delivery path
 
 Entry is `plan`. Keep-publish **releases the workspace and slot**, so anything a later
