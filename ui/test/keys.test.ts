@@ -30,6 +30,7 @@ describe("shortcutMap", () => {
       "prev-column",
       "open",
       "escape",
+      "toggle-panel",
       "new-card",
       "help",
     ]);
@@ -42,6 +43,14 @@ describe("shortcutMap", () => {
     expect(keyAction(ev("j", { altKey: true }))).toBeNull();
     expect(keyAction({})).toBeNull();
     expect(keyAction(ev("j"), { mode: "board" })).toBe("next");
+  });
+
+  test("meta-backslash and ctrl-backslash toggle the panel and a plain backslash does nothing", () => {
+    expect(keyAction(ev("\\", { metaKey: true }))).toBe("toggle-panel");
+    expect(keyAction(ev("\\", { ctrlKey: true }))).toBe("toggle-panel");
+    expect(keyAction(ev("\\"))).toBeNull();
+    expect(keyAction(ev("\\", { metaKey: true }), { mode: "edit" })).toBe("toggle-panel");
+    expect(shortcutMap().find((m) => m.action === "toggle-panel")?.display).toBe("⌘\\ / Ctrl-\\");
   });
 });
 

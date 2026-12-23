@@ -10,6 +10,7 @@ const BINDINGS = [
   { action: "prev-column", label: "Previous column", display: "h / ←", bindings: [{ key: "h" }, { key: "ArrowLeft" }] },
   { action: "open", label: "Open card", display: "Enter", bindings: [{ key: "Enter" }] },
   { action: "escape", label: "Close overlay or dialog", display: "Escape", bindings: [{ key: "Escape" }] },
+  { action: "toggle-panel", label: "Toggle panel", display: "⌘\\ / Ctrl-\\", bindings: [{ key: "\\", mod: true }] },
   { action: "new-card", label: "New card", display: "n", bindings: [{ key: "n" }] },
   { action: "help", label: "Keyboard shortcuts", display: "?", bindings: [{ key: "?" }] },
 ];
@@ -34,6 +35,7 @@ export function keyAction(e, { mode = "board" } = {}) {
   );
 
   if (key === "Escape") return "escape";
+  if (mod && key === "\\") return "toggle-panel";
 
   if (mode === "palette") {
     if (key === "ArrowDown") return "next";

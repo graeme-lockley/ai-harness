@@ -1378,6 +1378,10 @@ async function choosePaletteItem(item) {
     case "resize-pool":
       showPaletteSlots();
       return;
+    case "toggle-panel":
+      closePalette();
+      togglePanel();
+      return;
   }
 }
 
@@ -1444,6 +1448,12 @@ document.addEventListener("keydown", async (e) => {
       e.preventDefault();
       closePalette();
     }
+    return;
+  }
+
+  if (action === "toggle-panel") {
+    e.preventDefault();
+    togglePanel();
     return;
   }
 

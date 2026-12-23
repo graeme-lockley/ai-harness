@@ -28,6 +28,7 @@ describe("paletteItems", () => {
       "restart",
       "delete",
       "resize-pool",
+      "toggle-panel",
     ]);
     const blank = paletteItems({ cards, boards, focused: { id: ID } }, "   ");
     expect(blank[0].id).toBe(ID);
@@ -60,6 +61,9 @@ describe("paletteItems", () => {
     const items = paletteItems({ cards: new Map(), boards: [], agents: { slots: 3 }, focused: null }, "");
     expect(items.find((i) => i.id === "resize-pool")?.hint).toBe("3 slots");
     expect(items.find((i) => i.id === "new-card")?.hint).toBe("create a card");
+    expect(items.find((i) => i.id === "toggle-panel")).toMatchObject({ label: "Toggle panel", hint: "panel" });
+    const byQuery = paletteItems({ cards: new Map(), boards: [] }, "toggle panel");
+    expect(byQuery[0]).toMatchObject({ id: "toggle-panel", kind: "action" });
   });
 
   test("empty state, missing query, plain object cards and no focused card are handled", () => {
@@ -69,6 +73,7 @@ describe("paletteItems", () => {
       "restart",
       "delete",
       "resize-pool",
+      "toggle-panel",
     ]);
     expect(paletteItems({ cards: { [ID]: { title: "Only card" } }, boards: [] }, "only")[0]).toMatchObject({
       id: ID,

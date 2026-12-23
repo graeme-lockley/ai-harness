@@ -8,6 +8,7 @@ const ACTIONS = [
   { id: "restart", label: "Restart focused card", hint: "failed" },
   { id: "delete", label: "Delete focused card", hint: "draft" },
   { id: "resize-pool", label: "Change agent slots", hint: "pool" },
+  { id: "toggle-panel", label: "Toggle panel", hint: "panel" },
 ];
 
 const textRank = (text, q) => {
