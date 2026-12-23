@@ -232,3 +232,31 @@ func TestArchitectureDoesNotWorkLLMGates(t *testing.T) {
 		t.Error("a column with an llm gate must not be workable")
 	}
 }
+
+func TestNoHarnessServerCommandInDocs(t *testing.T) {
+	root := filepath.Join("..", "..", "docs")
+	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() || !strings.HasSuffix(path, ".md") {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			if strings.Contains(line, "harness server") && !strings.Contains(line, "planned") {
+				rel, _ := filepath.Rel(filepath.Join("..", ".."), path)
+				t.Errorf("%s: names the non-existent harness server command: %s", rel, line)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertAbsent(t, "docs/technical-design.md", "on freshen, land, predicates")
+	assertContains(t, "docs/technical-design.md", "harness-server", "Do not block module init or `/health` on freshen, predicates, history, or forge split.")
+}

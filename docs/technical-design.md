@@ -39,9 +39,9 @@ surface; vertical slices (spec + implementation together).
 
 **Go** for **`server`** and **`harness`** (CLI). Binding: [ADR-0005](adr/0005-go-server-and-cli.md).
 
-- Operators use the **`harness`** CLI (`harness status`, `harness server`, …).
-- The long-running process is **`server`** (coordinator, store, HTTP + WebSocket, spawns runner
-  and command processes).
+- Operators use the **`harness`** CLI (`harness status`, `harness health`, …).
+- The long-running process is **`server`** (`cmd/server`, built as **`harness-server`** by
+  `scripts/build.sh`): coordinator, store, HTTP + WebSocket, spawns runner and command processes.
 - CLI is an API client only — no direct store or git.
 
 **TypeScript** for the **Pi runner** process. Binding: [ADR-0006](adr/0006-typescript-pi-runner-wire.md).
@@ -186,7 +186,7 @@ not because we plan to swap foundations later.
 | **History storage and retention** | First **history** query/API slice (event kinds frozen) |
 | **Agent vs coordinator forge credentials** | First dual-cred push/land need |
 
-Do not block module init or `/health` on freshen, land, predicates, history, or forge split.
+Do not block module init or `/health` on freshen, predicates, history, or forge split.
 
 ## What this is not
 

@@ -226,7 +226,7 @@ One server on the developer's machine, given a list of repositories. Definitions
 from each repo. Cards and state are not: they live in the harness store on the server host.
 
 ```
-harness server --repos https://github.com/acme/aurora,https://github.com/acme/rivermark
+harness-server --repos https://github.com/acme/aurora,https://github.com/acme/rivermark
 
 ~/.ai-harness/
 ├── server.yaml                     # runtime config: agent count, model definitions

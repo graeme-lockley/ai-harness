@@ -14,7 +14,8 @@ only the HTTP/WebSocket API. Language choices under consideration were TypeScrip
 ## Decision
 
 - **Go** for binaries **`server`** and **`harness`** (CLI). Naming matches Conceptual:
-  operators type `harness …`; the daemon is `server` (started via `harness server` or equivalent).
+  operators type `harness …`; the daemon is `server` (`cmd/server`, built as `harness-server` by
+  `scripts/build.sh`).
 - Monorepo layout with `cmd/server`, `cmd/harness`, and `internal/` for coordinator, store, git,
   etc. API models/client generated from `docs/api/openapi.yaml` into a shared Go package.
 - AsyncAPI: generate or hand-maintain message types as channels appear; do not block on AsyncAPI
