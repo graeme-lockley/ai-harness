@@ -1,4 +1,31 @@
-:root { --header-h: 44px; }
+/* Linen and pine: the design tokens (docs/ui-ux.md Colour, Type, Icons and Surfaces).
+   Every colour in the sheet outside this block is a var(--token) reference. */
+:root {
+  --canvas: #F6F3EE;
+  --well: #EBE6DC;
+  --card: #FFFDF8;
+  --ink: #1F1C18;
+  --muted: #6F6A63;
+  --faint: #9A948C;
+  --hairline: #E4DFD6;
+  --pine: #2F5D50;
+  --pine-soft: #DCE8E3;
+  --ochre: #B8873A;
+  --ochre-soft: #F4E9D2;
+  --rust: #9C4A32;
+  --fjord: #3D5568;
+  --moss: #5A7A4E;
+  --space-1: 4px;
+  --space-2: 6px;
+  --space-3: 10px;
+  --space-4: 16px;
+  --r-col: 12px;
+  --r-card: 8px;
+  --r-ctl: 8px;
+  --shadow-raised: 0 1px 2px rgba(31,28,24,.06);
+  --shadow-overlay: 0 8px 24px rgba(31,28,24,.12);
+  --header-h: 44px;
+}
 * { box-sizing: border-box; }
 body { margin: 0; font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #1f2328; background: #f6f8fa; height: 100vh; display: flex; flex-direction: column; }
 header { display: flex; align-items: center; gap: 12px; padding: 8px 16px; background: #24292f; color: #fff; height: var(--header-h); flex-wrap: nowrap; min-width: 0; overflow: hidden; }
