@@ -470,3 +470,18 @@ kbd { padding: 1px 6px; font: 12px ui-monospace, SFMono-Regular, Menlo, monospac
 @keyframes breath { 0%, 100% { background: transparent; } 50% { background: var(--pine-soft); } }
 .tab-item.cue-replied::after { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 999px; background: var(--ochre); margin-left: 2px; }
 
+/* ---------- mention chips & tool card links ---------- */
+.mention-chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border-radius: var(--r-ctl); font-size: 12px; line-height: 1.4; vertical-align: baseline; text-decoration: none; }
+.mention-chip.card { background: var(--pine-soft); color: var(--pine); }
+.mention-chip.file { background: var(--well); color: var(--muted); }
+.mention-chip .icon { vertical-align: -2px; }
+.tool-card-link { display: inline-flex; align-items: center; padding: 0 4px; border-radius: var(--r-ctl); background: var(--pine-soft); color: var(--pine); font-size: 11px; text-decoration: none; font-variant-numeric: tabular-nums; }
+
+/* ---------- card pulses ---------- */
+@keyframes card-pulse { 0% { box-shadow: 0 0 0 0 var(--pine); } 50% { box-shadow: 0 0 0 4px var(--pine); } 100% { box-shadow: 0 0 0 0 var(--pine); } }
+.card.pulse { animation: card-pulse 1.2s ease-out; }
+.card.pulse-outline { outline: 2px solid var(--pine); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  .card.pulse { animation: none; outline: 2px solid var(--pine); outline-offset: 2px; }
+}
+

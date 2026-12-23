@@ -65,12 +65,15 @@ two-word command name (hyphenate it as `harness-server`) — a docs guard reject
 | `ui/src/html.js` | Pure HTML builders for the board page | `esc`, `short`, `depIndex`, `depMatch`, `blocksOf`, board builders | `bun test` pure | takes state as arguments |
 | `ui/src/icons.js` | Bundled Lucide SVG subset | `ICONS`, `icon` | `bun test` snapshot/pure | no CDN, no runtime dependency |
 | `ui/src/keys.js` | Keyboard map and `?` overlay table | `keyAction`, binding table | `bun test` pure over event shapes | map and overlay cannot drift |
+| `ui/src/links.js` | Card-id linkification across markdown and transcript text | `linkifyCardIds` | `bun test` pure | skips code blocks, inline code, and URLs |
 | `ui/src/main.js` | DOM wiring: sockets, dialogs, events, state | page boot | exempt from coverage — no tests | keep logic out; put pure rules in sibling modules |
 | `ui/src/markdown.js` | Sanitised card markdown rendering | `renderMarkdown` | `bun test` pure | DOMPurify every HTML sink; raw textarea shows `c.file` untouched |
+| `ui/src/mentions.js` | Composer @-mentions matching, parsing and chip rendering | `mentionCandidates`, `mentionToken`, `parseMentions`, `contextFromMentions`, `mentionChipHTML` | `bun test` pure | 100% coverage, no DOM |
 | `ui/src/mermaid-entry.js` | Lazy Mermaid chunk entry, strict security level | entry module | exercised via bundle/diagram tests | separate chunk so boards without diagrams skip the library |
 | `ui/src/notice.js` | Fading inline notice | `showNotice` | injected timer functions in `bun test` | timer seam only |
 | `ui/src/panel.js` | Project panel chrome model: open/closed, width clamp, per-project storage | `panelKey`, `clampWidth`, `loadPanel`, `savePanel` | `bun test` pure with a stub storage | `main.js` only applies the values to the DOM |
 | `ui/src/palette.js` | Command palette model, matching and row markup | palette model, row builders | `bun test` pure | `main.js` owns input and dispatch |
+| `ui/src/pulse.js` | Session tool touch detection and card pulse matching | `harnessTouch`, `touchesWithin`, `resolveTouch`, `pulseClass` | `bun test` pure | respects prefers-reduced-motion |
 | `ui/src/quickopen.js` | Quick-open fuzzy search and capped server tree walk | `rank`, `matchAndSort`, `walk`, `quickopenHTML` | `bun test` pure | textRank ranking, bounded BFS |
 | `ui/src/runs.js` | Log tab run picker and timed run header vocabulary | run/picker builders | `bun test` pure | `main.js` owns sockets and timers |
 | `ui/src/seats.js` | Agent pool seat rules and stepper | `seatModel`, stepper helpers | `bun test` pure with injected clock/board | no per-card fetches |

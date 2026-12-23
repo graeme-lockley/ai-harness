@@ -6,7 +6,7 @@
 // `#tab-body` are the only markdown sinks; the raw edit textarea shows `c.file` untouched.
 import { renderMarkdown } from "./markdown";
 import { makeDiagrams } from "./diagrams";
-import { actionsHTML, blocksHTML, boardHTML, coverHTML, dependsHTML, depIndex, esc, seatsHTML, short, waitingHTML } from "./html";
+import { actionsHTML, blocksHTML, boardHTML, coverHTML, dependsHTML, depIndex, esc, seatsHTML, sessionSeatHTML, short, waitingHTML } from "./html";
 import { appendTail, lastLogLine, taskGraph, taskProgress } from "./covers";
 import { drawerMeta, drawerTitle, evidenceHTML, nowStrip, planHTML, tailLines } from "./drawer";
 import { overlayRect, threadEdges, threadsSVG } from "./threads";
@@ -31,7 +31,9 @@ import { matchAndSort, quickopenHTML, rank, walk } from "./quickopen";
 import { makeEditor, editorSpec } from "./editor";
 import { tree as apiTree, file as apiFile, diff as apiDiff, writeFile as apiWriteFile, status as apiStatus, statusReduce, recheckPaths } from "./session";
 import { chatEntryHTML, composerMode, historyPush, historyRecall, loadDraft, messageBody, parseSlash, saveDraft, slashCompletions, truncatedRow, unreadCue } from "./chat";
-import { sessionModels, sessionViewModel } from "./session";
+import { sessionModels, sessionSeatState, sessionViewModel } from "./session";
+import { contextFromMentions, mentionCandidates, mentionChipHTML, mentionToken, parseMentions } from "./mentions";
+import { harnessTouch, pulseClass, resolveTouch, touchesWithin } from "./pulse";
 
 // Card bodies are agent-written and agents read steerable repo content, so Mermaid is loaded
 // only when a card has a diagram, from the fixed /mermaid.js chunk configured with strict
@@ -93,8 +95,12 @@ const state = {
     contextChip: null, // { card: string } | null
     slashMatches: [],
     slashActive: 0,
+    mentionMatches: [],
+    mentionActive: 0,
     reconnectTimer: null,
   },
+  sessionTouches: [], // bounded recent tool touches: [{ verb, ref, at }]
+  lastKnownCardIds: new Set(),
 };
 
 const loadEditor = () =>
@@ -222,11 +228,52 @@ function setConn(ok, why = "") {
 
 function applyBoard(board) {
   if (!board) return;
+  const prevIds = state.lastKnownCardIds;
   state.data = board;
   state.index = cardIndex(board);
+  const currentIds = new Set(state.index.keys());
+  state.lastKnownCardIds = currentIds;
+
   if (pendingRestore) restoreProjectTabs();
   renderBoard();
   if (state.activeTab && activeState() && !activeState().editing) refreshCard();
+
+  // Detect card pulses from session tool touches
+  triggerSessionPulses(prevIds, currentIds);
+}
+
+function triggerSessionPulses(prevIds, currentIds) {
+  if (!state.sessionTouches.length) return;
+  const now = Date.now();
+  const recent = touchesWithin(state.sessionTouches, now, { windowMs: 5000 });
+  if (!recent.length) return;
+
+  const targetIds = new Set();
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const cls = pulseClass(reducedMotion);
+
+  for (const touch of recent) {
+    if (touch.verb === "card new") {
+      for (const id of currentIds) {
+        if (!prevIds.has(id)) targetIds.add(id);
+      }
+    } else {
+      const resolved = resolveTouch(touch, state.index);
+      if (resolved) targetIds.add(resolved);
+    }
+  }
+
+  for (const id of targetIds) {
+    const cardEl = document.querySelector(`#board .card[data-id="${id}"]`);
+    if (cardEl) {
+      cardEl.classList.remove("pulse", "pulse-outline");
+      void cardEl.offsetWidth; // force reflow
+      cardEl.classList.add(cls);
+      setTimeout(() => {
+        cardEl.classList.remove(cls);
+      }, 1500);
+    }
+  }
 }
 
 function restoreProjectTabs() {
@@ -513,9 +560,30 @@ function connectAgents() {
 }
 
 function paintAgents() {
-  if (!state.agents) return;
-  $("agents").innerHTML = seatsHTML(state.agents, { index: state.index, now: Date.now() });
+  if (state.agents) {
+    $("agents").innerHTML = seatsHTML(state.agents, { index: state.index, now: Date.now() });
+  }
+  paintSessionSeat();
 }
+
+function paintSessionSeat() {
+  const container = $("session-seat-container");
+  if (!container) return;
+  const status = state.chat.status;
+  const live = !!(status && status.live);
+  const busy = !!(status && status.busy);
+  const replied = state.chat.cue === "replied";
+  const seen = state.panel.open && state.activeTab === "chat";
+  const seatState = sessionSeatState({ live, busy, replied, seen });
+  container.innerHTML = sessionSeatHTML(seatState);
+}
+
+$("session-seat-container")?.addEventListener("click", (e) => {
+  const btn = e.target.closest(".session-seat");
+  if (btn) {
+    focusChat();
+  }
+});
 
 function paintCardElapsed() {
   for (const el of document.querySelectorAll("#board .card .elapsed[data-started-at]")) {
@@ -633,6 +701,7 @@ function renderActiveTab() {
   renderStrip();
   if (isChat) {
     state.chat.cue = null;
+    paintSessionSeat();
     renderStrip();
     paintChatControls();
     if (state.chat.follow) followChat();
@@ -1767,6 +1836,7 @@ function chatTranscriptOpts() {
   return {
     showThinking: state.chat.showThinking,
     showToolResults: state.chat.showToolResults,
+    cardIndex: state.index,
   };
 }
 
@@ -1839,6 +1909,17 @@ function appendChatEntry(entry) {
     }
   }
 
+  if (entry.kind === "tool") {
+    const touch = harnessTouch(entry);
+    if (touch) {
+      const at = entry.at || Date.now();
+      state.sessionTouches.push({ ...touch, at });
+      if (state.sessionTouches.length > 50) {
+        state.sessionTouches.shift();
+      }
+    }
+  }
+
   state.chat.entries.push(entry);
   const html = entry.truncated ? truncatedRow() : chatEntryHTML(entry, chatTranscriptOpts());
   if (html) {
@@ -1908,7 +1989,10 @@ function renderChatStatus(rawStatus) {
       state.chat.cue = "replied";
       renderStrip();
     }
+  } else {
+    state.chat.cue = null;
   }
+  paintSessionSeat();
 
   // Composer buttons and mode
   updateComposerButtons(vm.busy);
@@ -2013,7 +2097,10 @@ function showChatError(msg) {
 function renderSlashMenu() {
   const el = $("chat-slash-menu");
   if (!el) return;
-  const hits = state.chat.slashMatches || [];
+  const isMention = state.chat.mentionMatches && state.chat.mentionMatches.length > 0;
+  const hits = isMention ? state.chat.mentionMatches : state.chat.slashMatches || [];
+  const activeIdx = isMention ? state.chat.mentionActive : state.chat.slashActive;
+
   if (!hits.length) {
     el.hidden = true;
     el.innerHTML = "";
@@ -2023,9 +2110,9 @@ function renderSlashMenu() {
   el.innerHTML = hits
     .map(
       (item, i) => `
-      <div class="slash-item ${i === state.chat.slashActive ? "active" : ""}" data-index="${i}">
-        <span class="slash-name">${esc(item.name)}</span>
-        <span class="slash-desc">${esc(item.description)}</span>
+      <div class="slash-item ${i === activeIdx ? "active" : ""}" data-index="${i}">
+        <span class="slash-name">${esc(item.name || item.label)}</span>
+        <span class="slash-desc">${esc(item.description || item.sub || "")}</span>
       </div>`,
     )
     .join("");
@@ -2034,6 +2121,8 @@ function renderSlashMenu() {
 function hideSlashMenu() {
   state.chat.slashMatches = [];
   state.chat.slashActive = 0;
+  state.chat.mentionMatches = [];
+  state.chat.mentionActive = 0;
   renderSlashMenu();
 }
 
@@ -2097,8 +2186,12 @@ async function sendChatMessage() {
   // Regular user message
   const mode = state.chat.status?.busy ? (state.chat.queueMode ? "queue" : "steer") : undefined;
   const cardId = state.chat.contextChip?.card ?? state.focus?.cardId ?? (state.activeTab !== "chat" ? state.activeTab : null);
-  const context = cardId ? { card: cardId } : undefined;
-  const body = messageBody(text, { mode, context });
+  const mentionContext = contextFromMentions(parseMentions(text));
+  const context = {
+    ...(cardId ? { card: cardId } : {}),
+    ...mentionContext,
+  };
+  const body = messageBody(text, { mode, context: Object.keys(context).length ? context : undefined });
 
   try {
     showChatError("");
@@ -2133,36 +2226,70 @@ function wireChat() {
       saveDraft(state.project, input.value, localStorage);
       showChatError("");
       const val = input.value;
+      const cursorPos = input.selectionStart || val.length;
+      const textBefore = val.slice(0, cursorPos);
+      const atIdx = textBefore.lastIndexOf("@");
+
       if (val.startsWith("/")) {
+        state.chat.mentionMatches = [];
         state.chat.slashMatches = slashCompletions(val, state.chat.models);
         state.chat.slashActive = 0;
         renderSlashMenu();
+      } else if (atIdx >= 0 && (atIdx === 0 || /\s/.test(textBefore[atIdx - 1]))) {
+        state.chat.slashMatches = [];
+        const query = textBefore.slice(atIdx + 1);
+        if (!/\s/.test(query)) {
+          const files = state.quickopenPaths.length ? state.quickopenPaths : Array.from(state.fileTabs.keys());
+          state.chat.mentionMatches = mentionCandidates({ cards: state.index, files }, query);
+          state.chat.mentionActive = 0;
+          renderSlashMenu();
+        } else {
+          hideSlashMenu();
+        }
       } else {
         hideSlashMenu();
       }
     });
 
     input.addEventListener("keydown", (e) => {
-      // Slash menu navigation
-      if (!slashMenu.hidden && state.chat.slashMatches.length > 0) {
+      const isMention = !slashMenu.hidden && state.chat.mentionMatches.length > 0;
+      const isSlash = !slashMenu.hidden && state.chat.slashMatches.length > 0;
+
+      // Mention / Slash menu navigation
+      if (isMention || isSlash) {
+        const matchesLen = isMention ? state.chat.mentionMatches.length : state.chat.slashMatches.length;
         if (e.key === "ArrowDown") {
           e.preventDefault();
-          state.chat.slashActive = (state.chat.slashActive + 1) % state.chat.slashMatches.length;
+          if (isMention) state.chat.mentionActive = (state.chat.mentionActive + 1) % matchesLen;
+          else state.chat.slashActive = (state.chat.slashActive + 1) % matchesLen;
           renderSlashMenu();
           return;
         }
         if (e.key === "ArrowUp") {
           e.preventDefault();
-          state.chat.slashActive = (state.chat.slashActive - 1 + state.chat.slashMatches.length) % state.chat.slashMatches.length;
+          if (isMention) state.chat.mentionActive = (state.chat.mentionActive - 1 + matchesLen) % matchesLen;
+          else state.chat.slashActive = (state.chat.slashActive - 1 + matchesLen) % matchesLen;
           renderSlashMenu();
           return;
         }
         if (e.key === "Enter" || e.key === "Tab") {
           e.preventDefault();
-          const chosen = state.chat.slashMatches[state.chat.slashActive];
-          if (chosen) {
-            input.value = chosen.name + " ";
-            hideSlashMenu();
+          if (isMention) {
+            const chosen = state.chat.mentionMatches[state.chat.mentionActive];
+            if (chosen) {
+              const cursorPos = input.selectionStart || input.value.length;
+              const textBefore = input.value.slice(0, cursorPos);
+              const atIdx = textBefore.lastIndexOf("@");
+              const token = mentionToken(chosen.kind, chosen.ref);
+              input.value = input.value.slice(0, atIdx) + token + " " + input.value.slice(cursorPos);
+              hideSlashMenu();
+            }
+          } else {
+            const chosen = state.chat.slashMatches[state.chat.slashActive];
+            if (chosen) {
+              input.value = chosen.name + " ";
+              hideSlashMenu();
+            }
           }
           return;
         }
@@ -2211,11 +2338,24 @@ function wireChat() {
       const item = e.target.closest(".slash-item");
       if (!item) return;
       const idx = Number(item.dataset.index);
-      const chosen = state.chat.slashMatches[idx];
-      if (chosen && input) {
-        input.value = chosen.name + " ";
-        hideSlashMenu();
-        input.focus();
+      if (state.chat.mentionMatches.length > 0) {
+        const chosen = state.chat.mentionMatches[idx];
+        if (chosen && input) {
+          const cursorPos = input.selectionStart || input.value.length;
+          const textBefore = input.value.slice(0, cursorPos);
+          const atIdx = textBefore.lastIndexOf("@");
+          const token = mentionToken(chosen.kind, chosen.ref);
+          input.value = input.value.slice(0, atIdx) + token + " " + input.value.slice(cursorPos);
+          hideSlashMenu();
+          input.focus();
+        }
+      } else {
+        const chosen = state.chat.slashMatches[idx];
+        if (chosen && input) {
+          input.value = chosen.name + " ";
+          hideSlashMenu();
+          input.focus();
+        }
       }
     });
   }
@@ -2590,6 +2730,30 @@ document.addEventListener("keydown", async (e) => {
 });
 
 $("panel-toggle").innerHTML = icon("panel-left");
+
+// Delegated click handler for links and chips opening cards and files
+document.addEventListener("click", async (e) => {
+  const cardLink = e.target.closest('a[href^="#card/"], .mention-chip.card, .tool-card-link');
+  if (cardLink) {
+    e.preventDefault();
+    const href = cardLink.getAttribute("href") || "";
+    const id = cardLink.dataset.id || href.replace(/^#card\//, "");
+    if (id) {
+      await openCard(id);
+    }
+    return;
+  }
+
+  const fileChip = e.target.closest(".mention-chip.file");
+  if (fileChip) {
+    e.preventDefault();
+    const path = fileChip.dataset.path;
+    if (path) {
+      await openFileTab(path);
+    }
+    return;
+  }
+});
 
 wireChat();
 
