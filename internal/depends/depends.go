@@ -36,7 +36,13 @@ type State struct {
 // Declared reads the declared dependency refs from a card's fields. A value of the wrong
 // shape is ignored here; the card gate's list check reports it separately.
 func Declared(fields map[string]any) []string {
-	v, ok := fields["depends_on"].([]any)
+	return ListRefs(fields, "depends_on")
+}
+
+// ListRefs reads the string entries of the named list field. A missing field or a value of
+// the wrong shape yields nil, as does a non-string element being skipped.
+func ListRefs(fields map[string]any, name string) []string {
+	v, ok := fields[name].([]any)
 	if !ok {
 		return nil
 	}
@@ -44,6 +50,27 @@ func Declared(fields map[string]any) []string {
 	for _, e := range v {
 		if s, ok := e.(string); ok {
 			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// Unresolved reports, in declared order, each ref that names no card, more than one, or the
+// card self. An entry that resolves to exactly one other card yields nothing, whatever
+// column it sits in.
+func Unresolved(all []Card, self string, refs []string) []string {
+	var out []string
+	for _, ref := range refs {
+		matches := match(all, ref)
+		switch len(matches) {
+		case 0:
+			out = append(out, `unknown dependency "`+ref+`"`)
+		case 1:
+			if matches[0].ID == self {
+				out = append(out, `dependency "`+ref+`" is the card itself`)
+			}
+		default:
+			out = append(out, `ambiguous dependency "`+ref+`"`)
 		}
 	}
 	return out

@@ -200,3 +200,60 @@ func TestResolve_CycleWithClosedLinkStillReportsCycle(t *testing.T) {
 		t.Errorf("a reason = %q", got)
 	}
 }
+
+func TestUnresolved_OK(t *testing.T) {
+	all := []Card{
+		{ID: "aaaa1111", Column: "closed"},
+		{ID: "bbbb2222", Column: "plan", SubColumn: "doing"},
+	}
+	if got := Unresolved(all, "cccc3333", []string{"aaaa", "bbbb2222"}); len(got) != 0 {
+		t.Errorf("unresolved = %v, want none", got)
+	}
+}
+
+func TestUnresolved_Unknown(t *testing.T) {
+	all := []Card{{ID: "aaaa1111", Column: "closed"}}
+	got := Unresolved(all, "cccc3333", []string{"zzzz"})
+	if len(got) != 1 || got[0] != `unknown dependency "zzzz"` {
+		t.Errorf("unresolved = %v", got)
+	}
+}
+
+func TestUnresolved_Ambiguous(t *testing.T) {
+	all := []Card{
+		{ID: "aa111111", Column: "closed"},
+		{ID: "aa222222", Column: "closed"},
+	}
+	got := Unresolved(all, "cccc3333", []string{"aa"})
+	if len(got) != 1 || got[0] != `ambiguous dependency "aa"` {
+		t.Errorf("unresolved = %v", got)
+	}
+}
+
+func TestUnresolved_Self(t *testing.T) {
+	all := []Card{{ID: "2d8e06e3", Column: "plan"}}
+	got := Unresolved(all, "2d8e06e3", []string{"2d8e"})
+	if len(got) != 1 || got[0] != `dependency "2d8e" is the card itself` {
+		t.Errorf("unresolved = %v", got)
+	}
+}
+
+func TestUnresolved_EmptyRef(t *testing.T) {
+	all := []Card{{ID: "aaaa1111", Column: "closed"}}
+	got := Unresolved(all, "cccc3333", []string{""})
+	if len(got) != 1 || got[0] != `unknown dependency ""` {
+		t.Errorf("unresolved = %v", got)
+	}
+}
+
+func TestListRefs_MissingAndWrongType(t *testing.T) {
+	if got := ListRefs(map[string]any{}, "depends_on"); got != nil {
+		t.Errorf("missing = %v, want nil", got)
+	}
+	if got := ListRefs(map[string]any{"depends_on": "afca"}, "depends_on"); got != nil {
+		t.Errorf("string value = %v, want nil", got)
+	}
+	if got := ListRefs(map[string]any{"depends_on": []any{"afca", 42}}, "depends_on"); len(got) != 1 || got[0] != "afca" {
+		t.Errorf("mixed list = %v, want [afca]", got)
+	}
+}
