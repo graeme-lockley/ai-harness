@@ -1,0 +1,130 @@
+# Codebase map
+
+A curated guide for an agent starting cold. Read this before exploring the tree; read the
+design docs it links to for the why. Not generated, not part of the spec spine's authority
+order — a working aid kept fresh by `internal/docsguard/codebase_map_test.go`.
+
+**Path convention.** Backticks that start with `api/`, `cmd/`, `internal/`, `runner/`, `ui/`,
+`docs/`, `.ai-harness/`, `.pi/` or `scripts/` and contain a `/` are treated as repo-root-relative
+paths and stat-checked by the guard. Write real paths, no leading `./`, and never write the
+two-word command name (hyphenate it as `harness-server`) — a docs guard rejects the spaced form.
+
+## Owners
+
+| Path | Owns | Entry points | Tested through | Gotcha |
+|---|---|---|---|---|
+| `api` | Wire types, params and enums generated from OpenAPI, plus hand-written ID helper | `api.gen.go` types; `api/id.go` `ID` | table-free pure `Valid()` tests | `api/api.gen.go` is generated — edit the spec, then `go generate ./api` |
+| `cmd/harness` | CLI client: cards, runs, logs, agents, events, depends | `run` (thin `main` wrapper) | `httptest` server stubs, injected `osExit`/`getenv`/HTTP client | keep `main` a wrapper so `run` stays 100%-coverable |
+| `cmd/server` | Process wiring: flags, store, project registry, coordinator, HTTP/WS server, land | `run(ctx, args, stderr, deps)` | injected `deps` struct fakes; `httptest` | test seams exist only via `deps`; no live Pi in tests |
+| `internal/agents` | Agent slot pool size N, persistence to `server.yaml`, health view | `New`, `(*Pool).Set`, `Agents` | `SlotLister` stub, package config path | writes through `serverconfig.SaveAgents` |
+| `internal/board` | Parses/validates `harness.yaml`, board YAML and column/step semantics | `ParseBoard`, `ParseConfig`, `LoadProject`, `Column` methods | table tests on YAML text | columns carry steps, gates, wip, rework, publish step |
+| `internal/boardstream` | Hub pushing board snapshots, agents view, log and transcript tails to WS subscribers | `New`, `(*Hub).Serve`, `ServeAgents`, `FollowLog`, `FollowTranscript`, `Changed` | `fakeConn` / `logConn` in-process | `Changed` wakes subscribers; slow ones are dropped |
+| `internal/cardfile` | Card file frontmatter parse/apply/render and reserved fields | `SplitFront`, `Parse`, `Apply`, `Render`, `Reserved` | pure text round-trip tests | reserved frontmatter keys belong to the harness |
+| `internal/cards` | Card resource: rows, history, flow, dispatch, publish, pull, restart, logs, workspace binding | `Service` methods `New`/`Move`/`Submit`/`Flow`/`Dispatch`/`Complete`/`Publish`/`Pull` | `stubDefs`, `stubGit`, `stubWorkspaces` | workspace path is `<dir>/<project>/ws<n>` (`filepath.FromSlash(project)`) in `internal/cards/run.go` |
+| `internal/coordinator` | Loop moving cards through the board; card, agent, land, publish steps | `New`, `(*Loop).Run`, `NextMove`, `Wake`, `WakeAll` | fake cards/boards/executor; pure `NextMove` table tests | stands cards before everything else; stranded cards retry |
+| `internal/depends` | Answers "what is this card waiting on?" from declared `depends_on` refs | `Resolve`, `Declared`, `ListRefs`, `Blocks` | pure table tests over card maps | closed names resolve; cycles and failed deps still wait |
+| `internal/docsguard` | Test-only guards pinning docs, prompts, skills, templates, CLI help and the codebase map | `docs_test.go`, `codebase_map_test.go` | `read`, `assertContains`, `assertAbsent` | no non-test file: adds no statements to coverage; pins sentences, so only add text |
+| `internal/execute` | Runs command and agent steps in card workspaces, off the coordinator loop | `New`, `(*Executor).Run`, `prepare`, `ChildEnv` | `fakeGit`, `fakeAgents`, stub mirrors | `prepare` clones to `<dir>.clone`, renames into place, excludes `.harness/`, freshens |
+| `internal/gitclient` | Runs the git commands the server needs on project clones and workspaces | `Exec` methods `Clone`, `Pull`, `Freshen`, `Land`, `Rebase`, `Conflicts`, `IsAncestor` | `internal/testgit` bare repos, real git | `repos/` is pull-only; land runs in the card workspace |
+| `internal/githubrepo` | Parses and normalises GitHub repository URLs | `Parse`, `Redact`, `Repo.Name`, `Repo.URL` | pure URL table tests | error text hides credentials; owner+repo is the identity |
+| `internal/httpserver` | Sync HTTP API, `/ws/*` streams, guard, error bodies, runner handler mount | `New`, `(*Server).Handler`, `Guard.Allow`, `Set*` setters | `httptest` + `stubCards`/`stubLogs`/`stubPool` | guard checks Host and Origin; errors carry a code string |
+| `internal/logging` | Builds the server `*slog.Logger` from level/format and opens the log file | `New`, `OpenFile`, `Discard` | `bytes.Buffer` writers, temp paths | follow Technical **Server logging**; never log credentials or card bodies |
+| `internal/project` | Project registry: project rows, mirrors, board/template loading, refresh | `New`, `(*Registry).Register`, `Start`, `Refresh`, `Pull`, `Boards`, `Definitions` | `stubGit`, `testgit` repos, temp store | projects only ever have the `serving` state |
+| `internal/requirements` | Checks a card against its column's `card` gates (fields, sections, checklists) | `For`, `(Requirements).Check`, `CheckAll`, `Section` | pure table tests over fields/body | closed names and resolved values are ignored |
+| `internal/runner` | Runs agent steps: spawns `harness-runner`, serves its WS, writes transcript | `New` (`Hub`), `Run`, `ServeHTTP`, transcript writer | `testdata/fakerunner` stand-in, `httptest` | inherited env is stripped before spawning |
+| `internal/runtime` | Process-local snapshot served by `GET /health` | `New`, `(*Snapshot).Health`, `SetListen`, `SetStore`, `SetAgents`, `ProbePi` | stub listers/agents, temp paths | `PROJECT_HOME`/`SYSTEM_HOME` drive paths |
+| `internal/serverconfig` | Reads and updates `$SYSTEM_HOME/server.yaml`: models, agents | `Load`, `Parse`, `SaveAgents`, `ModelNames`, `Model` | temp files, bad-YAML cases | `server.yaml` is the only writable server config |
+| `internal/store` | Harness SQLite store: open, migrate (goose), `Mutate`, `Seq` | `Open`, `(*Store).Mutate`, `Seq`, `DB`, `Migrated` | temp SQLite files; migration up/down tests | migrations live in `internal/store/migrations` and are embedded via `//go:embed` |
+| `internal/syshome` | Resolves `$SYSTEM_HOME` and its directory layout | `Resolve`, `Ensure`, `Layout` accessors | pure `getenv` injection, temp dirs | no host env reads inside: inject `getenv` |
+| `internal/template` | Parses and validates card templates under `.ai-harness/templates` | `Parse`, `LoadDir`, `Template.FieldOrder` | YAML/markdown text tests, this repo's templates | templates declare sections, fields and checklists |
+| `internal/testgit` | Builds local bare git repos and commits for tests | `Bare`, `Commit`, `Write`, `Run` | self-tests with failing `testing.TB` fake | test-only; production code never imports it |
+| `runner/src/main.ts` | Runner process entry: reads env, exits with the session result | `main` | not directly (exercised via build/bundle) | thin entry; logic belongs in `session.ts` |
+| `runner/src/pi.ts` | Spawns Pi in RPC mode and frames its JSONL stdout | `Lines`, `startPi`, `Pi` | `runner/test/fake-pi.ts` | splits on LF only, never U+2028/2029 |
+| `runner/src/protocol.ts` | Runner wire messages from `docs/runner/protocol.yaml` | `envelope`, `parse`, payload types | pure round-trip tests in `runner/test/session.test.ts` | keep in step with the protocol README/AsyncAPI |
+| `runner/src/session.ts` | One run: dial the server, start Pi, forward output, report the outcome | `optionsFromEnv`, `runSession` | `runner/test/session.test.ts` against `Bun.serve` | token is single-use; grace period before SIGKILL |
+| `ui/src/ansi.js` | ANSI SGR to token classes for log rendering | `ansiHTML` | `bun test` pure | chunk-safe open state |
+| `ui/src/api.js` | Browser API client | `api` | injectable `fetch`/`origin` against `Bun.serve` | defaults to globals so tests can stub |
+| `ui/src/card.js` | Pure card-face vocabulary and fact gems | `subOf`, `face`, `factEntries`, `shortBranch`, `truncate` | `bun test` pure | no DOM/markup |
+| `ui/src/column.js` | Pure column vocabulary for the board header | `displayName`, `actionMark`, `fill`, `gateSummary`, `wipText`, `SUB_ICON` | `bun test` pure | no per-board table |
+| `ui/src/confirm.js` | In-app confirmation vocabulary | `confirmSpec` | `bun test` pure | `main.js` owns the dialog loop |
+| `ui/src/covers.js` | Extraction for the doing-card cover and live log ribbon | cover/status helpers | `bun test` pure | no DOM |
+| `ui/src/diagrams.js` | Lazy Mermaid loading and rendering | `makeDiagrams` | injected loader in `bun test` | memoises the library; strict security level |
+| `ui/src/drawer.js` | DOM-free builders for the card drawer studio sheet | drawer string builders | `bun test` pure | `main.js` injects and wires |
+| `ui/src/edits.js` | Unsaved-edit guard decision | `DISCARD`, edit helpers | `bun test` pure | decision lives here, not in DOM wiring |
+| `ui/src/elapsed.js` | Elapsed-time rules and formatting with explicit clock | `timedRun`, `elapsedText`, `formatElapsed` | `bun test` pure | pass the clock, never `Date.now` in logic |
+| `ui/src/focus.js` | Board focus traversal (j/k/h/l clamping) | `boardCards`, focus movement | `bun test` pure | `main.js` only applies classes and scrolls |
+| `ui/src/html.js` | Pure HTML builders for the board page | `esc`, `short`, `depIndex`, `depMatch`, `blocksOf`, board builders | `bun test` pure | takes state as arguments |
+| `ui/src/icons.js` | Bundled Lucide SVG subset | `ICONS`, `icon` | `bun test` snapshot/pure | no CDN, no runtime dependency |
+| `ui/src/keys.js` | Keyboard map and `?` overlay table | `keyAction`, binding table | `bun test` pure over event shapes | map and overlay cannot drift |
+| `ui/src/main.js` | DOM wiring: sockets, dialogs, events, state | page boot | exempt from coverage — no tests | keep logic out; put pure rules in sibling modules |
+| `ui/src/markdown.js` | Sanitised card markdown rendering | `renderMarkdown` | `bun test` pure | DOMPurify every HTML sink; raw textarea shows `c.file` untouched |
+| `ui/src/mermaid-entry.js` | Lazy Mermaid chunk entry, strict security level | entry module | exercised via bundle/diagram tests | separate chunk so boards without diagrams skip the library |
+| `ui/src/notice.js` | Fading inline notice | `showNotice` | injected timer functions in `bun test` | timer seam only |
+| `ui/src/palette.js` | Command palette model, matching and row markup | palette model, row builders | `bun test` pure | `main.js` owns input and dispatch |
+| `ui/src/runs.js` | Log tab run picker and timed run header vocabulary | run/picker builders | `bun test` pure | `main.js` owns sockets and timers |
+| `ui/src/seats.js` | Agent pool seat rules and stepper | `seatModel`, stepper helpers | `bun test` pure with injected clock/board | no per-card fetches |
+| `ui/src/threads.js` | Dependency-edge SVG geometry for the board overlay | `blocksOf`, edge/overlay helpers | `bun test` pure | `main.js` measures rects |
+| `ui/src/transcript.js` | Transcript entry rendering vocabulary | entry renderers | `bun test` pure | `main.js` appends incrementally |
+| `ui/guard.ts` | Host/Origin guard for browser requests to the UI | `Guard` | `ui/test/guard.test.ts` | returns `bad_host` / `bad_origin` or null |
+| `ui/handler.ts` | UI proxy: assets, `/api/*` forward, `/ws/*` relay | `Link`, handler factory | `ui/test/handler.test.ts` in process | no process wiring here |
+| `ui/server.ts` | Process wrapper: `Bun.serve`, env, generated bundle | server boot | exempt from coverage — no tests | logic belongs in `handler.ts`/`guard.ts` |
+
+## Recipes
+
+### Add an HTTP path
+1. Edit `docs/api/openapi.yaml` first (it is the source of truth), then run `go generate ./api`.
+2. Add the handler in `internal/httpserver`, behind `Guard`, with the standard error body.
+3. Test it with `httptest` and the `stubCards`/`stubLogs` fakes in the same package.
+4. Update `docs/api/README.md`, `docs/technical-design.md` if realisation changed, and this map.
+
+### Add a store migration
+1. Add numbered up/down SQL in `internal/store/migrations` (`00010_name.sql`), never edit an
+   existing one; `internal/store/store.go` embeds them with `//go:embed migrations/*.sql`.
+2. Add up/down tests in `internal/store`, including any refusal on non-empty tables.
+3. Note the schema change in `docs/technical-design.md` if behaviour changes.
+
+### Add a git verb
+1. Add the method to the `Git` interface in `internal/gitclient`, implemented by `Exec`.
+2. Build fixtures with `internal/testgit` (`Bare`, `Commit`) and test against real git.
+3. Put any wiring in `internal/execute` behind its own `Git` interface, not in `cards`.
+
+### Add a log line
+1. Follow **Server logging** in `docs/technical-design.md`: inject `*slog.Logger`, log state
+   changes at `INFO` with the standard field names.
+2. Never log credentials or card content; assert the records in the test.
+
+### Add a UI module
+1. Write a pure module under `ui/src` with no DOM, and its `bun test` in `ui/test`.
+2. Wire it only in `ui/src/main.js` (exempt from coverage); keep logic in tested modules.
+3. Add a row here; coverage gate requires 100% lines and functions.
+
+### Change a prompt or skill
+1. Edit the prompt/skill, then check `internal/docsguard` — it pins sentences in prompts,
+   skills, templates and design docs. Add text, do not reword pinned sentences.
+2. Run `go test ./internal/docsguard -count=1`.
+
+## Traps
+
+- **Docs guard pins text.** `internal/docsguard` asserts exact sentences in prompts, skills,
+  templates and design docs, and rejects the spaced two-word command form anywhere under `docs/`.
+- **Coverage-exempt files.** `ui/src/main.js` and `ui/server.ts` are not coverage-tested; logic
+  belongs in tested modules (`ui/handler.ts`, `ui/guard.ts`, `ui/src/api.js`, …).
+- **The UI binary embeds its assets.** `scripts/build.sh` builds `bin/harness-ui` with the
+  bundled `ui/public` assets embedded; rebuild and restart the UI process to see a change.
+- **Agent shells carry `HARNESS_*`.** Also `PROJECT_HOME`/`SYSTEM_HOME`. Scrub with
+  `.ai-harness/gates/harness-env.sh` before running tests that spawn child processes.
+- **Generated code.** `api/api.gen.go` comes from `docs/api/openapi.yaml` via `go generate ./api`;
+  CI fails when it is stale. Hand-written `api/id.go` is not generated.
+- **Workspace layout.** Workspaces are `<workspaces>/<owner>/<repo>/ws<n>`; `repos/` is
+  pull-only. `execute.prepare` clones to `<dir>.clone` and renames into place.
+- **Test-only packages.** `internal/docsguard` and `internal/testgit` have no production code.
+
+## Links
+
+- [Conceptual design](conceptual-design.md) — domain, invariants, components.
+- [Architecture](architecture.md) — deployment, ownership, sync/async boundary.
+- [Technical design](technical-design.md) — realisation, store, server logging.
+- [API package](api/README.md) — the wire contract (`docs/api/openapi.yaml`, `docs/api/asyncapi.yaml`).
+- [Runner protocol](runner/README.md) — runner wire (`docs/runner/protocol.yaml`).
+- [Web UI / UX](ui-ux.md) — presentation rules.
+- [Docs README](README.md) — authority order and ADRs under `docs/adr/`.
