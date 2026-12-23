@@ -34,3 +34,17 @@ describe("centring", () => {
     }
   });
 });
+
+describe("header", () => {
+  test("the header stays on one line and the drawer hangs from its height", () => {
+    expect(decl(":root", "--header-h")).toBe("44px");
+    expect(decl("header", "height")).toBe("var(--header-h)");
+    expect(decl("header", "flex-wrap")).toBe("nowrap");
+    expect(decl("header strong", "flex-shrink")).toBe("0");
+    expect(decl("header select", "max-width")).toBe("200px");
+    expect(decl(".agents", "flex-wrap")).toBe("nowrap");
+    expect(decl("aside#drawer", "top")).toBe("var(--header-h)");
+    // the height is named once; the drawer never repeats the literal
+    expect(css.match(/44px/g)).toEqual(["44px"]);
+  });
+});
