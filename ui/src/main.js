@@ -8,7 +8,7 @@
 import { renderMarkdown } from "./markdown";
 import { makeDiagrams } from "./diagrams";
 import { actionsHTML, blocksHTML, boardHTML, dependsHTML, depIndex, esc, metaBits, seatsHTML, short, waitingHTML } from "./html";
-import { poolStep } from "./seats";
+import { cardIndex, poolStep } from "./seats";
 import { api, isStale, saveCard, wsURL } from "./api";
 import { guard } from "./edits";
 
@@ -35,11 +35,9 @@ const state = {
   logWS: null,
   positions: new Map(), // card id -> "column/sub" for flash on move
   agents: null, // latest agents snapshot
-  runs: new Map(), // card id -> last_run for held slots
+  index: new Map(), // card id -> { title, column, sub_column, last_run }
   tickTimer: null,
 };
-
-const seenSlots = new Map(); // slot -> {cardId, piStatus} last fetched for
 
 // ---------- board selection + stream ----------
 
@@ -102,6 +100,7 @@ function setConn(ok, why = "") {
 function applyBoard(board) {
   if (!board) return;
   state.data = board;
+  state.index = cardIndex(board);
   renderBoard();
   if (state.selected && !state.editing) refreshCard();
 }
@@ -170,36 +169,12 @@ function connectAgents() {
 
 function paintAgents() {
   if (!state.agents) return;
-  $("agents").innerHTML = seatsHTML(state.agents, { now: Date.now() });
+  $("agents").innerHTML = seatsHTML(state.agents, { index: state.index, now: Date.now() });
 }
 
 function renderAgents(a) {
   state.agents = a;
-  const held = a.running || [];
-  const heldIds = new Set(held.map((r) => r.cardId));
-  for (const id of Array.from(state.runs.keys())) {
-    if (!heldIds.has(id)) state.runs.delete(id);
-  }
-  const currentSlots = new Set(held.map((r) => r.slot));
-  for (const slot of Array.from(seenSlots.keys())) {
-    if (!currentSlots.has(slot)) seenSlots.delete(slot);
-  }
   paintAgents();
-  for (const r of held) {
-    const prev = seenSlots.get(r.slot);
-    const changed = !prev || prev.cardId !== r.cardId || prev.piStatus !== r.piStatus;
-    seenSlots.set(r.slot, { cardId: r.cardId, piStatus: r.piStatus });
-    if (!changed) continue;
-    api("GET", `/cards/${r.cardId}`)
-      .then((card) => {
-        state.runs.set(r.cardId, card?.last_run ?? null);
-        paintAgents();
-      })
-      .catch(() => {
-        state.runs.set(r.cardId, null);
-        paintAgents();
-      });
-  }
 }
 
 $("agents").addEventListener("click", async (e) => {
