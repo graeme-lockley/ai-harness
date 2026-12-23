@@ -9,6 +9,7 @@ import { renderMarkdown } from "./markdown";
 import { makeDiagrams } from "./diagrams";
 import { actionsHTML, agentsHTML, blocksHTML, boardHTML, dependsHTML, depIndex, esc, metaBits, short } from "./html";
 import { api, isStale, saveCard, wsURL } from "./api";
+import { guard } from "./edits";
 
 // Card bodies are agent-written and agents read steerable repo content, so Mermaid is loaded
 // only when a card has a diagram, from the fixed /mermaid.js chunk configured with strict
@@ -213,7 +214,13 @@ $("agents").addEventListener("click", async (e) => {
 
 // ---------- card drawer ----------
 
+// mayLeave asks before a navigation that would drop unsaved editor text.
+function mayLeave() {
+  return guard({ editing: state.editing, text: $("d-edit").value, saved: state.card?.file });
+}
+
 async function openCard(id, tab) {
+  if (state.selected && id !== state.selected && !mayLeave()) return;
   state.selected = id;
   state.editing = false;
   $("d-reload").hidden = true;
@@ -361,9 +368,12 @@ function switchTab(tab) {
   if (tab === "log") startLog(); else stopLog();
 }
 
-$("d-close").addEventListener("click", closeCard);
+$("d-close").addEventListener("click", () => {
+  if (!mayLeave()) return;
+  closeCard();
+});
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !document.querySelector("dialog[open]")) closeCard();
+  if (e.key === "Escape" && !document.querySelector("dialog[open]") && mayLeave()) closeCard();
 });
 
 // ---------- log follow ----------
@@ -432,7 +442,14 @@ $("new-card").addEventListener("click", () => {
   dlg.showModal();
 });
 
-$("board-select").addEventListener("change", (e) => selectBoard(state.boards[Number(e.target.value)]));
+$("board-select").addEventListener("change", (e) => {
+  if (!mayLeave()) {
+    const idx = state.boards.findIndex((b) => b.project === state.project && b.board === state.board);
+    e.target.value = String(Math.max(0, idx));
+    return;
+  }
+  selectBoard(state.boards[Number(e.target.value)]);
+});
 
 state.tickTimer = setInterval(paintAgents, 1000);
 loadBoards().catch((e) => { setConn(false, e.message); $("board").innerHTML = `<p class="message err">${esc(e.message)}</p>`; });
