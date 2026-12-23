@@ -419,8 +419,8 @@ func (s *stubCards) Get(_ context.Context, ref string) (cards.Card, error) {
 	return s.card, s.err
 }
 
-func (s *stubCards) Edit(_ context.Context, ref, content string) (cards.Card, error) {
-	s.got = append(s.got, "edit "+ref+" "+content)
+func (s *stubCards) Edit(_ context.Context, ref string, req cards.EditRequest) (cards.Card, error) {
+	s.got = append(s.got, "edit "+ref+" "+req.Content)
 	return s.card, s.err
 }
 

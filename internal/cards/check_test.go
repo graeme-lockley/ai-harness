@@ -86,7 +86,7 @@ func TestCheck_HumanAction(t *testing.T) {
 		t.Errorf("woken = %d", woken)
 	}
 
-	_, err = f.svc.Edit(ctx, id, scoped)
+	_, err = f.svc.Edit(ctx, id, EditRequest{Content: scoped})
 	must(t, err)
 	_, err = f.svc.Answer(ctx, id, AnswerRequest{Pass: true})
 	must(t, err)
@@ -110,7 +110,7 @@ func TestCheck_CommandAction(t *testing.T) {
 	if err := json.Unmarshal([]byte(job.Requirements), &req); err != nil || len(req.Gates) != 1 || req.Gates[0].ID != "done" || req.Unmet != nil {
 		t.Errorf("first requirements = %s %v", job.Requirements, err)
 	}
-	if _, err := f.svc.Edit(ctx, id, scoped); !errors.Is(err, ErrRunning) || !strings.Contains(err.Error(), "is running action") {
+	if _, err := f.svc.Edit(ctx, id, EditRequest{Content: scoped}); !errors.Is(err, ErrRunning) || !strings.Contains(err.Error(), "is running action") {
 		t.Errorf("edit while running: %v", err)
 	}
 	f.complete(t, execute.Result{RunID: job.RunID, Outcome: execute.OK, ExitCode: 0})

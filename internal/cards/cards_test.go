@@ -356,7 +356,7 @@ func TestEdit(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
 	c, _ := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: "---\ntitle: First\npriority: high\nzeta: 1\n---\nold\n"})
-	got, err := f.svc.Edit(ctx, c.ID, "---\nestimate: s\nboard: other\n---\nnew body\n")
+	got, err := f.svc.Edit(ctx, c.ID, EditRequest{Content: "---\nestimate: s\nboard: other\n---\nnew body\n"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -380,8 +380,45 @@ func TestEdit(t *testing.T) {
 	if _, err := f.svc.Submit(ctx, c.ID); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := f.svc.Edit(ctx, c.ID, "in flow\n"); err != nil || got.Body != "in flow\n" || got.Revision != 3 {
+	if got, err := f.svc.Edit(ctx, c.ID, EditRequest{Content: "in flow\n"}); err != nil || got.Body != "in flow\n" || got.Revision != 3 {
 		t.Errorf("edit after submit: %+v %v", got, err)
+	}
+}
+
+func TestEdit_Revision(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	notified := 0
+	f.svc.SetNotifier(func(string) { notified++ })
+	based := c.Revision
+	got, err := f.svc.Edit(ctx, c.ID, EditRequest{Content: "first edit\n", Revision: &based})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Body != "first edit\n" || got.Revision != based+1 || notified != 1 {
+		t.Errorf("conditional edit = %+v, notified %d", got, notified)
+	}
+	stale := based
+	if _, err := f.svc.Edit(ctx, c.ID, EditRequest{Content: "stale edit\n", Revision: &stale}); !errors.Is(err, ErrStaleRevision) ||
+		!strings.Contains(err.Error(), "is at revision 2, not 1") {
+		t.Errorf("stale edit: %v", err)
+	}
+	stored, err := f.svc.Get(ctx, c.ID)
+	if err != nil || stored.Body != "first edit\n" || stored.Revision != based+1 {
+		t.Errorf("stored = %+v, %v", stored, err)
+	}
+	if ev := f.events(t, c.ID); len(ev) != 2 || ev[1] != `content@2 {"revision":2}` {
+		t.Errorf("events = %v", ev)
+	}
+	if recs := f.records(t, "card edited"); len(recs) != 1 || recs[0]["revision"] != float64(2) {
+		t.Errorf("card edited = %v", recs)
+	}
+	if notified != 1 {
+		t.Errorf("refusal notified: %d", notified)
 	}
 }
 
@@ -389,30 +426,63 @@ func TestEdit_Errors(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
 	var se *cardfile.SyntaxError
-	if _, err := f.svc.Edit(ctx, "abc", "---\na: [\n---\n"); !errors.As(err, &se) {
+	if _, err := f.svc.Edit(ctx, "abc", EditRequest{Content: "---\na: [\n---\n"}); !errors.As(err, &se) {
 		t.Errorf("bad yaml: %v", err)
 	}
-	if _, err := f.svc.Edit(ctx, "abc", "x"); !errors.Is(err, ErrCardNotFound) {
+	if _, err := f.svc.Edit(ctx, "abc", EditRequest{Content: "x"}); !errors.Is(err, ErrCardNotFound) {
 		t.Errorf("not found: %v", err)
 	}
 	c, _ := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
 	if _, err := f.st.DB().Exec(`CREATE TRIGGER no_events BEFORE INSERT ON card_events BEGIN SELECT RAISE(ABORT, 'nope'); END`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.svc.Edit(ctx, c.ID, "x"); err == nil || !strings.Contains(err.Error(), "nope") {
+	if _, err := f.svc.Edit(ctx, c.ID, EditRequest{Content: "x"}); err == nil || !strings.Contains(err.Error(), "nope") {
 		t.Errorf("event failure: %v", err)
 	}
 	if _, err := f.st.DB().Exec(`DROP TRIGGER no_events; CREATE TRIGGER no_update BEFORE UPDATE ON cards BEGIN SELECT RAISE(ABORT, 'nope'); END`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.svc.Edit(ctx, c.ID, "x"); err == nil || !strings.Contains(err.Error(), "nope") {
+	if _, err := f.svc.Edit(ctx, c.ID, EditRequest{Content: "x"}); err == nil || !strings.Contains(err.Error(), "nope") {
 		t.Errorf("update failure: %v", err)
 	}
 	if _, err := f.st.DB().Exec(`DROP TRIGGER no_update; CREATE TRIGGER race BEFORE UPDATE ON cards BEGIN SELECT RAISE(IGNORE); END`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.svc.Edit(ctx, c.ID, "x"); !errors.Is(err, ErrRunning) {
+	if _, err := f.svc.Edit(ctx, c.ID, EditRequest{Content: "x"}); !errors.Is(err, ErrRunning) {
 		t.Errorf("raced edit: %v", err)
+	}
+
+	// Conditional update reports no rows: the row's revision moved between read and write.
+	if _, err := f.st.DB().Exec(`DROP TRIGGER race; CREATE TRIGGER moved BEFORE UPDATE ON cards BEGIN
+		UPDATE cards SET revision = revision + 1 WHERE id = OLD.id; SELECT RAISE(IGNORE); END`); err != nil {
+		t.Fatal(err)
+	}
+	based := c.Revision
+	if _, err := f.svc.Edit(ctx, c.ID, EditRequest{Content: "x", Revision: &based}); !errors.Is(err, ErrStaleRevision) ||
+		!strings.Contains(err.Error(), "is at revision 2, not 1") {
+		t.Errorf("raced revision: %v", err)
+	}
+
+	// Conditional update reports no rows because a run started between read and write.
+	if _, err := f.st.DB().Exec(`DROP TRIGGER moved; CREATE TRIGGER started BEFORE UPDATE ON cards BEGIN
+		UPDATE cards SET run_id = 'r1' WHERE id = OLD.id; SELECT RAISE(IGNORE); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.st.DB().Exec(`INSERT INTO runs (id, card_id, project_id, column_id, step, kind, attempt, started_at, log)
+		VALUES ('r1', ?, ?, 'intake', 'action', 'action', 1, 't', '')`, c.ID, projectID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.Edit(ctx, c.ID, EditRequest{Content: "x", Revision: &based}); !errors.Is(err, ErrRunning) {
+		t.Errorf("raced run: %v", err)
+	}
+
+	// The conditional path's backstop read fails.
+	if _, err := f.st.DB().Exec(`DROP TRIGGER started; CREATE TRIGGER corrupt BEFORE UPDATE ON cards BEGIN
+		UPDATE cards SET revision = 'x' WHERE id = OLD.id; SELECT RAISE(IGNORE); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.Edit(ctx, c.ID, EditRequest{Content: "x", Revision: &based}); err == nil || !strings.Contains(err.Error(), "Scan") {
+		t.Errorf("backstop read failure: %v", err)
 	}
 }
 

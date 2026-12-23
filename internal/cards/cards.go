@@ -56,6 +56,8 @@ var (
 	ErrDependedOn = errors.New("depended on")
 	// ErrRunning: a command is running for the card.
 	ErrRunning = errors.New("running")
+	// ErrStaleRevision: the edit was based on a revision the card has moved past.
+	ErrStaleRevision = errors.New("stale revision")
 	// ErrWaiting: the card is waiting at a dependency gate; nothing was recorded.
 	ErrWaiting = errors.New("card waiting")
 )
@@ -162,6 +164,13 @@ type NewRequest struct {
 	Template string
 	Content  string
 	Submit   bool
+}
+
+// EditRequest replaces a card's content, optionally conditional on the revision the editor was
+// based on. A nil Revision edits unconditionally, as the CLI does.
+type EditRequest struct {
+	Content  string
+	Revision *int
 }
 
 // Service is the card resource.
@@ -340,8 +349,8 @@ func (s *Service) Submit(ctx context.Context, ref string) (Card, error) {
 // Edit replaces a card's fields and body, in draft or anywhere in the flow while no command runs
 // for it. title and priority are taken from the content when present; the fixed header and
 // facts are kept.
-func (s *Service) Edit(ctx context.Context, ref, content string) (Card, error) {
-	front, body, err := cardfile.Parse([]byte(content))
+func (s *Service) Edit(ctx context.Context, ref string, req EditRequest) (Card, error) {
+	front, body, err := cardfile.Parse([]byte(req.Content))
 	if err != nil {
 		return Card{}, err
 	}
@@ -354,15 +363,37 @@ func (s *Service) Edit(ctx context.Context, ref, content string) (Card, error) {
 	if c.Running != "" {
 		return Card{}, fmt.Errorf("%w: card %s is running %s", ErrRunning, c.ID, c.Running)
 	}
+	if req.Revision != nil && *req.Revision != c.Revision {
+		return Card{}, fmt.Errorf("%w: card %s is at revision %d, not %d", ErrStaleRevision, c.ID, c.Revision, *req.Revision)
+	}
 	h, fields, notes := cardfile.Apply(c.Header, front)
 	at := s.now().UTC().Format(time.RFC3339)
 	if _, err := s.store.Mutate(ctx, func(tx *sql.Tx, seq int64) error {
-		err := tx.QueryRowContext(ctx,
-			`UPDATE cards SET title = ?, priority = ?, fields = ?, body = ?, revision = revision + 1
-			 WHERE id = ? AND run_id IS NULL RETURNING revision`,
-			h.Title, h.Priority, toJSON(fields), body, c.ID).Scan(&c.Revision)
+		var err error
+		if req.Revision == nil {
+			err = tx.QueryRowContext(ctx,
+				`UPDATE cards SET title = ?, priority = ?, fields = ?, body = ?, revision = revision + 1
+				 WHERE id = ? AND run_id IS NULL RETURNING revision`,
+				h.Title, h.Priority, toJSON(fields), body, c.ID).Scan(&c.Revision)
+		} else {
+			err = tx.QueryRowContext(ctx,
+				`UPDATE cards SET title = ?, priority = ?, fields = ?, body = ?, revision = revision + 1
+				 WHERE id = ? AND run_id IS NULL AND revision = ? RETURNING revision`,
+				h.Title, h.Priority, toJSON(fields), body, c.ID, *req.Revision).Scan(&c.Revision)
+		}
 		if errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("%w: card %s started a run", ErrRunning, c.ID)
+			if req.Revision == nil {
+				return fmt.Errorf("%w: card %s started a run", ErrRunning, c.ID)
+			}
+			var rev int
+			var runID sql.NullString
+			if err := tx.QueryRowContext(ctx, `SELECT revision, run_id FROM cards WHERE id = ?`, c.ID).Scan(&rev, &runID); err != nil {
+				return err
+			}
+			if runID.Valid {
+				return fmt.Errorf("%w: card %s started a run", ErrRunning, c.ID)
+			}
+			return fmt.Errorf("%w: card %s is at revision %d, not %d", ErrStaleRevision, c.ID, rev, *req.Revision)
 		}
 		if err != nil {
 			return err

@@ -34,7 +34,7 @@ type BoardLister interface {
 type CardService interface {
 	New(ctx context.Context, req cards.NewRequest) (cards.Card, error)
 	Get(ctx context.Context, ref string) (cards.Card, error)
-	Edit(ctx context.Context, ref, content string) (cards.Card, error)
+	Edit(ctx context.Context, ref string, req cards.EditRequest) (cards.Card, error)
 	Submit(ctx context.Context, ref string) (cards.Card, error)
 	Delete(ctx context.Context, ref string) error
 	Answer(ctx context.Context, ref string, req cards.AnswerRequest) (cards.Card, error)
@@ -196,7 +196,7 @@ func (s *Server) handleEditCard(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_request", "body must be JSON {\"content\": \"...\"}")
 		return
 	}
-	c, err := s.cards.Edit(r.Context(), r.PathValue("ref"), req.Content)
+	c, err := s.cards.Edit(r.Context(), r.PathValue("ref"), cards.EditRequest{Content: req.Content})
 	writeCard(w, http.StatusOK, c, err)
 }
 
