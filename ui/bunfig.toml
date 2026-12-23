@@ -3,6 +3,7 @@ preload = ["./test/setup.ts"]
 coverage = true
 coverageThreshold = 1.0
 coverageSkipTestFiles = true
-# Only the DOM wiring (src/main.js) and the process wrapper (server.ts) are ignored; logic
-# belongs in tested modules (handler.ts, guard.ts, src/api.js, ...).
-coveragePathIgnorePatterns = ["src/main.js", "server.ts"]
+# Only the DOM wiring (src/main.js), the Mermaid lazy-chunk wrapper (src/mermaid-entry.js)
+# and the process wrapper (server.ts) are ignored; logic belongs in tested modules
+# (handler.ts, guard.ts, src/api.js, src/diagrams.js, ...).
+coveragePathIgnorePatterns = ["src/main.js", "src/mermaid-entry.js", "server.ts"]
