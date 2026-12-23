@@ -614,6 +614,11 @@ Rules:
   `draft` and every flow column keep it waiting. An entry that matches no card or more than one,
   and a dependency cycle, keep the card waiting with that reason visible on the card. Waiting
   never bypasses WIP.
+- A `card` gate may instead require that every entry of a list field —
+  `require: { resolved: [<field>] }` — *resolves* to exactly one existing card on the board, in
+  any column, `closed` included. An entry naming no card, several, or the card itself is an
+  unmet requirement and fails the gate like any other, so the run is stuck and the retry prompt
+  carries the reason; it never makes the card wait.
 - An `llm` gate is a Pi run with a verdict-only contract, so it uses the same runner wrapper. The
   prompt carries the criteria: what counts as `pass`, and what each `fail` reason must point at.
   Without that, the gate invents a different standard on every run and stops being a gate.
