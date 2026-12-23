@@ -4,7 +4,7 @@
 import type { Guard } from "./guard";
 
 export type Link = { target: string; up?: WebSocket; queue: (string | Buffer)[] };
-export type Assets = Record<string, [string, string]>; // path -> [body, content-type]
+export type Assets = Record<string, [string | Uint8Array, string]>; // path -> [body, content-type]
 
 // A close code a server may send; 1005/1006 are reserved and never sent on the wire.
 export const closeCode = (c: number) => (c === 1005 || c === 1006 || !c ? 1000 : c);

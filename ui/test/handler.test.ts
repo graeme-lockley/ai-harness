@@ -105,6 +105,15 @@ describe("ui handler", () => {
     expect(await res.text()).toBe("mermaid()");
   });
 
+  test("serves a binary asset byte-for-byte with its content type", async () => {
+    const bytes = new Uint8Array([0, 1, 2, 127, 128, 255, 10, 13]);
+    const ui = startUI("127.0.0.1:1", () => null, { "/font.woff2": [bytes, "font/woff2"] });
+    const res = await fetch(`http://127.0.0.1:${ui.port}/font.woff2`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("font/woff2");
+    expect(new Uint8Array(await res.arrayBuffer())).toEqual(bytes);
+  });
+
   test("returns 404 for an unknown path", async () => {
     const ui = startUI("127.0.0.1:1");
     const res = await fetch(`http://127.0.0.1:${ui.port}/nope`);
