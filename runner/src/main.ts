@@ -1,3 +1,3 @@
-import { optionsFromEnv, runSession } from "./session";
+import { entry } from "./session";
 
-process.exit(await runSession(optionsFromEnv(process.env)));
+process.exit(await entry(process.env));

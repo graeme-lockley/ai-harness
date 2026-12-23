@@ -1,8 +1,17 @@
-// One run: dial the server, start Pi on `run`, forward its output, report the result.
+// One run: dial the server, start Pi on `run`, forward its output, report the result; or a
+// long-lived project session: start Pi on `session`, keep it alive until `end`.
 
 import { startPi, type Pi, type SpawnPi } from "./pi";
 import { classifyOutcome } from "./outcome";
-import { envelope, parse, type Envelope, type Outcome, type RunPayload } from "./protocol";
+import {
+  envelope,
+  parse,
+  type Envelope,
+  type ExitedPayload,
+  type Outcome,
+  type RunPayload,
+  type SessionPayload,
+} from "./protocol";
 
 export interface Options {
   url: string;
@@ -138,4 +147,126 @@ export function runSession(opts: Options): Promise<number> {
       resolve(reported ? 0 : 1);
     };
   });
+}
+
+export interface SessionOptions {
+  url: string;
+  token: string;
+  // pi is the command that starts Pi, before its RPC arguments.
+  pi: string[];
+  // graceMs is how long Pi gets to exit after its stdin closes, before SIGKILL.
+  graceMs: number;
+  spawnPi?: SpawnPi;
+}
+
+// sessionOptionsFromEnv reads the runner's environment for a project session.
+export function sessionOptionsFromEnv(env: Record<string, string | undefined>): SessionOptions {
+  return {
+    url: env.HARNESS_RUNNER_URL ?? "",
+    token: env.HARNESS_RUNNER_TOKEN ?? "",
+    pi: [env.HARNESS_PI || "pi"],
+    graceMs: DefaultGraceMs,
+  };
+}
+
+// runProjectSession dials the server and starts Pi when `session` arrives, streaming its
+// events until `end` or an unexpected exit. It never sends `result`.
+export function runProjectSession(opts: SessionOptions): Promise<number> {
+  const spawnPi = opts.spawnPi ?? startPi;
+  return new Promise((resolve) => {
+    const ws = new WebSocket(opts.url, { headers: { Authorization: `Bearer ${opts.token}` } } as any);
+    const send = (m: Envelope) => ws.send(JSON.stringify(m));
+    let pi: Pi | undefined;
+    let ended = false;
+    let settled = false;
+    const acks = new Map<string, () => void>();
+
+    const settle = (code: number) => {
+      if (settled) return;
+      settled = true;
+      resolve(code);
+    };
+
+    // stop closes Pi's stdin and kills it after the grace period.
+    const stop = async () => {
+      if (!pi) return;
+      pi.closeStdin();
+      let timer: Timer | undefined;
+      const grace = new Promise<void>((r) => (timer = setTimeout(r, opts.graceMs)));
+      const gone = await Promise.race([pi.exited.then(() => true), grace.then(() => false)]);
+      clearTimeout(timer);
+      if (!gone) {
+        pi.kill("SIGKILL");
+        await pi.exited;
+      }
+    };
+
+    const start = (p: SessionPayload) => {
+      const args = [...opts.pi, "--mode", "rpc", "--approve", "--session-dir", p.session_dir];
+      if (p.resume) args.push("--continue");
+      if (p.model) args.push("--model", p.model);
+      if (p.append_prompt) args.push("--append-system-prompt", p.append_prompt);
+      try {
+        pi = spawnPi(args, p.cwd, {
+          onRecord(rec) {
+            send(envelope("pi_event", "", rec));
+          },
+          onStderr(line) {
+            send(envelope("pi_stderr", "", { line }));
+          },
+          onExit(code, signal) {
+            if (ended) return;
+            const payload: ExitedPayload = { code };
+            if (signal) payload.signal = signal;
+            send(envelope("exited", "", payload));
+            ended = true;
+            ws.close(1000);
+            settle(0);
+          },
+        });
+      } catch (err) {
+        send(envelope("pi_stderr", "", { line: `pi could not start: ${(err as Error).message}` }));
+        send(envelope("exited", "", { code: 1 }));
+        ended = true;
+        ws.close(1000);
+        settle(0);
+      }
+    };
+
+    ws.onopen = () => send(envelope("ready", "", { pid: process.pid }));
+    ws.onmessage = (ev) => {
+      const m = parse(String(ev.data));
+      switch (m?.type) {
+        case "ack": {
+          const done = acks.get(m.id ?? "");
+          acks.delete(m.id ?? "");
+          done?.();
+          break;
+        }
+        case "session":
+          send(envelope("ack", "", undefined, m.id));
+          if (!pi) start(m.payload as SessionPayload);
+          break;
+        case "end":
+          send(envelope("ack", "", undefined, m.id));
+          ended = true;
+          void stop().then(() => {
+            ws.close(1000);
+            settle(0);
+          });
+          break;
+      }
+    };
+    ws.onclose = () => {
+      if (!ended) pi?.kill("SIGKILL");
+      settle(ended ? 0 : 1);
+    };
+  });
+}
+
+// entry picks the runner mode from the environment: one-shot `run` unless session mode.
+export function entry(env: Record<string, string | undefined>): Promise<number> {
+  return env.HARNESS_RUNNER_MODE === "session"
+    ? runProjectSession(sessionOptionsFromEnv(env))
+    : runSession(optionsFromEnv(env));
 }

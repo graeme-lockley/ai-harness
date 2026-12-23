@@ -26,10 +26,11 @@ function clean(lines: string[]): string[] {
 
 export interface PiHandlers {
   // onRecord gets each JSON record from stdout; onStderr each stderr line and each stdout line
-  // that is not JSON; onExit the exit code once both streams are drained.
+  // that is not JSON; onExit the exit code (and signal, when killed) once both streams are
+  // drained.
   onRecord(rec: Record<string, unknown>): void;
   onStderr(line: string): void;
-  onExit(code: number): void;
+  onExit(code: number, signal?: string): void;
 }
 
 export interface Pi {
@@ -61,7 +62,7 @@ export const startPi: SpawnPi = (args, cwd, h) => {
   let open = true;
   const exited = Promise.all([proc.exited, out, err]).then(([code]) => {
     open = false;
-    h.onExit(code);
+    h.onExit(code, proc.signalCode ?? undefined);
     return code;
   });
   return {

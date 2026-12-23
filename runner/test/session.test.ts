@@ -1,9 +1,17 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ServerWebSocket } from "bun";
-import { DefaultGraceMs, optionsFromEnv, runSession, type Options } from "../src/session";
+import {
+  DefaultGraceMs,
+  entry,
+  optionsFromEnv,
+  runProjectSession,
+  runSession,
+  sessionOptionsFromEnv,
+  type Options,
+} from "../src/session";
 import type { Envelope } from "../src/protocol";
 
 const fakePi = join(import.meta.dir, "fake-pi.ts");
@@ -69,6 +77,34 @@ function setup(mode: string, extra: Partial<Options> = {}, ack = true) {
 }
 
 const resultOf = (h: ReturnType<typeof harness>) => h.of("result")[0]?.payload as { outcome: string; summary: string };
+
+async function waitFor(what: string, pred: () => boolean) {
+  for (let i = 0; i < 1000; i++) {
+    if (pred()) return;
+    await Bun.sleep(5);
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
+function setupProjectSession(mode: string, extra: Partial<Parameters<typeof runProjectSession>[0]> = {}) {
+  const h = harness();
+  servers.push(h);
+  const dir = mkdtempSync(join(tmpdir(), "fake-pi-"));
+  process.env.FAKE_PI_MODE = mode;
+  process.env.FAKE_PI_DIR = dir;
+  const exit = runProjectSession({ url: h.url, token: "secret", pi: ["bun", fakePi], graceMs: 300, ...extra });
+  const start = async (
+    payload: object = { cwd: dir, session_dir: join(dir, "session", "pi"), resume: false },
+  ) => {
+    await h.waitFor("ready");
+    h.send({ type: "session", id: "s1", ts: "", payload });
+  };
+  const end = async (id = "end-1") => {
+    h.send({ type: "end", id, ts: "" });
+    await waitFor(`ack ${id}`, () => h.of("ack").some((m) => m.id === id));
+  };
+  return { h, dir, exit, start, end };
+}
 
 function alive(pid: number): boolean {
   try {
@@ -245,6 +281,140 @@ describe("runSession", () => {
     expect(await exit).toBe(0);
     expect(h.of("result")).toHaveLength(1);
   });
+});
+
+describe("runProjectSession", () => {
+  test("starts Pi with session flags, streams events and ends cleanly", async () => {
+    const { h, dir, exit, start, end } = setupProjectSession("boot");
+    const sessionDir = join(dir, "runs", "session", "pi");
+    const promptFile = join(dir, "append.md");
+    await start({ cwd: dir, model: "litellm/deepseek-v4-flash", session_dir: sessionDir, append_prompt: promptFile, resume: true });
+    await h.waitFor("pi_event");
+    await h.waitFor("pi_stderr");
+    expect(h.of("ready")[0].run_id).toBeUndefined();
+    expect(h.of("ack")[0].id).toBe("s1");
+    expect(h.of("pi_event")[0].payload).toEqual({ type: "agent_start" });
+    expect(h.of("pi_stderr")[0].payload).toEqual({ line: "session ready" });
+    await waitFor("args file", () => existsSync(join(dir, "args.json")));
+    const args = JSON.parse(readFileSync(join(dir, "args.json"), "utf8"));
+    expect(args.args).toEqual([
+      "--mode", "rpc", "--approve", "--session-dir", sessionDir, "--continue",
+      "--model", "litellm/deepseek-v4-flash", "--append-system-prompt", promptFile,
+    ]);
+    expect(args.cwd).toEndWith(dir.split("/").pop()!);
+    expect(h.of("result")).toHaveLength(0);
+    await end();
+    expect(await exit).toBe(0);
+    expect(alive(Number(readFileSync(join(dir, "pid"), "utf8")))).toBe(false);
+    expect(h.of("result")).toHaveLength(0);
+  });
+
+  test("omits optional session flags when absent", async () => {
+    const { h, dir, exit, start, end } = setupProjectSession("boot");
+    const sessionDir = join(dir, "pi");
+    await start({ cwd: dir, session_dir: sessionDir, resume: false });
+    await waitFor("args file", () => existsSync(join(dir, "args.json")));
+    expect(JSON.parse(readFileSync(join(dir, "args.json"), "utf8")).args).toEqual([
+      "--mode", "rpc", "--approve", "--session-dir", sessionDir,
+    ]);
+    await end();
+    expect(await exit).toBe(0);
+    expect(h.of("exited")).toHaveLength(0);
+  });
+
+  test("an unexpected Pi exit reports exited and does not send result", async () => {
+    const { h, exit, start } = setupProjectSession("crash");
+    await start();
+    await h.waitFor("exited");
+    expect(await exit).toBe(0);
+    expect(h.of("exited")[0].payload).toEqual({ code: 3 });
+    expect(h.of("pi_stderr").map((m) => (m.payload as { line: string }).line)).toContain("fatal: out of cheese");
+    expect(h.of("result")).toHaveLength(0);
+  });
+
+  test("a spawn failure reports pi_stderr and exited code 1", async () => {
+    const { h, exit, start } = setupProjectSession("ok", { pi: ["/nonexistent/pi"] });
+    await start();
+    await h.waitFor("exited");
+    expect(await exit).toBe(0);
+    expect(h.of("exited")[0].payload).toEqual({ code: 1 });
+    expect((h.of("pi_stderr")[0].payload as { line: string }).line).toStartWith("pi could not start: ");
+  });
+
+  test("end kills a Pi that ignores stdin close after the grace period", async () => {
+    const { dir, exit, start, end } = setupProjectSession("stubborn");
+    await start();
+    await waitFor("pid file", () => existsSync(join(dir, "args.json")));
+    await end();
+    expect(await exit).toBe(0);
+    expect(alive(Number(readFileSync(join(dir, "pid"), "utf8")))).toBe(false);
+  });
+
+  test("the socket closing without end kills Pi and exits 1", async () => {
+    const { h, dir, exit, start } = setupProjectSession("hang");
+    await start();
+    await waitFor("pid file", () => existsSync(join(dir, "args.json")));
+    h.close();
+    expect(await exit).toBe(1);
+    await Bun.sleep(50);
+    expect(alive(Number(readFileSync(join(dir, "pid"), "utf8")))).toBe(false);
+  });
+
+  test("end before session starts closes and exits 0", async () => {
+    const { h, exit, end } = setupProjectSession("boot");
+    await h.waitFor("ready");
+    await end();
+    expect(await exit).toBe(0);
+  });
+
+  test("stray acks, unknown messages and a second session are ignored", async () => {
+    const { h, dir, exit, start, end } = setupProjectSession("boot");
+    await start();
+    await waitFor("args file", () => existsSync(join(dir, "args.json")));
+    h.send({ type: "ack", id: "nope", ts: "" });
+    h.send({ type: "ack", ts: "" });
+    h.send({ type: "mystery", ts: "" });
+    h.raw("{not json");
+    h.send({ type: "session", id: "s2", ts: "", payload: { cwd: "/", session_dir: "/", resume: false } });
+    await h.waitFor("ack");
+    await end();
+    expect(await exit).toBe(0);
+  });
+});
+
+test("sessionOptionsFromEnv", () => {
+  expect(sessionOptionsFromEnv({ HARNESS_RUNNER_URL: "ws://x/runner", HARNESS_RUNNER_TOKEN: "t", HARNESS_PI: "/bin/pi" })).toEqual({
+    url: "ws://x/runner",
+    token: "t",
+    pi: ["/bin/pi"],
+    graceMs: DefaultGraceMs,
+  });
+  expect(sessionOptionsFromEnv({})).toEqual({ url: "", token: "", pi: ["pi"], graceMs: DefaultGraceMs });
+});
+
+test("entry dispatches on HARNESS_RUNNER_MODE", async () => {
+  const h = harness();
+  servers.push(h);
+  expect(await entry({ HARNESS_RUNNER_URL: h.url, HARNESS_RUNNER_TOKEN: "wrong" })).toBe(1);
+
+  const hs = harness();
+  servers.push(hs);
+  const dir = mkdtempSync(join(tmpdir(), "fake-pi-"));
+  process.env.FAKE_PI_MODE = "boot";
+  process.env.FAKE_PI_DIR = dir;
+  const wrapper = join(dir, "fake-pi.sh");
+  writeFileSync(wrapper, `#!/bin/sh\nexec bun ${JSON.stringify(fakePi)} "$@"\n`, { mode: 0o755 });
+  const exit = entry({
+    HARNESS_RUNNER_URL: hs.url,
+    HARNESS_RUNNER_TOKEN: "secret",
+    HARNESS_RUNNER_MODE: "session",
+    HARNESS_PI: wrapper,
+  });
+  await hs.waitFor("ready");
+  hs.send({ type: "session", id: "s1", ts: "", payload: { cwd: dir, session_dir: join(dir, "pi"), resume: false } });
+  await waitFor("args file", () => existsSync(join(dir, "args.json")));
+  hs.send({ type: "end", id: "end-1", ts: "" });
+  expect(await exit).toBe(0);
 });
 
 test("optionsFromEnv", () => {

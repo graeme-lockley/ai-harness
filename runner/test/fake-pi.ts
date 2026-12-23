@@ -23,6 +23,10 @@ if (mode === "stubborn" || mode === "hang") {
   });
   setInterval(() => {}, 1000);
 }
+if (mode === "boot") {
+  out({ type: "agent_start" });
+  process.stderr.write("session ready\n");
+}
 
 function prompt(id: string) {
   switch (mode) {
