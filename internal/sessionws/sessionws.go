@@ -107,6 +107,53 @@ func (s *Session) Reset(ctx context.Context, branch string) (Status, error) {
 	return st, nil
 }
 
+// Resolve returns the path of rel inside the session clone, refusing anything that could reach
+// outside it. Empty, absolute and `..` paths and `.git` components are refused; then symlinks are
+// resolved on the longest existing prefix, the non-existent tail is re-appended, and the result
+// must stay inside the symlink-resolved clone root. Every file operation on the session goes
+// through this helper.
+func (s *Session) Resolve(rel string) (string, error) {
+	if rel == "" {
+		return "", errors.New("path is empty")
+	}
+	if filepath.IsAbs(rel) {
+		return "", fmt.Errorf("path %q is absolute", rel)
+	}
+	clean := filepath.Clean(rel)
+	for _, part := range strings.Split(filepath.ToSlash(clean), "/") {
+		switch part {
+		case "..":
+			return "", fmt.Errorf("path %q escapes the session workspace", rel)
+		case ".git":
+			return "", fmt.Errorf("path %q touches .git", rel)
+		}
+	}
+	root, err := filepath.EvalSymlinks(s.dir)
+	if err != nil {
+		return "", err
+	}
+	cur := filepath.Join(root, clean)
+	tail := ""
+	for {
+		if _, err := os.Lstat(cur); err == nil {
+			break
+		}
+		tail = filepath.Join(filepath.Base(cur), tail)
+		cur = filepath.Dir(cur)
+	}
+	resolved, err := filepath.EvalSymlinks(cur)
+	if err != nil {
+		return "", err
+	}
+	full := filepath.Join(resolved, tail)
+	// full and root are both absolute, so Rel cannot fail.
+	relToRoot, _ := filepath.Rel(root, full)
+	if relToRoot == ".." || strings.HasPrefix(relToRoot, ".."+string(filepath.Separator)) || filepath.IsAbs(relToRoot) {
+		return "", fmt.Errorf("path %q escapes the session workspace", rel)
+	}
+	return full, nil
+}
+
 // Ensure returns the served project's session workspace, cloning it on first use. Later calls
 // reuse the clone exactly as it is: nothing is fetched, reset or logged.
 func (m *Manager) Ensure(ctx context.Context, name string) (*Session, error) {

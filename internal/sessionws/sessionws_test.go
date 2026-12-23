@@ -453,3 +453,122 @@ func TestExec_Reset(t *testing.T) {
 		t.Errorf("reset did not take origin's main: %v", err)
 	}
 }
+
+func resolved(t *testing.T, path string) string {
+	t.Helper()
+	out, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestResolve_RelativeAndRoot(t *testing.T) {
+	dir := t.TempDir()
+	testgit.Write(t, filepath.Join(dir, "sub", "file.txt"), "x\n")
+	s := &Session{dir: dir}
+
+	got, err := s.Resolve("sub/file.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(resolved(t, dir), "sub", "file.txt"); got != want {
+		t.Errorf("resolved = %q, want %q", got, want)
+	}
+	root, err := s.Resolve(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if root != resolved(t, dir) {
+		t.Errorf("resolved . = %q, want %q", root, resolved(t, dir))
+	}
+}
+
+func TestResolve_Refusals(t *testing.T) {
+	s := &Session{dir: t.TempDir()}
+	for _, rel := range []string{
+		"",
+		"/etc/passwd",
+		"..",
+		"../x",
+		"a/../../x",
+		".git",
+		".git/config",
+		"a/.git/x",
+	} {
+		if got, err := s.Resolve(rel); err == nil {
+			t.Errorf("Resolve(%q) = %q, want an error", rel, got)
+		}
+	}
+}
+
+func TestResolve_Symlinks(t *testing.T) {
+	base := t.TempDir()
+	dir := filepath.Join(base, "session")
+	outside := filepath.Join(base, "outside")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	testgit.Write(t, filepath.Join(outside, "secret.txt"), "secret\n")
+	testgit.Write(t, filepath.Join(dir, "a.txt"), "a\n")
+	for link, target := range map[string]string{
+		"escape":   filepath.Join(outside, "secret.txt"),
+		"escape2":  filepath.Join(outside, "secret.txt"),
+		"chain":    "escape2",
+		"linkdir":  outside,
+		"dangling": filepath.Join(outside, "missing.txt"),
+		"inside":   "a.txt",
+	} {
+		if err := os.Symlink(target, filepath.Join(dir, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := &Session{dir: dir}
+
+	for _, rel := range []string{
+		"escape",
+		"chain",
+		"linkdir/secret.txt",
+		"linkdir/new.txt",
+		"dangling",
+	} {
+		if got, err := s.Resolve(rel); err == nil {
+			t.Errorf("Resolve(%q) = %q, want an error", rel, got)
+		}
+	}
+	got, err := s.Resolve("inside")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(resolved(t, dir), "a.txt"); got != want {
+		t.Errorf("resolved inside = %q, want %q", got, want)
+	}
+}
+
+func TestResolve_SymlinkedCloneRoot(t *testing.T) {
+	base := t.TempDir()
+	real := filepath.Join(base, "real")
+	if err := os.MkdirAll(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	testgit.Write(t, filepath.Join(real, "a.txt"), "a\n")
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	s := &Session{dir: link}
+	got, err := s.Resolve("a.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(resolved(t, real), "a.txt"); got != want {
+		t.Errorf("resolved = %q, want %q", got, want)
+	}
+}
+
+func TestResolve_MissingClone(t *testing.T) {
+	s := &Session{dir: filepath.Join(t.TempDir(), "missing")}
+	if _, err := s.Resolve("a.txt"); err == nil {
+		t.Fatal("expected Resolve on a missing clone to fail")
+	}
+}
