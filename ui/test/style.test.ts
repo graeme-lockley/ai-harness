@@ -410,20 +410,26 @@ describe("compact board", () => {
   test("compact columns are narrower and empty columns fold to a thin strip", () => {
     expect(decl("main.compact .column", "width")).toBe("200px");
     expect(decl("main.compact .column", "min-width")).toBe("200px");
-    expect(decl("main.compact .column.empty", "width")).toBe("44px");
-    expect(decl("main.compact .column.empty", "min-width")).toBe("44px");
+    expect(decl("main.compact .column.column-empty", "width")).toBe("44px");
+    expect(decl("main.compact .column.column-empty", "min-width")).toBe("44px");
     for (const selector of [
-      "main.compact .column.empty .cact",
-      "main.compact .column.empty .centry",
-      "main.compact .column.empty .cpub",
-      "main.compact .column.empty .cstep",
-      "main.compact .column.empty .cpop",
-      "main.compact .column.empty .sub",
+      "main.compact .column.column-empty .cact",
+      "main.compact .column.column-empty .centry",
+      "main.compact .column.column-empty .cpub",
+      "main.compact .column.column-empty .cstep",
+      "main.compact .column.column-empty .cpop",
+      "main.compact .column.column-empty .sub",
     ]) {
       expect(decl(selector, "display")).toBe("none");
     }
     // the normal board stays 296px
     expect(decl(".column", "width")).toBe("296px");
+  });
+
+  test("the empty-column modifier does not collide with the placeholder .empty text style", () => {
+    expect(decl(".empty", "font-style")).toBe("italic");
+    expect(css).not.toContain(".column.empty");
+    expect(decl(".column.column-empty", "font-style")).toBeUndefined();
   });
 });
 

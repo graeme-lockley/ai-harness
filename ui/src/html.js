@@ -234,7 +234,7 @@ export function boardHTML(b, ctx) {
     const subs = shownStates(col);
     const pct = fill(col);
     const style = pct == null ? "" : ` style="--fill: ${pct}%"`;
-    parts.push(`<div class="column${col.full ? " at-limit" : ""}${columnEmpty(col) ? " empty" : ""}"${style}>
+    parts.push(`<div class="column${col.full ? " at-limit" : ""}${columnEmpty(col) ? " column-empty" : ""}"${style}>
       ${columnHeadHTML(col, b)}
       ${subs.map((s) => subHTML(col, s, ctx)).join("")}
     </div>`);
