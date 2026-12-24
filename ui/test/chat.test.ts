@@ -220,6 +220,17 @@ describe("chatEntryHTML and truncatedRow", () => {
     expect(thoughtHtml).toContain("thought-body prose");
     expect(thoughtHtml).toContain("<strong>plan</strong>");
     expect(thoughtHtml).toContain("<code>work</code>");
+
+    const exitHtml = chatEntryHTML({
+      kind: "tool",
+      name: "bash",
+      args: { command: "grep nope" },
+      ended_at: "2026-12-24T04:02:00Z",
+      result: "no match\n\nCommand exited with code 1",
+      error: true,
+    });
+    expect(exitHtml).toContain("tool-state exit");
+    expect(exitHtml).toContain("exit 1");
   });
 
   test("renders user entry with mention chips resolved against cardIndex", () => {

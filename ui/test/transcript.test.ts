@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  commandExit,
   durationText,
   entryHTML,
   exitCodeText,
@@ -50,6 +51,23 @@ describe("toolVerb", () => {
     expect(toolVerb(null)).toBe("tool");
     expect(toolVerb("")).toBe("tool");
     expect(toolVerb(undefined)).toBe("tool");
+  });
+});
+
+describe("commandExit", () => {
+  test("extracts Pi's trailing non-zero exit code and treats everything else as an error", () => {
+    expect(commandExit({ error: true, result: "no match\n\nCommand exited with code 1" })).toBe(1);
+    expect(commandExit({ error: true, result: "boom\n\nCommand exited with code 2" })).toBe(2);
+    expect(commandExit({ error: true, result: "Command exited with code 3" })).toBe(3);
+    expect(commandExit({ error: true, result: "Command exited with code 4   \n" })).toBe(4);
+    expect(commandExit({ error: true, result: "Command exited with code 0" })).toBeNull();
+    expect(commandExit({ error: false, result: "no match\n\nCommand exited with code 1" })).toBeNull();
+    expect(commandExit({ error: true, result: "ENOENT" })).toBeNull();
+    expect(commandExit({ error: true, result: "Command exited with code 1\n\nmore" })).toBeNull();
+    expect(commandExit({ error: true, result: "no match", truncated: true })).toBeNull();
+    expect(commandExit({ error: true, result: 42 })).toBeNull();
+    expect(commandExit({ error: true })).toBeNull();
+    expect(commandExit(null)).toBeNull();
   });
 });
 
@@ -287,6 +305,54 @@ describe("entryHTML", () => {
     expect(html).toContain("lucide-x");
     expect(html).toContain(`<details class="tool-result" open>`);
     expect(html).toContain("Result truncated.");
+  });
+
+  test("tags a non-zero command exit ochre instead of rust and leaves the result collapsed", () => {
+    const html = entryHTML(
+      {
+        at: START,
+        kind: "tool",
+        call_id: "c4",
+        name: "bash",
+        args: { command: "grep nope" },
+        started_at: START,
+        ended_at: "2026-12-21T19:47:50Z",
+        result: "no match\n\nCommand exited with code 1",
+        error: true,
+      },
+      opts,
+    );
+    expect(html).toContain("entry tool exited");
+    expect(html).toContain(`<span class="tool-state exit" title="Command exited with code 1">exit 1</span>`);
+    expect(html).not.toContain("lucide-x");
+    expect(html).toContain(`<details class="tool-result"><summary class="tool-row">`);
+  });
+
+  test("keeps zero exits, missing suffixes and truncated results as rust errors", () => {
+    for (const { result, truncated } of [
+      { result: "no match\n\nCommand exited with code 0", truncated: false },
+      { result: "ENOENT", truncated: false },
+      { result: "no match", truncated: true },
+    ]) {
+      const html = entryHTML(
+        {
+          at: START,
+          kind: "tool",
+          name: "bash",
+          args: { command: "grep nope" },
+          started_at: START,
+          ended_at: "2026-12-21T19:47:50Z",
+          result,
+          truncated,
+          error: true,
+        },
+        opts,
+      );
+      expect(html).toContain("entry tool failed");
+      expect(html).toContain("tool-state bad");
+      expect(html).toContain("lucide-x");
+      expect(html).toContain(`<details class="tool-result" open>`);
+    }
   });
 
   test("renders an end-only tool entry, escapes hostile args and can hide tool results", () => {

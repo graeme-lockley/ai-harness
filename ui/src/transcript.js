@@ -50,6 +50,19 @@ export function toolVerb(name) {
   return TOOL_VERBS[key] || String(name ?? "") || "tool";
 }
 
+const EXIT_SUFFIX = /(?:^|\n\n)Command exited with code (\d+)\s*$/;
+
+// commandExit extracts Pi's trailing non-zero command exit code from a failed tool result, or
+// returns null when the result is a real error or a zero exit.
+export function commandExit(entry) {
+  if (!entry || entry.error !== true) return null;
+  const result = typeof entry.result === "string" ? entry.result : "";
+  const m = EXIT_SUFFIX.exec(result);
+  if (!m) return null;
+  const code = Number(m[1]);
+  return code === 0 ? null : code;
+}
+
 // toolIcon maps a Pi tool name to a bundled Lucide mark; unknown tools get the terminal glyph.
 export function toolIcon(name) {
   const key = String(name ?? "").toLowerCase();
@@ -170,7 +183,8 @@ export function entryHTML(entry, opts = {}) {
 
   if (kind === "tool") {
     const running = !entry.ended_at;
-    const failed = entry.error === true;
+    const exit = commandExit(entry);
+    const failed = entry.error === true && exit === null;
     const name = String(entry.name ?? "");
     const arg = keyArg(entry.args);
     const duration = durationText(entry.started_at, entry.ended_at);
@@ -180,6 +194,7 @@ export function entryHTML(entry, opts = {}) {
     if (extraLinks) bits.push(extraLinks);
     if (duration) bits.push(`<span class="tool-duration">${esc(duration)}</span>`);
     if (running) bits.push(`<span class="spinner" title="running" aria-label="running"></span>`);
+    else if (exit !== null) bits.push(`<span class="tool-state exit" title="Command exited with code ${exit}">exit ${exit}</span>`);
     else bits.push(`<span class="tool-state ${failed ? "bad" : "ok"}">${icon(failed ? "x" : "check", { size: 12 })}</span>`);
 
     const row = bits.join("");
@@ -189,7 +204,7 @@ export function entryHTML(entry, opts = {}) {
       const notice = entry.truncated ? `<p class="truncation">Result truncated.</p>` : "";
       main = `<details class="tool-result"${failed ? " open" : ""}><summary class="tool-row">${row}</summary>${notice}<pre class="tool-output">${esc(text)}</pre></details>`;
     }
-    const cls = ["entry", "tool", running ? "running" : failed ? "failed" : "ok"].join(" ");
+    const cls = ["entry", "tool", running ? "running" : exit !== null ? "exited" : failed ? "failed" : "ok"].join(" ");
     const callAttr = entry.call_id ? ` data-call-id="${esc(entry.call_id)}"` : "";
     return `<div class="${cls}"${callAttr}>${gutter}<div class="entry-main">${main}</div></div>`;
   }

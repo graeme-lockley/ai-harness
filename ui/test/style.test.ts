@@ -214,6 +214,8 @@ describe("run timeline and terminal", () => {
     expect(decl(".entry.tool.failed .tool-row", "color")).toBe("var(--rust)");
     expect(decl(".tool-state.ok", "color")).toBe("var(--moss)");
     expect(decl(".tool-state.bad", "color")).toBe("var(--rust)");
+    expect(decl(".tool-state.exit", "color")).toBe("var(--ochre)");
+    expect(decl(".tool-state.exit", "background")).toBe("var(--ochre-soft)");
     expect(decl(".spinner", "border-top-color")).toBe("var(--pine)");
     expect(decl(".entry.system", "color")).toBe("var(--muted)");
     expect(decl(".entry.system.error", "color")).toBe("var(--rust)");
