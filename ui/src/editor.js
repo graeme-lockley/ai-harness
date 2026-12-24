@@ -55,6 +55,8 @@ export function makeEditor(loadEditor) {
       }
 
       const create = bundle.createEditor || (bundle.default && bundle.default.createEditor);
+      // The code-view markup is the pre-mount fallback, so clear it before the editor appends.
+      el.replaceChildren();
       return create(el, {
         content: file.content || "",
         language: spec.language,

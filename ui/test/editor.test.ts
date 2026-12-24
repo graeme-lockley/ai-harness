@@ -98,22 +98,61 @@ describe("editor module", () => {
     expect(seen.onUpdate).toBeNull();
   });
 
-  test("makeEditor read-only fallback listens to nothing and refuses edits", async () => {
-    const failingLoader = async () => {
-      throw new Error("failed to load editor chunk");
+  test("makeEditor clears the pre-mount fallback before the chunk mounts", async () => {
+    const fakeChunk = {
+      createEditor: (el: HTMLElement, opts: any) => {
+        const mounted = document.createElement("div");
+        mounted.className = "cm-editor";
+        mounted.textContent = opts.content;
+        el.appendChild(mounted);
+        return {
+          getValue: () => opts.content,
+          setValue: () => {},
+          setReadOnly: () => {},
+          focus: () => {},
+          destroy: () => mounted.remove(),
+          search: () => {},
+        };
+      },
     };
-    const editorManager = makeEditor(failingLoader);
+    const editorManager = makeEditor(async () => fakeChunk);
     const container = document.createElement("div");
-    const ed = await editorManager.open(container, {
+    container.innerHTML = '<div class="filetab-code-view"><pre><code>package main</code></pre></div>';
+    await editorManager.open(container, {
       file: { path: "main.go", content: "package main" },
       readOnly: true,
     });
-    const ta = container.querySelector("textarea") as HTMLTextAreaElement;
-    expect(ta.readOnly).toBe(true);
-    expect(ed.getValue()).toBe("package main");
-    ta.value = "changed";
-    ta.dispatchEvent(new Event("input"));
-    expect(ed.getValue()).toBe("changed");
+    expect(container.querySelector("pre > code")).toBeNull();
+    expect(container.querySelector(".cm-editor")!.textContent).toBe("package main");
+  });
+
+  test("makeEditor read-only fallback registers no update listener", async () => {
+    const seenEvents: string[] = [];
+    const proto = HTMLTextAreaElement.prototype;
+    const original = proto.addEventListener;
+    proto.addEventListener = function (this: HTMLTextAreaElement, type: string, listener: any, options?: any) {
+      seenEvents.push(type);
+      return original.call(this, type, listener, options);
+    };
+    try {
+      const failingLoader = async () => {
+        throw new Error("failed to load editor chunk");
+      };
+      const editorManager = makeEditor(failingLoader);
+      const container = document.createElement("div");
+      const ed = await editorManager.open(container, {
+        file: { path: "main.go", content: "package main" },
+        readOnly: true,
+      });
+      const ta = container.querySelector("textarea") as HTMLTextAreaElement;
+      expect(ta.readOnly).toBe(true);
+      expect(seenEvents).not.toContain("input");
+      expect(ed.getValue()).toBe("package main");
+      ta.dispatchEvent(new Event("input"));
+      expect(ed.getValue()).toBe("package main");
+    } finally {
+      proto.addEventListener = original;
+    }
   });
 
   test("makeEditor writable fallback without onUpdate has no listener", async () => {
