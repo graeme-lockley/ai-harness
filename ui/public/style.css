@@ -487,6 +487,18 @@ kbd { padding: 1px 6px; font: 12px ui-monospace, SFMono-Regular, Menlo, monospac
 .tool-group-label:hover { color: var(--ink); }
 .tool-group-rows { display: flex; flex-direction: column; gap: 6px; margin-top: var(--space-1); padding-left: var(--space-2); border-left: 1px solid var(--hairline); }
 .turn-answer { min-width: 0; }
+.turn-answer.streaming::after { content: "▍"; color: var(--pine); margin-left: 2px; }
+.turn-live-row { display: flex; align-items: flex-start; gap: var(--space-2); }
+.turn-live-steps { flex: 1; min-width: 0; }
+.turn-live-line { list-style: none; cursor: pointer; display: flex; align-items: center; gap: var(--space-1); font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.turn-live-line::-webkit-details-marker { display: none; }
+.turn-live-line::before { content: "▸ "; color: var(--faint); }
+.turn-live-steps[open] > .turn-live-line::before { content: "▾ "; }
+.turn-live-line:hover .turn-live-activity { color: var(--ink); }
+.turn-live-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--pine); flex: none; }
+.turn-live-activity { color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.turn-live-elapsed { color: var(--muted); font-variant-numeric: tabular-nums; }
+.turn-stop { font-size: 11px; padding: 1px 8px; flex: none; }
 .entry.chat-truncated { justify-content: center; margin: var(--space-2) 0; }
 .chat-truncated-notice { font-size: 11px; font-style: italic; color: var(--faint); }
 .chat-composer-area { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-top: 1px solid var(--hairline); background: var(--card); flex-shrink: 0; position: relative; }

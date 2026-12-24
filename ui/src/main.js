@@ -34,7 +34,7 @@ import { matchAndSort, quickopenHTML, rank, walk } from "./quickopen";
 import { makeEditor, editorSpec } from "./editor";
 import { tree as apiTree, file as apiFile, diff as apiDiff, writeFile as apiWriteFile, status as apiStatus, statusReduce, recheckPaths } from "./session";
 import { chatUserHTML, composerMode, historyPush, historyRecall, loadDraft, messageBody, parseSlash, saveDraft, slashCompletions, truncatedRow, unreadCue } from "./chat";
-import { turnHTML, turnsOf } from "./turns";
+import { liveElapsed, liveTurnHTML, turnHTML, turnsOf } from "./turns";
 import { linkifyCardIds } from "./links";
 import { sessionModels, sessionSeatState, sessionViewModel, streamEntry } from "./session";
 import { contextFromMentions, mentionCandidates, mentionChipHTML, mentionToken, parseMentions } from "./mentions";
@@ -1670,6 +1670,16 @@ $("d-actions").addEventListener("click", onActionClick);
 $("d-now").addEventListener("click", onActionClick);
 
 $("panel-body").addEventListener("click", async (e) => {
+  const stop = e.target.closest("[data-stop-session]");
+  if (stop) {
+    e.preventDefault();
+    try {
+      await sessionAbort(state.project);
+    } catch (err) {
+      showChatError(err.message);
+    }
+    return;
+  }
   const thought = e.target.closest("[data-thought-toggle]");
   if (thought) {
     const body = thought.parentElement?.querySelector(".thought-body");
@@ -2188,8 +2198,17 @@ function rebuildChatToolEls() {
   }
 }
 
-function renderChatTurn(turn) {
-  return turnHTML(turn, chatTranscriptOpts());
+function chatTurnIsLive(turn, index, turns) {
+  return state.chat.status?.busy === true && index === turns.length - 1 && Boolean(turn) && !turn.settled && !turn.endAt;
+}
+
+function renderChatTurn(turn, live = false) {
+  const opts = chatTranscriptOpts();
+  return live ? liveTurnHTML(turn, opts) : turnHTML(turn, opts);
+}
+
+function isLiveIndex(index, turns) {
+  return chatTurnIsLive(turns[index], index, turns);
 }
 
 function repaintChatTranscript() {
@@ -2197,19 +2216,19 @@ function repaintChatTranscript() {
   if (!el) return;
   const notices = state.chat.entries.filter((e) => e.truncated).map(truncatedRow).join("");
   const turns = turnsOf(state.chat.entries, { showThinking: state.chat.showThinking });
-  el.innerHTML = notices + turns.map(renderChatTurn).join("");
+  el.innerHTML = notices + turns.map((turn, i) => renderChatTurn(turn, isLiveIndex(i, turns))).join("");
   state.chat.turnEls = [...el.querySelectorAll(":scope > .entry.turn")];
   rebuildChatToolEls();
   if (state.chat.follow) followChat();
   paintChatControls();
 }
 
-function replaceChatTurn(index, turn) {
+function replaceChatTurn(index, turn, live = false) {
   const old = state.chat.turnEls[index];
   if (!old) return;
   const openStates = [...old.querySelectorAll("details")].map((d) => d.open);
   const tmp = document.createElement("template");
-  tmp.innerHTML = renderChatTurn(turn);
+  tmp.innerHTML = renderChatTurn(turn, live);
   const fresh = tmp.content.firstElementChild;
   if (!fresh || fresh.outerHTML === old.outerHTML) return;
   fresh.querySelectorAll("details").forEach((d, i) => {
@@ -2219,10 +2238,10 @@ function replaceChatTurn(index, turn) {
   state.chat.turnEls[index] = fresh;
 }
 
-function appendChatTurn(turn) {
+function appendChatTurn(turn, live = false) {
   const el = $("chat-transcript");
   if (!el) return;
-  const html = renderChatTurn(turn);
+  const html = renderChatTurn(turn, live);
   if (!html) return;
   el.insertAdjacentHTML("beforeend", html);
   const node = el.lastElementChild;
@@ -2236,11 +2255,21 @@ function syncChatTurns(previousCount) {
     return;
   }
   if (turns.length > previousCount) {
-    if (previousCount > 0) replaceChatTurn(previousCount - 1, turns[previousCount - 1]);
-    for (let i = previousCount; i < turns.length; i++) appendChatTurn(turns[i]);
+    if (previousCount > 0) replaceChatTurn(previousCount - 1, turns[previousCount - 1], false);
+    for (let i = previousCount; i < turns.length; i++) appendChatTurn(turns[i], isLiveIndex(i, turns));
     return;
   }
-  if (turns.length > 0) replaceChatTurn(turns.length - 1, turns[turns.length - 1]);
+  if (turns.length > 0) {
+    const i = turns.length - 1;
+    replaceChatTurn(i, turns[i], isLiveIndex(i, turns));
+  }
+}
+
+function refreshChatLive() {
+  const turns = turnsOf(state.chat.entries, { showThinking: state.chat.showThinking });
+  if (!turns.length || state.chat.turnEls.length !== turns.length) return;
+  const i = turns.length - 1;
+  replaceChatTurn(i, turns[i], isLiveIndex(i, turns));
 }
 
 function appendChatEntry(entry) {
@@ -2348,6 +2377,7 @@ function renderChatStatus(rawStatus) {
 
   // Composer buttons and mode
   updateComposerButtons(vm.busy);
+  refreshChatLive();
 }
 
 function updateComposerButtons(busy) {
@@ -3141,6 +3171,16 @@ document.addEventListener("click", async (e) => {
 wireChat();
 paintZoom();
 
-state.tickTimer = setInterval(() => { paintAgents(); paintCardElapsed(); paintRunElapsed(); }, 1000);
+function paintChatElapsed() {
+  const el = document.querySelector("#chat-transcript .turn-live-elapsed");
+  if (!el) return;
+  const turns = turnsOf(state.chat.entries, { showThinking: state.chat.showThinking });
+  const turn = turns[turns.length - 1];
+  if (!turn) return;
+  const text = liveElapsed(turn, Date.now());
+  if (text && el.textContent !== text) el.textContent = text;
+}
+
+state.tickTimer = setInterval(() => { paintAgents(); paintCardElapsed(); paintRunElapsed(); paintChatElapsed(); }, 1000);
 loadBoards().catch((e) => { setConn(false, e.message); $("board-canvas").innerHTML = `<p class="message err">${esc(e.message)}</p>`; });
 connectAgents();

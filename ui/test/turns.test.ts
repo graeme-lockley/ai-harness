@@ -4,7 +4,9 @@ import {
   clockTime,
   groupHTML,
   groupLabel,
+  liveActivity,
   liveElapsed,
+  liveTurnHTML,
   stepsOf,
   summaryText,
   turnDuration,
@@ -335,5 +337,58 @@ describe("turnHTML and groupHTML", () => {
     const readExit = groupHTML({ kind: "tool", verb: "Ran", entries: [{ kind: "tool", name: "bash", args: { command: "x" }, error: true, result: "Command exited with code 2", ended_at: "2026-12-24T04:01:01Z" }] }, opts);
     expect(readExit).not.toContain("tool-group open");
     expect(readExit).toContain('tool-state exit');
+  });
+});
+
+describe("liveActivity and liveTurnHTML", () => {
+  test("names the running tool or Thinking for other steps", () => {
+    expect(liveActivity({ entries: [{ kind: "tool", name: "bash", args: { command: "harness logs 4f8496df -f" } }] as any })).toBe("Running harness logs 4f8496df -f");
+    expect(liveActivity({ entries: [{ kind: "tool", name: "bash", args: {} }] as any })).toBe("Running bash");
+    expect(liveActivity({ entries: [{ kind: "tool", args: {} }] as any })).toBe("Running tool");
+    expect(liveActivity({ entries: [{ kind: "thinking", text: "hmm" }] as any })).toBe("Thinking");
+    expect(liveActivity({ entries: [{ kind: "tool", name: "bash", args: { command: "ls" }, ended_at: "2026-12-24T04:00:01Z" }] as any })).toBe("Thinking");
+    expect(liveActivity({} as any)).toBe("Thinking");
+  });
+
+  test("renders one live line with elapsed, Stop and folded steps while a tool runs", () => {
+    const turn = turnsOf([
+      { at: "2026-12-24T04:00:00Z", kind: "user", text: "watch the log" },
+      { at: "2026-12-24T04:00:01Z", kind: "thinking", text: "read first" },
+      { at: "2026-12-24T04:00:02Z", kind: "tool", name: "bash", args: { command: "harness logs 4f8496df -f" }, started_at: "2026-12-24T04:00:02Z" },
+    ])[0];
+    const html = liveTurnHTML(turn, { model: "pi", now: Date.parse("2026-12-24T04:00:45Z") });
+    expect(html).toContain('class="entry turn live"');
+    expect(html).toContain('class="entry chat-user"');
+    expect(html).toContain('<span class="turn-model">pi</span>');
+    expect(html).toContain('<details class="turn-live-steps">');
+    expect(html).toContain('<span class="turn-live-activity">Running harness logs 4f8496df -f</span>');
+    expect(html).toContain('<span class="turn-live-elapsed">45s</span>');
+    expect(html).toContain('data-stop-session>Stop</button>');
+    expect(html).toContain("read first");
+    expect(html).toContain("Ran 1 command");
+    expect(html).not.toContain("turn-answer");
+    expect(html).not.toContain('class="gutter"');
+  });
+
+  test("shows Thinking and streaming answer text below the live line", () => {
+    const turn = turnsOf([
+      { at: "2026-12-24T04:00:00Z", kind: "user", text: "go" },
+      { at: "2026-12-24T04:00:02Z", kind: "tool", name: "bash", args: { command: "ls" }, ended_at: "2026-12-24T04:00:03Z" },
+      { at: "2026-12-24T04:00:05Z", kind: "text", text: "partial answer" },
+    ])[0];
+    const html = liveTurnHTML(turn, { now: Date.parse("2026-12-24T04:00:45Z") });
+    expect(html).toContain('<span class="turn-live-activity">Thinking</span>');
+    expect(html).toContain('<div class="turn-answer streaming">');
+    expect(html).toContain("partial answer");
+    expect(html.indexOf("turn-live-row")).toBeLessThan(html.indexOf("turn-answer streaming"));
+  });
+
+  test("handles a bare bare turn with no user, entries, groups or elapsed and null input", () => {
+    const html = liveTurnHTML({ startAt: "bad", groups: [], entries: undefined } as any, {});
+    expect(html).toContain("Thinking");
+    expect(html).not.toContain("turn-live-elapsed");
+    expect(html).not.toContain("turn-answer");
+    expect(html).not.toContain("chat-user");
+    expect(liveTurnHTML(null as any)).toBe("");
   });
 });

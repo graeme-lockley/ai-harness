@@ -4,7 +4,7 @@
 import { formatElapsed } from "./elapsed";
 import { esc } from "./html";
 import { formatStamp } from "./runs";
-import { entryHTML, toolExit, toolVerb } from "./transcript";
+import { entryHTML, keyArg, toolExit, toolVerb } from "./transcript";
 
 const SYSTEM_KINDS = new Set(["error", "retry", "stderr", "note"]);
 const NOUNS = {
@@ -253,4 +253,42 @@ export function turnHTML(turn, opts = {}) {
     : "";
   const answer = answers ? `<div class="turn-answer">${answers}</div>` : "";
   return `<div class="entry turn">${bubble}<div class="turn-reply">${head}${work}${answer}</div></div>`;
+}
+
+// liveActivity names what the live turn is doing right now for its single activity line.
+export function liveActivity(turn) {
+  const entries = Array.isArray(turn?.entries) ? turn.entries : [];
+  const last = entries[entries.length - 1];
+  if (last?.kind === "tool" && !last.ended_at) {
+    const arg = keyArg(last.args);
+    return `Running ${arg || last.name || "tool"}`;
+  }
+  return "Thinking";
+}
+
+// liveTurnHTML renders an unfinished turn while Pi works: one current-activity line with
+// elapsed time and Stop, all streamed steps folded inside it, and streaming answer text below.
+export function liveTurnHTML(turn, opts = {}) {
+  if (!turn) return "";
+  const {
+    userHTML = defaultUserHTML,
+    model = "",
+    now = Date.now(),
+    ...entryOpts
+  } = opts || {};
+  const bubble = turn.user ? userHTML(turn.user) : "";
+  const head = headerHTML(turn, model);
+  const elapsed = liveElapsed(turn, now);
+  const elapsedHTML = elapsed
+    ? ` <span class="turn-sep">·</span> <span class="turn-live-elapsed">${esc(elapsed)}</span>`
+    : "";
+  const live = `<div class="turn-live-row"><details class="turn-live-steps"><summary class="turn-live-line"><span class="turn-live-dot" aria-hidden="true"></span><span class="turn-live-activity">${esc(liveActivity(turn))}</span>${elapsedHTML}</summary><div class="turn-steps">${(Array.isArray(turn.groups) ? turn.groups : []).map((group) => groupHTML(group, entryOpts)).join("")}</div></details><button class="ghost turn-stop" type="button" data-stop-session>Stop</button></div>`;
+  const answers = Array.isArray(turn.entries)
+    ? turn.entries
+        .filter((entry) => entry?.kind === "text")
+        .map((entry) => entryHTML(entry, { ...entryOpts, showGutter: false }))
+        .join("")
+    : "";
+  const answer = answers ? `<div class="turn-answer streaming">${answers}</div>` : "";
+  return `<div class="entry turn live">${bubble}<div class="turn-reply">${head}${live}${answer}</div></div>`;
 }

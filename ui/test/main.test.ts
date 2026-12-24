@@ -349,6 +349,53 @@ describe("project panel wiring", () => {
     expect(turns()[1].querySelector(".turn-answer")!.textContent).toContain("Done");
   });
 
+  test("a live turn line updates elapsed on the tick, expands every step and Stop posts abort", async () => {
+    const ws = live.find((s) => s.path === "/ws/session")!;
+    ws.onopen?.();
+    const started = new Date(Date.now() - 90_000).toISOString();
+    ws.push({ type: "status", ts: started, data: { project: PROJECT, live: true, busy: true, model: "reasoning", branch: "main", dirty: 0, files: [] } });
+    ws.push({ type: "entry", ts: started, data: { entry: { at: started, kind: "user", text: "watch the log", mode: "prompt" } } });
+    ws.push({ type: "entry", ts: started, data: { entry: { at: started, kind: "thinking", text: "read first" } } });
+    ws.push({ type: "entry", ts: started, data: { entry: { at: started, kind: "tool", call_id: "live-call-1", name: "bash", args: { command: "harness logs 4f8496df -f" }, started_at: started } } });
+    await settle();
+
+    const turn = $("chat-transcript").querySelector(".entry.turn.live") as HTMLElement;
+    expect(turn).not.toBeNull();
+    expect(turn.querySelector(".turn-live-activity")!.textContent).toBe("Running harness logs 4f8496df -f");
+    const elapsed = turn.querySelector(".turn-live-elapsed") as HTMLElement;
+    expect(elapsed.textContent).toMatch(/^1m \d\ds$/);
+    expect(turn.querySelector(".turn-live-steps")!.hasAttribute("open")).toBe(false);
+
+    ws.push({ type: "entry", ts: started, data: { entry: { at: started, kind: "text", text: "streaming answer" } } });
+    await settle();
+    const liveEl = $("chat-transcript").querySelector(".entry.turn.live") as HTMLElement;
+    const replyChildren = [...liveEl.querySelector(".turn-reply")!.children].map((el) => el.className);
+    expect(replyChildren).toEqual(["turn-head", "turn-live-row", "turn-answer streaming"]);
+    expect(liveEl.querySelector(".turn-answer")!.textContent).toContain("streaming answer");
+    const elapsedNode = liveEl.querySelector(".turn-live-elapsed") as HTMLElement;
+
+    (liveEl.querySelector(".turn-live-steps") as HTMLDetailsElement).open = true;
+    expect(liveEl.querySelector(".turn-steps .thought-body")!.textContent).toContain("read first");
+    expect(liveEl.querySelector(".turn-steps .entry.tool")!.textContent).toContain("harness logs 4f8496df -f");
+
+    elapsedNode.textContent = "stale";
+    await new Promise((r) => setTimeout(r, 1100));
+    expect($("chat-transcript").querySelector(".turn-live-elapsed")).toBe(elapsedNode);
+    expect(elapsedNode.textContent).not.toBe("stale");
+    expect($("chat-transcript").querySelector(".entry.turn.live")).toBe(liveEl);
+
+    const before = requests.length;
+    (liveEl.querySelector("[data-stop-session]") as HTMLButtonElement).click();
+    await settle();
+    expect(requests.slice(before).some((r) => r.startsWith("/api/session/abort?project="))).toBe(true);
+
+    ws.push({ type: "entry", ts: started, data: { entry: { at: new Date().toISOString(), kind: "settled", aborted: true } } });
+    ws.push({ type: "status", ts: started, data: { project: PROJECT, live: true, busy: false, model: "reasoning", branch: "main", dirty: 0, files: [] } });
+    await settle();
+    expect($("chat-transcript").querySelector(".entry.turn.live")).toBeNull();
+    expect($("chat-transcript").querySelector(".turn-aborted")!.textContent).toBe("aborted");
+  });
+
   test("clicking a card opens its tab and shows the card, not Chat", async () => {
     (document.querySelector(`#board .card[data-id="${ACTIVE}"]`) as HTMLElement).click();
     await settle();

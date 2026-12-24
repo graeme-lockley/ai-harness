@@ -719,4 +719,16 @@ describe("focus, palette and confirmations", () => {
     expect(decl(".tool-group-label", "cursor")).toBe("pointer");
     expect(decl(".tool-group-rows", "border-left")).toBe("1px solid var(--hairline)");
   });
+
+  test("live turn line carries activity, elapsed and Stop in pine ink", () => {
+    expect(decl(".turn-live-row", "display")).toBe("flex");
+    expect(decl(".turn-live-line", "display")).toBe("flex");
+    expect(decl(".turn-live-line", "list-style")).toBe("none");
+    expect(decl(".turn-live-line", "font-variant-numeric")).toBe("tabular-nums");
+    expect(decl(".turn-live-dot", "background")).toBe("var(--pine)");
+    expect(decl(".turn-live-activity", "color")).toBe("var(--ink)");
+    expect(decl(".turn-live-elapsed", "color")).toBe("var(--muted)");
+    expect(decl(".turn-answer.streaming::after", "color")).toBe("var(--pine)");
+    expect(decl(".turn-stop", "flex")).toBe("none");
+  });
 });
