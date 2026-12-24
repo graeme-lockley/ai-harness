@@ -123,6 +123,34 @@ func TestBuildBoardDescribesEveryRule(t *testing.T) {
 	}
 }
 
+func TestDesignDocsNameBoardDescriptionsAndServedDefinition(t *testing.T) {
+	assertContains(t, "docs/conceptual-design.md",
+		"A column, an action, a gate, a publish and each escalation rung may carry a free-form `description`.",
+		"served in the board snapshot as the column's `definition`",
+		"coordinator ignores prose",
+		"Unknown keys still error",
+		"`rework` has no description",
+	)
+	assertContains(t, "docs/architecture.md",
+		"each column's full definition",
+	)
+	assertContains(t, "docs/technical-design.md",
+		"`description` is accepted on a column, action, gate, publish and escalation rung",
+		"carries each column's `definition`",
+		"the action's description, type, prompt, run, budget, timeout, attempts and escalation rungs",
+		"gates in run order",
+		"only on a `card` gate",
+		"rework's column and effective limit",
+		"verbatim `when`",
+		"`gates` and `next` are always arrays",
+		"omitted when undeclared",
+		"served only for valid boards and never logged",
+	)
+	assertContains(t, "docs/api/README.md",
+		"`definition` (the column's description, action, gates, publish, rework and next)",
+	)
+}
+
 func TestAPIReadmeMatchesRestartContract(t *testing.T) {
 	rel := "docs/api/README.md"
 	text := read(t, rel)

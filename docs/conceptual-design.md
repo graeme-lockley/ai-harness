@@ -542,56 +542,74 @@ entry: intake
 columns:
   - id: intake
     wip: unlimited              # no limit
+    description: "Confirm the card is specific enough to build."
     action:
       type: human
       prompt: "Confirm the card is specific enough to build."
+      description: "A human sharpens the card before any work starts."
 
   - id: build
     wip: 2
+    description: "Build and quality-check the card."
     action:
       type: agent
       prompt: prompts/build.md
+      description: "The build agent walks the Task graph; attempts climb the ladder."
       budget: 45m
       escalation:
-        - { attempts: 3, model: cheap }
-        - { attempts: 2, model: strong }
+        - { attempts: 3, model: cheap, description: "Fast model for the first attempts." }
+        - { attempts: 2, model: strong, description: "Strong model when fast is stuck." }
     gates:
       - id: shape
         type: card                  # checked by the coordinator; no process, no model
+        description: "The card is complete: required fields, sections and checklists."
         require:
           fields: [estimate]
           sections: [Implementation notes]
           checklists: [Tasks]       # every box ticked
       - id: unit-tests
         type: command
+        description: "The project's test suite passes."
         run: pnpm test
         timeout: 10m
       - id: design-fidelity
         type: llm
+        description: "The change matches the intended design."
         model: strong
         prompt: prompts/verify-design.md
     publish:
       type: keep                # default: the card itself moves to `published`
+      description: "Keep: publish the card, land nothing."
 
   - id: review
     wip: 1
+    description: "Review the branch."
     action:
       type: agent
       prompt: prompts/review.md
+      description: "The review agent reads the diff; a retry sees the same diff."
     rework: { column: build }       # attempt exhaustion sends the card back
 
   - id: merge
     wip: 1
+    description: "Prepare the branch for landing."
     action:
       type: agent
       prompt: prompts/merge.md      # prepare the branch: rebase, resolve conflicts
+      description: "The merge agent rebases and resolves conflicts."
     publish:
       type: land                     # coordinator lands product onto main in the card workspace
+      description: "Land: fast-forward main to the card branch head."
 ```
 
 Rules:
 
 - A column with an action requires `wip`; `wip: unlimited` disables the limit.
+- A column, an action, a gate, a publish and each escalation rung may carry a free-form `description`.
+  The coordinator ignores prose — it changes no behaviour — and the text is served in the board snapshot as the column's `definition`
+  beside the rendered summary. Unknown keys still error,
+  including a misspelt `description`; `rework` has no description because its target and limit
+  are self-describing.
 - A card is in **exactly one column**. `next` never puts it in two. Parallel occupancy is out of
   scope; AND-join is out of scope. Several columns may name the same successor (OR-join): that is
   only “more than one place can pull into this `ready`.”

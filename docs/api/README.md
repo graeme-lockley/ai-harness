@@ -58,7 +58,7 @@ Same-host only (Architecture). No cluster auth in this package.
 Shipped paths: **`GET /health`** (liveness and runtime detail — agent slots, Pi, logs,
 store, registered projects and live session list `sessions`; 503 when the store is unavailable), **`POST /projects`**
 (register a project from its GitHub URL), **`GET /boards`** (every project's boards in
-priority order, with columns, WIP limits, a `full` flag, sub-columns and the cards in each —
+priority order, with columns, WIP limits, a `full` flag, sub-columns, each column's `definition` (the column's description, action, gates, publish, rework and next) and the cards in each —
 `CardRef`: title, priority, attempts, failed flag, the human step it awaits, the step it runs,
 its facts, `depends_on` (as declared), `waiting_on` (dependencies not yet `closed`, or
 unresolved, ambiguous or cyclic) and an optional compact `last_run` summary (absent when the

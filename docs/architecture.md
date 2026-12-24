@@ -198,7 +198,8 @@ completion, e.g. `answer`).
 
 Ongoing channels. Used for:
 
-- **Board stream** — positions, facts, flags, full/starved/saturated signals as the store changes.
+- **Board stream** — positions, facts, flags, full/starved/saturated signals and
+  each column's full definition as the store changes.
 - **Agents stream** — which slots are live, which card each holds, liveness from the runner event
   stream (relayed, not invented by a timer alone).
 - **Log follow** — run log and gate evidence as bytes/events append (`logs -f`).
