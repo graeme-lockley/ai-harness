@@ -87,7 +87,20 @@ const route = (path: string): unknown => {
       ],
     };
   if (path.startsWith("/api/session/status")) return { entries: [{ path: "go.mod", codes: ".M", renamed_from: "" }] };
-  if (path.startsWith("/api/session/file")) return { path: "go.mod", size: 9, version: "v1", binary: false, truncated: false, content: "module x\n" };
+  if (path.startsWith("/api/session/file")) {
+    const filePath = new URLSearchParams(path.split("?")[1] || "").get("path");
+    if (filePath === "README.md") {
+      return {
+        path: "README.md",
+        size: 36,
+        version: "v1",
+        binary: false,
+        truncated: false,
+        content: "# Title\n\n```mermaid\ngraph TD\n  A-->B\n```\n",
+      };
+    }
+    return { path: "go.mod", size: 9, version: "v1", binary: false, truncated: false, content: "module x\n" };
+  }
   if (path.startsWith("/api/session/diff")) return { content: "+module x", truncated: false };
   if (path.startsWith("/api/session")) return { project: PROJECT, live: false, files: [] };
   return null;
@@ -905,6 +918,21 @@ describe("project panel wiring", () => {
     expect(selected()).toEqual(["go.mod"]);
     expect(shown()).toEqual(["file-tab"]);
     expect($("file-tab").textContent).toContain("module x");
+    expect($("file-tab").querySelector(".filetab-code-view pre.mermaid")).toBeNull();
+    expect($("file-tab").querySelector(".mermaid-error")).toBeNull();
+    await clickTab("files");
+  });
+
+  test("opening a markdown file renders markdown and hooks its diagram sink", async () => {
+    (document.querySelector('#files-tab .tree-node[data-path="README.md"]') as HTMLElement).click();
+    await settle();
+    await settle();
+    expect(selected()).toEqual(["README.md"]);
+    const view = $("file-tab").querySelector(".filetab-markdown-view")!;
+    expect(view.querySelector("h1")!.textContent).toBe("Title");
+    expect(view.textContent).not.toContain("# Title");
+    expect($("file-tab").querySelector("pre.mermaid")).toBeNull();
+    expect($("file-tab").querySelector(".mermaid-error")).not.toBeNull();
     await clickTab("files");
   });
 

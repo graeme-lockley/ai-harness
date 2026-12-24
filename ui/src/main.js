@@ -1226,6 +1226,7 @@ async function renderFileTab(filePath) {
     return;
   }
   el.innerHTML = fileTabHTML(tab, state.project);
+  renderDiagrams(el);
 
   const mode = modeFor(tab.file || {}, { userMode: tab.userMode, dirty: tab.dirty });
   if (mode === "edit") {
