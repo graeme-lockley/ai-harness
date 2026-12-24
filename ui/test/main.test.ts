@@ -29,11 +29,56 @@ let cardFailure: string | null = null;
 let saveReply: { status: number; error: { code: string; message: string } } | null = null;
 const saveRequests: { content: string; revision?: number }[] = [];
 const ACTIVE_REF = { id: ACTIVE, title: ACTIVE_CARD.title, priority: "normal" };
+const BUILD_DEFINITION = {
+  description: "Build the card on its branch.",
+  action: {
+    type: "agent",
+    description: "Run the build agent.",
+    prompt: "prompts/build.md",
+    timeout: "60m",
+    escalation: [{ attempts: 1, model: "fast" }],
+  },
+  gates: [{ id: "build-tests", type: "command", description: "The tests pass.", run: "go test ./...", timeout: "5m" }],
+  publish: { type: "keep" },
+  rework: { column: "build", limit: 1 },
+  next: [{ column: "review" }],
+};
+const REVIEW_DEFINITION = {
+  description: "Review the card.",
+  action: { type: "human", prompt: "Review the diff." },
+  gates: [{ id: "review-shape", type: "card", description: "The card is complete.", require: { fields: ["title"] } }],
+  next: [{ column: "build" }],
+};
 const BOARD = {
   id: "build",
   entry: "build",
   columns: [
-    { id: "build", action: "agent", wip: 2, gates: [], publish: "keep", full: false, ready: [ACTIVE_REF], doing: [], done: [], published: [] },
+    {
+      id: "build",
+      action: "agent",
+      wip: 2,
+      gates: ["build-tests"],
+      publish: "keep",
+      full: false,
+      ready: [ACTIVE_REF],
+      doing: [],
+      done: [],
+      published: [],
+      definition: BUILD_DEFINITION,
+    },
+    {
+      id: "review",
+      action: "human",
+      wip: 2,
+      gates: ["review-shape"],
+      publish: "keep",
+      full: false,
+      ready: [],
+      doing: [],
+      done: [],
+      published: [],
+      definition: REVIEW_DEFINITION,
+    },
   ],
   draft: [],
   closed: [{ id: ID, title: CARD.title, priority: "normal" }],
@@ -51,7 +96,7 @@ let closedRuns: unknown[] = [];
 let abortFailure: string | null = null;
 let savedClipboard: PropertyDescriptor | undefined;
 const route = (path: string): unknown => {
-  if (path === "/api/boards") return { projects: [{ name: PROJECT, boards: [{ id: "build" }] }] };
+  if (path === "/api/boards") return { projects: [{ name: PROJECT, boards: [{ id: "build" }, { id: "review" }] }] };
   if (path.startsWith("/api/boards?")) return { seq: 1, projects: [{ name: PROJECT, boards: [BOARD] }] };
   if (path === "/api/health") return { models: healthModels, agents: { slots: 1, held: 0, running: [] } };
   if (path === `/api/cards/${ID}`) return CARD;
@@ -2169,6 +2214,157 @@ describe("new card entry points", () => {
       expect(stub.calls()).toBe(1);
     } finally {
       stub.restore();
+    }
+  });
+});
+
+describe("column info popover wiring", () => {
+  const boardWS = () => live.find((s) => s.path === "/ws/board")!;
+  const colBtn = (id: string) => document.querySelector(`#board [data-act="col-info"][data-col="${id}"]`) as HTMLButtonElement;
+  const info = () => $("col-info");
+  const stubRect = (btn: HTMLElement, left: number, top: number) => {
+    const rect = { left, right: left + 30, top, bottom: top + 30, width: 30, height: 30, x: left, y: top, toJSON: () => ({}) };
+    btn.getBoundingClientRect = () => rect as DOMRect;
+  };
+  const open = async (id = "build") => {
+    colBtn(id).click();
+    await settle();
+  };
+  const key = (k: string) => document.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+
+  test("clicking the info button opens the dialog and clicking again closes it", async () => {
+    stubRect(colBtn("build"), 100, 100);
+    expect(info().hidden).toBe(true);
+    await open();
+    expect(info().hidden).toBe(false);
+    expect(info().innerHTML).toContain(`aria-label="entry"`);
+    expect(info().innerHTML).toContain("build-tests");
+    expect(info().textContent).toContain("Build the card on its branch.");
+    expect(colBtn("build").getAttribute("aria-expanded")).toBe("true");
+    expect(info().style.left).toBe("100px");
+    expect(info().style.top).toBe("136px");
+
+    colBtn("build").click();
+    await settle();
+    expect(info().hidden).toBe(true);
+    expect(info().innerHTML).toBe("");
+    expect(colBtn("build").getAttribute("aria-expanded")).toBe("false");
+  });
+
+  test("clicking another column's info button swaps the content and aria-expanded", async () => {
+    stubRect(colBtn("build"), 100, 100);
+    stubRect(colBtn("review"), 300, 100);
+    await open("build");
+    const buildBtn = colBtn("build");
+    await open("review");
+    expect(info().hidden).toBe(false);
+    expect(info().innerHTML).toContain("review-shape");
+    expect(info().textContent).toContain("Review the card.");
+    expect(info().innerHTML).not.toContain("build-tests");
+    expect(colBtn("review").getAttribute("aria-expanded")).toBe("true");
+    expect(buildBtn.getAttribute("aria-expanded")).toBe("false");
+
+    colBtn("review").dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    await settle();
+    expect(info().hidden).toBe(false);
+
+    document.querySelector("header")!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    await settle();
+    expect(info().hidden).toBe(true);
+    expect(colBtn("review").getAttribute("aria-expanded")).toBe("false");
+  });
+
+  test("Escape closes the dialog and returns focus to its button", async () => {
+    stubRect(colBtn("build"), 100, 100);
+    await open("build");
+    $("panel-toggle").focus();
+    expect(document.activeElement).not.toBe(colBtn("build"));
+    key("Escape");
+    await settle();
+    expect(info().hidden).toBe(true);
+    expect(document.activeElement).toBe(colBtn("build"));
+    expect(colBtn("build").getAttribute("aria-expanded")).toBe("false");
+  });
+
+  test("scrolling #board closes the dialog", async () => {
+    stubRect(colBtn("build"), 100, 100);
+    await open("build");
+    $("board").dispatchEvent(new Event("scroll"));
+    await settle();
+    expect(info().hidden).toBe(true);
+  });
+
+  test("a window resize re-places the dialog from the button's fresh rect", async () => {
+    const btn = colBtn("build");
+    stubRect(btn, 100, 100);
+    await open("build");
+    const beforeLeft = info().style.left;
+    const beforeTop = info().style.top;
+    stubRect(colBtn("build"), 200, 160);
+    window.dispatchEvent(new Event("resize"));
+    await settle();
+    expect(info().style.left).not.toBe(beforeLeft);
+    expect(info().style.top).not.toBe(beforeTop);
+    expect(info().style.left).toBe("200px");
+    expect(info().style.top).toBe("196px");
+    key("Escape");
+    await settle();
+  });
+
+  test("a board push re-renders an open dialog and a push without the column closes it", async () => {
+    const ws = boardWS();
+    try {
+      stubRect(colBtn("build"), 100, 100);
+      await open("build");
+      const freshBoard = {
+        ...BOARD,
+        columns: [
+          { ...BOARD.columns[0], definition: { description: "Fresh build definition.", gates: [{ id: "fresh-gate", type: "command", run: "true" }] } },
+          BOARD.columns[1],
+        ],
+      };
+      ws.push({ type: "board", seq: 9101, data: { board: freshBoard } });
+      await settle();
+      expect(info().hidden).toBe(false);
+      expect(info().innerHTML).toContain("fresh-gate");
+      expect(info().innerHTML).not.toContain("build-tests");
+      expect(colBtn("build").getAttribute("aria-expanded")).toBe("true");
+
+      ws.push({ type: "board", seq: 9102, data: { board: { ...BOARD, columns: [BOARD.columns[1]] } } });
+      await settle();
+      expect(info().hidden).toBe(true);
+      expect(info().innerHTML).toBe("");
+      expect(colBtn("build")).toBeNull();
+    } finally {
+      ws.push({ type: "board", seq: 9103, data: { board: BOARD } });
+      await settle();
+      if (!info().hidden) {
+        document.querySelector("header")!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+        await settle();
+      }
+    }
+  });
+
+  test("selecting another board closes the dialog", async () => {
+    const select = $("board-select") as HTMLSelectElement;
+    const ws = boardWS();
+    try {
+      stubRect(colBtn("build"), 100, 100);
+      await open("build");
+      expect(info().hidden).toBe(false);
+      select.value = "1";
+      select.dispatchEvent(new Event("change"));
+      await settle();
+      ws.push({ type: "board", seq: 9104, data: { board: BOARD } });
+      await settle();
+      expect(info().hidden).toBe(true);
+      expect(info().innerHTML).toBe("");
+    } finally {
+      select.value = "0";
+      select.dispatchEvent(new Event("change"));
+      await settle();
+      ws.push({ type: "board", seq: 9105, data: { board: BOARD } });
+      await settle();
     }
   });
 });

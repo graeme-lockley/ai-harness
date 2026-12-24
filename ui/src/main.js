@@ -8,6 +8,7 @@
 import { renderMarkdown } from "./markdown";
 import { makeDiagrams } from "./diagrams";
 import { actionsHTML, blocksHTML, boardHTML, coverHTML, dependsHTML, depIndex, esc, seatsHTML, sessionSeatHTML, short, waitingHTML } from "./html";
+import { columnInfoHTML, infoRect } from "./columninfo";
 import { appendTail, lastLogLine, taskGraph, taskProgress } from "./covers";
 import { drawerMeta, drawerTitle, evidenceHTML, nowStrip, planHTML, tailLines } from "./drawer";
 import { overlayRect, threadEdges, threadsSVG } from "./threads";
@@ -76,6 +77,7 @@ const state = {
   tickTimer: null,
   focus: null, // { column, cardId }
   paletteOpen: false,
+  openInfo: null, // { column: "<col id>" } | null
   paletteHits: [],
   paletteActive: 0,
   covers: new Map(), // card id -> { graph, progress, ribbon, tail, fetched, ws }
@@ -169,6 +171,7 @@ async function loadBoards() {
 async function selectBoard({ project, board }) {
   state.project = project;
   state.board = board;
+  closeColumnInfo();
   localStorage.setItem("board", `${project}/${board}`);
   state.positions.clear();
   stopLog(activeState());
@@ -323,6 +326,86 @@ function restoreProjectTabs() {
   if (state.activeTab === "files") loadInitialTree();
 }
 
+// ---------- column info popover ----------
+
+function columnById(id) {
+  return (state.data?.columns || []).find((c) => c.id === id) || null;
+}
+
+function infoBtn(id) {
+  for (const btn of $("board").querySelectorAll('[data-act="col-info"]')) {
+    if (btn.dataset.col === id) return btn;
+  }
+  return null;
+}
+
+function placeColumnInfo(btn) {
+  const el = $("col-info");
+  if (!el || !btn) return;
+  const rect = infoRect(btn.getBoundingClientRect(), { width: window.innerWidth, height: window.innerHeight });
+  el.style.left = `${rect.left}px`;
+  el.style.top = `${rect.top}px`;
+  el.style.width = `${rect.width}px`;
+  el.style.maxHeight = `${rect.maxHeight}px`;
+}
+
+function paintColumnInfo(col) {
+  const el = $("col-info");
+  if (!el) return;
+  el.innerHTML = columnInfoHTML(col, { entry: col.id === state.data?.entry });
+}
+
+function openColumnInfo(id, btn) {
+  const col = columnById(id);
+  const el = $("col-info");
+  if (!col || !btn || !el) return;
+  paintColumnInfo(col);
+  el.hidden = false;
+  state.openInfo = { column: id };
+  btn.setAttribute("aria-expanded", "true");
+  placeColumnInfo(btn);
+}
+
+function closeColumnInfo({ focus } = {}) {
+  if (!state.openInfo) return;
+  const id = state.openInfo.column;
+  const el = $("col-info");
+  if (el) {
+    el.hidden = true;
+    el.innerHTML = "";
+  }
+  state.openInfo = null;
+  const btn = infoBtn(id);
+  if (btn) {
+    btn.setAttribute("aria-expanded", "false");
+    if (focus) btn.focus();
+  }
+}
+
+function toggleColumnInfo(id, btn) {
+  if (state.openInfo?.column === id) {
+    closeColumnInfo();
+    return;
+  }
+  closeColumnInfo();
+  openColumnInfo(id, btn);
+}
+
+function syncColumnInfo() {
+  if (!state.openInfo) return;
+  const col = columnById(state.openInfo.column);
+  const btn = infoBtn(state.openInfo.column);
+  if (!col || !btn) {
+    closeColumnInfo();
+    return;
+  }
+  paintColumnInfo(col);
+  btn.setAttribute("aria-expanded", "true");
+  const el = $("col-info");
+  if (el) el.hidden = false;
+  placeColumnInfo(btn);
+}
+
 // ---------- board render ----------
 
 function renderBoard() {
@@ -331,6 +414,7 @@ function renderBoard() {
   syncCovers();
   paintThreads();
   scheduleNavigator(true);
+  syncColumnInfo();
 }
 
 function paintFocus(scroll = false) {
@@ -537,6 +621,12 @@ function scheduleThreads() {
 }
 
 $("board").addEventListener("click", (e) => {
+  const info = e.target.closest('[data-act="col-info"]');
+  if (info) {
+    toggleColumnInfo(info.dataset.col, info);
+    e.stopPropagation();
+    return;
+  }
   const el = e.target.closest(".card");
   if (el) openCard(el.dataset.id);
 });
@@ -588,11 +678,19 @@ $("board").addEventListener("focusout", (e) => {
 $("board").addEventListener("scroll", () => {
   scheduleThreads();
   scheduleNavigator();
+  if (state.openInfo) closeColumnInfo();
 });
 window.addEventListener("resize", () => {
   scheduleThreads();
   scheduleNavigator(true);
   if (state.panel.open) applyPanelWidth();
+  if (state.openInfo) placeColumnInfo(infoBtn(state.openInfo.column));
+});
+document.addEventListener("pointerdown", (e) => {
+  if (!state.openInfo) return;
+  const target = e.target;
+  if (target && typeof target.closest === "function" && (target.closest("#col-info") || target.closest('[data-act="col-info"]'))) return;
+  closeColumnInfo();
 });
 
 // ---------- agents ----------
@@ -3172,6 +3270,10 @@ document.addEventListener("keydown", async (e) => {
   }
 
   if (action === "escape") {
+    if (state.openInfo) {
+      closeColumnInfo({ focus: true });
+      return;
+    }
     if (!$("keys").hidden) {
       $("keys").hidden = true;
       return;
