@@ -863,3 +863,112 @@ describe("css contract helpers", () => {
     expect(contrast("#2F5D50", "#2F5D50")).toBeCloseTo(1, 5);
   });
 });
+
+describe("column info popover", () => {
+  test("the overlay surface uses the linen-and-pine tokens and fixed placement", () => {
+    expect(decl("#col-info", "position")).toBe("fixed");
+    expect(decl("#col-info", "z-index")).toBe("20");
+    expect(decl("#col-info", "width")).toBe("min(760px, calc(100vw - 32px))");
+    expect(decl("#col-info", "max-height")).toBe("calc(100vh - 32px)");
+    expect(decl("#col-info", "background")).toBe("var(--card)");
+    expect(decl("#col-info", "border")).toBe("1px solid var(--hairline)");
+    expect(decl("#col-info", "border-radius")).toBe("var(--r-col)");
+    expect(decl("#col-info", "box-shadow")).toBe("var(--shadow-overlay)");
+    expect(decl("#col-info", "color")).toBe("var(--ink)");
+    expect(decl("#col-info", "font-size")).toBe("13px");
+    expect(decl("#col-info", "animation")).toBe("ci-in 150ms ease-out");
+    expect(decl("#col-info", "display")).toBe("flex");
+    expect(decl("#col-info", "flex-direction")).toBe("column");
+  });
+
+  test("the head stays put and the body scrolls as a two-column grid", () => {
+    expect(decl(".ci-head", "flex")).toBe("0 0 auto");
+    expect(decl(".ci-head", "padding")).toBe("var(--space-4)");
+    expect(decl(".ci-head", "border-bottom")).toBe("1px solid var(--hairline)");
+    expect(decl(".ci-wip", "font-variant-numeric")).toBe("tabular-nums");
+    expect(decl(".ci-wip.limit", "color")).toBe("var(--rust)");
+    expect(decl(".ci-desc", "font-size")).toBe("12px");
+    expect(decl(".ci-body", "flex")).toBe("1 1 auto");
+    expect(decl(".ci-body", "min-height")).toBe("0");
+    expect(decl(".ci-body", "max-height")).toBe("min(70vh, 640px)");
+    expect(decl(".ci-body", "overflow-y")).toBe("auto");
+    expect(decl(".ci-body", "scrollbar-gutter")).toBe("stable");
+    expect(decl(".ci-body", "scrollbar-width")).toBe("thin");
+    expect(decl(".ci-body", "scrollbar-color")).toBe("var(--muted) transparent");
+    expect(decl(".ci-body", "display")).toBe("grid");
+    expect(decl(".ci-body", "grid-template-columns")).toBe("248px 1fr");
+    expect(decl(".ci-body", "gap")).toBe("var(--space-4)");
+    expect(decl(".ci-body", "padding")).toBe("var(--space-4)");
+    expect(decl(".ci-body", "align-items")).toBe("start");
+    expect(decl(".ci-body::-webkit-scrollbar", "width")).toBe("8px");
+    expect(decl(".ci-body::-webkit-scrollbar", "background")).toBe("transparent");
+    expect(decl(".ci-body::-webkit-scrollbar-track", "background")).toBe("transparent");
+    expect(decl(".ci-body::-webkit-scrollbar-thumb", "background")).toBe("var(--muted)");
+    expect(decl(".ci-body::-webkit-scrollbar-thumb", "border-radius")).toBe("999px");
+    const narrow = parseCSS(atRule(raw, "@media (max-width: 700px)"));
+    expect(narrow.get(".ci-body")?.get("grid-template-columns")).toBe("1fr");
+  });
+
+  test("sections and pipeline colours paint from tokens", () => {
+    expect(decl(".ci-sec + .ci-sec", "border-top")).toBe("1px solid var(--hairline)");
+    expect(decl(".ci-sec + .ci-sec", "padding-top")).toBe("var(--space-3)");
+    expect(decl(".ci-sec + .ci-sec", "margin-top")).toBe("var(--space-3)");
+    expect(decl(".ci-h", "font-size")).toBe("11px");
+    expect(decl(".ci-h", "color")).toBe("var(--muted)");
+    expect(decl(".ci-h", "display")).toBe("inline-flex");
+    expect(decl(".ci-h", "gap")).toBe("var(--space-1)");
+    expect(decl(".ci-ic-agent", "color")).toBe("var(--pine)");
+    expect(decl(".ci-ic-human", "color")).toBe("var(--ochre)");
+    expect(decl(".ci-ic-command", "color")).toBe("var(--fjord)");
+    expect(decl(".ci-ic-ink", "color")).toBe("var(--ink)");
+    expect(decl(".ci-lead", "font-size")).toBe("12px");
+    expect(decl(".ci-lead", "color")).toBe("var(--ink)");
+    expect(decl(".ci-kv", "font-size")).toBe("11px");
+    expect(decl(".ci-kv", "color")).toBe("var(--muted)");
+    expect(decl(".ci-kv", "overflow-wrap")).toBe("anywhere");
+    expect(decl(".ci-mono", "font-family")).toContain("ui-monospace");
+    expect(decl(".ci-mono", "overflow-wrap")).toBe("anywhere");
+    expect(decl(".ci-mono", "color")).toBe("var(--ink)");
+    expect(decl(".ci-model", "color")).toBe("var(--ink)");
+    expect(decl(".ci-rung-desc", "font-size")).toBe("11px");
+    expect(decl(".ci-rung-desc", "color")).toBe("var(--muted)");
+    expect(decl(".ci-none", "font-size")).toBe("11px");
+    expect(decl(".ci-none", "color")).toBe("var(--faint)");
+    expect(decl(".ci-none", "font-style")).toBe("italic");
+    expect(decl(".ci-when", "font-family")).toContain("ui-monospace");
+  });
+
+  test("gates carry a typed rail and readable row details", () => {
+    expect(decl(".ci-gate", "border-left")).toBe("2px solid var(--hairline)");
+    expect(decl(".ci-gate-command", "border-left-color")).toBe("var(--fjord)");
+    expect(decl(".ci-gate-card", "border-left-color")).toBe("var(--ink)");
+    expect(decl(".ci-gate-human", "border-left-color")).toBe("var(--ochre)");
+    expect(decl(".ci-gate-llm", "border-left-color")).toBe("var(--pine)");
+    expect(decl(".ci-gate-id", "font-family")).toContain("ui-monospace");
+    expect(decl(".ci-gate-desc", "font-size")).toBe("12px");
+    expect(decl(".ci-gate-desc", "color")).toBe("var(--ink)");
+    expect(decl(".ci-gate-time", "font-variant-numeric")).toBe("tabular-nums");
+  });
+
+  test("the info button is quiet until hovered or focused", () => {
+    expect(decl(".cinfo", "display")).toBe("inline-flex");
+    expect(decl(".cinfo", "align-items")).toBe("center");
+    expect(decl(".cinfo", "justify-content")).toBe("center");
+    expect(decl(".cinfo", "width")).toBe("18px");
+    expect(decl(".cinfo", "height")).toBe("18px");
+    expect(decl(".cinfo", "padding")).toBe("0");
+    expect(decl(".cinfo", "border")).toBe("0");
+    expect(decl(".cinfo", "background")).toBe("transparent");
+    expect(decl(".cinfo", "color")).toBe("var(--faint)");
+    expect(decl(".cinfo:hover", "color")).toBe("var(--ink)");
+    expect(decl(".cinfo:focus", "color")).toBe("var(--ink)");
+  });
+
+  test("the open animation is disabled under reduced motion and the dialog is outside the board", () => {
+    const reduced = parseCSS(atRule(raw, "@media (prefers-reduced-motion: reduce)"));
+    expect(reduced.get("#col-info")?.get("animation")).toBe("none");
+    expect(indexHTML).toContain(`<div id="col-info" class="col-info" role="dialog" aria-label="Column definition" hidden></div>`);
+    expect(indexHTML.indexOf(`id="col-info"`)).toBeGreaterThan(indexHTML.indexOf(`</main>`));
+    expect(indexHTML.indexOf(`id="col-info"`)).toBeGreaterThan(indexHTML.indexOf(`</div>`, indexHTML.indexOf(`id="board-shell"`)));
+  });
+});
