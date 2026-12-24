@@ -35,6 +35,15 @@ export const KINDS = Object.freeze({
 });
 
 export const CLOSED_ID = "closed";
+export const MRU_LIMIT = 20;
+
+// touchMru moves id to the front of a recent-activation list, drops duplicates and keeps at
+// most limit entries; a falsy id leaves the list unchanged.
+export function touchMru(mru, id, limit = MRU_LIMIT) {
+  const list = (mru || []).filter((x) => x !== id);
+  if (!id) return list;
+  return [id, ...list].slice(0, limit);
+}
 
 export function chatTab() {
   return tabModel("chat", "chat", "Chat");
@@ -65,7 +74,7 @@ export function openTab(tabs, tab) {
   return { tabs: [...list, tab], active: tab.id };
 }
 
-export function closeTab(tabs, id, active = null) {
+export function closeTab(tabs, id, active = null, mru = []) {
   const list = tabs || [];
   const tab = list.find((t) => t.id === id);
   const spec = KINDS[tab?.kind];
@@ -74,6 +83,8 @@ export function closeTab(tabs, id, active = null) {
   if (index < 0) return { tabs: list, active };
   const next = list.filter((t) => t.id !== id);
   if (id !== active) return { tabs: next, active };
+  const recent = (mru || []).find((rid) => next.some((t) => t.id === rid));
+  if (recent) return { tabs: next, active: recent };
   const right = next[index];
   const left = next[index - 1];
   return { tabs: next, active: right?.id ?? left?.id ?? null };

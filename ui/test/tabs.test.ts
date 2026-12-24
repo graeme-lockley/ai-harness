@@ -7,6 +7,7 @@ import {
   closedTab,
   filesTab,
   focusTab,
+  MRU_LIMIT,
   openTab,
   panelTabs,
   reorderTabs,
@@ -16,6 +17,7 @@ import {
   tabModel,
   tabStripHTML,
   tabsToIds,
+  touchMru,
 } from "../src/tabs";
 
 const ID = "9b41c6e2-336a-4f5a-911d-4df84063e656";
@@ -140,6 +142,47 @@ describe("closeTab", () => {
     expect(same.tabs).toBe(list);
     expect(same.active).toBe(ID);
     expect(closeTab(undefined, ID, null)).toEqual({ tabs: [], active: null });
+  });
+
+  test("closing the active tab prefers the most recent open tab over the positional neighbour", () => {
+    const list = [chatTab(), closedTab(), filesTab(), a];
+    expect(closeTab(list, ID, ID, [ID, "chat"]).active).toBe("chat");
+    expect(closeTab(list, ID, ID, null).active).toBe("files");
+  });
+
+  test("the MRU fallback skips the closed tab and ids no longer open", () => {
+    const list = [chatTab(), closedTab(), filesTab(), a, b];
+    const r = closeTab(list, OTHER, OTHER, [OTHER, "gone", ID, "chat"]);
+    expect(tabsToIds(r.tabs)).toEqual(["chat", "closed", "files", ID]);
+    expect(r.active).toBe(ID);
+  });
+
+  test("closing a background tab ignores the MRU list", () => {
+    const list = [chatTab(), filesTab(), a, b];
+    expect(closeTab(list, OTHER, ID, [OTHER, "chat"]).active).toBe(ID);
+  });
+
+  test("a non-closable tab is still a no-op with an MRU list", () => {
+    const chat = chatTab();
+    const list = [chat, a];
+    expect(closeTab(list, "chat", "chat", ["chat", ID])).toEqual({ tabs: list, active: "chat" });
+  });
+});
+
+describe("touchMru", () => {
+  test("touchMru moves an id to the front, drops duplicates and caps the history", () => {
+    expect(MRU_LIMIT).toBe(20);
+    expect(touchMru(["chat", ID, OTHER], OTHER)).toEqual([OTHER, "chat", ID]);
+    expect(touchMru([ID, "chat", ID], ID)).toEqual([ID, "chat"]);
+    expect(touchMru(["a", "b", "c"], "d", 2)).toEqual(["d", "a"]);
+  });
+
+  test("touchMru tolerates a missing list and ignores a falsy id", () => {
+    expect(touchMru(undefined, "chat")).toEqual(["chat"]);
+    expect(touchMru(null, "chat")).toEqual(["chat"]);
+    expect(touchMru(["chat"], null)).toEqual(["chat"]);
+    expect(touchMru(["chat", ""], "")).toEqual(["chat"]);
+    expect(touchMru(["chat"], undefined)).toEqual(["chat"]);
   });
 });
 
