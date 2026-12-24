@@ -39,6 +39,7 @@ const requests: string[] = [];
 const sockets: string[] = [];
 const copied: string[] = [];
 let activeRuns: unknown[] = [];
+let abortFailure: string | null = null;
 let savedClipboard: PropertyDescriptor | undefined;
 const route = (path: string): unknown => {
   if (path === "/api/boards") return { projects: [{ name: PROJECT, boards: [{ id: "build" }] }] };
@@ -129,6 +130,9 @@ beforeAll(async () => {
   globalThis.fetch = (async (input: string) => {
     const path = new URL(input, "http://localhost:8742").pathname + (String(input).includes("?") ? `?${String(input).split("?")[1]}` : "");
     requests.push(path);
+    if (abortFailure && path.startsWith("/api/session/abort")) {
+      return Response.json({ error: { code: "abort_failed", message: abortFailure } }, { status: 500 });
+    }
     const body = route(path);
     return body === null ? new Response("not found", { status: 404 }) : Response.json(body);
   }) as typeof fetch;
@@ -423,6 +427,102 @@ describe("project panel wiring", () => {
     await settle();
     expect(selected()).toEqual([ACTIVE]);
     await clickTab("chat");
+  });
+
+  test("Chat reports Copy failures visibly for answers and tool output", async () => {
+    const ws = live.find((s) => s.path === "/ws/session")!;
+    ws.onopen?.();
+    ws.push({ type: "status", ts: "2026-12-24T04:13:00Z", data: { project: PROJECT, live: true, busy: false, model: "reasoning", branch: "main", dirty: 0, files: [] } });
+    ws.push({ type: "entry", ts: "2026-12-24T04:13:00Z", data: { entry: { at: "2026-12-24T04:13:00Z", kind: "user", text: "copy failures", mode: "prompt" } } });
+    ws.push({
+      type: "entry",
+      ts: "2026-12-24T04:13:01Z",
+      data: {
+        entry: {
+          at: "2026-12-24T04:13:01Z",
+          kind: "tool",
+          call_id: "copy-fail-1",
+          name: "bash",
+          args: { command: "ls" },
+          started_at: "2026-12-24T04:13:01Z",
+          ended_at: "2026-12-24T04:13:02Z",
+          result: "out",
+          error: false,
+        },
+      },
+    });
+    ws.push({ type: "entry", ts: "2026-12-24T04:13:02Z", data: { entry: { at: "2026-12-24T04:13:02Z", kind: "text", text: "answer body" } } });
+    ws.push({ type: "entry", ts: "2026-12-24T04:13:03Z", data: { entry: { at: "2026-12-24T04:13:03Z", kind: "settled" } } });
+    await settle();
+    const clipboard = globalThis.navigator.clipboard as { writeText: (t: string) => Promise<void> };
+    const original = clipboard.writeText;
+    let message = "clipboard unavailable";
+    clipboard.writeText = async () => {
+      throw new Error(message);
+    };
+    try {
+      ($("chat-transcript").querySelector("[data-copy-answer]") as HTMLButtonElement).click();
+      await settle();
+      expect($("notice").textContent).toBe("clipboard unavailable");
+      expect($("notice").hidden).toBe(false);
+
+      message = "clipboard denied";
+      ($("chat-transcript").querySelector("[data-copy-output]") as HTMLButtonElement).click();
+      await settle();
+      expect($("notice").textContent).toBe("clipboard denied");
+      expect($("notice").hidden).toBe(false);
+    } finally {
+      clipboard.writeText = original;
+    }
+  });
+
+  test("Stop reports a failed abort in Chat", async () => {
+    const ws = live.find((s) => s.path === "/ws/session")!;
+    ws.onopen?.();
+    const started = new Date(Date.now() - 5000).toISOString();
+    ws.push({ type: "status", ts: started, data: { project: PROJECT, live: true, busy: true, model: "reasoning", branch: "main", dirty: 0, files: [] } });
+    ws.push({ type: "entry", ts: started, data: { entry: { at: started, kind: "user", text: "stop me", mode: "prompt" } } });
+    ws.push({ type: "entry", ts: started, data: { entry: { at: started, kind: "thinking", text: "working" } } });
+    await settle();
+    const before = requests.length;
+    abortFailure = "cannot abort session";
+    try {
+      ($("chat-transcript").querySelector("[data-stop-session]") as HTMLButtonElement).click();
+      await settle();
+    } finally {
+      abortFailure = null;
+    }
+    expect(requests.slice(before).some((r) => r.startsWith("/api/session/abort?project="))).toBe(true);
+    expect($("chat-error").textContent).toBe("abort_failed: cannot abort session");
+    expect($("chat-error").hidden).toBe(false);
+    ws.push({ type: "entry", ts: started, data: { entry: { at: new Date().toISOString(), kind: "settled", aborted: true } } });
+    ws.push({ type: "status", ts: started, data: { project: PROJECT, live: true, busy: false, model: "reasoning", branch: "main", dirty: 0, files: [] } });
+    await settle();
+  });
+
+  test("replayed entries become a live turn once busy status arrives", async () => {
+    const ws = live.find((s) => s.path === "/ws/session")!;
+    ws.onopen?.();
+    const started = new Date(Date.now() - 10_000).toISOString();
+    ws.push({ type: "status", ts: started, data: { project: PROJECT, live: true, busy: false, model: "reasoning", branch: "main", dirty: 0, files: [] } });
+    ws.push({ type: "entry", ts: started, data: { entry: { at: started, kind: "user", text: "reload mid-turn", mode: "prompt" } } });
+    ws.push({ type: "entry", ts: started, data: { entry: { at: started, kind: "tool", call_id: "replay-call-1", name: "read", args: { path: "docs/ui-ux.md" }, started_at: started } } });
+    await settle();
+    expect($("chat-transcript").querySelector(".entry.turn.live")).toBeNull();
+    expect($("chat-transcript").querySelector(".chat-bubble")!.textContent).toBe("reload mid-turn");
+
+    ws.push({ type: "status", ts: started, data: { project: PROJECT, live: true, busy: true, model: "reasoning", branch: "main", dirty: 0, files: [] } });
+    await settle();
+    const liveEl = $("chat-transcript").querySelector(".entry.turn.live") as HTMLElement;
+    expect(liveEl).not.toBeNull();
+    expect(liveEl.querySelector(".chat-bubble")!.textContent).toBe("reload mid-turn");
+    expect(liveEl.querySelector(".turn-live-activity")!.textContent).toBe("Running docs/ui-ux.md");
+    expect(liveEl.querySelector("[data-stop-session]")).not.toBeNull();
+
+    ws.push({ type: "entry", ts: started, data: { entry: { at: new Date().toISOString(), kind: "settled", aborted: false } } });
+    ws.push({ type: "status", ts: started, data: { project: PROJECT, live: true, busy: false, model: "reasoning", branch: "main", dirty: 0, files: [] } });
+    await settle();
+    expect($("chat-transcript").querySelector(".entry.turn.live")).toBeNull();
   });
 
   test("clicking a card opens its tab and shows the card, not Chat", async () => {
