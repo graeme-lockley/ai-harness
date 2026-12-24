@@ -691,13 +691,32 @@ describe("focus, palette and confirmations", () => {
 
   test("chat styling uses tokens for bubbles, composer and cues", () => {
     expect(decl(".chat-tab", "display")).toBe("flex");
-    expect(decl(".chat-bubble", "background")).toBe("var(--well)");
-    expect(decl(".chat-bubble", "color")).toBe("var(--ink)");
+    expect(decl(".chat-bubble", "background")).toBe("var(--pine)");
+    expect(decl(".chat-bubble", "color")).toBe("var(--card)");
     expect(decl(".chat-bubble", "border-radius")).toBe("var(--r-ctl)");
+    expect(decl(".entry.chat-user", "justify-content")).toBe("flex-end");
     expect(decl(".chat-btn-primary", "background")).toBe("var(--pine)");
     expect(decl(".chat-btn-stop", "background")).toBe("var(--rust)");
     expect(decl(".chat-slash-menu", "background")).toBe("var(--card)");
     expect(decl(".chat-slash-menu", "box-shadow")).toBe("var(--shadow-raised)");
     expect(decl(".slash-item .slash-name", "color")).toBe("var(--pine)");
+  });
+
+  test("folded turns keep the header quiet and work behind a pine-accented fold", () => {
+    expect(decl(".entry.turn", "flex-direction")).toBe("column");
+    expect(decl(".turn-reply", "display")).toBe("flex");
+    expect(decl(".turn-head", "font-size")).toBe("11px");
+    expect(decl(".turn-head", "color")).toBe("var(--muted)");
+    expect(decl(".turn-head", "font-variant-numeric")).toBe("tabular-nums");
+    expect(decl(".turn-mark", "color")).toBe("var(--pine)");
+    expect(decl(".turn-sep", "color")).toBe("var(--faint)");
+    expect(decl(".turn-time", "font-variant-numeric")).toBe("tabular-nums");
+    expect(decl(".turn-aborted", "color")).toBe("var(--rust)");
+    expect(decl(".turn-summary", "cursor")).toBe("pointer");
+    expect(decl(".turn-summary", "list-style")).toBe("none");
+    expect(decl(".turn-steps", "border-left")).toBe("1px solid var(--hairline)");
+    expect(decl(".tool-group-label", "color")).toBe("var(--pine)");
+    expect(decl(".tool-group-label", "cursor")).toBe("pointer");
+    expect(decl(".tool-group-rows", "border-left")).toBe("1px solid var(--hairline)");
   });
 });
