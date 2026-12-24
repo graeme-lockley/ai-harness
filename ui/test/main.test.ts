@@ -461,8 +461,8 @@ describe("board navigator wiring", () => {
       return ev;
     };
     viewportEl.dispatchEvent(pointer("pointerdown", 100, 100));
-    window.dispatchEvent(pointer("pointermove", 80, 95));
-    window.dispatchEvent(pointer("pointerup", 80, 95));
+    window.dispatchEvent(pointer("pointermove", 120, 105));
+    window.dispatchEvent(pointer("pointerup", 120, 105));
     nav.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 10, clientY: 10 }));
     await settle();
     expect(board.scrollLeft).toBe(500);
