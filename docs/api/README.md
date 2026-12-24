@@ -106,7 +106,7 @@ workspace: `entries` of `name`, `path`, `kind`, `size`, `git` and `ignored`; `.g
 listed and directories sort first, then names), **`GET /session/file?project=&path=[&raw=1]`**
 (`path`, `size`, `version` as the SHA-256 of the bytes, `binary`, `truncated` and at most 1 MiB
 of `content`; `raw=1` streams the bytes with a sniffed content type, `nosniff`, HTML/SVG as
-`text/plain` and inline disposition for images), **`PUT /session/file?project=&path=`**
+`text/plain` and inline disposition for images and PDFs), **`PUT /session/file?project=&path=`**
 (atomic write of `{content, base_version}` keeping the file mode, creating parents and
 returning the new `version`; `base_version: ""` creates and refuses an existing file with 409
 `file_exists`, a mismatch is 409 `stale_file` carrying the current version, and a symlink or

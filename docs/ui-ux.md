@@ -807,7 +807,9 @@ the UI gate.
     another tab.
   - **File tabs** — one per open file. Formatted (markdown, mermaid,
     syntax-highlighted code), raw, diff of uncommitted changes, and edit.
-    Save uses the files API and refuses if the file changed on disk (Pi
+    Binary files render by kind: raster images inline, binary PDFs as a
+    full-height document frame, everything else as a download. Save uses
+    the files API and refuses if the file changed on disk (Pi
     edited it); the newer version is shown. Unsaved buffers use the same
     discard guard as card edit, including before `/reset`.
   - **Code views** — whole-workspace views (uncommitted changes; later
@@ -1276,7 +1278,8 @@ Out of scope for this document to land; constraints for whoever does:
   and status stream reducers (`statusReduce`, `recheckPaths`). `ui/src/files.js` owns the lazy tree
   vocabulary (`treeNodes`, `toggleExpand`, `setChildren`, `setLoading`, `filtered`, `gitMark`,
   `treeHTML`) and Changes view (`changesHTML`). `ui/src/filetab.js` manages tab modes (`modeFor`,
-  `languageFor`, `extOf`, `isRasterImage`) and the stale/dirty state machine (`tabReduce`, `fileTabHTML`).
+  `languageFor`, `extOf`, `isRasterImage`, `isPDF`) and the stale/dirty state machine
+  (`tabReduce`, `fileTabHTML`), including the inline image and PDF document frames.
   `ui/src/quickopen.js` provides fuzzy rank and directory walk (`walk`, `matchAndSort`, `quickopenHTML`).
   `ui/src/editor.js` wires CodeMirror 6 loaded lazily via on-demand bundle `public/editor.js`
   (`makeEditor`, `editorSpec`). Keyboard shortcuts `⌘P` / `Ctrl-P` (quick-open) and `⌘S` / `Ctrl-S` (save)
