@@ -705,12 +705,13 @@ cards. Closing it gives the board that width back. Binding of the session itself
 Conceptual invariant 20 and [ADR-0009](adr/0009-project-sessions.md); this
 section is presentation only.
 
-**Shipped: the shell, the permanent Chat and Closed tabs, card tabs, Files, file tabs
+**Shipped: the shell, the permanent Chat, Closed and Files tabs, card tabs, file tabs
 and code views.** The docked, resizable, closable panel, per-project persistence (a
 restored panel with no live tab opens on Chat), full-size board with zoom controls,
 tab strip (icon + label, close, middle-click close, drag reorder, overflow), the Chat
-tab, the pinned Closed tab (live count, filter, on-demand list), card tabs, the Files
-tab (Tree with git marks and a filter, Changes with diffs, quick open), file tabs
+tab, the pinned Closed tab (live count, filter, on-demand list), card tabs, the pinned
+Files tab (Tree with git marks and a filter, Changes with diffs, quick open; its tree
+and status load on first selection), file tabs
 (formatted markdown/code/image/binary, raw, diff, and CodeMirror 6 edit with Save)
 are live. The logic lives in `ui/src/panel.js`, `ui/src/tabs.js`, `ui/src/closed.js`,
 `ui/src/chat.js`, `ui/src/session.js`, `ui/src/files.js`, `ui/src/filetab.js`,
@@ -773,8 +774,11 @@ the UI gate.
     closed cards on demand in their own scrolling list with a filter ranked like the
     command palette; clicking a row opens a normal card tab. Closed cards stay in
     the snapshot and `⌘K`, but never occupy a board column.
-  - **Files** — the session workspace tree, dirty marks from git status.
-    Opening a file opens another tab.
+  - **Files** — permanent and pinned beside Chat and Closed, cannot be closed (only
+    the panel can). Its body renders on demand, and the session tree and status are
+    fetched lazily on first selection, not on board or project switch. It shows the
+    session workspace tree with dirty marks from git status. Opening a file opens
+    another tab.
   - **File tabs** — one per open file. Formatted (markdown, mermaid,
     syntax-highlighted code), raw, diff of uncommitted changes, and edit.
     Save uses the files API and refuses if the file changed on disk (Pi
@@ -1226,10 +1230,11 @@ Out of scope for this document to land; constraints for whoever does:
 - **Project panel shell, Chat, card tabs and Files are shipped.** Conceptual
   and [ADR-0009](adr/0009-project-sessions.md) bind the session; this document
   binds the chrome (right of the board, tabs, closable, full-size board with
-  zoom controls, card tabs retiring the sheet, permanent Chat and Closed tabs).
+  zoom controls, card tabs retiring the sheet, permanent Chat, Closed and Files tabs).
   `tabs.js`'s `KINDS` registers the chat, closed, card, files and file tab kinds,
-  and `panelTabs` builds the strip from the saved ids with Chat and Closed pinned
-  ahead of them; Chat and the Files frame read the one `/ws/session` stream. File highlighting has no
+  and `panelTabs` builds the strip from the saved ids with Chat, Closed and Files
+  pinned ahead of them; the Files tree and status load on first selection. Chat and
+  the Files frame read the one `/ws/session` stream. File highlighting has no
   CDN. The files API must never serve a path outside the session workspace.
 
 ## Open decisions
