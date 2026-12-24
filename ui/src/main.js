@@ -1150,8 +1150,8 @@ async function closeFileTab(filePath, force = false) {
     state.activeEditors.get(filePath).destroy();
     state.activeEditors.delete(filePath);
   }
-  state.fileTabs.delete(filePath);
   const list = tabModels();
+  state.fileTabs.delete(filePath);
   const r = closeTabModel(list, filePath, state.activeTab);
   state.panel.tabIds = tabsToIds(r.tabs);
   if (filePath === state.activeTab) {

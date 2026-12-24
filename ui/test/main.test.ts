@@ -68,7 +68,13 @@ const route = (path: string): unknown => {
       ],
     };
   }
-  if (path.startsWith("/api/session/tree")) return { entries: [{ name: "go.mod", path: "go.mod", kind: "file", size: 9, git: ".M", ignored: false }] };
+  if (path.startsWith("/api/session/tree"))
+    return {
+      entries: [
+        { name: "go.mod", path: "go.mod", kind: "file", size: 9, git: ".M", ignored: false },
+        { name: "README.md", path: "README.md", kind: "file", size: 12, git: "", ignored: false },
+      ],
+    };
   if (path.startsWith("/api/session/status")) return { entries: [{ path: "go.mod", codes: ".M", renamed_from: "" }] };
   if (path.startsWith("/api/session/file")) return { path: "go.mod", size: 9, version: "v1", binary: false, truncated: false, content: "module x\n" };
   if (path.startsWith("/api/session/diff")) return { content: "+module x", truncated: false };
@@ -103,6 +109,10 @@ const selected = () => [...document.querySelectorAll("#tabstrip .tab-item")].fil
 const shown = () => ["chat-tab", "card-tab", "files-tab", "file-tab", "closed-tab"].filter((id) => !$(id).hidden);
 const clickTab = async (id: string) => {
   (document.querySelector(`#tabstrip .tab-item[data-id="${id}"]`) as HTMLElement).click();
+  await settle();
+};
+const closeTabById = async (id: string) => {
+  (document.querySelector(`#tabstrip .tab-item[data-id="${id}"] .tab-close`) as HTMLElement).click();
   await settle();
 };
 
@@ -411,6 +421,31 @@ describe("project panel wiring", () => {
     await settle();
     expect(selected()).toEqual(["files"]);
     expect(shown()).toEqual(["files-tab"]);
+  });
+
+  const tabIdsInStrip = () => [...document.querySelectorAll("#tabstrip .tab-item")].map((t) => (t as HTMLElement).dataset.id);
+  const closeLeftoverTabs = async () => {
+    for (const id of tabIdsInStrip()) {
+      if (["chat", "closed", "files"].includes(id)) continue;
+      await closeTabById(id);
+    }
+  };
+  const storedPanel = () => JSON.parse(localStorage.getItem(`harness:panel:${PROJECT}`)!);
+
+  test("closing the active file tab shows a real tab instead of a blank panel", async () => {
+    await closeLeftoverTabs();
+    await clickTab("chat");
+    await clickTab("files");
+    (document.querySelector('#files-tab .tree-node[data-path="go.mod"]') as HTMLElement).click();
+    await settle();
+    expect(selected()).toEqual(["go.mod"]);
+    await closeTabById("go.mod");
+    expect(selected()).toEqual(["files"]);
+    expect(shown()).toEqual(["files-tab"]);
+    expect(tabIdsInStrip()).not.toContain("go.mod");
+    expect(storedPanel().tabIds).not.toContain("go.mod");
+    expect(storedPanel().active).not.toBe("go.mod");
+    await clickTab("chat");
   });
 });
 
