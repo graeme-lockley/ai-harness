@@ -26,7 +26,7 @@ import { icon } from "./icons";
 import { clampWidth, defaultPanel, loadPanel, savePanel } from "./panel";
 import { anchoredScroll, clampZoom, fitZoom, loadZoom, saveZoom, stepZoom, wheelZoom, zoomHTML } from "./zoom";
 import { NAV_SIZE, clickScroll, contentBounds, defaultNavigator, dragScroll, loadNavigator, navigatorSVG, navigatorToggleHTML, panBy, saveNavigator, viewportRect, wholeBoardVisible } from "./navigator";
-import { CLOSED_ID, closeTab as closeTabModel, openTab, panelTabs, reorderTabs, restoreTabs, tabKind, tabModel, tabStripHTML, tabsToIds } from "./tabs";
+import { CLOSED_ID, closeTab as closeTabModel, openTab, panelTabs, reorderTabs, restoreTabs, tabKind, tabModel, tabStripHTML, tabsToIds, touchMru } from "./tabs";
 import { closedBodyHTML, closedCount, closedShellHTML } from "./closed";
 import { defaultTreeState, toggleExpand, setChildren, setLoading, defaultChangesState, filesBodyHTML, filesShellHTML } from "./files";
 import { defaultTabState, extOf, fileTabHTML, isRasterImage, languageFor, modeFor, tabReduce } from "./filetab";
@@ -62,6 +62,7 @@ const state = {
   navigator: defaultNavigator(), // { visible }
   tabs: new Map(), // card id -> per-tab state
   activeTab: null, // card id
+  mru: [], // recently activated tab ids, newest first
   tab: "plan", // shared Plan / Body / Edit / Log / Raw sub-tab, not persisted
   positions: new Map(), // card id -> "column/sub" for flash on move
   agents: null, // latest agents snapshot
@@ -172,6 +173,7 @@ async function selectBoard({ project, board }) {
   state.closedQuery = "";
   state.closedPositions = new Map();
   state.activeTab = null;
+  state.mru = [];
   state.tab = "plan";
   state.panel = loadPanel(localStorage, project);
   state.navigator = loadNavigator(localStorage, project);
@@ -306,6 +308,7 @@ function restoreProjectTabs() {
   }
   state.panel.tabIds = tabsToIds(r.tabs);
   state.activeTab = r.active;
+  state.mru = touchMru([], r.active);
   state.panel.active = r.active;
   renderActiveTab();
   if (state.panel.open && activeState()) refreshCard();
@@ -999,6 +1002,7 @@ function activateTab(toId) {
     stopLog(prev);
   }
   state.activeTab = toId ?? null;
+  state.mru = touchMru(state.mru, toId);
   state.panel.active = state.activeTab;
   $("run-switch").open = false;
 
@@ -1152,10 +1156,10 @@ async function closeFileTab(filePath, force = false) {
   }
   const list = tabModels();
   state.fileTabs.delete(filePath);
-  const r = closeTabModel(list, filePath, state.activeTab);
+  const r = closeTabModel(list, filePath, state.activeTab, state.mru);
   state.panel.tabIds = tabsToIds(r.tabs);
   if (filePath === state.activeTab) {
-    activateTab(r.active);
+    activateTab(r.active ?? "chat");
   } else {
     state.panel.active = state.activeTab;
     renderStrip();
@@ -1392,6 +1396,7 @@ function togglePanel() {
   syncPanelChrome();
   if (state.panel.open) {
     state.activeTab ??= "chat";
+    state.mru = touchMru(state.mru, state.activeTab);
     renderActiveTab();
     const t = activeState();
     if (t && !t.card) refreshCard();
@@ -1429,7 +1434,7 @@ async function closeCardTab(id, force = false) {
   stopLog(t);
   const list = tabModels();
   state.tabs.delete(id);
-  const r = closeTabModel(list, id, state.activeTab);
+  const r = closeTabModel(list, id, state.activeTab, state.mru);
   state.panel.tabIds = tabsToIds(r.tabs);
   if (id === state.activeTab) {
     activateTab(r.active);
@@ -1455,7 +1460,7 @@ $("tabstrip").addEventListener("click", async (e) => {
     const id = close.dataset.close;
     if (id === "files") {
       const list = tabModels();
-      const r = closeTabModel(list, id, state.activeTab);
+      const r = closeTabModel(list, id, state.activeTab, state.mru);
       state.panel.tabIds = tabsToIds(r.tabs);
       if (id === state.activeTab) activateTab(r.active);
       else { renderStrip(); persistPanel(); }

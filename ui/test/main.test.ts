@@ -447,6 +447,75 @@ describe("project panel wiring", () => {
     expect(storedPanel().active).not.toBe("go.mod");
     await clickTab("chat");
   });
+
+  const openTreeFile = async (path: string) => {
+    await clickTab("files");
+    (document.querySelector(`#files-tab .tree-node[data-path="${path}"]`) as HTMLElement).click();
+    await settle();
+  };
+
+  test("closing the active file tab returns to the most recently viewed tab", async () => {
+    await closeLeftoverTabs();
+    await clickTab("chat");
+    await openTreeFile("go.mod");
+    expect(selected()).toEqual(["go.mod"]);
+    await clickTab("chat");
+    await clickTab("go.mod");
+    await closeTabById("go.mod");
+    expect(selected()).toEqual(["chat"]);
+    expect(shown()).toEqual(["chat-tab"]);
+    expect(storedPanel().active).toBe("chat");
+    expect(storedPanel().tabIds).not.toContain("go.mod");
+  });
+
+  test("closing the second of two file tabs returns to the previously viewed file", async () => {
+    await closeLeftoverTabs();
+    await clickTab("chat");
+    await openTreeFile("go.mod");
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "p", metaKey: true, bubbles: true }));
+    await settle();
+    const input = $("quickopen-input") as HTMLInputElement;
+    input.value = "README";
+    input.dispatchEvent(new Event("input"));
+    await settle();
+    (document.querySelector('#quickopen-list .quickopen-row[data-path="README.md"]') as HTMLElement).click();
+    await settle();
+    expect(selected()).toEqual(["README.md"]);
+    await closeTabById("README.md");
+    expect(selected()).toEqual(["go.mod"]);
+    expect(shown()).toEqual(["file-tab"]);
+    expect(tabIdsInStrip()).toContain("go.mod");
+    expect(tabIdsInStrip()).not.toContain("README.md");
+    await closeLeftoverTabs();
+    await clickTab("chat");
+  });
+
+  test("closing a background file tab keeps the active tab and drops it from storage", async () => {
+    await closeLeftoverTabs();
+    await clickTab("chat");
+    await openTreeFile("go.mod");
+    await clickTab("chat");
+    await closeTabById("go.mod");
+    expect(selected()).toEqual(["chat"]);
+    expect(shown()).toEqual(["chat-tab"]);
+    expect(tabIdsInStrip()).not.toContain("go.mod");
+    expect(storedPanel().tabIds).not.toContain("go.mod");
+    expect(storedPanel().active).toBe("chat");
+  });
+
+  test("closing an active card tab returns to the most recently viewed tab", async () => {
+    await closeLeftoverTabs();
+    await clickTab("chat");
+    (document.querySelector(`#board .card[data-id="${ACTIVE}"]`) as HTMLElement).click();
+    await settle();
+    expect(selected()).toEqual([ACTIVE]);
+    await clickTab("chat");
+    await clickTab(ACTIVE);
+    await closeTabById(ACTIVE);
+    expect(selected()).toEqual(["chat"]);
+    expect(shown()).toEqual(["chat-tab"]);
+    await clickTab("chat");
+  });
 });
 
 describe("board zoom wiring", () => {
