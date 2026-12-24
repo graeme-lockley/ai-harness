@@ -1,6 +1,6 @@
 // Drives the real page wiring (src/main.js) against public/index.html with a stubbed API and
 // WebSocket, so a merge that breaks the project panel fails here instead of in the browser.
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, mock, test } from "bun:test";
 import { readFileSync } from "node:fs";
 
 const PROJECT = "acme/tools";
@@ -124,6 +124,49 @@ class FakeSocket {
   close() {}
 }
 
+type FakeEditorRecord = {
+  container: HTMLElement;
+  opts: any;
+  mounted: HTMLElement;
+  destroyCalls: number;
+  controller: any;
+};
+const createdEditors: FakeEditorRecord[] = [];
+let delayNextEditor = false;
+let pendingEditor: { resolve: () => void } | null = null;
+const fakeEditorChunk = {
+  createEditor: (container: HTMLElement, opts: any) => {
+    const mounted = document.createElement("div");
+    mounted.className = "cm-editor";
+    const content = document.createElement("div");
+    content.className = "cm-content";
+    content.textContent = opts.content;
+    mounted.appendChild(content);
+    container.appendChild(mounted);
+    const record: FakeEditorRecord = { container, opts, mounted, destroyCalls: 0, controller: null };
+    const controller = {
+      getValue: () => content.textContent || "",
+      setValue: (val: string) => { content.textContent = val; },
+      setReadOnly: () => {},
+      focus: () => {},
+      destroy: () => {
+        record.destroyCalls++;
+        mounted.remove();
+      },
+      search: () => {},
+    };
+    record.controller = controller;
+    createdEditors.push(record);
+    if (delayNextEditor) {
+      delayNextEditor = false;
+      return new Promise((resolve) => {
+        pendingEditor = { resolve: () => resolve(controller) };
+      });
+    }
+    return controller;
+  },
+};
+
 const saved = { fetch: globalThis.fetch, WebSocket: globalThis.WebSocket };
 const settle = async () => {
   for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 5));
@@ -181,6 +224,7 @@ beforeAll(async () => {
     value: { writeText: async (t: string) => { copied.push(t); } },
     configurable: true,
   });
+  mock.module(new URL("/editor.js", location.href).href, () => ({ default: fakeEditorChunk }));
   await import("../src/main.js");
   await settle();
 });
@@ -920,8 +964,9 @@ describe("project panel wiring", () => {
     const view = $("file-tab").querySelector(".filetab-code-view")!;
     expect(view).not.toBeNull();
     expect(view.querySelector("pre > code")).toBeNull();
-    const text = view.querySelector("textarea")?.value ?? view.querySelector(".cm-content")?.textContent ?? "";
-    expect(text).toContain("module x");
+    expect(view.querySelector(".cm-content")!.textContent).toContain("module x");
+    expect(createdEditors.at(-1)!.opts.readOnly).toBe(true);
+    expect(createdEditors.at(-1)!.opts.onUpdate).toBeNull();
     expect($("file-tab").querySelector(".filetab-code-view pre.mermaid")).toBeNull();
     expect($("file-tab").querySelector(".mermaid-error")).toBeNull();
     await clickTab("files");
@@ -1016,22 +1061,21 @@ describe("project panel wiring", () => {
     const codeView = $("file-tab").querySelector(".filetab-code-view")!;
     expect(codeView).not.toBeNull();
     expect(codeView.querySelector("pre > code")).toBeNull();
-    const mounted = codeView.querySelector(".cm-editor, textarea") as HTMLElement | null;
-    expect(mounted).not.toBeNull();
-    if (mounted!.tagName === "TEXTAREA") {
-      expect((mounted as HTMLTextAreaElement).readOnly).toBe(true);
-      expect((mounted as HTMLTextAreaElement).value).toContain("module x");
-    } else {
-      expect(codeView.querySelector(".cm-content")!.textContent).toContain("module x");
-    }
+    expect(codeView.querySelector(".cm-editor")).not.toBeNull();
+    expect(codeView.querySelector(".cm-content")!.textContent).toContain("module x");
+    const formattedOpen = createdEditors.at(-1)!;
+    expect(formattedOpen.opts.readOnly).toBe(true);
+    expect(formattedOpen.opts.onUpdate).toBeNull();
 
     ($("file-tab").querySelector('.filetab-mode-btn[data-mode="edit"]') as HTMLElement).click();
     await settle();
     const editContainer = $("file-tab").querySelector(".filetab-editor-container")!;
     expect(editContainer).not.toBeNull();
-    expect(editContainer.querySelector(".cm-editor, textarea")).not.toBeNull();
-    const fallback = editContainer.querySelector("textarea") as HTMLTextAreaElement | null;
-    if (fallback) expect(fallback.readOnly).toBe(false);
+    expect(editContainer.querySelector(".cm-editor")).not.toBeNull();
+    expect(editContainer.querySelector("textarea")).toBeNull();
+    const editOpen = createdEditors.at(-1)!;
+    expect(editOpen.opts.readOnly).toBe(false);
+    expect(typeof editOpen.opts.onUpdate).toBe("function");
 
     ($("file-tab").querySelector('.filetab-mode-btn[data-mode="raw"]') as HTMLElement).click();
     await settle();
@@ -1050,6 +1094,50 @@ describe("project panel wiring", () => {
     await closeTabById("go.mod");
     expect(tabIdsInStrip()).not.toContain("go.mod");
     expect(shown()).not.toContain("file-tab");
+    await clickTab("chat");
+  });
+
+  test("a stale formatted open is destroyed and dropped after its container is replaced", async () => {
+    await closeLeftoverTabs();
+    await clickTab("chat");
+    const before = createdEditors.length;
+    delayNextEditor = true;
+    await openTreeFile("go.mod");
+    expect(createdEditors.length).toBe(before + 1);
+    const pending = pendingEditor;
+    expect(pending).not.toBeNull();
+    ($("file-tab").querySelector('.filetab-mode-btn[data-mode="raw"]') as HTMLElement).click();
+    await settle();
+    expect($("file-tab").querySelector(".filetab-code-view")).toBeNull();
+    pending!.resolve();
+    pendingEditor = null;
+    await settle();
+    const stale = createdEditors[before];
+    expect(stale.destroyCalls).toBe(1);
+    expect($("file-tab").querySelector(".cm-editor")).toBeNull();
+    await closeTabById("go.mod");
+    expect(stale.destroyCalls).toBe(1);
+    await clickTab("chat");
+  });
+
+  test("a stale formatted open is destroyed and dropped after its tab closes", async () => {
+    await closeLeftoverTabs();
+    await clickTab("chat");
+    const before = createdEditors.length;
+    delayNextEditor = true;
+    await openTreeFile("go.mod");
+    expect(createdEditors.length).toBe(before + 1);
+    const pending = pendingEditor;
+    expect(pending).not.toBeNull();
+    await closeTabById("go.mod");
+    expect(selected()).toEqual(["files"]);
+    expect(shown()).not.toContain("file-tab");
+    pending!.resolve();
+    pendingEditor = null;
+    await settle();
+    const stale = createdEditors[before];
+    expect(stale.destroyCalls).toBe(1);
+    expect($("file-tab").querySelector(".cm-editor")).toBeNull();
     await clickTab("chat");
   });
 
