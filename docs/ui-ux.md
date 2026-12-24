@@ -693,7 +693,9 @@ here is a task graph and a live run. Those belong on the face.
   structured facts beneath (`command` run/timeout, `card` require lists,
   `human` prompt, `llm` model/prompt); the action shows description,
   prompt/budget/timeout/attempts and the attempt-range escalation ladder, and a
-  column with no gates says `no gates`. Click the button again, click outside,
+  column with no gates says `no gates`. Prose fields render as DOMPurify-sanitised
+  Markdown through `renderMarkdown` with `code` styled from `--well`, while structured
+  values stay escaped monospace. Click the button again, click outside,
   press Escape (focus returns to the button), scroll the board, resize the
   window or switch board to close it; a board re-render keeps it open when the
   column survives.
@@ -1176,6 +1178,9 @@ Out of scope for this document to land; constraints for whoever does:
   `style.test.ts` pins the overlay surface, two-column grid, narrow collapse,
   scrollbar, tokens, gate rails, button states and reduced-motion rule; and
   `icons.test.ts` pins `info`, `shield-check`, `list-checks` and `arrow-right`.
+  Popover prose fields render as DOMPurify-sanitised Markdown through `renderMarkdown`
+  with `code` styled from `--well` in `ui/public/style.css`, while structured values
+  stay escaped monospace.
 - **Agent pool ships as seats, a stepper and an inline notice.**
   `ui/src/seats.js` owns the pool rules (`truncate`, `cardIndex`,
   `seatModel`, `poolStep`) and `ui/src/html.js` renders one seat per slot
