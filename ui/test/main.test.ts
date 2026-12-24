@@ -205,11 +205,20 @@ describe("project panel wiring", () => {
 
   test("opening Files fetches the session tree once and switching tabs does not refetch it", async () => {
     const treeCalls = () => requests.filter((r) => r.startsWith("/api/session/tree")).length;
-    expect(treeCalls()).toBe(1);
+    // Start from Chat on a freshly selected board so no tree is loaded yet and this test
+    // owns its own 0 -> 1 fetch transition.
+    await clickTab("chat");
+    const select = $("board-select") as HTMLSelectElement;
+    select.value = "0";
+    select.dispatchEvent(new Event("change"));
+    await settle();
+    const before = treeCalls();
+    await clickTab("files");
+    expect(treeCalls()).toBe(before + 1);
     await clickTab("chat");
     await clickTab(ACTIVE);
     await clickTab("files");
-    expect(treeCalls()).toBe(1);
+    expect(treeCalls()).toBe(before + 1);
   });
 
   test("clicking a file in the tree opens it in a file tab", async () => {
@@ -233,6 +242,20 @@ describe("project panel wiring", () => {
     expect(treeCalls()).toBe(before);
     await clickTab("files");
     expect(treeCalls()).toBe(before + 1);
+  });
+
+  test("a board switch whose restored active tab is Files loads the tree once and renders the Files body", async () => {
+    const treeCalls = () => requests.filter((r) => r.startsWith("/api/session/tree")).length;
+    localStorage.setItem(`harness:panel:${PROJECT}`, JSON.stringify({ open: true, width: null, tabIds: ["chat"], active: "files" }));
+    const before = treeCalls();
+    const select = $("board-select") as HTMLSelectElement;
+    select.value = "0";
+    select.dispatchEvent(new Event("change"));
+    await settle();
+    expect(treeCalls()).toBe(before + 1);
+    expect(selected()).toEqual(["files"]);
+    expect(shown()).toEqual(["files-tab"]);
+    expect($("files-tab").querySelector('.tree-node[data-path="go.mod"] .git-mark.git-modified')).not.toBeNull();
   });
 
   test("closing and reopening the panel keeps the active tab", async () => {
