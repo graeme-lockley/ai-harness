@@ -112,8 +112,8 @@ export function dragScroll(delta, box, content, viewport, current) {
   const dy = Number(delta?.y) || 0;
   return clampScroll(
     {
-      left: (Number(current?.left) || 0) - dx / scale,
-      top: (Number(current?.top) || 0) - dy / scale,
+      left: (Number(current?.left) || 0) + dx / scale,
+      top: (Number(current?.top) || 0) + dy / scale,
     },
     content,
     viewport,

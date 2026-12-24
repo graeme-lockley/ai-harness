@@ -184,17 +184,26 @@ describe("navigator geometry", () => {
     expect(clickScroll({}, box, { width: 0, height: 0 }, viewport)).toEqual({ left: 0, top: 0 });
   });
 
-  test("dragScroll inverse-scales the delta and clamps or falls back at scale zero", () => {
+  test("dragScroll follows the pointer direction, inverse-scales and clamps", () => {
     const content = { width: 1000, height: 500 };
     const box = { left: 0, top: 0, width: 200, height: 100 };
     const viewport = { width: 200, height: 100 };
-    expect(dragScroll({ x: -20, y: -10 }, box, content, viewport, { left: 400, top: 200 })).toEqual({
+    // Dragging right/down increases scrollLeft/scrollTop so the viewport follows the pointer.
+    expect(dragScroll({ x: 20, y: 0 }, box, content, viewport, { left: 400, top: 200 })).toEqual({
       left: 500,
+      top: 200,
+    });
+    expect(dragScroll({ x: 0, y: 10 }, box, content, viewport, { left: 400, top: 200 })).toEqual({
+      left: 400,
       top: 250,
     });
+    expect(dragScroll({ x: -20, y: -10 }, box, content, viewport, { left: 400, top: 200 })).toEqual({
+      left: 300,
+      top: 150,
+    });
     expect(dragScroll({ x: 10000, y: 10000 }, box, content, viewport, { left: 400, top: 200 })).toEqual({
-      left: 0,
-      top: 0,
+      left: 800,
+      top: 400,
     });
     expect(dragScroll({}, box, content, viewport, { left: 400, top: 200 })).toEqual({ left: 400, top: 200 });
     expect(
