@@ -163,8 +163,12 @@ func TestDeclared_IgnoresNonList(t *testing.T) {
 		t.Errorf("absent = %v, want nil", got)
 	}
 	got := Declared(map[string]any{"depends_on": []any{"afca27dd", 42, "7a5bb174"}})
-	if len(got) != 2 || got[0] != "afca27dd" || got[1] != "7a5bb174" {
-		t.Errorf("declared = %v", got)
+	if len(got) != 3 || got[0] != "afca27dd" || got[1] != "42" || got[2] != "7a5bb174" {
+		t.Errorf("declared = %v, want [afca27dd 42 7a5bb174]", got)
+	}
+	got = Declared(map[string]any{"depends_on": []any{1.83604e+07, true, nil}})
+	if len(got) != 3 || got[0] != "1.83604e+07" || got[1] != "true" || got[2] != "<nil>" {
+		t.Errorf("stored non-text = %v", got)
 	}
 }
 
@@ -253,7 +257,39 @@ func TestListRefs_MissingAndWrongType(t *testing.T) {
 	if got := ListRefs(map[string]any{"depends_on": "afca"}, "depends_on"); got != nil {
 		t.Errorf("string value = %v, want nil", got)
 	}
-	if got := ListRefs(map[string]any{"depends_on": []any{"afca", 42}}, "depends_on"); len(got) != 1 || got[0] != "afca" {
-		t.Errorf("mixed list = %v, want [afca]", got)
+	if got := ListRefs(map[string]any{"depends_on": []any{"afca", 42}}, "depends_on"); len(got) != 2 || got[0] != "afca" || got[1] != "42" {
+		t.Errorf("mixed list = %v, want [afca 42]", got)
 	}
+}
+
+func TestResolve_NonTextDependencyIsUnknown(t *testing.T) {
+	all := []Card{
+		{ID: "aaaa1111", Column: "closed"},
+		{ID: "bbbb2222", Column: "deps", DependsOn: Declared(map[string]any{"depends_on": []any{1.83604e+07, true, nil}})},
+	}
+	st := Resolve(all)["bbbb2222"]
+	if len(st.Links) != 3 || len(st.WaitingOn) != 3 {
+		t.Fatalf("links = %d, waiting = %v", len(st.Links), st.WaitingOn)
+	}
+	if st.Links[0].Ref != "1.83604e+07" || st.Links[1].Ref != "true" || st.Links[2].Ref != "<nil>" {
+		t.Errorf("links = %+v", st.Links)
+	}
+	want := `unknown dependency "1.83604e+07"; unknown dependency "true"; unknown dependency "<nil>"`
+	if st.Reason != want {
+		t.Errorf("reason = %q, want %q", st.Reason, want)
+	}
+	for _, w := range []string{"1.83604e+07", "true", "<nil>"} {
+		if !contains(st.WaitingOn, w) {
+			t.Errorf("waiting = %v, want %q", st.WaitingOn, w)
+		}
+	}
+}
+
+func contains(list []string, want string) bool {
+	for _, s := range list {
+		if s == want {
+			return true
+		}
+	}
+	return false
 }

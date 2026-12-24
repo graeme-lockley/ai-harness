@@ -6,6 +6,7 @@
 package depends
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 )
@@ -33,14 +34,16 @@ type State struct {
 	Reason    string   // why it waits, incl. unknown/ambiguous/cycle; "" when it does not
 }
 
-// Declared reads the declared dependency refs from a card's fields. A value of the wrong
-// shape is ignored here; the card gate's list check reports it separately.
+// Declared reads the declared dependency refs from a card's fields. A missing field or a value
+// of the wrong shape yields nil; entries that are not text are kept as the text they render as,
+// so the card gate's list check or the resolver can report them instead of losing a dependency.
 func Declared(fields map[string]any) []string {
 	return ListRefs(fields, "depends_on")
 }
 
-// ListRefs reads the string entries of the named list field. A missing field or a value of
-// the wrong shape yields nil, as does a non-string element being skipped.
+// ListRefs reads every entry of the named list field as a ref. A string entry is kept as is and
+// any other entry is kept as the text it renders as (fmt.Sprint), so nothing is dropped in
+// silence. A missing field or a value that is not a list yields nil.
 func ListRefs(fields map[string]any, name string) []string {
 	v, ok := fields[name].([]any)
 	if !ok {
@@ -50,7 +53,9 @@ func ListRefs(fields map[string]any, name string) []string {
 	for _, e := range v {
 		if s, ok := e.(string); ok {
 			out = append(out, s)
+			continue
 		}
+		out = append(out, fmt.Sprint(e))
 	}
 	return out
 }
