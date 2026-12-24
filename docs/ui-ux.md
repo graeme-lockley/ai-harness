@@ -461,6 +461,9 @@ Rules:
   (delete draft).
 - **No purple.** Published is a small up-arrow icon, not `#8250df`.
 - **No Primer blue.** Links in card bodies are ink + underline, or pine.
+- **Filled pine surfaces take warm-white text.** The operator bubble is pine
+  (`--pine`) with `--card` text, never `--ink` (2.3:1 fails AA); links inside it
+  are `--card` and inline code keeps `--ink` on its `--well` chip.
 - **High priority** is a 6px ochre dot before the title, not a `high` chip.
   Normal priority is nothing.
 - **WIP full** darkens the well a step and sets the fraction in rust. No
@@ -774,9 +777,9 @@ the UI gate.
     mentions autocomplete via `@` dropdown and render as interactive chips in
     user bubbles; card chips open the card tab and file chips open the file tab.
     Assistant responses linkify full card IDs and unique prefixes (`#card/<id>`).
-    Each exchange renders as a turn: the operator's message is a filled pine bubble on the
-    right; Pi's reply sits under a quiet header (model, start time, duration with exact time
-    on hover) above one folded summary line (`Worked through N steps · read F files · ran C
+    Each exchange renders as a turn: the operator's message is a filled pine bubble with
+    warm-white (`--card`) text on the right; Pi's reply sits under a quiet header (model,
+    start time, duration with exact time on hover) above one folded summary line (`Worked through N steps · read F files · ran C
     commands · K exited non-zero`, zero parts omitted) and the answer, which offers Copy and,
     when it names a card, Open card. Expanding the summary shows thoughts captioning the tools
     they led to, consecutive same-verb calls grouped (`Read 5 files`), and an errored tool
@@ -870,7 +873,8 @@ the gutter and flat rows below.
   Copy · Open card
 ```
 
-1. **Turns.** The operator's message is a filled pine bubble on the right.
+1. **Turns.** The operator's message is a filled pine bubble with warm-white
+   (`--card`) text on the right.
    Pi's reply sits left under one quiet header: model, start time, how long
    it worked. No per-row timestamps; exact times on hover.
 2. **Answer first, activity second, reasoning third.** A settled turn folds
@@ -1236,7 +1240,9 @@ Out of scope for this document to land; constraints for whoever does:
   open folds, the in-place 1 s live elapsed tick, Stop (`/api/session/abort`)
   and Copy/Open card on answers. `chat.test.ts`, `turns.test.ts`,
   `session.test.ts`, `keys.test.ts`, `palette.test.ts` and `tabs.test.ts` pin
-  the behaviour at 100% lines and functions.
+  the behaviour at 100% lines and functions. `style.test.ts` pins the pine
+  operator bubble's warm-white contract, the specificity win over `.prose`, and
+  the AA contrast of its links, code and chips.
 - **Session seat, composer mentions, and card pulses shipped.**
   `ui/src/session.js` adds `sessionSeatState` and `ui/src/html.js` renders `sessionSeatHTML`
   with the `sparkles` icon, idle outline, pine working breath, and ochre replied dot.
