@@ -16,6 +16,12 @@ export const KINDS = Object.freeze({
     closable: false,
     pinned: true,
   }),
+  closed: Object.freeze({
+    icon: "check",
+    label: (t) => t?.title || "Closed",
+    closable: false,
+    pinned: true,
+  }),
   files: Object.freeze({
     icon: "files",
     label: () => "Files",
@@ -26,8 +32,14 @@ export const KINDS = Object.freeze({
   }),
 });
 
+export const CLOSED_ID = "closed";
+
 export function chatTab() {
   return tabModel("chat", "chat", "Chat");
+}
+
+export function closedTab(count = 0) {
+  return tabModel(CLOSED_ID, "closed", "Closed " + count);
 }
 
 export function tabModel(id, kind, title) {
@@ -78,11 +90,11 @@ export function reorderTabs(tabs, from, to) {
   return list;
 }
 
-// panelTabs builds the strip from the saved ids: Chat is always first and pinned, "files" is
-// the Files tab, and resolve(id) names any other open tab as { kind, title }. An id that
-// resolves to nothing, or to an unknown kind, is dropped.
-export function panelTabs(ids, resolve = () => null) {
-  const tabs = [chatTab()];
+// panelTabs builds the strip from the saved ids: Chat and Closed are always pinned ahead of
+// the saved tabs, "files" is the Files tab, and resolve(id) names any other open tab as
+// { kind, title }. An id that resolves to nothing, or to an unknown kind, is dropped.
+export function panelTabs(ids, resolve = () => null, { closed = 0 } = {}) {
+  const tabs = [chatTab(), closedTab(closed)];
   for (const id of ids || []) {
     if (tabs.some((t) => t.id === id)) continue;
     const found = id === "files" ? { kind: "files" } : resolve(id);
@@ -93,8 +105,8 @@ export function panelTabs(ids, resolve = () => null) {
 }
 
 // restoreTabs rebuilds the strip on load and focuses the saved tab, else Chat.
-export function restoreTabs(ids, active = null, resolve = undefined) {
-  const tabs = panelTabs(ids, resolve);
+export function restoreTabs(ids, active = null, resolve = undefined, opts = {}) {
+  const tabs = panelTabs(ids, resolve, opts);
   return { tabs, active: focusTab(tabs, active) ?? "chat" };
 }
 

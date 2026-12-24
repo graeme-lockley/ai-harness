@@ -189,8 +189,8 @@ describe("project panel wiring", () => {
     await clickTab("files");
     expect(shown()).toEqual(["files-tab"]);
     const ids = [...document.querySelectorAll("#tabstrip .tab-item")].map((t) => (t as HTMLElement).dataset.id);
-    expect(ids).toEqual(["chat", ACTIVE, "files"]);
-    expect(JSON.parse(localStorage.getItem(`harness:panel:${PROJECT}`)!).tabIds).toEqual(["chat", ACTIVE, "files"]);
+    expect(ids).toEqual(["chat", "closed", ACTIVE, "files"]);
+    expect(JSON.parse(localStorage.getItem(`harness:panel:${PROJECT}`)!).tabIds).toEqual(["chat", "closed", ACTIVE, "files"]);
   });
 
   test("clicking a file in the tree opens it in a file tab", async () => {
