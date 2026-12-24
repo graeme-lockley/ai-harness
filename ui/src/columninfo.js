@@ -3,6 +3,7 @@
 import { esc } from "./html";
 import { actionAttempts, attemptRungs, displayName, typeIcon, typeWord, wipText } from "./column";
 import { icon } from "./icons";
+import { renderMarkdown } from "./markdown";
 
 const REQUIRED_LISTS = ["fields", "sections", "checklists", "closed", "resolved"];
 
@@ -21,6 +22,17 @@ function definitionOf(col) {
 const kvHTML = (label, value) =>
   `<div class="ci-kv">${esc(label)} <span class="ci-mono">${esc(value)}</span></div>`;
 
+const proseHTML = (value) => renderMarkdown(String(value));
+const proseBlock = (cls, value) => `<div class="${cls} ci-prose">${proseHTML(value)}</div>`;
+const isPathRef = (value) => {
+  const trimmed = String(value).trim();
+  return /^\S+$/.test(trimmed) && (trimmed.includes("/") || /\.\w+$/.test(trimmed));
+};
+const promptHTML = (label, value) =>
+  isPathRef(value)
+    ? kvHTML(label, value)
+    : `<div class="ci-prompt"><span class="ci-prompt-label">${esc(label)}</span><div class="ci-prose">${proseHTML(value)}</div></div>`;
+
 function actionHTML(a) {
   if (!a) return "";
   const type = a.type || "";
@@ -28,8 +40,8 @@ function actionHTML(a) {
   const parts = [
     `<h3 class="ci-h ci-ic-${esc(type)}">${ic ? icon(ic) : ""}${esc(typeWord(type))}</h3>`,
   ];
-  if (a.description) parts.push(`<p class="ci-lead">${esc(a.description)}</p>`);
-  if (a.prompt) parts.push(kvHTML("prompt", a.prompt));
+  if (a.description) parts.push(proseBlock("ci-lead", a.description));
+  if (a.prompt) parts.push(promptHTML("prompt", a.prompt));
   if (type === "agent") {
     if (a.budget) parts.push(kvHTML("budget", a.budget));
     if (a.timeout) parts.push(kvHTML("timeout", a.timeout));
@@ -39,7 +51,7 @@ function actionHTML(a) {
       const items = rungs.map(
         (r) =>
           `<li>attempts ${esc(r.range)} → <span class="ci-model">${esc(r.model)}</span>${
-            r.description ? `<p class="ci-rung-desc">${esc(r.description)}</p>` : ""
+            r.description ? proseBlock("ci-rung-desc", r.description) : ""
           }</li>`,
       );
       parts.push(`<ol class="ci-ladder">${items.join("")}</ol>`);
@@ -56,10 +68,11 @@ function publishHTML(p) {
   const type = p.type || "";
   const ic = type === "land" ? icon("git-merge") : "";
   const parts = [`<h3 class="ci-h ci-ic-ink">${ic}Publish ${esc(typeWord(type))}</h3>`];
-  if (p.description) parts.push(`<p class="ci-lead">${esc(p.description)}</p>`);
-  for (const key of ["run", "timeout", "prompt"]) {
+  if (p.description) parts.push(proseBlock("ci-lead", p.description));
+  for (const key of ["run", "timeout"]) {
     if (p[key]) parts.push(kvHTML(key, p[key]));
   }
+  if (p.prompt) parts.push(promptHTML("prompt", p.prompt));
   return `<section class="ci-sec ci-publish">${parts.join("")}</section>`;
 }
 
@@ -96,7 +109,7 @@ function gateHTML(g) {
   head.push(`<span class="ci-gate-id">${esc(g.id)}</span>`);
   head.push(`<span class="ci-gate-type">${esc(typeWord(type))}</span>`);
   if (g.timeout) head.push(`<span class="ci-gate-time">timeout ${esc(g.timeout)}</span>`);
-  const desc = g.description ? `<p class="ci-gate-desc">${esc(g.description)}</p>` : "";
+  const desc = g.description ? proseBlock("ci-gate-desc", g.description) : "";
   const detail = [];
   if (type === "command") {
     if (g.run) detail.push(kvHTML("run", g.run));
@@ -104,10 +117,10 @@ function gateHTML(g) {
   } else if (type === "card") {
     detail.push(requireHTML(g.require));
   } else if (type === "human") {
-    if (g.prompt) detail.push(kvHTML("prompt", g.prompt));
+    if (g.prompt) detail.push(promptHTML("prompt", g.prompt));
   } else if (type === "llm") {
     if (g.model) detail.push(kvHTML("model", g.model));
-    if (g.prompt) detail.push(kvHTML("prompt", g.prompt));
+    if (g.prompt) detail.push(promptHTML("prompt", g.prompt));
   }
   return `<li class="ci-gate ci-gate-${esc(type)}"><div class="ci-gate-head">${head.join("")}</div>${desc}${detail.join("")}</li>`;
 }
@@ -124,7 +137,7 @@ export function columnInfoHTML(col, { entry = false } = {}) {
   const marks = [];
   if (entry) marks.push(`<span class="ci-mark" aria-label="entry">${icon("log-in")}</span>`);
   if (col.publish === "land") marks.push(`<span class="ci-mark" aria-label="land">${icon("git-merge")}</span>`);
-  const desc = d.description ? `<p class="ci-desc">${esc(d.description)}</p>` : "";
+  const desc = d.description ? proseBlock("ci-desc", d.description) : "";
   const head = `<div class="ci-head"><div class="ci-title"><span class="ci-name">${esc(displayName(col.id))}</span>${marks.join("")}<span class="ci-wip${col.full ? " limit" : ""}">${esc(wipText(col))}</span></div>${desc}</div>`;
   const rail = [
     actionHTML(d.action),

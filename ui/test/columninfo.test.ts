@@ -79,21 +79,21 @@ describe("columnInfoHTML", () => {
     expect(html).toContain(`aria-label="land"`);
     expect(html).toContain("lucide-git-merge");
     expect(html).toContain(`<span class="ci-wip limit">2 / 2</span>`);
-    expect(html).toContain(`<p class="ci-desc">Build the card on its branch.</p>`);
+    expect(html).toContain(`<div class="ci-desc ci-prose"><p>Build the card on its branch.</p>`);
 
     expect(html).toContain(`class="ci-h ci-ic-agent"`);
     expect(html).toContain("lucide-sparkles");
     expect(html).toContain(">Agent</h3>");
-    expect(html).toContain(`<p class="ci-lead">Run the build agent.</p>`);
+    expect(html).toContain(`<div class="ci-lead ci-prose"><p>Run the build agent.</p>`);
     expect(html).toContain(`prompt <span class="ci-mono">prompts/build.md</span>`);
     expect(html).toContain(`budget <span class="ci-mono">45m</span>`);
     expect(html).toContain(`timeout <span class="ci-mono">60m</span>`);
     expect(html).toContain(`attempts <span class="ci-mono">4</span>`);
     expect(html).toContain(`<ol class="ci-ladder">`);
     expect(html).toContain(`attempts 1–3 → <span class="ci-model">fast</span>`);
-    expect(html).toContain(`<p class="ci-rung-desc">fast first</p>`);
+    expect(html).toContain(`<div class="ci-rung-desc ci-prose"><p>fast first</p>`);
     expect(html).toContain(`attempts 4 → <span class="ci-model">reasoning</span>`);
-    expect(html).toContain(`<p class="ci-rung-desc">reasoning when stuck</p>`);
+    expect(html).toContain(`<div class="ci-rung-desc ci-prose"><p>reasoning when stuck</p>`);
 
     expect(html).toContain(`class="ci-gate ci-gate-card"`);
     expect(html).toContain(`fields: title, board`);
@@ -104,13 +104,13 @@ describe("columnInfoHTML", () => {
     expect(html).toContain(`<span class="ci-gate-time">timeout 5m</span>`);
     expect(html).toContain(`run <span class="ci-mono">go test ./...</span>`);
     expect(html).toContain(`class="ci-gate ci-gate-human"`);
-    expect(html).toContain(`prompt <span class="ci-mono">Looks good?</span>`);
+    expect(html).toContain(`<div class="ci-prompt"><span class="ci-prompt-label">prompt</span><div class="ci-prose"><p>Looks good?</p>`);
     expect(html).toContain(`class="ci-gate ci-gate-llm"`);
     expect(html).toContain(`model <span class="ci-mono">reasoning</span>`);
-    expect(html).toContain(`prompt <span class="ci-mono">Review the diff.</span>`);
+    expect(html).toContain(`<div class="ci-prompt"><span class="ci-prompt-label">prompt</span><div class="ci-prose"><p>Review the diff.</p>`);
 
     expect(html).toContain(`Publish Land</h3>`);
-    expect(html).toContain(`<p class="ci-lead">Fast-forward main.</p>`);
+    expect(html).toContain(`<div class="ci-lead ci-prose"><p>Fast-forward main.</p>`);
     expect(html).toContain(`run <span class="ci-mono">git merge --ff-only</span>`);
     expect(html).toContain(`timeout <span class="ci-mono">2m</span>`);
     expect(html).toContain(`prompt <span class="ci-mono">publish.md</span>`);
@@ -142,7 +142,7 @@ describe("columnInfoHTML", () => {
     });
     expect(human).toContain(`class="ci-h ci-ic-human"`);
     expect(human).toContain("lucide-hand");
-    expect(human).toContain(`prompt <span class="ci-mono">Release the card.</span>`);
+    expect(human).toContain(`<div class="ci-prompt"><span class="ci-prompt-label">prompt</span><div class="ci-prose"><p>Release the card.</p>`);
     expect(human).not.toContain(`run <span`);
     expect(human).not.toContain(`attempts <span`);
   });
@@ -163,7 +163,7 @@ describe("columnInfoHTML", () => {
       definition: { action: { type: "agent", attempts: 3, description: "Three tries." }, gates: [] },
     });
     expect(declared).toContain(`attempts <span class="ci-mono">3</span>`);
-    expect(declared).toContain(`<p class="ci-lead">Three tries.</p>`);
+    expect(declared).toContain(`<div class="ci-lead ci-prose"><p>Three tries.</p>`);
   });
 
   test("publish keep has no detail and no land mark", () => {
@@ -239,15 +239,145 @@ describe("columnInfoHTML", () => {
     expect(html).not.toContain("lucide-sparkles");
   });
 
-  test("every value is HTML-escaped", () => {
+  test("renders inline code, bold and links in every prose field", () => {
     const html = columnInfoHTML({
       id: "build",
       definition: {
-        description: `<script>col & "q"</script>`,
+        description: "Plan with `depends_on`, **bold** and [link](https://example.test).",
+        action: {
+          type: "agent",
+          description: "Build on `main`.",
+          prompt: ".ai-harness/prompts/plan.md",
+          escalation: [{ attempts: 1, model: "fast", description: "Run `go vet`." }],
+        },
+        gates: [
+          { id: "shape", type: "card", description: "Keep `published` safe." },
+        ],
+        publish: { type: "keep", description: "Moves to `published`." },
+      },
+    });
+    expect(html).toContain('<code>depends_on</code>');
+    expect(html).toContain("<strong>bold</strong>");
+    expect(html).toContain('<a href="https://example.test">link</a>');
+    expect(html).toContain('<div class="ci-desc ci-prose">');
+    expect(html).toContain('<div class="ci-lead ci-prose">');
+    expect(html).toContain('<div class="ci-rung-desc ci-prose">');
+    expect(html).toContain('<div class="ci-gate-desc ci-prose">');
+    expect(html).toContain('<div class="ci-lead ci-prose"><p>Moves to <code>published</code>.</p>');
+    expect(html).not.toContain("`");
+  });
+
+  test("wraps markdown blocks in div containers and renders paragraphs", () => {
+    const html = columnInfoHTML({
+      id: "build",
+      definition: {
+        description: "First para.\n\nSecond para.",
+        action: {
+          type: "agent",
+          description: "Lead one.\n\nLead two.",
+          prompt: ".ai-harness/prompts/plan.md",
+          escalation: [{ attempts: 1, model: "fast", description: "Rung one.\n\nRung two." }],
+        },
+        gates: [{ id: "g", type: "card", description: "Gate one.\n\nGate two." }],
+        publish: { type: "land", description: "Pub one.\n\nPub two." },
+      },
+    });
+    expect(html).toContain('<div class="ci-desc ci-prose"><p>First para.</p>\n<p>Second para.</p>');
+    expect(html).toContain('<div class="ci-lead ci-prose"><p>Lead one.</p>\n<p>Lead two.</p>');
+    expect(html).toContain('<div class="ci-rung-desc ci-prose"><p>Rung one.</p>\n<p>Rung two.</p>');
+    expect(html).toContain('<div class="ci-gate-desc ci-prose"><p>Gate one.</p>\n<p>Gate two.</p>');
+    expect(html).toContain('<div class="ci-lead ci-prose"><p>Pub one.</p>\n<p>Pub two.</p>');
+    expect(html).not.toContain('<p class="ci-desc"');
+    expect(html).not.toContain('<p class="ci-lead"');
+    expect(html).not.toContain('<p class="ci-rung-desc"');
+    expect(html).not.toContain('<p class="ci-gate-desc"');
+  });
+
+  test("path prompts stay escaped monospace and prose prompts render as markdown", () => {
+    const releasePrompt =
+      "Read .ai-harness/prompts/release.md in the project (this column has no workspace). Pass only if you would execute the plan as-is. Keep `Card:` in mind. Fail with what is missing or vague.";
+    const paths = columnInfoHTML({
+      id: "build",
+      definition: {
+        action: { type: "agent", prompt: ".ai-harness/prompts/plan.md" },
+        gates: [
+          { id: "judge", type: "llm", model: "fast", prompt: "prompts/verify.md" },
+          { id: "esc", type: "llm", model: "fast", prompt: "prompts/<x>.md" },
+        ],
+        publish: { type: "keep", prompt: "publish.md" },
+      },
+    });
+    expect(paths).toContain('prompt <span class="ci-mono">.ai-harness/prompts/plan.md</span>');
+    expect(paths).toContain('prompt <span class="ci-mono">prompts/verify.md</span>');
+    expect(paths).toContain('prompt <span class="ci-mono">prompts/&lt;x&gt;.md</span>');
+    expect(paths).toContain('prompt <span class="ci-mono">publish.md</span>');
+    expect(paths).not.toContain('class="ci-prompt"');
+
+    const prose = columnInfoHTML({
+      id: "release",
+      definition: {
+        action: { type: "human", prompt: releasePrompt },
+        gates: [
+          { id: "h", type: "human", prompt: "Confirm `main`." },
+          { id: "l", type: "llm", model: "fast", prompt: "Review `go vet` output." },
+        ],
+        publish: { type: "keep", prompt: "Confirm." },
+      },
+    });
+    expect(prose).toContain(
+      '<div class="ci-prompt"><span class="ci-prompt-label">prompt</span><div class="ci-prose"><p>Read .ai-harness/prompts/release.md',
+    );
+    expect(prose).toContain("Keep <code>Card:</code> in mind.");
+    expect(prose).not.toContain("`Card:`");
+    expect(prose).toContain("<p>Confirm <code>main</code>.</p>");
+    expect(prose).toContain("<p>Review <code>go vet</code> output.</p>");
+    expect(prose).toContain('<div class="ci-prose"><p>Confirm.</p>');
+    expect(prose).toContain('<span class="ci-prompt-label">prompt</span>');
+
+    const missing = columnInfoHTML({
+      id: "build",
+      definition: {
+        action: { type: "agent" },
+        gates: [
+          { id: "h", type: "human" },
+          { id: "l", type: "llm", model: "fast" },
+        ],
+        publish: { type: "keep" },
+      },
+    });
+    expect(missing).not.toContain('class="ci-prompt"');
+    expect(missing).not.toContain('class="ci-prompt-label"');
+    expect(missing).not.toContain("prompt <span");
+  });
+
+  test("prose fields neutralise scripts, event handlers and javascript links", () => {
+    const hostile =
+      '<script>alert(1)</script>\n\n<img src=x onerror=alert(1)>\n\n[x](javascript:alert(1))\n\n<iframe srcdoc=x></iframe>';
+    const html = columnInfoHTML({
+      id: "build",
+      definition: {
+        description: hostile,
+        action: {
+          type: "agent",
+          description: hostile,
+          escalation: [{ attempts: 1, model: "fast", description: hostile }],
+        },
+        gates: [{ id: "g", type: "card", description: hostile }],
+        publish: { type: "keep", description: hostile },
+      },
+    });
+    expect(html).not.toContain("<script");
+    expect(html).not.toContain("onerror");
+    expect(html).not.toContain("javascript:");
+    expect(html).not.toContain("<iframe");
+  });
+
+  test("structured values stay escaped plain text", () => {
+    const html = columnInfoHTML({
+      id: "build",
+      definition: {
         action: {
           type: "command",
-          description: `<script>act & "q"</script>`,
-          prompt: `<script>prompt & "q"</script>`,
           run: `echo "<x>" &`,
           timeout: `<b>1m</b>`,
         },
@@ -255,29 +385,31 @@ describe("columnInfoHTML", () => {
           {
             id: `<i>g</i>`,
             type: "card",
-            description: `<script>gate & "q"</script>`,
             require: { fields: [`<script>field & "q"</script>`] },
           },
-          { id: "cmd", type: "command", run: `echo "<script>"`, timeout: `<u>2m</u>`, description: `<em>d</em>` },
+          { id: "cmd", type: "command", run: `echo "<script>"`, timeout: `<u>2m</u>` },
+          { id: "judge", type: "llm", model: `<b>fast</b>` },
         ],
         publish: {
           type: "land",
-          description: `<script>pub</script>`,
           run: `<script>run</script>`,
           timeout: `<script>timeout</script>`,
-          prompt: `<script>prompt</script>`,
         },
         rework: { column: `<script>col</script>`, limit: 1 },
         next: [{ column: `review`, when: `<script>when & "q"</script>` }],
       },
     });
     expect(html).not.toContain("<script>");
-    expect(html).toContain("&lt;script&gt;col &amp; &quot;q&quot;&lt;/script&gt;");
-    expect(html).toContain("&lt;script&gt;act &amp; &quot;q&quot;&lt;/script&gt;");
-    expect(html).toContain("&lt;script&gt;prompt &amp; &quot;q&quot;&lt;/script&gt;");
-    expect(html).toContain(`echo &quot;&lt;x&gt;&quot; &amp;`);
+    expect(html).not.toContain("<i>");
+    expect(html).not.toContain("<b>");
     expect(html).toContain("&lt;i&gt;g&lt;/i&gt;");
+    expect(html).toContain(`echo &quot;&lt;x&gt;&quot; &amp;`);
+    expect(html).toContain("&lt;b&gt;1m&lt;/b&gt;");
     expect(html).toContain("&lt;script&gt;field &amp; &quot;q&quot;&lt;/script&gt;");
+    expect(html).toContain("&lt;b&gt;fast&lt;/b&gt;");
+    expect(html).toContain("&lt;script&gt;run&lt;/script&gt;");
+    expect(html).toContain("&lt;script&gt;timeout&lt;/script&gt;");
+    expect(html).toContain("&lt;script&gt;col&lt;/script&gt;");
     expect(html).toContain("&lt;script&gt;when &amp; &quot;q&quot;&lt;/script&gt;");
   });
 });
