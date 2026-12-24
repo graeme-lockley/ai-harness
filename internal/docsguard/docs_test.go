@@ -387,6 +387,13 @@ func TestSessionPromptAndSkillCiteOnlyShippedCommands(t *testing.T) {
 	}
 }
 
+func TestTechnicalDesignCardTextFieldsAndDependencies(t *testing.T) {
+	assertContains(t, "docs/technical-design.md",
+		"`string`, `url`, `enum` and `list` fields take their YAML scalar text as written (so `depends_on: [18360400]` stores `\"18360400\"`, not a number); `bool` fields, undeclared keys and an explicitly null value keep YAML's value.",
+		"A `depends_on` entry that is not text is kept as the text it renders as, so it matches no card and is reported as an unknown dependency rather than dropped.",
+	)
+}
+
 func TestAgentsListsSessionSkill(t *testing.T) {
 	assertContains(t, "AGENTS.md", "harness-session")
 }
