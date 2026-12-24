@@ -37,6 +37,9 @@ const BOARD = {
 
 const requests: string[] = [];
 const sockets: string[] = [];
+const copied: string[] = [];
+let activeRuns: unknown[] = [];
+let savedClipboard: PropertyDescriptor | undefined;
 const route = (path: string): unknown => {
   if (path === "/api/boards") return { projects: [{ name: PROJECT, boards: [{ id: "build" }] }] };
   if (path.startsWith("/api/boards?")) return { seq: 1, projects: [{ name: PROJECT, boards: [BOARD] }] };
@@ -44,7 +47,27 @@ const route = (path: string): unknown => {
   if (path === `/api/cards/${ID}`) return CARD;
   if (path === `/api/cards/${ID}/runs`) return { runs: [] };
   if (path === `/api/cards/${ACTIVE}`) return ACTIVE_CARD;
-  if (path === `/api/cards/${ACTIVE}/runs`) return { runs: [] };
+  if (path === `/api/cards/${ACTIVE}/runs`) return { runs: activeRuns };
+  if (path.startsWith("/api/logs?run=log-run-1")) {
+    return {
+      format: "transcript",
+      run: "log-run-1",
+      step: "build",
+      entries: [
+        {
+          at: "2026-12-24T04:02:03Z",
+          kind: "tool",
+          call_id: "log-call-1",
+          name: "bash",
+          args: { command: "grep nope" },
+          started_at: "2026-12-24T04:02:03Z",
+          ended_at: "2026-12-24T04:02:04Z",
+          result: "no match\n\nCommand exited with code 1",
+          error: true,
+        },
+      ],
+    };
+  }
   if (path.startsWith("/api/session/tree")) return { entries: [{ name: "go.mod", path: "go.mod", kind: "file", size: 9, git: ".M", ignored: false }] };
   if (path.startsWith("/api/session/status")) return { entries: [{ path: "go.mod", codes: ".M", renamed_from: "" }] };
   if (path.startsWith("/api/session/file")) return { path: "go.mod", size: 9, version: "v1", binary: false, truncated: false, content: "module x\n" };
@@ -100,6 +123,11 @@ beforeAll(async () => {
     return body === null ? new Response("not found", { status: 404 }) : Response.json(body);
   }) as typeof fetch;
   (globalThis as any).WebSocket = FakeSocket;
+  savedClipboard = Object.getOwnPropertyDescriptor(globalThis.navigator, "clipboard");
+  Object.defineProperty(globalThis.navigator, "clipboard", {
+    value: { writeText: async (t: string) => { copied.push(t); } },
+    configurable: true,
+  });
   await import("../src/main.js");
   await settle();
 });
@@ -107,6 +135,8 @@ beforeAll(async () => {
 afterAll(() => {
   globalThis.fetch = saved.fetch;
   globalThis.WebSocket = saved.WebSocket;
+  if (savedClipboard) Object.defineProperty(globalThis.navigator, "clipboard", savedClipboard);
+  else delete (globalThis.navigator as any).clipboard;
   document.body.innerHTML = "";
   localStorage.clear();
 });
@@ -190,6 +220,66 @@ describe("project panel wiring", () => {
     expect(bubble.className).toBe("thought-body prose clamped");
     expect(toggle.textContent).toBe("Show more");
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  test("a tool result's Copy button writes the raw output and shows the notice in Chat", async () => {
+    const ws = live.find((s) => s.path === "/ws/session")!;
+    ws.onopen?.();
+    ws.push({
+      type: "entry",
+      ts: "2026-12-24T04:02:03Z",
+      data: {
+        entry: {
+          at: "2026-12-24T04:02:03Z",
+          kind: "tool",
+          call_id: "chat-copy-1",
+          name: "bash",
+          args: { command: "grep nope" },
+          started_at: "2026-12-24T04:02:03Z",
+          ended_at: "2026-12-24T04:02:04Z",
+          result: "no match\n\nCommand exited with code 1",
+          error: true,
+        },
+      },
+    });
+    await settle();
+    const row = $("chat-transcript").querySelector(".entry.tool")!;
+    expect(row.className).toContain("exited");
+    expect(row.querySelector(".tool-state.exit")!.textContent).toBe("exit 1");
+    copied.length = 0;
+    (row.querySelector("[data-copy-output]") as HTMLButtonElement).click();
+    await settle();
+    expect(copied).toEqual(["no match\n\nCommand exited with code 1"]);
+    expect($("notice").textContent).toBe("Copied.");
+    expect($("notice").hidden).toBe(false);
+  });
+
+  test("a card's Log tab renders the exit tag and copies the raw output", async () => {
+    activeRuns = [
+      {
+        id: "log-run-1",
+        column: "build",
+        step: "build",
+        attempt: 1,
+        started_at: "2026-12-24T04:02:00Z",
+        ended_at: "2026-12-24T04:02:10Z",
+        outcome: "ok",
+      },
+    ];
+    (document.querySelector(`#board .card[data-id="${ACTIVE}"]`) as HTMLElement).click();
+    await settle();
+    (document.querySelector('.tabs button[data-tab="log"]') as HTMLElement).click();
+    await settle();
+    const log = $("d-log");
+    expect(log.querySelector(".tool-state.exit")!.textContent).toBe("exit 1");
+    expect(log.textContent).toContain("no match");
+    copied.length = 0;
+    (log.querySelector("[data-copy-output]") as HTMLButtonElement).click();
+    await settle();
+    expect(copied).toEqual(["no match\n\nCommand exited with code 1"]);
+    expect($("notice").textContent).toBe("Copied.");
+    activeRuns = [];
+    await clickTab("chat");
   });
 
   test("clicking a card opens its tab and shows the card, not Chat", async () => {

@@ -202,7 +202,7 @@ export function entryHTML(entry, opts = {}) {
     if (showToolResults && !running) {
       const text = String(entry.result ?? "");
       const notice = entry.truncated ? `<p class="truncation">Result truncated.</p>` : "";
-      main = `<details class="tool-result"${failed ? " open" : ""}><summary class="tool-row">${row}</summary>${notice}<pre class="tool-output">${esc(text)}</pre></details>`;
+      main = `<details class="tool-result"${failed ? " open" : ""}><summary class="tool-row">${row}</summary>${notice}<pre class="tool-output">${esc(text)}</pre><button class="tool-copy" type="button" data-copy-output>Copy</button></details>`;
     }
     const cls = ["entry", "tool", running ? "running" : exit !== null ? "exited" : failed ? "failed" : "ok"].join(" ");
     const callAttr = entry.call_id ? ` data-call-id="${esc(entry.call_id)}"` : "";

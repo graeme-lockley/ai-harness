@@ -257,6 +257,8 @@ describe("entryHTML", () => {
     expect(html).toContain(`<div class="tool-row">`);
     expect(html).toContain(`<span class="tool-arg" title="ls -la">ls -la</span>`);
     expect(html).not.toContain("tool-result");
+    expect(html).not.toContain("tool-copy");
+    expect(html).not.toContain("data-copy-output");
   });
 
   test("renders a completed tool row with duration, ok mark and collapsed result", () => {
@@ -280,7 +282,7 @@ describe("entryHTML", () => {
     expect(html).toContain("lucide-check");
     expect(html).toContain(`<details class="tool-result"><summary class="tool-row">`);
     expect(html).not.toContain("Result</summary>");
-    expect(html).toContain("<pre class=\"tool-output\">out &lt;tag&gt;</pre>");
+    expect(html).toContain("<pre class=\"tool-output\">out &lt;tag&gt;</pre><button class=\"tool-copy\" type=\"button\" data-copy-output>Copy</button>");
     expect(html).not.toContain("truncation");
   });
 
@@ -305,6 +307,7 @@ describe("entryHTML", () => {
     expect(html).toContain("lucide-x");
     expect(html).toContain(`<details class="tool-result" open>`);
     expect(html).toContain("Result truncated.");
+    expect(html).toContain(`<button class="tool-copy" type="button" data-copy-output>Copy</button>`);
   });
 
   test("tags a non-zero command exit ochre instead of rust and leaves the result collapsed", () => {
@@ -326,6 +329,7 @@ describe("entryHTML", () => {
     expect(html).toContain(`<span class="tool-state exit" title="Command exited with code 1">exit 1</span>`);
     expect(html).not.toContain("lucide-x");
     expect(html).toContain(`<details class="tool-result"><summary class="tool-row">`);
+    expect(html).toContain(`</pre><button class="tool-copy" type="button" data-copy-output>Copy</button></details>`);
   });
 
   test("keeps zero exits, missing suffixes and truncated results as rust errors", () => {
@@ -380,6 +384,8 @@ describe("entryHTML", () => {
     expect(hostile).not.toContain("<img");
     expect(hostile).toContain("&lt;b&gt;x&lt;/b&gt;");
     expect(hostile).not.toContain("tool-result");
+    expect(hostile).not.toContain("tool-copy");
+    expect(hostile).not.toContain("data-copy-output");
   });
 
   test("renders distinct system rows for retry, error, settled, stderr and note", () => {

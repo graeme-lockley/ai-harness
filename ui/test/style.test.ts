@@ -211,6 +211,7 @@ describe("run timeline and terminal", () => {
     expect(decl(".thought-body.clamped", "overflow")).toBe("hidden");
     expect(decl(".thought .prose code", "background")).toBe("var(--card)");
     expect(decl(".thought-toggle", "color")).toBe("var(--muted)");
+    expect(decl(".tool-copy", "color")).toBe("var(--muted)");
     expect(decl(".entry.tool.failed .tool-row", "color")).toBe("var(--rust)");
     expect(decl(".tool-state.ok", "color")).toBe("var(--moss)");
     expect(decl(".tool-state.bad", "color")).toBe("var(--rust)");

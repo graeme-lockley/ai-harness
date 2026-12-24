@@ -300,6 +300,7 @@ summary.tool-row:hover { background: var(--well); }
 @keyframes spin { to { transform: rotate(360deg); } }
 .tool-result { margin: 0; }
 .tool-output { margin: var(--space-1) 0 0; padding: var(--space-2); background: var(--well); border-radius: var(--r-ctl); color: var(--ink); font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tool-copy { margin-top: var(--space-1); padding: 0; border: 0; background: transparent; color: var(--muted); font-size: 11px; cursor: pointer; }
 .truncation { margin: var(--space-1) 0 0; font-size: 11px; color: var(--ochre); }
 .entry.system { color: var(--muted); }
 .entry.system .entry-main { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--space-2); }

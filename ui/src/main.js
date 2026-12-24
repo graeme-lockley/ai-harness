@@ -1672,6 +1672,17 @@ $("panel-body").addEventListener("click", async (e) => {
     }
     return;
   }
+  const outCopy = e.target.closest("[data-copy-output]");
+  if (outCopy) {
+    try {
+      const raw = outCopy.closest(".tool-result")?.querySelector(".tool-output")?.textContent ?? "";
+      await navigator.clipboard.writeText(raw);
+      showNotice($("notice"), "Copied.");
+    } catch (err) {
+      showNotice($("notice"), err.message);
+    }
+    return;
+  }
   const copy = e.target.closest("[data-copy]");
   if (!copy) return;
   try {
