@@ -214,6 +214,11 @@ func sessionEntryText(e api.TranscriptEntry) string {
 			return "pi: settled (aborted)\n"
 		}
 		return "pi: settled\n"
+	case api.TranscriptEntryKindUser:
+		if e.Mode != "" {
+			return "operator (" + string(e.Mode) + "): " + e.Text + "\n"
+		}
+		return "operator: " + e.Text + "\n"
 	default:
 		if e.Text != "" {
 			return e.Text + "\n"

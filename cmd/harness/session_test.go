@@ -469,6 +469,7 @@ func TestRun_SessionFollowInterrupted(t *testing.T) {
 		for _, m := range []string{
 			`{"type":"status","ts":"t","data":{}}`,
 			`{"type":"entry","ts":"t","data":{"entry":{"at":"t","kind":"text","text":"one"}}}`,
+			`{"type":"entry","ts":"t","data":{"entry":{"at":"t","kind":"user","text":"go","mode":"steer"}}}`,
 			`{"type":"entry","ts":"t","data":{"entry":{"at":"t","kind":"tool","name":"bash"}}}`,
 			`{"type":"entry","ts":"t","data":{"entry":{"at":"t","kind":"settled"}}}`,
 		} {
@@ -483,7 +484,7 @@ func TestRun_SessionFollowInterrupted(t *testing.T) {
 	go func() {
 		done <- run([]string{"session", "--project", "acme/tools", "-f", "--addr", ts.URL}, nil, out, io.Discard, getenvEmpty, nil)
 	}()
-	want := "assistant: one\ntool bash\npi: settled\n"
+	want := "assistant: one\noperator (steer): go\ntool bash\npi: settled\n"
 	deadline := time.Now().Add(5 * time.Second)
 	for out.String() != want {
 		if time.Now().After(deadline) {
@@ -539,6 +540,10 @@ func TestSessionEntryText(t *testing.T) {
 		{api.TranscriptEntry{Kind: api.TranscriptEntryKindTool}, ""},
 		{api.TranscriptEntry{Kind: api.TranscriptEntryKindSettled, Aborted: true}, "pi: settled (aborted)\n"},
 		{api.TranscriptEntry{Kind: api.TranscriptEntryKindSettled}, "pi: settled\n"},
+		{api.TranscriptEntry{Kind: api.TranscriptEntryKindUser, Text: "hi", Mode: api.TranscriptEntryModePrompt}, "operator (prompt): hi\n"},
+		{api.TranscriptEntry{Kind: api.TranscriptEntryKindUser, Text: "hi", Mode: api.TranscriptEntryModeSteer}, "operator (steer): hi\n"},
+		{api.TranscriptEntry{Kind: api.TranscriptEntryKindUser, Text: "hi", Mode: api.TranscriptEntryModeFollowUp}, "operator (follow_up): hi\n"},
+		{api.TranscriptEntry{Kind: api.TranscriptEntryKindUser, Text: "hi"}, "operator: hi\n"},
 		{api.TranscriptEntry{Kind: api.TranscriptEntryKindThinking, Text: "deep"}, "deep\n"},
 		{api.TranscriptEntry{Kind: api.TranscriptEntryKindError, Message: "boom"}, "boom\n"},
 		{api.TranscriptEntry{Kind: api.TranscriptEntryKindNote}, ""},
