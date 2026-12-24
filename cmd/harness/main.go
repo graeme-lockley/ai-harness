@@ -178,6 +178,11 @@ func run(
 	if v, ok := flags["--addr"]; ok {
 		addr = v
 	}
+	if _, ok := commandFlags[key]["--project"]; ok && flags["--project"] == "" {
+		if v := getenv("HARNESS_PROJECT"); v != "" {
+			flags["--project"] = v
+		}
+	}
 	jsonOut := flags["--json"] != ""
 
 	var err error
@@ -409,6 +414,7 @@ Commands:
 
 Environment:
   HARNESS_ADDR          default server address (default %s)
+  HARNESS_PROJECT       default --project (set by the harness in a project session)
   HARNESS_REQUIREMENTS  the card requirements card check reads (set by the harness in a command step)
   HARNESS_CARD          the card file card check reads without --file (set by the harness)
   HARNESS_FACTS         the card's facts JSON, for facts.branch in branch check and branch rebase

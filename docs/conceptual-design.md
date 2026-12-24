@@ -139,7 +139,9 @@ handle that lets a process write the harness store. **Board agents** never see t
 (invariant 5); `$SYSTEM_HOME` may contain the store on disk, but the store is not an agent API.
 A **session agent** inherits `$HARNESS_ADDR` (and the rest of the operator's environment the
 CLI uses) so it can call the same API the operator uses; it still has no store-write handle
-(invariant 1). Card-run variables (`$HARNESS_CARD`, `$HARNESS_FACTS`, `$HARNESS_REQUIREMENTS`,
+(invariant 1). It also gets `$HARNESS_PROJECT` (its project, `owner/repo`), which the CLI takes
+as its default `--project`, and the CLI's directory first on `$PATH`, so `harness` is the CLI
+built beside the server. Card-run variables (`$HARNESS_CARD`, `$HARNESS_FACTS`, `$HARNESS_REQUIREMENTS`,
 `$HARNESS_OUTPUT`) are absent on a session. For a session, `$PROJECT_HOME` is the **session
 workspace**.
 

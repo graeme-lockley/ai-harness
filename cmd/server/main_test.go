@@ -1021,3 +1021,12 @@ func (brokenListener) Close() error              { return nil }
 func (brokenListener) Addr() net.Addr {
 	return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 1}
 }
+
+func TestExecutableDir(t *testing.T) {
+	if got := executableDir(func() (string, error) { return "/opt/harness/bin/harness-server", nil }); got != "/opt/harness/bin" {
+		t.Errorf("dir = %q", got)
+	}
+	if got := executableDir(func() (string, error) { return "", errors.New("no /proc") }); got != "" {
+		t.Errorf("dir = %q, want empty when the executable is unknown", got)
+	}
+}

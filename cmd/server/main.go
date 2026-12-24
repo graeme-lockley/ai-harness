@@ -216,6 +216,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 			RunsDir:    layout.RunsDir(),
 			Idle:       *sessionIdle,
 			Log:        log,
+			CLIDir:     executableDir(d.executable),
 		})
 		snap.SetSessions(sessionSvc)
 		executor.SetAgents(agentHub)
@@ -309,6 +310,16 @@ func besideExecutable(executable func() (string, error), name string) string {
 		return name
 	}
 	return filepath.Join(filepath.Dir(exe), name)
+}
+
+// executableDir is the directory of the running executable, where the build puts the harness
+// CLI beside the server, or "" when that is unknown.
+func executableDir(executable func() (string, error)) string {
+	exe, err := executable()
+	if err != nil {
+		return ""
+	}
+	return filepath.Dir(exe)
 }
 
 func splitRepos(s string) []string {

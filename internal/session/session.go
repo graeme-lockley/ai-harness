@@ -129,6 +129,8 @@ type Config struct {
 	RunsDir    string
 	Idle       time.Duration
 	Log        *slog.Logger
+	// CLIDir is the directory holding the harness CLI; Pi finds `harness` there first.
+	CLIDir string
 }
 
 // Service holds the lazily-created session entries, at most one per served project.
@@ -141,6 +143,7 @@ type Service struct {
 	runsDir    string
 	idle       time.Duration
 	log        *slog.Logger
+	cliDir     string
 
 	defaultModel string
 
@@ -191,6 +194,7 @@ func New(cfg Config) *Service {
 		runsDir:    cfg.RunsDir,
 		idle:       idle,
 		log:        modelsCfg,
+		cliDir:     cfg.CLIDir,
 		entries:    map[string]*entry{},
 		subs:       map[string]map[*subscriber]struct{}{},
 	}
@@ -411,6 +415,16 @@ func appendPrompt(workspaceDir string) string {
 		return ""
 	}
 	return path
+}
+
+// sessionEnv is what Pi's environment adds for a project session: HARNESS_PROJECT, which the
+// harness CLI takes as its default --project, and cliDir ahead of PATH when it is known.
+func sessionEnv(project, cliDir string) []string {
+	env := []string{"HARNESS_PROJECT=" + project}
+	if cliDir != "" {
+		env = append(env, "PATH="+cliDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	}
+	return env
 }
 
 // clearTranscript empties the transcript file, creating parent directories and the file when

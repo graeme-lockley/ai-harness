@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -391,5 +392,32 @@ func TestRun_StatusErrors(t *testing.T) {
 	}
 	if code := run([]string{"health", "--json"}, nil, io.Discard, io.Discard, getenvEmpty, nil); code != 2 {
 		t.Errorf("--json on health: code=%d", code)
+	}
+}
+
+func TestRun_ProjectDefaultsFromEnv(t *testing.T) {
+	var got []string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.URL.Query().Get("project"))
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"projects":[]}`)
+	}))
+	defer ts.Close()
+	getenv := func(k string) string {
+		if k == "HARNESS_PROJECT" {
+			return "acme/tools"
+		}
+		return ""
+	}
+	for _, args := range [][]string{
+		{"status", "--json", "--addr", ts.URL},
+		{"status", "--json", "--project", "acme/other", "--addr", ts.URL},
+	} {
+		if code := run(args, nil, io.Discard, io.Discard, getenv, ts.Client()); code != 0 {
+			t.Fatalf("%v: code = %d", args, code)
+		}
+	}
+	if !slices.Equal(got, []string{"acme/tools", "acme/other"}) {
+		t.Errorf("projects = %q; want the env default, then the flag over it", got)
 	}
 }

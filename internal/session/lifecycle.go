@@ -103,6 +103,7 @@ func (s *Service) startLocked(ctx context.Context, e *entry, text string) error 
 		SessionDir:   piDir,
 		AppendPrompt: appendPrompt(e.workspace.Dir()),
 		Resume:       hasConversation(piDir),
+		Env:          sessionEnv(e.project, s.cliDir),
 		Log:          logFile,
 		Events:       eventsPath,
 		Transcript:   transcriptFile,

@@ -9,6 +9,9 @@ Keep the tree tidy and name any uncommitted work.
 
 ## Board & Cards
 Read and change the board always through the CLI/API — `$HARNESS_ADDR` is set — never the store.
+Your project is `$HARNESS_PROJECT`; `harness` is on `PATH` and its commands default to that project.
+Answer about this project's board unless the operator names another one; if a question doesn't
+fit what this board shows, ask rather than switching projects.
 - Board status & runs: `harness status`, `harness runs <card>`, `harness logs <slot|card> [-f]`, `harness agents`.
 - Card actions: `harness card show <card>`, `harness card new`, `harness card edit <card>`, `harness card submit <card>`, `harness answer <card> --pass|--fail`, `harness restart <card>`, `harness move <card>`.
 - Branch checks: `harness branch check`, `harness branch rebase`.

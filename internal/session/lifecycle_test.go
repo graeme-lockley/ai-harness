@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -324,6 +325,17 @@ func TestSend_PiOutlivesTheStartingRequest(t *testing.T) {
 	}
 	if st, err := h.svc.Status(context.Background(), "acme/tools"); err != nil || !st.Live {
 		t.Errorf("status = %+v, %v; want live after the request ended", st, err)
+	}
+}
+
+func TestSend_PiEnvNamesTheProjectAndFindsTheCLI(t *testing.T) {
+	t.Setenv("PATH", "/usr/bin")
+	h := newHarness(t)
+	h.svc.cliDir = "/opt/harness/bin"
+	fs := h.start(t, "acme/tools")
+	want := []string{"HARNESS_PROJECT=acme/tools", "PATH=/opt/harness/bin" + string(os.PathListSeparator) + "/usr/bin"}
+	if !slices.Equal(fs.spec.Env, want) {
+		t.Errorf("env = %q, want %q", fs.spec.Env, want)
 	}
 }
 

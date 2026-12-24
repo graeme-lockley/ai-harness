@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -532,7 +533,8 @@ func TestStatus_LiveGitLifecycleUsageAndHealth(t *testing.T) {
 	if spec.Project != "acme/tools" || spec.Dir != h.ws.Dir() || spec.Model != "prov/reasoning" ||
 		spec.SessionDir != filepath.Join(h.sessionDir("acme/tools"), "pi") ||
 		spec.Resume || spec.AppendPrompt != "" || spec.Log == nil || spec.Transcript == nil ||
-		spec.Events != filepath.Join(h.sessionDir("acme/tools"), "session.events.jsonl") {
+		spec.Events != filepath.Join(h.sessionDir("acme/tools"), "session.events.jsonl") ||
+		!slices.Equal(spec.Env, []string{"HARNESS_PROJECT=acme/tools"}) {
 		t.Errorf("spec = %+v", spec)
 	}
 	snap := fs.snapshot()
