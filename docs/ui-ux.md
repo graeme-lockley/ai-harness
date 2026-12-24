@@ -741,6 +741,18 @@ that wiring against `index.html` so a broken merge fails the UI gate.
   switching boards restores that board's level. Dependency threads remain a
   child of `main#board` and redraw after zoom changes. The command palette
   carries `Zoom in`, `Zoom out`, `Reset zoom` and `Fit board` rows.
+- **Board navigator.** A 200×140 minimap floats over the bottom-right corner of
+  the board, above the `#zoom` control, inside `#board-shell` so it never overlaps
+  the panel. It draws every column and card scaled to fit, colouring card marks by
+  the board's existing states (`failed`, `awaiting`, `running`, neutral otherwise)
+  and distinguishing holding columns; a viewport rectangle tracks the visible board
+  through scrolling, zooming, window resize, panel open/close/resize and stream
+  updates. Clicking centres the board there, dragging the viewport pans live, and
+  arrow keys pan while `#navigator` has focus without moving card focus. The zoom
+  control's map toggle and the palette's `Toggle navigator` row hide/show it,
+  persisted per project in the same `harness:zoom:<project>` record as
+  `{"zoom": n, "navigator": {"visible": bool}}`; it hides itself when the whole
+  board is already visible.
 - **Tabs, not panes.** Everything in the panel is a tab:
   - **Chat** — permanent, cannot be closed (only the panel can). One
     conversation per project (`/new` discards it). Streaming replies, Stop,
