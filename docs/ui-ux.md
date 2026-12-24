@@ -772,7 +772,10 @@ the UI gate.
   - **Chat** — permanent, cannot be closed (only the panel can). One
     conversation per project (`/new` discards it). Streaming replies, Stop,
     steering mid-turn, slash commands (`/new`, `/reset` [`branch`], `/model`,
-    `/compact`). A context chip above the composer names the selected card
+    `/compact`). The header's model select sits immediately left of the connection
+    pill, lists the configured models, and switches the session model through the same
+    endpoint; the `/model <name>` row stays as the keyboard path. A context chip above
+    the composer names the selected card
     and the active file tab; either can be removed. `@file` and `@card`
     mentions autocomplete via `@` dropdown and render as interactive chips in
     user bubbles; card chips open the card tab and file chips open the file tab.
@@ -1233,7 +1236,10 @@ Out of scope for this document to land; constraints for whoever does:
   (`turnHTML`, `clockTime`, `turnDuration`, `liveElapsed`), the live turn line
   (`liveActivity`, `liveTurnHTML`) and answer actions (`answerCardId`,
   `answerActionsHTML`). `ui/src/session.js` holds the session view model and
-  model list helpers. `ui/src/keys.js` binds `⌘L` / `Ctrl-L` to `focus-chat`,
+  model list helpers. `ui/src/chatmodel.js` owns the header model select's state
+  and option markup (`chatModelState`, `chatModelOptionsHTML`), with
+  `chatmodel.test.ts`, `main.test.ts` and `style.test.ts` covering the select.
+  `ui/src/keys.js` binds `⌘L` / `Ctrl-L` to `focus-chat`,
   and `ui/src/palette.js` exposes "Focus chat". `main.js` wires the persistent
   Chat tab, the `/ws/session` stream, composer events, history, inline slash
   menu, draft storage in `localStorage`, incremental turn updates that preserve
