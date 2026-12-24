@@ -774,6 +774,17 @@ the UI gate.
     mentions autocomplete via `@` dropdown and render as interactive chips in
     user bubbles; card chips open the card tab and file chips open the file tab.
     Assistant responses linkify full card IDs and unique prefixes (`#card/<id>`).
+    Each exchange renders as a turn: the operator's message is a filled pine bubble on the
+    right; Pi's reply sits under a quiet header (model, start time, duration with exact time
+    on hover) above one folded summary line (`Worked through N steps · read F files · ran C
+    commands · K exited non-zero`, zero parts omitted) and the answer, which offers Copy and,
+    when it names a card, Open card. Expanding the summary shows thoughts captioning the tools
+    they led to, consecutive same-verb calls grouped (`Read 5 files`), and an errored tool
+    opening the fold. A live turn shows one activity line (`Running <arg>` or `Thinking`) with
+    elapsed and Stop, expands every streamed step and streams answer text below. `settled` is
+    never a row and aborted turns say `aborted`. Older transcripts with no `user` entries open
+    with an implicit turn and a truncated replay keeps its notice. The Log tab keeps its time
+    gutter and timeline rows; Chat never renders a gutter.
     Tool touches pulse affected cards on the board. While Chat is in the background,
     its tab shows pine breath while Pi is working and an ochre mark when it has replied or
     needs the operator.
@@ -823,6 +834,10 @@ Log tab, built from the same parts.
 **What already works and stays:** tool rows with icon, key argument and
 duration; expanding a tool to see its output; markdown answers; card links and
 board pulses on tool touches.
+
+**Shipped in Chat.** Chat now renders turns through `ui/src/turns.js`, following
+the north-star sketch below. The Log tab keeps its time gutter and flat timeline
+rows; the Log Summary/Timeline toggle remains later work.
 
 **What reads as engineer-built:**
 
@@ -885,11 +900,12 @@ verb tool row and output block, keeps its gutter, and gains a **Summary /
 Timeline** toggle (Summary is the Chat turn shape, for a quick read of what an
 agent did). Command and land runs stay terminal text.
 
-**What this needs.** Grouping entries into turns and steps, markdown for
-thoughts, verb labels and the summary line are `ui/` work in
-`ui/src/transcript.js` and `ui/src/chat.js`. One server change: the session
-must append the operator's prompt to the transcript as a `user` entry, or
-turns lose their left-hand side after a reload.
+**What landed.** Grouping entries into turns and steps, verb labels, the
+summary line, the live line and answer actions are `ui/` work in
+`ui/src/turns.js` and `ui/src/transcript.js`; the session appends the operator's
+prompt to the transcript as a `user` entry, so turns keep their left-hand side
+after a reload. The Log tab keeps its gutter and timeline rows; a Log
+Summary/Timeline toggle is still later work.
 
 ### Drawer (historical)
 
@@ -1190,19 +1206,26 @@ Out of scope for this document to land; constraints for whoever does:
   builder and edge case; `style.test.ts` pins the `.run-*`/`.terminal` tokens,
   the ANSI token classes, the extended no-raw-colour scan and the static
   spinner under reduced motion.
-- **Chat tab shipped.** `ui/src/chat.js` owns draft persistence keys, slash
-  command parsing (`/new`, `/reset`, `/model`, `/compact`) and completions,
+- **Chat tab and turns shipped.** `ui/src/chat.js` owns draft persistence keys,
+  slash command parsing (`/new`, `/reset`, `/model`, `/compact`) and completions,
   composer mode (idle send vs busy stop/steer/queue), message body building
   with optional context chips, history navigation (`↑`/`↓`), unread/working
   tab cues (`cue-working`, `cue-replied`), and transcript rendering
-  (`chatEntryHTML` delegates agent/tool rows to `entryHTML` and styles user
-  turns as quiet prose bubbles). `ui/src/session.js` holds the session view
-  model and model list helpers. `ui/src/keys.js` binds `⌘L` / `Ctrl-L` to
-  `focus-chat`, and `ui/src/palette.js` exposes "Focus chat". `main.js` wires
-  the persistent Chat tab, the `/ws/session` stream, composer events,
-  history, inline slash menu, and draft storage in `localStorage`.
-  `chat.test.ts`, `session.test.ts`, `keys.test.ts`, `palette.test.ts` and
-  `tabs.test.ts` pin the behaviour at 100% lines and functions.
+  (`chatUserHTML` renders the operator's pine bubble and `chatEntryHTML` remains
+  the flat row helper). `ui/src/turns.js` owns the turn model: grouping entries
+  into turns and steps (`stepsOf`, `turnsOf`), counts and labels (`summaryText`,
+  `groupLabel`, `groupHTML`), quiet headers and clock text (`headerHTML`,
+  `turnHTML`, `clockTime`, `turnDuration`, `liveElapsed`), the live turn line
+  (`liveActivity`, `liveTurnHTML`) and answer actions (`answerCardId`,
+  `answerActionsHTML`). `ui/src/session.js` holds the session view model and
+  model list helpers. `ui/src/keys.js` binds `⌘L` / `Ctrl-L` to `focus-chat`,
+  and `ui/src/palette.js` exposes "Focus chat". `main.js` wires the persistent
+  Chat tab, the `/ws/session` stream, composer events, history, inline slash
+  menu, draft storage in `localStorage`, incremental turn updates that preserve
+  open folds, the in-place 1 s live elapsed tick, Stop (`/api/session/abort`)
+  and Copy/Open card on answers. `chat.test.ts`, `turns.test.ts`,
+  `session.test.ts`, `keys.test.ts`, `palette.test.ts` and `tabs.test.ts` pin
+  the behaviour at 100% lines and functions.
 - **Session seat, composer mentions, and card pulses shipped.**
   `ui/src/session.js` adds `sessionSeatState` and `ui/src/html.js` renders `sessionSeatHTML`
   with the `sparkles` icon, idle outline, pine working breath, and ochre replied dot.
@@ -1244,19 +1267,25 @@ Out of scope for this document to land; constraints for whoever does:
   pinned ahead of them; the Files tree and status load on first selection. Chat and
   the Files frame read the one `/ws/session` stream. File highlighting has no
   CDN. The files API must never serve a path outside the session workspace.
-- **Thought bubbles and verb tool rows shipped.** `ui/src/transcript.js`
+- **Thought bubbles, verb tool rows and Chat turns shipped.** `ui/src/transcript.js`
   exposes `thoughtLong` with `THOUGHT_LINES = 3` / `THOUGHT_CHARS = 180`,
-  `toolVerb` and `commandExit`: thoughts render as sanitised markdown in a
+  `toolVerb` and `toolExit`: thoughts render as sanitised markdown in a
   `--well` `.thought` bubble clamped by `-webkit-line-clamp: 3`, tool rows read
   as Read / Edited / Wrote / Searched / Ran with the raw name as fallback, and
-  a failed result ending `Command exited with code N` (N ≠ 0) shows an ochre
+  a shell result ending `Command exited with code N` (N ≠ 0) shows an ochre
   `exit N` tag instead of the rust error while real errors stay rust and open.
   `ui/src/main.js` delegates `data-thought-toggle` (Show more / Show less and
-  `aria-expanded`) and `data-copy-output` (raw `<pre>` text to the clipboard
-  with the app-level `Copied.` notice) from the one `#panel-body` listener, so
-  Chat and a card's Log tab share both. Turns, the summary line, the live
-  line, the Log Summary/Timeline toggle and the time gutter are still later
-  cards.
+  `aria-expanded`), `data-copy-output` (raw `<pre>` text to the clipboard with
+  the app-level `Copied.` notice), `data-stop-session` and `data-copy-answer`
+  from the one `#panel-body` listener, so Chat and a card's Log tab share the
+  transcript vocabulary. `ui/src/turns.js` renders settled Chat turns with a
+  pine operator bubble, quiet Pi header, one folded summary line (an errored
+  tool opens it; a non-zero command only adds its count) and answers with Copy
+  and, when a card resolves, Open card; live turns show one activity line with
+  elapsed and Stop, and `main.js` diffs turns incrementally while preserving
+  open `<details>` and ticking elapsed in place. The Log tab keeps its time
+  gutter and timeline rows; the Log Summary/Timeline toggle is still later
+  work.
 
 ## Open decisions
 
@@ -1278,10 +1307,10 @@ Out of scope for this document to land; constraints for whoever does:
   follows `WS /ws/logs` into a bounded in-place ribbon; quiet Mermaid keeps an
   unparseable cover off the board. (`CardRef.last_run` is settled: the
   snapshot carries the compact run summary.)
-- **Pi's output:** how far to group tool calls (only consecutive calls of one
-  verb, or a whole step under its thought), and whether a settled turn's
-  steps start collapsed always or stay open when one failed. Recommended:
-  group consecutive same-verb calls; collapse unless a tool errored.
+- **Pi's output: settled.** Chat groups consecutive same-verb calls, collapses
+  a settled turn's work unless a tool errored, omits zero summary parts, and
+  keeps the Log tab's gutter/timeline; only the Log Summary/Timeline toggle
+  remains later work.
 - Dark theme: not v1.
 - Closed-list density: the pinned panel tab with a filter is settled; revisit
   virtualisation only if a real night's closed list measures slow.
