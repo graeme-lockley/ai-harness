@@ -169,10 +169,10 @@ red danger, and the issue-page drawer.
   `localStorage`; tabs for cards that no longer exist are dropped quietly. The
   strip shows icon + label, × close, middle-click close, drag reorder and
   overflow scrolling; re-opening an open card focuses its tab. Closing a tab
-  with unsaved edits runs the discard guard (`#dlg-confirm`). While the panel
-  is open the board is compact: columns narrow to 200px and empty columns fold
-  to a 44px strip with the display name and WIP; closing restores 296px
-  columns. Each card tab holds the card face: header (title with `.prio`
+  with unsaved edits runs the discard guard (`#dlg-confirm`). Opening the panel
+  never compacts the board: columns keep their 296px width and full contents
+  (empty columns stay shown) while `main#board` scrolls horizontally beneath
+  the floating `#zoom` control. Each card tab holds the card face: header (title with `.prio`
   ochre dot iff high, a receding `Column · Subcolumn · template` meta line
   with the sub-column state icon and a copyable full id, and icon actions
   with `title`/`aria-label`: submit `send`, delete `trash-2`, restart
@@ -374,7 +374,7 @@ These are the moves that make a board look like an internal tool:
 6. Colour as chrome (primary green, danger red, accent blue, all at once).
 7. Empty states that apologise in italic.
 8. `prompt` / `alert` / `confirm` as UI.
-9. No keyboard map, no command palette, no empty-column collapse.
+9. No keyboard map, no command palette, no board zoom.
 10. Showing the configuration (gate id lists, publish type) as standing
     paragraph text — as opposed to showing *live* evidence (the run's model,
     the sha, the summary).
@@ -420,10 +420,11 @@ cannot unsee.
 9. **The view is derived.** Column and card faces are computed from the
    snapshot. No special-case paint for `plan` vs `build`. A new board
    definition gets a correct-looking board for free.
-10. **The board is always available.** The project panel is to the right of
-    the board, not a second product. It closes in one chord and restores
-    exactly. Chrome in the panel recedes the same way the header does; live
-    work (Pi speaking, a dirty file) is allowed to compete.
+10. **The board is always available and full size.** The project panel is to
+    the right of the board, not a second product. It closes in one chord and
+    restores exactly, and opening it never compacts the board. Chrome in the
+    panel recedes the same way the header does; live work (Pi speaking, a
+    dirty file) is allowed to compete.
 
 ### Colour
 
@@ -696,16 +697,17 @@ The pool is the heartbeat. It is a presence strip, not a GitHub label row.
 
 ### Project panel
 
-The board stays on the left. A resizable panel on the right holds
+The board stays on the left at full size. A resizable panel on the right holds
 **everything that is not the board**: the project session, files, and open
-cards. Closing it maximises the board. Binding of the session itself is
+cards. Closing it gives the board that width back. Binding of the session itself is
 Conceptual invariant 20 and [ADR-0009](adr/0009-project-sessions.md); this
 section is presentation only.
 
 **Shipped: the shell, the permanent Chat tab, card tabs, Files, file tabs and code
 views.** The docked, resizable, closable panel, per-project persistence (a restored
-panel with no live tab opens on Chat), compact board, tab strip (icon + label, close,
-middle-click close, drag reorder, overflow), the Chat tab, card tabs, the Files tab
+panel with no live tab opens on Chat), full-size board with zoom controls, tab strip
+(icon + label, close, middle-click close, drag reorder, overflow), the Chat tab,
+card tabs, the Files tab
 (Tree with git marks and a filter, Changes with diffs, quick open), file tabs
 (formatted markdown/code/image/binary, raw, diff, and CodeMirror 6 edit with Save)
 are live. The logic lives in `ui/src/panel.js`, `ui/src/tabs.js`, `ui/src/chat.js`,
@@ -722,9 +724,23 @@ that wiring against `index.html` so a broken merge fails the UI gate.
   and opens the panel. Closing pauses nothing: Pi keeps working, unsaved
   buffers and open tabs stay. Reopening restores width, tabs and the active
   tab. Default for a project that has never opened the panel is **closed**.
-- **Compact board.** While the panel is open, columns narrow, empty ones fold
-  to a thin labelled strip, and doing cards keep their hero faces. Closing
-  the panel restores 296px columns.
+- **Full-size board and zoom controls.** The panel never narrows columns,
+  folds empty ones, or changes card faces; it just takes its flex width beside
+  the board, and closing it gives the board that space back. `main#board` is
+  the scroll container and `#board-canvas` is scaled with CSS `zoom` through
+  `--board-zoom`, so `scrollWidth` and `scrollHeight` track the zoomed board;
+  the floating `#zoom` control, header, panel, dialogs and palette stay
+  outside the canvas. The control has out, percentage label, in, reset and
+  fit buttons (`out` / `reset` / `in` / `fit`). Levels run 50%–150% in steps
+  of 50, 75, 100, 125 and 150; fit sizes the board to the available width and
+  column count, floors at 50% and never magnifies past 100%. `Ctrl`/`⌘`-wheel
+  or pinch over the board zooms continuously while keeping the content point
+  under the pointer fixed; the control, keyboard and palette zoom around the
+  board centre, and a plain wheel still scrolls. The level is remembered per
+  project in `localStorage` (`harness:zoom:<project>`, `{"zoom": n}`), and
+  switching boards restores that board's level. Dependency threads remain a
+  child of `main#board` and redraw after zoom changes. The command palette
+  carries `Zoom in`, `Zoom out`, `Reset zoom` and `Fit board` rows.
 - **Tabs, not panes.** Everything in the panel is a tab:
   - **Chat** — permanent, cannot be closed (only the panel can). One
     conversation per project (`/new` discards it). Streaming replies, Stop,
@@ -869,7 +885,7 @@ Parity with the mouse for the verbs we already have.
 
 | Key | Action |
 |---|---|
-| `⌘K` / `Ctrl-K` | Command palette: jump to a card by title or id, switch board, new card, submit / restart / delete the focused card, change agent slots, open Files tab, view Changes, quick open file |
+| `⌘K` / `Ctrl-K` | Command palette: jump to a card by title or id, switch board, new card, submit / restart / delete the focused card, change agent slots, open Files tab, view Changes, quick open file, zoom in / out, reset zoom, fit board |
 | `⌘P` / `Ctrl-P` | Quick open file |
 | `⌘S` / `Ctrl-S` | Save active file in editor |
 | `j` / `↓` | Next card |
@@ -883,6 +899,9 @@ Parity with the mouse for the verbs we already have.
 | `⌘L` / `Ctrl-L` | Focus the Chat tab in the project panel (reopening it if closed) |
 | `Escape` | Close overlays and dialogs only (shortcuts overlay, run switch, palette, confirm dialogs); the panel stays unless toggled |
 | `n` | New card |
+| `+` / `=` | Zoom the board in |
+| `-` | Zoom the board out |
+| `0` | Reset the board zoom to 100% |
 | `?` | Toggle the shortcuts overlay |
 
 The `?` overlay is generated from the same binding table (`ui/src/keys.js`)
@@ -1022,12 +1041,12 @@ Out of scope for this document to land; constraints for whoever does:
   `defaultPanel`, `loadPanel`, `savePanel`), `ui/src/tabs.js` owns the kind
   registry and list operations (`KINDS`, `tabModel`, `tabLabel`, `openTab`,
   `closeTab`, `focusTab`, `reorderTabs`, `restoreTabs`, `tabsToIds`,
-  `tabStripHTML`), and `ui/src/column.js` gains `columnEmpty` for the folded
-  empty-column strip. `main.js` keeps per-card state in `state.tabs` (card,
-  runs, log buffers, unsaved `editText`), keeps one active log socket,
-  restores tabs per project after the first board snapshot, and wires the
-  header toggle, `⌘\` / `Ctrl-\`, palette row, drag resize, tab close /
-  middle-click / drag reorder and the compact board class. `ui/src/drawer.js`
+  `tabStripHTML`), and `ui/src/zoom.js` owns the board zoom model and control
+  markup. `main.js` keeps per-card state in `state.tabs` (card, runs, log
+  buffers, unsaved `editText`), keeps one active log socket, restores tabs per
+  project after the first board snapshot, and wires the header toggle,
+  `⌘\` / `Ctrl-\`, palette rows, drag resize, tab close / middle-click / drag
+  reorder, the floating zoom control and the zoom gestures. `ui/src/drawer.js`
   still holds the pure card-face builders (`drawerTitle`, `drawerMeta`,
   `nowStrip`, `tailLines`, `factList`, `runOutcome`, `evidenceHTML`,
   `sections`, `planHTML`); `actionsHTML` renders labelled Lucide icon buttons
@@ -1105,8 +1124,8 @@ Out of scope for this document to land; constraints for whoever does:
   are wired into `ui/src/keys.js`.
 - **Project panel shell, Chat, card tabs and Files are shipped.** Conceptual
   and [ADR-0009](adr/0009-project-sessions.md) bind the session; this document
-  binds the chrome (right of the board, tabs, closable, compact board, card
-  tabs retiring the sheet, permanent Chat tab). `tabs.js`'s `panelTabs` builds
+  binds the chrome (right of the board, tabs, closable, full-size board with
+  zoom controls, card tabs retiring the sheet, permanent Chat tab). `tabs.js`'s `panelTabs` builds
   the strip from the saved ids through its `KINDS` registry; Chat and the
   Files frame read the one `/ws/session` stream. File highlighting has no
   CDN. The files API must never serve a path outside the session workspace.
@@ -1121,7 +1140,7 @@ Out of scope for this document to land; constraints for whoever does:
   Open file / focus chat join the palette with the session slice.
 - **Project panel layout: settled.** Right of the board; everything is a tab
   (Chat permanent, Files, file tabs, code views, card tabs); closable;
-  compact board while open; remembered per project. Chat is not pinned to
+  full-size board beside the panel with zoom controls; remembered per project. Chat is not pinned to
   the bottom and not a third column. Split-pane is later.
 - Session chrome: settled as above; wire and runner messages wait on the
   session slice (Technical **Open Technical topics**).
