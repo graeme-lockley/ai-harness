@@ -19,7 +19,7 @@ const board = {
 };
 
 describe("boardCards", () => {
-  test("walks draft, each pipeline column's sub-columns, closed and stranded", () => {
+  test("walks draft, each pipeline column's sub-columns and stranded, never closed", () => {
     expect(boardCards(board).map((c) => c.id)).toEqual([
       "d1",
       "p1",
@@ -28,13 +28,17 @@ describe("boardCards", () => {
       "p4",
       "p5",
       "b1",
-      "c1",
       "s1",
     ]);
+    expect(boardCards(board).some((c) => c.column === "closed")).toBe(false);
     expect(boardCards(board)[2]).toEqual({ id: "p2", title: "p2", column: "plan", sub_column: "doing" });
     expect(boardCards(board)[0]).toEqual({ id: "d1", title: "d1", column: "draft", sub_column: null });
     expect(boardCards({})).toEqual([]);
     expect(boardCards(undefined as unknown as Record<string, unknown>)).toEqual([]);
+  });
+
+  test("a board whose only card is closed yields a list without it", () => {
+    expect(boardCards({ closed: [ref("c1")] })).toEqual([]);
   });
 });
 

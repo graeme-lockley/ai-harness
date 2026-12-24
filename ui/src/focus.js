@@ -10,7 +10,6 @@ export function boardCards(board) {
   for (const col of board?.columns || []) {
     for (const sub of ["ready", "doing", "done", "published"]) add(col[sub], col.id, sub);
   }
-  add(board?.closed, "closed", null);
   add(board?.stranded, "stranded", null);
   return out;
 }
