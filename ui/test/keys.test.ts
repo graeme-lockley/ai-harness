@@ -18,7 +18,7 @@ describe("shortcutMap", () => {
     const map = shortcutMap();
     const bound = new Set<string>();
     for (const entry of map) for (const b of entry.bindings) bound.add(b.mod ? `Mod+${b.key}` : b.key);
-    for (const key of ["x", "Space", "s", "[", "]", "g", "c", "0"]) {
+    for (const key of ["x", "Space", "s", "[", "]", "g", "c"]) {
       expect(bound.has(key)).toBe(false);
       expect(keyAction(ev(key))).toBeNull();
     }
@@ -35,8 +35,22 @@ describe("shortcutMap", () => {
       "escape",
       "toggle-panel",
       "new-card",
+      "zoom-in",
+      "zoom-out",
+      "zoom-reset",
       "help",
     ]);
+  });
+
+  test("zoom keys are plain board keys and browser-modified zoom keys stay untouched", () => {
+    expect(keyAction(ev("+"))).toBe("zoom-in");
+    expect(keyAction(ev("="))).toBe("zoom-in");
+    expect(keyAction(ev("-"))).toBe("zoom-out");
+    expect(keyAction(ev("0"))).toBe("zoom-reset");
+    expect(keyAction(ev("+", { metaKey: true }))).toBeNull();
+    expect(keyAction(ev("=", { ctrlKey: true }))).toBeNull();
+    expect(keyAction(ev("-", { ctrlKey: true }))).toBeNull();
+    expect(keyAction(ev("0", { metaKey: true }))).toBeNull();
   });
 
   test("both meta-K and ctrl-K open the palette and modifiers suppress plain keys", () => {
@@ -89,6 +103,7 @@ describe("shortcutHTML", () => {
       expect(html).toContain(entry.label);
     }
     expect(html.match(/class="keys-row"/g)?.length).toBe(shortcutMap().length);
+    for (const label of ["Zoom in", "Zoom out", "Reset zoom"]) expect(html).toContain(label);
     for (const deferred of ["⌘Enter", "Space", "Peek", "then c"]) {
       expect(html).not.toContain(deferred);
     }

@@ -268,4 +268,45 @@ describe("board zoom wiring", () => {
     button("reset").click();
     await settle();
   });
+
+  test("the - + = 0 keys change the level on the board and leave browser combos alone", async () => {
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "-", bubbles: true }));
+    await settle();
+    expect(level()).toBe("0.75");
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "=", bubbles: true }));
+    await settle();
+    expect(level()).toBe("1");
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "+", bubbles: true }));
+    await settle();
+    expect(level()).toBe("1.25");
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "0", bubbles: true }));
+    await settle();
+    expect(level()).toBe("1");
+
+    const metaPlus = new KeyboardEvent("keydown", { key: "+", metaKey: true, bubbles: true, cancelable: true });
+    document.dispatchEvent(metaPlus);
+    await settle();
+    expect(metaPlus.defaultPrevented).toBe(false);
+    expect(level()).toBe("1");
+    const ctrlMinus = new KeyboardEvent("keydown", { key: "-", ctrlKey: true, bubbles: true, cancelable: true });
+    document.dispatchEvent(ctrlMinus);
+    await settle();
+    expect(ctrlMinus.defaultPrevented).toBe(false);
+    expect(level()).toBe("1");
+  });
+
+  test("a palette row changes the level and closes the palette", async () => {
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "+", bubbles: true }));
+    await settle();
+    expect(level()).toBe("1.25");
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true }));
+    const input = $("palette-input") as HTMLInputElement;
+    input.value = "Reset zoom";
+    input.dispatchEvent(new Event("input"));
+    const item = [...document.querySelectorAll("#palette-list .palette-item")].find((b) => b.textContent!.includes("Reset zoom")) as HTMLElement;
+    item.click();
+    await settle();
+    expect($("palette").hidden).toBe(true);
+    expect(level()).toBe("1");
+  });
 });

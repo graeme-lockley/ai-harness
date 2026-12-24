@@ -701,25 +701,29 @@ function applyZoom(next, point = null, persist = true) {
   if (to !== from) scheduleThreads();
 }
 
-$("zoom").addEventListener("click", (e) => {
-  const btn = e.target.closest("button[data-zoom]");
-  if (!btn) return;
+function zoomCommand(action) {
   const board = $("board");
   const point = boardCentre();
-  switch (btn.dataset.zoom) {
-    case "out":
+  switch (action) {
+    case "zoom-out":
       applyZoom(stepZoom(state.zoom, -1), point);
       break;
-    case "in":
+    case "zoom-in":
       applyZoom(stepZoom(state.zoom, 1), point);
       break;
-    case "reset":
+    case "zoom-reset":
       applyZoom(1, point);
       break;
-    case "fit":
+    case "zoom-fit":
       applyZoom(fitZoom(board.clientWidth, $("board-canvas").querySelectorAll(".column").length), point);
       break;
   }
+}
+
+$("zoom").addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-zoom]");
+  if (!btn) return;
+  zoomCommand(`zoom-${btn.dataset.zoom}`);
 });
 
 $("board").addEventListener(
@@ -2629,6 +2633,13 @@ async function choosePaletteItem(item) {
       closePalette();
       focusChat();
       return;
+    case "zoom-in":
+    case "zoom-out":
+    case "zoom-reset":
+    case "zoom-fit":
+      closePalette();
+      zoomCommand(item.data.action);
+      return;
   }
 }
 
@@ -2783,6 +2794,18 @@ document.addEventListener("keydown", async (e) => {
     case "new-card":
       e.preventDefault();
       openNewCardDialog();
+      break;
+    case "zoom-in":
+      e.preventDefault();
+      zoomCommand("zoom-in");
+      break;
+    case "zoom-out":
+      e.preventDefault();
+      zoomCommand("zoom-out");
+      break;
+    case "zoom-reset":
+      e.preventDefault();
+      zoomCommand("zoom-reset");
       break;
     case "help":
       e.preventDefault();

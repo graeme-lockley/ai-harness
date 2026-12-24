@@ -13,6 +13,10 @@ const ACTIONS = [
   { id: "files", label: "Open Files tab", hint: "files" },
   { id: "changes", label: "View Changes", hint: "diff" },
   { id: "quick-open", label: "Quick open file", hint: "open" },
+  { id: "zoom-in", label: "Zoom in", hint: "board" },
+  { id: "zoom-out", label: "Zoom out", hint: "board" },
+  { id: "zoom-reset", label: "Reset zoom", hint: "board" },
+  { id: "zoom-fit", label: "Fit board", hint: "board" },
 ];
 
 const textRank = (text, q) => {

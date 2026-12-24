@@ -33,6 +33,10 @@ describe("paletteItems", () => {
       "files",
       "changes",
       "quick-open",
+      "zoom-in",
+      "zoom-out",
+      "zoom-reset",
+      "zoom-fit",
     ]);
     const blank = paletteItems({ cards, boards, focused: { id: ID } }, "   ");
     expect(blank[0].id).toBe(ID);
@@ -70,6 +74,22 @@ describe("paletteItems", () => {
     expect(byQuery[0]).toMatchObject({ id: "toggle-panel", kind: "action" });
   });
 
+  test("the four zoom rows are searchable board actions", () => {
+    expect(paletteItems({ cards: new Map(), boards: [] }, "zoom").map((i) => i.id)).toEqual([
+      "zoom-in",
+      "zoom-out",
+      "zoom-reset",
+      "zoom-fit",
+    ]);
+    expect(paletteItems({ cards: new Map(), boards: [] }, "fit")[0]).toMatchObject({
+      id: "zoom-fit",
+      kind: "action",
+      label: "Fit board",
+      hint: "board",
+    });
+    expect(paletteItems({ cards: new Map(), boards: [] }, "reset")[0]).toMatchObject({ id: "zoom-reset" });
+  });
+
   test("empty state, missing query, plain object cards and no focused card are handled", () => {
     expect(paletteItems({}, undefined).map((i) => i.id)).toEqual([
       "focus-chat",
@@ -82,6 +102,10 @@ describe("paletteItems", () => {
       "files",
       "changes",
       "quick-open",
+      "zoom-in",
+      "zoom-out",
+      "zoom-reset",
+      "zoom-fit",
     ]);
     expect(paletteItems({ cards: { [ID]: { title: "Only card" } }, boards: [] }, "only")[0]).toMatchObject({
       id: ID,

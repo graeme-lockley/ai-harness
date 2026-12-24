@@ -15,6 +15,9 @@ const BINDINGS = [
   { action: "escape", label: "Close overlay or dialog", display: "Escape", bindings: [{ key: "Escape" }] },
   { action: "toggle-panel", label: "Toggle panel", display: "⌘\\ / Ctrl-\\", bindings: [{ key: "\\", mod: true }] },
   { action: "new-card", label: "New card", display: "n", bindings: [{ key: "n" }] },
+  { action: "zoom-in", label: "Zoom in", display: "+", bindings: [{ key: "+" }, { key: "=" }] },
+  { action: "zoom-out", label: "Zoom out", display: "-", bindings: [{ key: "-" }] },
+  { action: "zoom-reset", label: "Reset zoom", display: "0", bindings: [{ key: "0" }] },
   { action: "help", label: "Keyboard shortcuts", display: "?", bindings: [{ key: "?" }] },
 ];
 
