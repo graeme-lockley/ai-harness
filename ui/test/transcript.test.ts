@@ -9,6 +9,7 @@ import {
   logBodyClass,
   nearBottom,
   relPath,
+  replyTurnHTML,
   toolVerb,
   THOUGHT_CHARS,
   THOUGHT_LINES,
@@ -481,5 +482,152 @@ describe("transcriptHTML", () => {
     expect(html).toContain("done");
     expect(transcriptHTML([], opts)).toBe("");
     expect(transcriptHTML(undefined, opts)).toBe("");
+  });
+});
+
+
+describe("replyTurnHTML", () => {
+  const run = {
+    model: "pi-<model>",
+    started_at: "2026-12-24T04:00:00Z",
+    ended_at: "2026-12-24T04:02:00Z",
+    outcome: "ok",
+  };
+  const entries = [
+    { at: "2026-12-24T04:00:10Z", kind: "thinking", text: "plan the work" },
+    {
+      at: "2026-12-24T04:00:20Z",
+      kind: "tool",
+      name: "read",
+      args: { path: "a.ts" },
+      started_at: "2026-12-24T04:00:20Z",
+      ended_at: "2026-12-24T04:00:21Z",
+      result: "ok",
+      error: false,
+    },
+    { at: "2026-12-24T04:00:30Z", kind: "text", text: "## Done\n\nSee 4f8496df-1111-2222-3333-444444444444" },
+    { at: "2026-12-24T04:02:00Z", kind: "settled" },
+  ];
+
+  test("renders an ended run as one answer-only turn with header, collapsed work and markdown answer", () => {
+    const html = replyTurnHTML(entries, run, { showThinking: true, showToolResults: true });
+    expect(html).toContain('class="entry turn"');
+    expect(html).not.toContain("chat-user");
+    expect(html).toContain('<span class="turn-mark">π</span>');
+    expect(html).toContain('<span class="turn-model">pi-&lt;model&gt;</span>');
+    expect(html).toMatch(/<span class="turn-time" title="[^"]+">\d\d:\d\d<\/span>/);
+    expect(html).toContain('<span class="turn-duration">2m 00s</span>');
+    expect(html).toContain('<span class="turn-outcome">ok</span>');
+    expect(html).toContain('class="run-state ok"');
+    expect(html).toContain('<details class="turn-work" data-turn-work>');
+    expect(html).not.toContain('data-turn-work open');
+    expect(html).toContain('<summary class="turn-summary">Worked through 2 steps · read 1 file</summary>');
+    expect(html).toContain("plan the work");
+    expect(html).toContain('<summary class="tool-group-label">Read 1 file</summary>');
+    expect(html).toContain("<h2>Done</h2>");
+    expect(html).not.toContain('class="gutter"');
+    expect(html).not.toContain("answer-copy");
+    expect(html).not.toContain("answer-open-card");
+    expect(html).not.toContain("data-stop-session");
+  });
+
+  test("keeps Chat answer actions opt-in and never renders a user bubble from mixed entries", () => {
+    const index = new Map([["4f8496df-1111-2222-3333-444444444444", { title: "Stuck card" }]]);
+    const html = replyTurnHTML(
+      [{ kind: "user", text: "operator bubble" }, ...entries],
+      run,
+      { actions: true, cardIndex: index },
+    );
+    expect(html).not.toContain("operator bubble");
+    expect(html).not.toContain("chat-user");
+    expect(html).toContain('data-copy-answer="## Done\n\nSee 4f8496df-1111-2222-3333-444444444444"');
+    expect(html).toContain("answer-open-card");
+  });
+
+  test("opens the work fold on a real tool error and keeps filters inside it", () => {
+    const html = replyTurnHTML(
+      [
+        { at: "2026-12-24T04:00:10Z", kind: "thinking", text: "hidden thought" },
+        {
+          at: "2026-12-24T04:00:20Z",
+          kind: "tool",
+          name: "read",
+          args: { path: "missing.ts" },
+          started_at: "2026-12-24T04:00:20Z",
+          ended_at: "2026-12-24T04:00:21Z",
+          result: "ENOENT",
+          error: true,
+        },
+        { at: "2026-12-24T04:02:00Z", kind: "settled", aborted: true },
+      ],
+      { ...run, outcome: "interrupted" },
+      { showThinking: false },
+    );
+    expect(html).toContain('<details class="turn-work" data-turn-work open>');
+    expect(html).toContain('<details class="tool-group" open>');
+    expect(html).not.toContain("hidden thought");
+    expect(html).toContain('<span class="turn-aborted">aborted</span>');
+    expect(html).toContain('<span class="run-state bad"');
+  });
+
+  test("renders a live run with current activity, elapsed, folded work and streaming answer", () => {
+    const liveEntries = [
+      { at: "2026-12-24T04:00:01Z", kind: "thinking", text: "reading" },
+      { at: "2026-12-24T04:00:03Z", kind: "text", text: "partial answer" },
+      {
+        at: "2026-12-24T04:00:02Z",
+        kind: "tool",
+        name: "bash",
+        args: { command: "harness logs 4f8496df -f" },
+        started_at: "2026-12-24T04:00:02Z",
+      },
+    ];
+    const html = replyTurnHTML(
+      liveEntries,
+      { model: "pi", started_at: "2026-12-24T04:00:00Z" },
+      { live: true, now: Date.parse("2026-12-24T04:00:45Z") },
+    );
+    expect(html).toContain('class="entry turn live"');
+    expect(html).not.toContain("chat-user");
+    expect(html).toContain('<details class="turn-live-steps" data-turn-work>');
+    expect(html).toContain('<span class="turn-live-activity">Running harness logs 4f8496df -f</span>');
+    expect(html).toContain('<span class="turn-live-elapsed">45s</span>');
+    expect(html).toContain('class="turn-answer streaming"');
+    expect(html).toContain("partial answer");
+    expect(html).not.toContain("data-stop-session");
+    expect(html).not.toContain("answer-copy");
+  });
+
+  test("falls back safely for missing meta, entries, invalid timestamps and default opts", () => {
+    const empty = replyTurnHTML(undefined as any);
+    expect(empty).toContain('<span class="turn-mark">π</span>');
+    expect(empty).not.toContain("turn-model");
+    expect(empty).not.toContain("turn-time");
+    expect(empty).not.toContain("turn-duration");
+    expect(empty).not.toContain("turn-work");
+    expect(empty).not.toContain("turn-answer");
+    expect(empty).not.toContain("chat-user");
+
+    const invalid = replyTurnHTML(
+      [{ at: "bad", kind: "text", text: "still shown" }],
+      { started_at: "bad", ended_at: "also-bad", outcome: "mystery" },
+    );
+    expect(invalid).not.toContain("turn-time");
+    expect(invalid).not.toContain("turn-duration");
+    expect(invalid).toContain('<span class="turn-outcome">mystery</span>');
+    expect(invalid).not.toContain("run-state");
+    expect(invalid).toContain("still shown");
+
+    const liveNoElapsed = replyTurnHTML([], { started_at: "bad" }, { live: true, now: Date.parse("2026-12-24T04:00:45Z") });
+    expect(liveNoElapsed).toContain("Thinking");
+    expect(liveNoElapsed).not.toContain("turn-live-elapsed");
+
+    const settledNoAt = replyTurnHTML(
+      [{ kind: "text", text: "answer" }, { kind: "settled", aborted: true }],
+      null,
+      { actions: true },
+    );
+    expect(settledNoAt).toContain("answer");
+    expect(settledNoAt).toContain("turn-aborted");
   });
 });

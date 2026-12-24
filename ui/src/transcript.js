@@ -4,7 +4,18 @@ import { formatElapsed } from "./elapsed";
 import { esc } from "./html";
 import { icon } from "./icons";
 import { renderMarkdown } from "./markdown";
-import { formatStamp } from "./runs";
+import { formatStamp, runMark } from "./runs";
+import {
+  answerActionsHTML,
+  answerText,
+  clockTime,
+  groupHTML,
+  liveActivity,
+  liveElapsed,
+  summaryText,
+  turnDuration,
+  turnsOf,
+} from "./turns";
 
 const TOOL_ICONS = {
   bash: "terminal",
@@ -92,6 +103,128 @@ export function keyArg(args) {
     if (typeof value === "string" && value !== "") return relPath(value);
   }
   return "";
+}
+
+const EMPTY_COUNTS = { steps: 0, filesRead: 0, commandsRun: 0, exitsNonZero: 0 };
+
+function replyDuration(turn, meta) {
+  if (meta.started_at && meta.ended_at) {
+    const start = Date.parse(meta.started_at);
+    const end = Date.parse(meta.ended_at);
+    if (!Number.isNaN(start) && !Number.isNaN(end)) return formatElapsed(end - start);
+  }
+  return turnDuration(turn);
+}
+
+function replyHeaderHTML(turn, meta, model) {
+  const bits = [`<span class="turn-mark">π</span>`];
+  if (model) bits.push(`<span class="turn-model">${esc(model)}</span>`);
+  const startedAt = meta.started_at || turn?.startAt;
+  const clock = clockTime(startedAt);
+  if (clock) {
+    const exact = formatStamp(new Date(Date.parse(startedAt)));
+    bits.push(`<span class="turn-time" title="${esc(exact)}">${esc(clock)}</span>`);
+  }
+  const duration = replyDuration(turn, meta);
+  if (duration) bits.push(`<span class="turn-duration">${esc(duration)}</span>`);
+  if (meta.ended_at && meta.outcome) {
+    bits.push(`<span class="turn-outcome">${esc(meta.outcome)}</span>`);
+    const mark = runMark(meta);
+    if (mark) bits.push(mark);
+  }
+  if (turn?.aborted) bits.push(`<span class="turn-aborted">aborted</span>`);
+  return `<div class="turn-head">${bits.join(` <span class="turn-sep">·</span> `)}</div>`;
+}
+
+function emptyReplyTurn(meta) {
+  return {
+    index: 0,
+    user: null,
+    entries: [],
+    settled: null,
+    groups: [],
+    counts: { ...EMPTY_COUNTS },
+    startAt: meta.started_at || "",
+    replyStartAt: null,
+    endAt: null,
+    aborted: false,
+    hasToolError: false,
+    answerText: "",
+  };
+}
+
+function replyTurnOf(entries, meta, showThinking) {
+  const list = Array.isArray(entries)
+    ? entries.filter((entry) => entry && !entry.truncated && entry.kind !== "user")
+    : [];
+  const settled = [...list].reverse().find((entry) => entry.kind === "settled") || null;
+  const replies = list.filter((entry) => entry.kind !== "settled");
+  const turn = turnsOf(replies, { showThinking })[0] || emptyReplyTurn(meta);
+  if (settled) {
+    const last = turn.entries[turn.entries.length - 1];
+    turn.settled = settled;
+    turn.aborted = settled.aborted === true;
+    turn.endAt = settled.at ?? last?.at ?? null;
+  }
+  if (meta.started_at) turn.startAt = meta.started_at;
+  return turn;
+}
+
+// replyPartsHTML is the single answer-only turn renderer shared by Chat and the Log Summary
+// view: quiet header, folded or live work steps and answer text, with no operator bubble.
+export function replyPartsHTML(turn, meta = {}, opts = {}) {
+  const m = meta || {};
+  const o = opts || {};
+  const {
+    userHTML,
+    model: optModel = "",
+    now = Date.now(),
+    live = false,
+    actions = false,
+    ...rest
+  } = o;
+  const showThinking = rest.showThinking ?? true;
+  const showToolResults = rest.showToolResults ?? true;
+  const rowOpts = { ...rest, showThinking, showToolResults, showGutter: false };
+  const model = m.model || optModel;
+  const head = replyHeaderHTML(turn || {}, m, model);
+  const summary = summaryText(turn?.counts);
+  const groups = Array.isArray(turn?.groups) ? turn.groups : [];
+  const expanded = turn?.hasToolError ? " open" : "";
+  const steps = groups.map((group) => groupHTML(group, rowOpts)).join("");
+  let body = "";
+  if (live) {
+    const elapsed = liveElapsed(turn, now);
+    const elapsedHTML = elapsed
+      ? ` <span class="turn-sep">·</span> <span class="turn-live-elapsed">${esc(elapsed)}</span>`
+      : "";
+    const stop = actions ? `<button class="ghost turn-stop" type="button" data-stop-session>Stop</button>` : "";
+    body = `<div class="turn-live-row"><details class="turn-live-steps" data-turn-work${expanded}><summary class="turn-live-line"><span class="turn-live-dot" aria-hidden="true"></span><span class="turn-live-activity">${esc(liveActivity(turn))}</span>${elapsedHTML}</summary><div class="turn-steps">${steps}</div></details>${stop}</div>`;
+  } else if (summary) {
+    body = `<details class="turn-work" data-turn-work${expanded}><summary class="turn-summary">${esc(summary)}</summary><div class="turn-steps">${steps}</div></details>`;
+  }
+  const answers = Array.isArray(turn?.entries)
+    ? turn.entries
+        .filter((entry) => entry?.kind === "text")
+        .map((entry) => entryHTML(entry, rowOpts))
+        .join("")
+    : "";
+  const actionHTML = actions ? answerActionsHTML(answerText(turn), rowOpts.cardIndex) : "";
+  const answer = answers ? `<div class="turn-answer${live ? " streaming" : ""}">${answers}${actionHTML}</div>` : "";
+  return `<div class="turn-reply">${head}${body}${answer}</div>`;
+}
+
+// replyTurnHTML renders an agent run as one Chat-style answer turn without a user bubble.
+// `meta` accepts a run-shaped object (model, started_at, ended_at, outcome); Log passes the
+// selected run and opts.actions defaults to false so Chat-only Copy / Open card chrome stays out.
+export function replyTurnHTML(entries, meta = {}, opts = {}) {
+  const m = meta || {};
+  const o = opts || {};
+  const showThinking = o.showThinking ?? true;
+  const turn = replyTurnOf(entries, m, showThinking);
+  const live = o.live === true;
+  const cls = `entry turn${live ? " live" : ""}`;
+  return `<div class="${cls}">${replyPartsHTML(turn, m, { ...o, live, actions: o.actions === true })}</div>`;
 }
 
 // logBodyClass is #d-log's class for a log format: a transcript timeline or terminal text.

@@ -276,8 +276,8 @@ describe("turnHTML and groupHTML", () => {
     expect(html).toContain('<span class="turn-model">pi-&lt;model&gt;</span>');
     expect(html).toMatch(/<span class="turn-time" title="[^"]+">\d\d:\d\d<\/span>/);
     expect(html).toContain('<span class="turn-duration">1m 00s</span>');
-    expect(html).toContain('<details class="turn-work">');
-    expect(html).not.toContain('<details class="turn-work" open>');
+    expect(html).toContain('<details class="turn-work" data-turn-work>');
+    expect(html).not.toContain('<details class="turn-work" data-turn-work open>');
     expect(html).toContain('<summary class="turn-summary">Worked through 6 steps · read 2 files · ran 2 commands · 2 exited non-zero</summary>');
     expect(html).toContain("plan the work");
     expect(html).toContain('<summary class="tool-group-label">Read 2 files</summary>');
@@ -319,11 +319,11 @@ describe("turnHTML and groupHTML", () => {
     ]);
     const open = turnHTML(errored);
     expect(errored.hasToolError).toBe(true);
-    expect(open).toContain('<details class="turn-work" open>');
+    expect(open).toContain('<details class="turn-work" data-turn-work open>');
     expect(open).toContain('<details class="tool-group" open>');
     const exitOnly = settled();
     expect(turnHTML(exitOnly)).not.toContain('<details class="tool-group" open>');
-    expect(turnHTML(exitOnly)).toContain('<details class="turn-work">');
+    expect(turnHTML(exitOnly)).toContain('<details class="turn-work" data-turn-work>');
   });
 
   test("groupHTML handles non-tool and tool groups, missing entries and thinking/error rows", () => {
@@ -362,7 +362,7 @@ describe("liveActivity and liveTurnHTML", () => {
     expect(html).toContain('class="entry turn live"');
     expect(html).toContain('class="entry chat-user"');
     expect(html).toContain('<span class="turn-model">pi</span>');
-    expect(html).toContain('<details class="turn-live-steps">');
+    expect(html).toContain('<details class="turn-live-steps" data-turn-work>');
     expect(html).toContain('<span class="turn-live-activity">Running harness logs 4f8496df -f</span>');
     expect(html).toContain('<span class="turn-live-elapsed">45s</span>');
     expect(html).toContain('data-stop-session>Stop</button>');

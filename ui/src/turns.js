@@ -3,8 +3,7 @@
 // entries itself.
 import { formatElapsed } from "./elapsed";
 import { depMatch, esc } from "./html";
-import { formatStamp } from "./runs";
-import { entryHTML, keyArg, toolExit, toolVerb } from "./transcript";
+import { entryHTML, keyArg, replyPartsHTML, toolExit, toolVerb } from "./transcript";
 
 const SYSTEM_KINDS = new Set(["error", "retry", "stderr", "note"]);
 const NOUNS = {
@@ -214,20 +213,6 @@ export function groupHTML(group, opts = {}) {
   return entries.map((entry) => entryHTML(entry, rowOpts)).join("");
 }
 
-function headerHTML(turn, model) {
-  const bits = [`<span class="turn-mark">π</span>`];
-  if (model) bits.push(`<span class="turn-model">${esc(model)}</span>`);
-  const clock = clockTime(turn?.startAt);
-  if (clock) {
-    const exact = formatStamp(new Date(Date.parse(turn.startAt)));
-    bits.push(`<span class="turn-time" title="${esc(exact)}">${esc(clock)}</span>`);
-  }
-  const duration = turnDuration(turn);
-  if (duration) bits.push(`<span class="turn-duration">${esc(duration)}</span>`);
-  if (turn?.aborted) bits.push(`<span class="turn-aborted">aborted</span>`);
-  return `<div class="turn-head">${bits.join(` <span class="turn-sep">·</span> `)}</div>`;
-}
-
 // answerCardId finds the first card id or unique prefix named in an answer that resolves in the
 // board index, so the answer can offer Open card without guessing.
 export function answerCardId(md, index = new Map()) {
@@ -252,32 +237,18 @@ export function answerActionsHTML(text, cardIndex = new Map()) {
   return `<div class="answer-actions"><button class="answer-copy" type="button" data-copy-answer="${esc(raw)}">Copy</button>${open}</div>`;
 }
 
-// turnHTML renders one completed turn: optional operator bubble, a quiet Pi header, folded work
-// with its summary, and the answer below. All transcript rows drop the time gutter.
+// turnHTML renders one completed Chat turn: the optional operator bubble around the shared
+// answer-only reply builder, with Copy / Open card actions enabled for Chat.
 export function turnHTML(turn, opts = {}) {
   if (!turn) return "";
   const {
     userHTML = defaultUserHTML,
     model = "",
+    actions = true,
     ...entryOpts
   } = opts || {};
   const bubble = turn.user ? userHTML(turn.user) : "";
-  const head = headerHTML(turn, model);
-  const summary = summaryText(turn.counts);
-  const groups = Array.isArray(turn.groups) ? turn.groups : [];
-  const expanded = turn.hasToolError ? " open" : "";
-  const work = summary
-    ? `<details class="turn-work"${expanded}><summary class="turn-summary">${esc(summary)}</summary><div class="turn-steps">${groups.map((group) => groupHTML(group, entryOpts)).join("")}</div></details>`
-    : "";
-  const answers = Array.isArray(turn.entries)
-    ? turn.entries
-        .filter((entry) => entry?.kind === "text")
-        .map((entry) => entryHTML(entry, { ...entryOpts, showGutter: false }))
-        .join("")
-    : "";
-  const actions = answerActionsHTML(answerText(turn), entryOpts.cardIndex);
-  const answer = answers ? `<div class="turn-answer">${answers}${actions}</div>` : "";
-  return `<div class="entry turn">${bubble}<div class="turn-reply">${head}${work}${answer}</div></div>`;
+  return `<div class="entry turn">${bubble}${replyPartsHTML(turn, { model }, { ...entryOpts, actions })}</div>`;
 }
 
 // liveActivity names what the live turn is doing right now for its single activity line.
@@ -291,30 +262,17 @@ export function liveActivity(turn) {
   return "Thinking";
 }
 
-// liveTurnHTML renders an unfinished turn while Pi works: one current-activity line with
-// elapsed time and Stop, all streamed steps folded inside it, and streaming answer text below.
+// liveTurnHTML renders an unfinished Chat turn: the operator bubble around the shared reply
+// builder with its live activity line and Chat-only Stop control.
 export function liveTurnHTML(turn, opts = {}) {
   if (!turn) return "";
   const {
     userHTML = defaultUserHTML,
     model = "",
     now = Date.now(),
+    actions = true,
     ...entryOpts
   } = opts || {};
   const bubble = turn.user ? userHTML(turn.user) : "";
-  const head = headerHTML(turn, model);
-  const elapsed = liveElapsed(turn, now);
-  const elapsedHTML = elapsed
-    ? ` <span class="turn-sep">·</span> <span class="turn-live-elapsed">${esc(elapsed)}</span>`
-    : "";
-  const live = `<div class="turn-live-row"><details class="turn-live-steps"><summary class="turn-live-line"><span class="turn-live-dot" aria-hidden="true"></span><span class="turn-live-activity">${esc(liveActivity(turn))}</span>${elapsedHTML}</summary><div class="turn-steps">${(Array.isArray(turn.groups) ? turn.groups : []).map((group) => groupHTML(group, entryOpts)).join("")}</div></details><button class="ghost turn-stop" type="button" data-stop-session>Stop</button></div>`;
-  const answers = Array.isArray(turn.entries)
-    ? turn.entries
-        .filter((entry) => entry?.kind === "text")
-        .map((entry) => entryHTML(entry, { ...entryOpts, showGutter: false }))
-        .join("")
-    : "";
-  const actions = answerActionsHTML(answerText(turn), entryOpts.cardIndex);
-  const answer = answers ? `<div class="turn-answer streaming">${answers}${actions}</div>` : "";
-  return `<div class="entry turn live">${bubble}<div class="turn-reply">${head}${live}${answer}</div></div>`;
+  return `<div class="entry turn live">${bubble}${replyPartsHTML(turn, { model }, { ...entryOpts, now, live: true, actions })}</div>`;
 }
