@@ -44,9 +44,14 @@ describe("file tab modes and helpers", () => {
     expect(languageFor("sh")).toBe("shell");
     expect(languageFor("yaml")).toBe("yaml");
     expect(languageFor("json")).toBe("json");
+    expect(languageFor("jsonl")).toBe("json");
     expect(languageFor("md")).toBe("markdown");
     expect(languageFor("html")).toBe("html");
     expect(languageFor("css")).toBe("css");
+    expect(languageFor("sql")).toBe("sql");
+    expect(languageFor("toml")).toBe("toml");
+    expect(languageFor("c")).toBe("c");
+    expect(languageFor("h")).toBe("c");
     expect(languageFor("unknown")).toBe("plaintext");
   });
 

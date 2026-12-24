@@ -1,6 +1,7 @@
 import { esc } from "./html.js";
 import { renderMarkdown } from "./markdown.js";
 import { rawFileURL } from "./session.js";
+import { languageFor } from "./languages.js";
 
 // RASTER_EXTS represents images that can be rendered inline safely via <img>.
 const RASTER_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico"]);
@@ -29,45 +30,8 @@ export function isPDF(path = "") {
   return PDF_EXTS.has(extOf(path));
 }
 
-// languageFor maps file extensions to CodeMirror / editor language identifiers.
-export function languageFor(ext = "") {
-  const e = (ext || "").toLowerCase();
-  switch (e) {
-    case "js":
-    case "mjs":
-    case "cjs":
-      return "javascript";
-    case "ts":
-    case "mts":
-    case "cts":
-      return "typescript";
-    case "json":
-      return "json";
-    case "html":
-    case "htm":
-      return "html";
-    case "css":
-      return "css";
-    case "py":
-      return "python";
-    case "go":
-      return "go";
-    case "rs":
-      return "rust";
-    case "sh":
-    case "bash":
-    case "zsh":
-      return "shell";
-    case "yaml":
-    case "yml":
-      return "yaml";
-    case "md":
-    case "markdown":
-      return "markdown";
-    default:
-      return "plaintext";
-  }
-}
+// Re-export languageFor from languages.js so existing filetab call sites stay put.
+export { languageFor };
 
 // modeFor determines the active display mode for a file:
 // returns "formatted" | "image" | "pdf" | "binary" | "raw" | "diff" | "edit"
