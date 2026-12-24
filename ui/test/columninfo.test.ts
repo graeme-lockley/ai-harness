@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { columnInfoHTML } from "../src/columninfo";
+import { columnInfoHTML, infoRect } from "../src/columninfo";
 
 const cardRef = (id: string) => ({ id, title: id, priority: "normal" });
 
@@ -279,5 +279,77 @@ describe("columnInfoHTML", () => {
     expect(html).toContain("&lt;i&gt;g&lt;/i&gt;");
     expect(html).toContain("&lt;script&gt;field &amp; &quot;q&quot;&lt;/script&gt;");
     expect(html).toContain("&lt;script&gt;when &amp; &quot;q&quot;&lt;/script&gt;");
+  });
+});
+
+const box = (left: number, right: number, top: number, bottom: number) => ({ left, right, top, bottom });
+
+describe("infoRect", () => {
+  test("defaults place below an anchor with room and use a 760px width", () => {
+    expect(infoRect(box(100, 300, 100, 130), { width: 1000, height: 800 })).toEqual({
+      left: 100,
+      top: 136,
+      width: 760,
+      maxHeight: 648,
+    });
+  });
+
+  test("flips inward at the right edge", () => {
+    expect(infoRect(box(700, 900, 100, 130), { width: 1000, height: 800 })).toEqual({
+      left: 140,
+      top: 136,
+      width: 760,
+      maxHeight: 648,
+    });
+  });
+
+  test("clamps to the left and right gutters", () => {
+    expect(infoRect(box(0, 30, 100, 130), { width: 1000, height: 800 }).left).toBe(16);
+    expect(infoRect(box(900, 1005, 100, 130), { width: 1000, height: 800 }).left).toBe(224);
+  });
+
+  test("shrinks to the viewport minus two gutters on a narrow view", () => {
+    expect(infoRect(box(100, 200, 100, 130), { width: 600, height: 800 })).toEqual({
+      left: 16,
+      top: 136,
+      width: 568,
+      maxHeight: 648,
+    });
+    expect(infoRect(box(100, 200, 100, 130), { width: 300, height: 800 }).width).toBe(268);
+  });
+
+  test("flips above when the bottom is cramped", () => {
+    expect(infoRect(box(100, 300, 300, 330), { width: 1000, height: 400 })).toEqual({
+      left: 100,
+      top: 16,
+      width: 760,
+      maxHeight: 278,
+    });
+  });
+
+  test("honours the minHeight floor when neither side has room", () => {
+    expect(infoRect(box(100, 300, 200, 230), { width: 1000, height: 300 })).toEqual({
+      left: 100,
+      top: 16,
+      width: 760,
+      maxHeight: 200,
+    });
+    expect(infoRect(box(100, 300, 120, 150), { width: 1000, height: 350 })).toEqual({
+      left: 100,
+      top: 156,
+      width: 760,
+      maxHeight: 200,
+    });
+  });
+
+  test("honours custom width, gutter, gap and minHeight options", () => {
+    expect(
+      infoRect(box(100, 200, 100, 130), { width: 500, height: 400 }, { width: 300, gutter: 10, gap: 4, minHeight: 100 }),
+    ).toEqual({
+      left: 100,
+      top: 134,
+      width: 300,
+      maxHeight: 256,
+    });
   });
 });

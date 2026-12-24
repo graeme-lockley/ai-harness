@@ -137,3 +137,19 @@ export function columnInfoHTML(col, { entry = false } = {}) {
   const main = gatesHTML(d.gates);
   return `${head}<div class="ci-body"><div class="ci-rail">${rail}</div><div class="ci-main">${main}</div></div>`;
 }
+
+// infoRect keeps the fixed popover inside the viewport: shrink to the 16px gutters on narrow
+// screens, flip inward at the right edge, clamp to the gutter bounds, then choose the roomier
+// side (preferring below when it clears minHeight).
+export function infoRect(anchor, view, { width = 760, gutter = 16, gap = 6, minHeight = 200 } = {}) {
+  const w = Math.min(width, view.width - gutter * 2);
+  let left = anchor.left;
+  if (left + w > view.width - gutter) left = anchor.right - w;
+  left = Math.max(gutter, Math.min(left, view.width - gutter - w));
+  const below = view.height - (anchor.bottom + gap) - gutter;
+  const above = anchor.top - gap - gutter;
+  const fitsBelow = below >= minHeight || below >= above;
+  const maxHeight = Math.max(minHeight, fitsBelow ? below : above);
+  const top = fitsBelow ? anchor.bottom + gap : Math.max(gutter, anchor.top - gap - maxHeight);
+  return { left, top, width: w, maxHeight };
+}
