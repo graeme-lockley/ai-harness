@@ -51,6 +51,7 @@ two-word command name (hyphenate it as `harness-server`) — a docs guard reject
 | `ui/src/card.js` | Pure card-face vocabulary and fact gems | `subOf`, `face`, `factEntries`, `shortBranch`, `truncate` | `bun test` pure | no DOM/markup |
 | `ui/src/chat.js` | Chat composer, draft persistence, slash command parsing, completion, history and row rendering | `draftKey`, `loadDraft`, `saveDraft`, `parseSlash`, `slashCompletions`, `composerMode`, `messageBody`, `historyPush`, `historyRecall`, `unreadCue`, `chatUserHTML`, `chatEntryHTML`, `truncatedRow` | `bun test` pure | 100% coverage, no DOM |
 | `ui/src/chatmodel.js` | Chat header model select state and option markup | `chatModelState`, `chatModelOptionsHTML` | `ui/test/chatmodel.test.ts` pure | 100% coverage, no DOM |
+| `ui/src/codemirror-languages.js` | Language id to CodeMirror extension map, including Go, Rust, SQL, C/C++ and stream-parsed shell/YAML/TOML | `extensionForLanguage` | exercised through `editor`/bundle tests | imported only by `ui/src/editor-entry.js` so parser packages stay out of `app.js` |
 | `ui/src/closed.js` | Pure Closed panel-tab vocabulary: count, ranked filter, shell and body markup | `closedCount`, `closedRows`, `closedShellHTML`, `closedBodyHTML` | `bun test` pure | reuses `cardRank`; DOM wiring lives in `main.js` |
 | `ui/src/column.js` | Pure column vocabulary for the board header | `displayName`, `actionMark`, `fill`, `gateSummary`, `wipText`, `SUB_ICON` | `bun test` pure | no per-board table |
 | `ui/src/confirm.js` | In-app confirmation vocabulary | `confirmSpec` | `bun test` pure | `main.js` owns the dialog loop |
@@ -58,7 +59,7 @@ two-word command name (hyphenate it as `harness-server`) — a docs guard reject
 | `ui/src/diagrams.js` | Lazy Mermaid loading and rendering | `makeDiagrams` | injected loader in `bun test` | memoises the library; strict security level |
 | `ui/src/drawer.js` | DOM-free builders for the card tab face | card tab string builders | `bun test` pure | `main.js` injects and wires |
 | `ui/src/editor.js` | Lazy CodeMirror loading and editor controller seam | `makeEditor`, `editorSpec` | injected loader in `bun test` | memoises chunk; textarea fallback |
-| `ui/src/editor-entry.js` | Lazy CodeMirror chunk entry, explicit language map | entry module | exercised via bundle/editor tests | separate chunk so boards/files skipping the editor never load it |
+| `ui/src/editor-entry.js` | Lazy CodeMirror chunk entry over the shared language map | entry module | exercised via bundle/editor tests | separate chunk so boards/files skipping the editor never load it |
 | `ui/src/edits.js` | Unsaved-edit guard and per-tab editor view | `DISCARD`, `dirty`, `guard`, `editView` | `bun test` pure | decision lives here, not in DOM wiring |
 | `ui/src/elapsed.js` | Elapsed-time rules and formatting with explicit clock | `timedRun`, `elapsedText`, `formatElapsed` | `bun test` pure | pass the clock, never `Date.now` in logic |
 | `ui/src/files.js` | Files-tab tree and Changes-view vocabulary | `treeNodes`, `filtered`, `gitMark`, `treeHTML`, `changesHTML` | `bun test` pure | lazy expand, porcelain marks, inline diffs |

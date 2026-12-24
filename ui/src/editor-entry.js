@@ -2,36 +2,11 @@
 // It bundles CodeMirror 6 with explicit language extensions and search.
 import { basicSetup, EditorView } from "codemirror";
 import { EditorState, Compartment } from "@codemirror/state";
-import { javascript } from "@codemirror/lang-javascript";
-import { json } from "@codemirror/lang-json";
-import { html } from "@codemirror/lang-html";
-import { css } from "@codemirror/lang-css";
-import { python } from "@codemirror/lang-python";
-import { markdown } from "@codemirror/lang-markdown";
 import { openSearchPanel } from "@codemirror/search";
+import { extensionForLanguage } from "./codemirror-languages.js";
 
 const languageCompartment = new Compartment();
 const readOnlyCompartment = new Compartment();
-
-function extensionForLanguage(lang) {
-  switch (lang) {
-    case "javascript":
-    case "typescript":
-      return javascript({ typescript: lang === "typescript" });
-    case "json":
-      return json();
-    case "html":
-      return html();
-    case "css":
-      return css();
-    case "python":
-      return python();
-    case "markdown":
-      return markdown();
-    default:
-      return [];
-  }
-}
 
 export function createEditor(parent, { content = "", language = "plaintext", readOnly = false, onUpdate = null }) {
   const updateListener = EditorView.updateListener.of((update) => {
