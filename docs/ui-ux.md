@@ -1225,8 +1225,8 @@ Out of scope for this document to land; constraints for whoever does:
   (`chatUserHTML` renders the operator's pine bubble and `chatEntryHTML` remains
   the flat row helper). `ui/src/turns.js` owns the turn model: grouping entries
   into turns and steps (`stepsOf`, `turnsOf`), counts and labels (`summaryText`,
-  `groupLabel`, `groupHTML`), quiet headers and clock text (`headerHTML`,
-  `turnHTML`, `clockTime`, `turnDuration`, `liveElapsed`), the live turn line
+  `groupLabel`, `groupHTML`), quiet Chat turns around the shared reply builder
+  (`turnHTML`, `clockTime`, `turnDuration`, `liveElapsed`), the live turn line
   (`liveActivity`, `liveTurnHTML`) and answer actions (`answerCardId`,
   `answerActionsHTML`). `ui/src/session.js` holds the session view model and
   model list helpers. `ui/src/keys.js` binds `⌘L` / `Ctrl-L` to `focus-chat`,
