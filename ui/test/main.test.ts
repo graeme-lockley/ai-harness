@@ -36,6 +36,9 @@ const BOARD = {
 };
 
 const requests: string[] = [];
+const modelRequests: { path: string; method: string; body: unknown }[] = [];
+let healthModels = ["fast", "reasoning"];
+let modelFailure: string | null = null;
 const sockets: string[] = [];
 const copied: string[] = [];
 let activeRuns: unknown[] = [];
@@ -45,7 +48,7 @@ let savedClipboard: PropertyDescriptor | undefined;
 const route = (path: string): unknown => {
   if (path === "/api/boards") return { projects: [{ name: PROJECT, boards: [{ id: "build" }] }] };
   if (path.startsWith("/api/boards?")) return { seq: 1, projects: [{ name: PROJECT, boards: [BOARD] }] };
-  if (path === "/api/health") return { models: ["fast", "reasoning"], agents: { slots: 1, held: 0, running: [] } };
+  if (path === "/api/health") return { models: healthModels, agents: { slots: 1, held: 0, running: [] } };
   if (path === `/api/cards/${ID}`) return CARD;
   if (path === `/api/cards/${ID}/runs`) return { runs: closedRuns };
   if (path === `/api/cards/${ACTIVE}`) return ACTIVE_CARD;
@@ -134,11 +137,27 @@ beforeAll(async () => {
   localStorage.clear();
   localStorage.setItem(`harness:panel:${PROJECT}`, JSON.stringify({ open: true, width: null, tabIds: ["chat"], active: null }));
   localStorage.setItem(`harness:zoom:${PROJECT}`, JSON.stringify({ zoom: 1.25 }));
-  globalThis.fetch = (async (input: string) => {
+  globalThis.fetch = (async (input: string, init?: RequestInit) => {
     const path = new URL(input, "http://localhost:8742").pathname + (String(input).includes("?") ? `?${String(input).split("?")[1]}` : "");
     requests.push(path);
     if (abortFailure && path.startsWith("/api/session/abort")) {
       return Response.json({ error: { code: "abort_failed", message: abortFailure } }, { status: 500 });
+    }
+    if (init?.method === "PUT" && path.startsWith("/api/session/model?")) {
+      const body = init.body ? JSON.parse(String(init.body)) : {};
+      modelRequests.push({ path, method: init.method, body });
+      if (modelFailure) {
+        return Response.json({ error: { code: "model_failed", message: modelFailure } }, { status: 500 });
+      }
+      return Response.json({
+        project: PROJECT,
+        live: true,
+        busy: false,
+        model: body.model,
+        branch: "main",
+        dirty: 0,
+        files: [],
+      });
     }
     const body = route(path);
     return body === null ? new Response("not found", { status: 404 }) : Response.json(body);
@@ -1018,6 +1037,101 @@ describe("project panel wiring", () => {
     expect(selected()).toEqual(["chat"]);
     expect(shown()).toEqual(["chat-tab"]);
     await clickTab("chat");
+  });
+});
+
+describe("chat model select wiring", () => {
+  const sessionWS = () => live.filter((s) => s.path === "/ws/session").at(-1)!;
+  const status = (model: string) => ({ project: PROJECT, live: true, busy: false, model, branch: "main", dirty: 0, files: [] });
+  const select = () => $("chat-model") as HTMLSelectElement;
+  const modelCalls = () => modelRequests.filter((r) => r.path.startsWith("/api/session/model?project="));
+
+  test("the chat header shows the configured models in a select left of the connection pill", async () => {
+    const ws = sessionWS();
+    ws.onopen?.();
+    ws.push({ type: "status", ts: "2026-12-24T04:20:00Z", data: status("reasoning") });
+    await settle();
+    const el = select();
+    expect(el.tagName).toBe("SELECT");
+    expect(el.hidden).toBe(false);
+    expect(Array.from(el.options).map((o) => o.value)).toEqual(["fast", "reasoning"]);
+    expect(el.value).toBe("reasoning");
+    expect(el.previousElementSibling!.className).toBe("chat-spacer");
+    expect(el.nextElementSibling!.id).toBe("chat-conn");
+  });
+
+  test("choosing a model PUTs the session model endpoint and takes the new model from the returned status", async () => {
+    const before = modelCalls().length;
+    const el = select();
+    el.value = "fast";
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+    const calls = modelCalls();
+    expect(calls).toHaveLength(before + 1);
+    expect(calls.at(-1)!.method).toBe("PUT");
+    expect(calls.at(-1)!.path).toBe(`/api/session/model?project=${encodeURIComponent(PROJECT)}`);
+    expect(calls.at(-1)!.body).toEqual({ model: "fast" });
+    expect(el.value).toBe("fast");
+  });
+
+  test("a failed model switch shows the error and restores the last good model", async () => {
+    const ws = sessionWS();
+    ws.push({ type: "status", ts: "2026-12-24T04:21:00Z", data: status("reasoning") });
+    await settle();
+    const el = select();
+    expect(el.value).toBe("reasoning");
+    el.value = "fast";
+    modelFailure = "unknown model";
+    try {
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+      await settle();
+    } finally {
+      modelFailure = null;
+    }
+    expect($("chat-error").textContent).toBe("model_failed: unknown model");
+    expect($("chat-error").hidden).toBe(false);
+    expect(el.value).toBe("reasoning");
+  });
+
+  test("re-rendering status does not send a model request", async () => {
+    const ws = sessionWS();
+    ws.push({ type: "status", ts: "2026-12-24T04:22:00Z", data: status("reasoning") });
+    await settle();
+    const before = modelCalls().length;
+    ws.push({ type: "status", ts: "2026-12-24T04:22:01Z", data: status("reasoning") });
+    ws.push({ type: "status", ts: "2026-12-24T04:22:02Z", data: status("reasoning") });
+    await settle();
+    expect(modelCalls()).toHaveLength(before);
+    expect($("chat-model").hidden).toBe(false);
+  });
+
+  test("a reconnect status re-syncs the select to the stream's model", async () => {
+    const ws = sessionWS();
+    const el = select();
+    el.value = "fast";
+    expect(el.value).toBe("fast");
+    const before = modelCalls().length;
+    ws.push({ type: "status", ts: "2026-12-24T04:23:00Z", data: status("reasoning") });
+    await settle();
+    expect(el.value).toBe("reasoning");
+    expect(modelCalls()).toHaveLength(before);
+  });
+
+  test("no configured models hides the model select", async () => {
+    healthModels = [];
+    try {
+      const boardSelect = $("board-select") as HTMLSelectElement;
+      boardSelect.value = "0";
+      boardSelect.dispatchEvent(new Event("change"));
+      await settle();
+      const ws = sessionWS();
+      ws.onopen?.();
+      ws.push({ type: "status", ts: "2026-12-24T04:24:00Z", data: status("") });
+      await settle();
+      expect($("chat-model").hidden).toBe(true);
+    } finally {
+      healthModels = ["fast", "reasoning"];
+    }
   });
 });
 

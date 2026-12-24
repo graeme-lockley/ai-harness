@@ -34,6 +34,7 @@ import { matchAndSort, quickopenHTML, rank, walk } from "./quickopen";
 import { makeEditor, editorSpec } from "./editor";
 import { tree as apiTree, file as apiFile, diff as apiDiff, writeFile as apiWriteFile, status as apiStatus, statusReduce, recheckPaths } from "./session";
 import { chatUserHTML, composerMode, historyPush, historyRecall, loadDraft, messageBody, parseSlash, saveDraft, slashCompletions, truncatedRow, unreadCue } from "./chat";
+import { chatModelOptionsHTML, chatModelState } from "./chatmodel";
 import { liveElapsed, liveTurnHTML, turnHTML, turnsOf } from "./turns";
 import { linkifyCardIds } from "./links";
 import { loadLogView, logViewBodyHTML, logViewToggleHTML, saveLogView } from "./logview";
@@ -209,6 +210,7 @@ async function fetchModels() {
   } catch {
     state.chat.models = [];
   }
+  paintChatModelSelect();
 }
 
 let reconnectTimer = null;
@@ -2369,15 +2371,26 @@ function appendChatEntry(entry) {
   paintChatControls();
 }
 
+function paintChatModelSelect(vm = sessionViewModel(state.chat.status)) {
+  const modelEl = $("chat-model");
+  if (!modelEl) return;
+  const m = chatModelState(state.chat.models, vm.model);
+  const key = m.options.map((o) => o.value).join("\n");
+  if (modelEl.dataset.options !== key) {
+    modelEl.innerHTML = chatModelOptionsHTML(m.options);
+    modelEl.dataset.options = key;
+  }
+  modelEl.hidden = m.hidden;
+  modelEl.disabled = m.hidden;
+  if (modelEl.value !== m.value) {
+    modelEl.value = m.value;
+  }
+}
+
 function renderChatStatus(rawStatus) {
   state.chat.status = rawStatus;
   const vm = sessionViewModel(rawStatus);
-
-  const modelEl = $("chat-model");
-  if (modelEl) {
-    modelEl.textContent = vm.model || "no model";
-    modelEl.hidden = !vm.model;
-  }
+  paintChatModelSelect(vm);
 
   const branchEl = $("chat-branch");
   if (branchEl) {
@@ -2656,6 +2669,20 @@ function wireChat() {
   const followBtn = $("chat-follow");
   const jumpBtn = $("chat-jump");
   const transcriptEl = $("chat-transcript");
+  const modelEl = $("chat-model");
+
+  if (modelEl) {
+    modelEl.addEventListener("change", async () => {
+      try {
+        showChatError("");
+        const status = await sessionModel(state.project, modelEl.value);
+        renderChatStatus(status);
+      } catch (e) {
+        showChatError(e.message);
+        paintChatModelSelect();
+      }
+    });
+  }
 
   if (input) {
     input.addEventListener("input", () => {

@@ -753,6 +753,30 @@ describe("focus, palette and confirmations", () => {
   });
 });
 
+describe("chat model select", () => {
+  test("the model select sits left of the connection pill in index.html", () => {
+    const start = indexHTML.indexOf('<div class="chat-status-strip">');
+    const end = indexHTML.indexOf('<div class="chat-controls">', start);
+    const strip = indexHTML.slice(start, end);
+    expect(strip).not.toContain(`<span id="chat-model"`);
+    expect(strip).toContain(`<select id="chat-model" class="chat-meta-select" title="Configured model" aria-label="Session model" hidden></select>`);
+    expect(strip.indexOf(`class="chat-spacer"`)).toBeLessThan(strip.indexOf(`id="chat-model"`));
+    expect(strip.indexOf(`id="chat-model"`)).toBeLessThan(strip.indexOf(`id="chat-conn"`));
+  });
+
+  test("the model select is compact and token-coloured", () => {
+    expect(decl(".chat-meta-select", "font-size")).toBe("11px");
+    expect(decl(".chat-meta-select", "color")).toBe("var(--muted)");
+    expect(decl(".chat-meta-select", "font-variant-numeric")).toBe("tabular-nums");
+    expect(decl(".chat-meta-select", "background")).toBe("var(--card)");
+    expect(decl(".chat-meta-select", "border")).toBe("1px solid var(--hairline)");
+    expect(decl(".chat-meta-select", "border-radius")).toBe("var(--r-ctl)");
+    expect(decl(".chat-meta-select", "min-width")).toBe("0");
+    expect(decl(".chat-meta-select", "max-width")).toBe("120px");
+    expect(decl(".chat-meta-select", "padding")).toBe("1px var(--space-1)");
+  });
+});
+
 describe("operator bubble", () => {
   test("the operator bubble is pine with warm-white text that out-specifies prose", () => {
     expect(decl(".entry.chat-user .chat-bubble", "background")).toBe("var(--pine)");

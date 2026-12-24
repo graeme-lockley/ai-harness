@@ -464,6 +464,7 @@ kbd { padding: 1px 6px; font: 12px ui-monospace, SFMono-Regular, Menlo, monospac
 .chat-header { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--hairline); background: var(--card); flex-shrink: 0; }
 .chat-status-strip { display: flex; align-items: center; gap: var(--space-2); font-size: 11px; }
 .chat-meta-pill { color: var(--muted); font-variant-numeric: tabular-nums; }
+.chat-meta-select { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; background: var(--card); border: 1px solid var(--hairline); border-radius: var(--r-ctl); min-width: 0; max-width: 120px; padding: 1px var(--space-1); }
 .chat-spacer { flex: 1; }
 .chat-controls { display: flex; align-items: center; gap: var(--space-2); }
 #chat-transcript { flex: 1; min-height: 0; overflow: auto; padding: var(--space-3); }
