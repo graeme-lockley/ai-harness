@@ -81,6 +81,48 @@ func TestBoardReadmeListsEveryGateAndRework(t *testing.T) {
 	}
 }
 
+func TestBuildBoardDescribesEveryRule(t *testing.T) {
+	b := boardDef(t)
+	for _, c := range b.Columns {
+		if strings.TrimSpace(c.Description) == "" {
+			t.Errorf("column %q has no description", c.ID)
+		}
+		if c.Action != nil {
+			if strings.TrimSpace(c.Action.Description) == "" {
+				t.Errorf("column %q action has no description", c.ID)
+			}
+			for i, e := range c.Action.Escalation {
+				if strings.TrimSpace(e.Description) == "" {
+					t.Errorf("column %q escalation[%d] has no description", c.ID, i)
+				}
+			}
+		}
+		for _, g := range c.Gates {
+			if strings.TrimSpace(g.Description) == "" {
+				t.Errorf("column %q gate %q has no description", c.ID, g.ID)
+			} else if len(g.Description) < 20 {
+				t.Errorf("column %q gate %q description too short: %q", c.ID, g.ID, g.Description)
+			}
+		}
+		if c.Publish == nil || strings.TrimSpace(c.Publish.Description) == "" {
+			t.Errorf("column %q publish has no description", c.ID)
+		}
+	}
+	byID := map[string]board.Column{}
+	for _, c := range b.Columns {
+		byID[c.ID] = c
+	}
+	const reviewComment = "One attempt on the fast model: review cannot change the branch, so a retry sees the same diff."
+	review := byID["review"]
+	if review.Action == nil || len(review.Action.Escalation) == 0 || review.Action.Escalation[0].Description != reviewComment {
+		t.Errorf("review escalation rung does not carry the moved comment: %+v", review.Action)
+	}
+	const prComment = "Open the PR with the plan's Conventional pr_title. Land fast-forwards main to the PR's head, so GitHub marks it merged; nobody merges it by hand."
+	if byID["pr"].Description != prComment {
+		t.Errorf("pr column description = %q, want %q", byID["pr"].Description, prComment)
+	}
+}
+
 func TestAPIReadmeMatchesRestartContract(t *testing.T) {
 	rel := "docs/api/README.md"
 	text := read(t, rel)
