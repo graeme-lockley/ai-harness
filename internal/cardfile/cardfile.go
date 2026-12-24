@@ -97,15 +97,26 @@ func SplitFront(data []byte) (front []byte, body string, err error) {
 	return nil, "", &SyntaxError{Msg: "frontmatter has no closing ---"}
 }
 
-// Parse splits a card file into its frontmatter keys and body.
-func Parse(data []byte) (map[string]any, string, error) {
+// Front is a card file's frontmatter as decoded YAML, together with the source bytes a caller
+// that knows the template's field types can re-read as text.
+//
+// The zero Front behaves like an empty frontmatter.
+type Front struct {
+	m     map[string]any
+	front []byte
+}
+
+// Parse splits a card file into its frontmatter and body. The frontmatter is decoded eagerly so
+// invalid YAML is a *SyntaxError here, whatever the template later declares. Use Fields for the
+// decoded map, or FieldsAs to keep declared text fields as their YAML source text.
+func Parse(data []byte) (Front, string, error) {
 	front, body, err := SplitFront(data)
 	if err != nil {
-		return nil, "", err
+		return Front{}, "", err
 	}
 	m := map[string]any{}
 	if err := yaml.Unmarshal(front, &m); err != nil {
-		return nil, "", &SyntaxError{Msg: err.Error()}
+		return Front{}, "", &SyntaxError{Msg: err.Error()}
 	}
 	if m == nil {
 		m = map[string]any{}
@@ -113,7 +124,62 @@ func Parse(data []byte) (map[string]any, string, error) {
 	for k, v := range m {
 		m[k] = normalize(v)
 	}
-	return m, body, nil
+	return Front{m: m, front: front}, body, nil
+}
+
+// Fields returns the decoded frontmatter map. Values keep the types YAML inferred for them.
+func (f Front) Fields() map[string]any {
+	if f.m == nil {
+		return map[string]any{}
+	}
+	return f.m
+}
+
+// FieldsAs returns the frontmatter map with every key named in text kept as its YAML source text:
+// a non-null scalar value, and every non-null scalar element of a sequence, is read as a string
+// whatever YAML would have inferred. Nested mappings and sequences, explicit nulls and keys not
+// named in text keep the decoded value. Each call re-reads the frontmatter bytes, so Front is
+// never mutated and repeated calls agree.
+func (f Front) FieldsAs(text map[string]bool) map[string]any {
+	var doc yaml.Node
+	// Parse already accepted these bytes, so re-reading them cannot fail.
+	_ = yaml.Unmarshal(f.front, &doc)
+	if len(doc.Content) > 0 && doc.Content[0].Kind == yaml.MappingNode {
+		root := doc.Content[0]
+		for i := 0; i+1 < len(root.Content); i += 2 {
+			if !text[root.Content[i].Value] {
+				continue
+			}
+			retagText(root.Content[i+1])
+		}
+	}
+	m := map[string]any{}
+	// Re-tagging a scalar as text only gives its string form, so decoding cannot fail.
+	_ = doc.Decode(&m)
+	if m == nil {
+		m = map[string]any{}
+	}
+	for k, v := range m {
+		m[k] = normalize(v)
+	}
+	return m
+}
+
+// retagText marks a field's value as text: a non-null scalar itself, or each non-null scalar
+// element of a sequence. Nested values and explicit nulls are left as they are.
+func retagText(v *yaml.Node) {
+	switch v.Kind {
+	case yaml.ScalarNode:
+		if v.Tag != "!!null" {
+			v.Tag = "!!str"
+		}
+	case yaml.SequenceNode:
+		for _, e := range v.Content {
+			if e.Kind == yaml.ScalarNode && e.Tag != "!!null" {
+				e.Tag = "!!str"
+			}
+		}
+	}
 }
 
 // normalize turns YAML maps with non-string keys into string-keyed maps, and NaN or infinite

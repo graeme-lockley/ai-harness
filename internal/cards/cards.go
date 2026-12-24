@@ -233,8 +233,12 @@ func (s *Service) New(ctx context.Context, req NewRequest) (Card, error) {
 	front, body := map[string]any{}, ""
 	if req.Content == "" {
 		body = d.Templates[req.Template].Template.Body
-	} else if front, body, err = cardfile.Parse([]byte(req.Content)); err != nil {
-		return Card{}, err
+	} else {
+		parsed, parsedBody, err := cardfile.Parse([]byte(req.Content))
+		if err != nil {
+			return Card{}, err
+		}
+		front, body = parsed.Fields(), parsedBody
 	}
 	pos := Position{Column: Draft}
 	if req.Submit {
@@ -370,10 +374,11 @@ func (s *Service) Submit(ctx context.Context, ref string) (Card, error) {
 // for it. title and priority are taken from the content when present; the fixed header and
 // facts are kept.
 func (s *Service) Edit(ctx context.Context, ref string, req EditRequest) (Card, error) {
-	front, body, err := cardfile.Parse([]byte(req.Content))
+	parsed, body, err := cardfile.Parse([]byte(req.Content))
 	if err != nil {
 		return Card{}, err
 	}
+	front := parsed.Fields()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c, err := s.Get(ctx, ref)

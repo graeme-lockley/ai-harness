@@ -873,12 +873,12 @@ func cmdCardCheck(stdout, stderr io.Writer, getenv func(string) string, file str
 		fmt.Fprintf(stderr, "read card: %v\n", err)
 		return 2
 	}
-	fields, body, err := cardfile.Parse(content)
+	front, body, err := cardfile.Parse(content)
 	if err != nil {
 		fmt.Fprintf(stderr, "read card: %v\n", err)
 		return 2
 	}
-	unmet := req.CheckAll(fields, body)
+	unmet := req.CheckAll(front.Fields(), body)
 	if len(unmet) == 0 {
 		fmt.Fprintln(stdout, "ok")
 		return 0

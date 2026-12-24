@@ -423,10 +423,10 @@ func (s *Service) Complete(ctx context.Context, res execute.Result) error {
 	harvested := false
 	var notes []string
 	if res.Content != "" && res.Content != c.File {
-		if front, body, err := cardfile.Parse([]byte(res.Content)); err != nil {
+		if parsed, body, err := cardfile.Parse([]byte(res.Content)); err != nil {
 			s.log.WarnContext(ctx, "card harvest refused", "card", c.ID, "run_id", res.RunID, "err", err)
 		} else {
-			c.Header, c.Fields, notes = cardfile.Apply(c.Header, front)
+			c.Header, c.Fields, notes = cardfile.Apply(c.Header, parsed.Fields())
 			c.Body, harvested = body, true
 		}
 	}

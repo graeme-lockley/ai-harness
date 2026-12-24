@@ -27,10 +27,11 @@ func TestSplitFront(t *testing.T) {
 }
 
 func TestParse(t *testing.T) {
-	m, body, err := Parse([]byte("---\ntitle: Hi\nmeta: {1: a, b: [{2: c}]}\ndeep: {x: {3: y}}\nodd: [.nan, .inf, 1.5]\n---\nbody"))
+	front, body, err := Parse([]byte("---\ntitle: Hi\nmeta: {1: a, b: [{2: c}]}\ndeep: {x: {3: y}}\nodd: [.nan, .inf, 1.5]\n---\nbody"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	m := front.Fields()
 	want := map[string]any{
 		"title": "Hi",
 		"odd":   []any{"NaN", "+Inf", 1.5},
@@ -41,11 +42,15 @@ func TestParse(t *testing.T) {
 		t.Errorf("Parse = %#v %q", m, body)
 	}
 
-	if m, body, err := Parse([]byte("just body")); err != nil || len(m) != 0 || body != "just body" {
-		t.Errorf("no frontmatter: %v %q %v", m, body, err)
+	if front, body, err := Parse([]byte("just body")); err != nil || len(front.Fields()) != 0 || body != "just body" {
+		t.Errorf("no frontmatter: %v %q %v", front.Fields(), body, err)
 	}
-	if m, _, err := Parse([]byte("---\n~\n---\n")); err != nil || m == nil || len(m) != 0 {
-		t.Errorf("null frontmatter: %v %v", m, err)
+	if front, _, err := Parse([]byte("---\n~\n---\n")); err != nil || front.Fields() == nil || len(front.Fields()) != 0 {
+		t.Errorf("null frontmatter: %v %v", front.Fields(), err)
+	}
+	var zero Front
+	if zero.Fields() == nil || len(zero.Fields()) != 0 {
+		t.Errorf("zero Front fields: %v", zero.Fields())
 	}
 
 	var se *SyntaxError
@@ -56,6 +61,81 @@ func TestParse(t *testing.T) {
 	}
 	if _, _, err := Parse([]byte("---\na: [1\n---\n")); !strings.HasPrefix(err.Error(), "frontmatter is not valid YAML: ") {
 		t.Errorf("message = %q", err)
+	}
+}
+
+func TestFieldsAs(t *testing.T) {
+	texts := []string{"18360400", "00123456", "12345e67", "12345678901234567890", "0x1f"}
+	var b strings.Builder
+	b.WriteString("---\nscalar: 18360400\nlist: [18360400, 00123456, 12345e67, 12345678901234567890, 0x1f]\n")
+	b.WriteString("flag: true\nundeclared: 18360400\nblank:\nnulllist: [~, 18360400, {nested: 18360400}]\nnested: {a: 18360400}\n")
+	b.WriteString("---\nbody\n")
+	front, body, err := Parse([]byte(b.String()))
+	if err != nil || body != "body\n" {
+		t.Fatal(err)
+	}
+	got := front.FieldsAs(map[string]bool{"scalar": true, "list": true, "blank": true, "nulllist": true, "nested": true})
+	want := map[string]any{
+		"scalar":     "18360400",
+		"list":       []any{"18360400", "00123456", "12345e67", "12345678901234567890", "0x1f"},
+		"flag":       true,
+		"undeclared": 18360400,
+		"blank":      nil,
+		"nulllist":   []any{nil, "18360400", map[string]any{"nested": 18360400}},
+		"nested":     map[string]any{"a": 18360400},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("FieldsAs = %#v", got)
+	}
+
+	// FieldsAs(nil) is today's decoded map.
+	if plain := front.FieldsAs(nil); !reflect.DeepEqual(plain, front.Fields()) {
+		t.Errorf("FieldsAs(nil) = %#v, Fields = %#v", plain, front.Fields())
+	}
+
+	// Each call re-reads the source, so calls with different text sets agree and repeat.
+	two := map[string]bool{"scalar": true, "list": true}
+	if a, b := front.FieldsAs(two), front.FieldsAs(two); !reflect.DeepEqual(a, b) || a["blank"] != nil || a["nested"].(map[string]any)["a"] != 18360400 {
+		t.Errorf("repeated FieldsAs = %#v, %#v", a, b)
+	}
+	if again := front.Fields(); again["scalar"] != 18360400 {
+		t.Errorf("Fields mutated by FieldsAs = %#v", again)
+	}
+	if onlyScalar := front.FieldsAs(map[string]bool{"scalar": true}); !reflect.DeepEqual(onlyScalar["list"], []any{18360400, int(42798), 12345e67, uint64(12345678901234567890), int(31)}) {
+		t.Errorf("only scalar list = %#v", onlyScalar["list"])
+	}
+
+	// Every spelling survives Parse -> FieldsAs -> Render -> Parse -> FieldsAs.
+	for i, spelling := range texts {
+		c := Card{
+			Header: Header{ID: "c1", Title: "T", Board: "b", Template: "story", Priority: PriorityNormal, CreatedBy: "human", CreatedAt: "2026-12-20T00:00:00Z"},
+			Fields: map[string]any{"one": spelling, "many": []any{spelling}},
+		}
+		rendered := Render(c, []string{"one", "many"})
+		p, _, err := Parse(rendered)
+		if err != nil {
+			t.Fatalf("%d: %v", i, err)
+		}
+		f := p.FieldsAs(map[string]bool{"one": true, "many": true})
+		if f["one"] != spelling || !reflect.DeepEqual(f["many"], []any{spelling}) {
+			t.Errorf("%s round trip = %#v\n%s", spelling, f, rendered)
+		}
+	}
+
+	// Empty, absent and comment-only frontmatter behave as before.
+	for _, tc := range []struct{ data, body string }{
+		{"body", "body"}, {"---\n---\nbody", "body"}, {"---\n# note\n---\nbody", "body"}, {"---\n~\n---\n", ""},
+	} {
+		p, body, err := Parse([]byte(tc.data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f := p.FieldsAs(map[string]bool{"x": true}); f == nil || len(f) != 0 || body != tc.body {
+			t.Errorf("%q: FieldsAs = %#v body %q", tc.data, f, body)
+		}
+	}
+	if f := (Front{}).FieldsAs(map[string]bool{"x": true}); f == nil || len(f) != 0 {
+		t.Errorf("zero Front FieldsAs = %#v", f)
 	}
 }
 
@@ -129,8 +209,8 @@ facts:
 		t.Error("empty facts should not be rendered")
 	}
 
-	m, body, err := Parse(Render(c, nil))
-	if err != nil || m["title"] != "Make it" || body != c.Body {
-		t.Errorf("round trip: %v %q %v", m, body, err)
+	front, body, err := Parse(Render(c, nil))
+	if err != nil || front.Fields()["title"] != "Make it" || body != c.Body {
+		t.Errorf("round trip: %v %q %v", front.Fields(), body, err)
 	}
 }

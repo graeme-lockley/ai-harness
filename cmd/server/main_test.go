@@ -637,12 +637,12 @@ func TestRun_CardGates(t *testing.T) {
 	if err := json.Unmarshal(read("seen-2.json"), &retry); err != nil {
 		t.Fatal(err)
 	}
-	fields, body, err := cardfile.Parse(read("seen-2.md"))
+	front, body, err := cardfile.Parse(read("seen-2.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{`done: section "Scope" is empty`}; !reflect.DeepEqual(retry.Unmet, want) || !reflect.DeepEqual(retry.CheckAll(fields, body), want) {
-		t.Errorf("retry unmet = %v, card check = %v", retry.Unmet, retry.CheckAll(fields, body))
+	if want := []string{`done: section "Scope" is empty`}; !reflect.DeepEqual(retry.Unmet, want) || !reflect.DeepEqual(retry.CheckAll(front.Fields(), body), want) {
+		t.Errorf("retry unmet = %v, card check = %v", retry.Unmet, retry.CheckAll(front.Fields(), body))
 	}
 
 	checked := byMsg(jsonRecords(t, r.stderr.String()), "card checked")
