@@ -25,7 +25,7 @@ import { entryHTML, exitCodeText, logBodyClass, nearBottom } from "./transcript"
 import { icon } from "./icons";
 import { clampWidth, defaultPanel, loadPanel, savePanel } from "./panel";
 import { anchoredScroll, clampZoom, fitZoom, loadZoom, saveZoom, stepZoom, wheelZoom, zoomHTML } from "./zoom";
-import { NAV_SIZE, contentBounds, defaultNavigator, loadNavigator, navigatorSVG, viewportRect, wholeBoardVisible } from "./navigator";
+import { NAV_SIZE, clickScroll, contentBounds, defaultNavigator, dragScroll, loadNavigator, navigatorSVG, panBy, viewportRect, wholeBoardVisible } from "./navigator";
 import { closeTab as closeTabModel, openTab, panelTabs, reorderTabs, restoreTabs, tabKind, tabModel, tabStripHTML, tabsToIds } from "./tabs";
 import { defaultTreeState, toggleExpand, setChildren, setLoading, defaultChangesState, filesBodyHTML, filesShellHTML } from "./files";
 import { defaultTabState, extOf, fileTabHTML, isRasterImage, languageFor, modeFor, tabReduce } from "./filetab";
@@ -800,6 +800,73 @@ function paintNavigatorViewport() {
   viewportEl.setAttribute("width", String(rect.width));
   viewportEl.setAttribute("height", String(rect.height));
 }
+
+function setBoardScroll(next) {
+  const board = $("board");
+  board.scrollLeft = next.left;
+  board.scrollTop = next.top;
+  scheduleNavigator();
+}
+
+let navDrag = null;
+let navDragMoved = false;
+$("navigator").addEventListener("pointerdown", (ev) => {
+  if (!ev.target.closest?.(".nav-viewport")) return;
+  navDrag = { pointerId: ev.pointerId, x: ev.clientX, y: ev.clientY };
+  navDragMoved = false;
+  ev.target.closest(".nav-viewport").setPointerCapture?.(ev.pointerId);
+  ev.preventDefault();
+});
+window.addEventListener("pointermove", (ev) => {
+  if (!navDrag || ev.pointerId !== navDrag.pointerId) return;
+  const board = $("board");
+  const box = navigatorBox();
+  const content = contentBounds({ width: board.scrollWidth, height: board.scrollHeight });
+  const viewport = { left: board.scrollLeft, top: board.scrollTop, width: board.clientWidth, height: board.clientHeight };
+  const delta = { x: ev.clientX - navDrag.x, y: ev.clientY - navDrag.y };
+  if (delta.x || delta.y) navDragMoved = true;
+  const next = dragScroll(delta, box, content, viewport, { left: board.scrollLeft, top: board.scrollTop });
+  navDrag.x = ev.clientX;
+  navDrag.y = ev.clientY;
+  setBoardScroll(next);
+  ev.preventDefault();
+});
+const endNavDrag = (ev) => {
+  if (!navDrag || ev.pointerId !== navDrag.pointerId) return;
+  $("navigator").querySelector(".nav-viewport")?.releasePointerCapture?.(ev.pointerId);
+  navDrag = null;
+};
+window.addEventListener("pointerup", endNavDrag);
+window.addEventListener("pointercancel", (ev) => {
+  if (!navDrag || ev.pointerId !== navDrag.pointerId) return;
+  navDragMoved = false;
+  endNavDrag(ev);
+});
+$("navigator").addEventListener("click", (ev) => {
+  if (navDragMoved) {
+    navDragMoved = false;
+    return;
+  }
+  const board = $("board");
+  const rect = $("navigator").getBoundingClientRect();
+  const box = navigatorBox();
+  const content = contentBounds({ width: board.scrollWidth, height: board.scrollHeight });
+  const viewport = { left: board.scrollLeft, top: board.scrollTop, width: board.clientWidth, height: board.clientHeight };
+  const next = clickScroll({ x: ev.clientX - rect.left, y: ev.clientY - rect.top }, box, content, viewport);
+  setBoardScroll(next);
+});
+const NAV_PAN_KEYS = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" };
+$("navigator").addEventListener("keydown", (ev) => {
+  const dir = NAV_PAN_KEYS[ev.key];
+  if (!dir) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+  const board = $("board");
+  const content = contentBounds({ width: board.scrollWidth, height: board.scrollHeight });
+  const viewport = { left: board.scrollLeft, top: board.scrollTop, width: board.clientWidth, height: board.clientHeight };
+  const next = panBy(dir, { left: board.scrollLeft, top: board.scrollTop }, viewport, content);
+  setBoardScroll(next);
+});
 
 let navigatorFrame = null;
 let navigatorRebuild = false;

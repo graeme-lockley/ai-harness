@@ -412,4 +412,100 @@ describe("board navigator wiring", () => {
     await settle();
     expect(vp().getAttribute("width")).toBe("56");
   });
+
+  test("clicking the navigator centres the board on that point", async () => {
+    measure(1000, 500, 300, 200);
+    const board = $("board") as HTMLElement;
+    board.scrollLeft = 0;
+    board.scrollTop = 0;
+    window.dispatchEvent(new Event("resize"));
+    await settle();
+    const nav = $("navigator");
+    expect(nav.hidden).toBe(false);
+    nav.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 100, clientY: 50 }));
+    await settle();
+    expect(board.scrollLeft).toBe(350);
+    expect(board.scrollTop).toBe(150);
+    expect(vp().getAttribute("x")).toBe("70");
+    expect(vp().getAttribute("y")).toBe("30");
+  });
+
+  test("dragging the viewport pans the board live and suppresses the trailing click", async () => {
+    measure(1000, 500, 300, 200);
+    const board = $("board") as HTMLElement;
+    board.scrollLeft = 400;
+    board.scrollTop = 200;
+    $("board").dispatchEvent(new Event("scroll"));
+    await settle();
+    const nav = $("navigator");
+    const viewportEl = nav.querySelector(".nav-viewport")!;
+    const pointer = (type: string, x: number, y: number) => {
+      const ev = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y });
+      Object.defineProperty(ev, "pointerId", { value: 1 });
+      return ev;
+    };
+    viewportEl.dispatchEvent(pointer("pointerdown", 100, 100));
+    window.dispatchEvent(pointer("pointermove", 80, 95));
+    window.dispatchEvent(pointer("pointerup", 80, 95));
+    nav.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 10, clientY: 10 }));
+    await settle();
+    expect(board.scrollLeft).toBe(500);
+    expect(board.scrollTop).toBe(225);
+    expect(vp().getAttribute("x")).toBe("100");
+    expect(vp().getAttribute("y")).toBe("45");
+  });
+
+  test("arrow keys pan the board while #navigator has focus without moving card focus", async () => {
+    const secondId = "11111111-2222-3333-4444-555555555555";
+    const boardWS = live.find((s) => s.path === "/ws/board")!;
+    boardWS.push({
+      type: "board",
+      seq: 2,
+      data: { board: { ...BOARD, closed: [...BOARD.closed, { id: secondId, title: "Second card", priority: "normal" }] } },
+    });
+    await settle();
+    measure(1000, 500, 300, 200);
+    const board = $("board") as HTMLElement;
+    board.scrollLeft = 0;
+    board.scrollTop = 0;
+    window.dispatchEvent(new Event("resize"));
+    await settle();
+    const focusId = () => document.querySelector("#board .card.focus")?.getAttribute("data-id");
+    if (!focusId()) {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+      await settle();
+    }
+    if (focusId() === secondId) {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+      await settle();
+    }
+    expect(focusId()).toBe(ID);
+
+    const nav = $("navigator") as HTMLElement;
+    nav.focus();
+    expect(document.activeElement).toBe(nav);
+    const press = async (key: string) => {
+      nav.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+      await settle();
+    };
+    await press("ArrowRight");
+    expect(board.scrollLeft).toBe(150);
+    expect(board.scrollTop).toBe(0);
+    expect(focusId()).toBe(ID);
+    await press("ArrowDown");
+    expect(board.scrollLeft).toBe(150);
+    expect(board.scrollTop).toBe(100);
+    expect(focusId()).toBe(ID);
+    await press("ArrowLeft");
+    expect(board.scrollLeft).toBe(0);
+    expect(board.scrollTop).toBe(100);
+    await press("ArrowUp");
+    expect(board.scrollLeft).toBe(0);
+    expect(board.scrollTop).toBe(0);
+    expect(focusId()).toBe(ID);
+
+    boardWS.push({ type: "board", seq: 3, data: { board: BOARD } });
+    await settle();
+  });
+
 });
