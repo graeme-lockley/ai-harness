@@ -5,6 +5,7 @@ import {
   chatTab,
   closeTab,
   closedTab,
+  filesTab,
   focusTab,
   openTab,
   panelTabs,
@@ -33,6 +34,12 @@ describe("kind registry and tabModel", () => {
     expect(KINDS.files.icon).toBe("files");
     const tab = tabModel("files", "files", "Files");
     expect(tabLabel(tab)).toBe("Files");
+  });
+
+  test("the files kind is pinned and not closable", () => {
+    expect(KINDS.files.pinned).toBe(true);
+    expect(KINDS.files.closable).toBe(false);
+    expect(filesTab()).toEqual({ id: "files", kind: "files", title: "Files", icon: "files" });
   });
 
   test("the file kind carries the file icon and label from title or basename", () => {
@@ -112,6 +119,13 @@ describe("closeTab", () => {
     expect(closeTab([chat, closed, a], "closed", "closed")).toEqual({ tabs: [chat, closed, a], active: "closed" });
   });
 
+  test("closing the pinned Files tab is a no-op", () => {
+    const files = filesTab();
+    const list = [chatTab(), closedTab(), files, a];
+    expect(closeTab(list, "files", "files")).toEqual({ tabs: list, active: "files" });
+    expect(closeTab(list, "files", ID)).toEqual({ tabs: list, active: ID });
+  });
+
   test("closing the active tab picks the right neighbour, then the left", () => {
     expect(closeTab([a, b, c], OTHER, OTHER)).toEqual({ tabs: [a, c], active: "c-00000000" });
     expect(closeTab([a, b, c], "c-00000000", "c-00000000")).toEqual({ tabs: [a, b], active: OTHER });
@@ -161,23 +175,34 @@ describe("panelTabs", () => {
   const resolve = (id: string) =>
     id === ID ? { kind: "card", title: "Rework the drawer" } : id === "src/a.go" ? { kind: "file" } : id === "odd" ? { kind: "nope" } : null;
 
-  test("Chat and Closed lead, then Files, file and card tabs in saved order; dead, unknown and repeat ids drop", () => {
+  test("the pinned prefix is Chat, Closed and Files with nothing saved or a stale saved list", () => {
+    expect(panelTabs(undefined)).toEqual([chatTab(), closedTab(), filesTab()]);
+    expect(panelTabs([])).toEqual([chatTab(), closedTab(), filesTab()]);
+    expect(panelTabs(["chat"])).toEqual([chatTab(), closedTab(), filesTab()]);
+  });
+
+  test("a saved files id neither duplicates nor moves Files out of the pinned prefix", () => {
+    const tabs = panelTabs([ID, "files", "src/a.go"], resolve);
+    expect(tabsToIds(tabs)).toEqual(["chat", "closed", "files", ID, "src/a.go"]);
+    expect(tabs.filter((t) => t.id === "files")).toHaveLength(1);
+  });
+
+  test("Chat, Closed and Files lead, then file and card tabs in saved order; dead, unknown and repeat ids drop", () => {
     const tabs = panelTabs(["chat", ID, "dead", "files", "src/a.go", "odd", ID], resolve);
-    expect(tabsToIds(tabs)).toEqual(["chat", "closed", ID, "files", "src/a.go"]);
-    expect(tabs.map((t) => t.kind)).toEqual(["chat", "closed", "card", "files", "file"]);
-    expect(tabs[2]).toEqual(cardTab(ID, "Rework the drawer"));
+    expect(tabsToIds(tabs)).toEqual(["chat", "closed", "files", ID, "src/a.go"]);
+    expect(tabs.map((t) => t.kind)).toEqual(["chat", "closed", "files", "card", "file"]);
+    expect(tabs[3]).toEqual(cardTab(ID, "Rework the drawer"));
     expect(tabLabel(tabs[4])).toBe("a.go");
   });
 
-  test("with nothing saved the strip is Chat and Closed alone", () => {
-    expect(panelTabs(undefined)).toEqual([chatTab(), closedTab()]);
-    expect(panelTabs([ID])).toEqual([chatTab(), closedTab()]);
+  test("with only saved card/file tabs the strip is the pinned prefix plus them", () => {
+    expect(panelTabs([ID])).toEqual([chatTab(), closedTab(), filesTab()]);
   });
 
   test("a live count reaches the pinned Closed tab and a persisted closed id neither duplicates nor overrides it", () => {
-    expect(panelTabs([], undefined, { closed: 3 })).toEqual([chatTab(), closedTab(3)]);
+    expect(panelTabs([], undefined, { closed: 3 })).toEqual([chatTab(), closedTab(3), filesTab()]);
     const tabs = panelTabs(["closed", ID], resolve, { closed: 3 });
-    expect(tabsToIds(tabs)).toEqual(["chat", "closed", ID]);
+    expect(tabsToIds(tabs)).toEqual(["chat", "closed", "files", ID]);
     expect(tabs.filter((t) => t.kind === "closed")).toHaveLength(1);
     expect(tabLabel(tabs[1])).toBe("Closed 3");
   });
@@ -186,28 +211,34 @@ describe("panelTabs", () => {
 describe("restoreTabs", () => {
   const resolve = (id: string) => (id === ID ? { kind: "card", title: "Rework the drawer" } : id === OTHER ? { kind: "card", title: "Seats" } : null);
 
-  test("rebuilds live tabs behind Chat and Closed and keeps the saved active tab", () => {
+  test("rebuilds live tabs behind Chat, Closed and Files and keeps the saved active tab", () => {
     const r = restoreTabs([ID, "dead", OTHER, ID], OTHER, resolve);
-    expect(tabsToIds(r.tabs)).toEqual(["chat", "closed", ID, OTHER]);
+    expect(tabsToIds(r.tabs)).toEqual(["chat", "closed", "files", ID, OTHER]);
     expect(r.active).toBe(OTHER);
   });
 
   test("a missing, dead or null active tab falls back to Chat", () => {
     expect(restoreTabs([ID, OTHER], "dead", resolve).active).toBe("chat");
-    expect(restoreTabs(["chat"], null, resolve)).toEqual({ tabs: [chatTab(), closedTab()], active: "chat" });
-    expect(restoreTabs(undefined)).toEqual({ tabs: [chatTab(), closedTab()], active: "chat" });
+    expect(restoreTabs(["chat"], null, resolve)).toEqual({ tabs: [chatTab(), closedTab(), filesTab()], active: "chat" });
+    expect(restoreTabs(undefined)).toEqual({ tabs: [chatTab(), closedTab(), filesTab()], active: "chat" });
+  });
+
+  test("an active files tab restores beside the pinned prefix even when saved ids omitted it", () => {
+    const r = restoreTabs(["chat"], "files", resolve);
+    expect(tabsToIds(r.tabs)).toEqual(["chat", "closed", "files"]);
+    expect(r.active).toBe("files");
   });
 
   test("a saved closed tab restores active with the live count", () => {
     const r = restoreTabs(["closed"], "closed", undefined, { closed: 2 });
-    expect(tabsToIds(r.tabs)).toEqual(["chat", "closed"]);
+    expect(tabsToIds(r.tabs)).toEqual(["chat", "closed", "files"]);
     expect(tabLabel(r.tabs[1])).toBe("Closed 2");
     expect(r.active).toBe("closed");
   });
 
   test("an untitled resolved card falls back to the short id label", () => {
     const r = restoreTabs([ID], null, () => ({ kind: "card" }));
-    expect(tabLabel(r.tabs[2])).toBe("9b41c6e2");
+    expect(tabLabel(r.tabs[3])).toBe("9b41c6e2");
   });
 });
 
@@ -239,6 +270,14 @@ describe("tabStripHTML", () => {
     expect(html).toContain("×");
     expect(tabStripHTML([], null)).toBe("");
     expect(tabStripHTML(undefined)).toBe("");
+  });
+
+  test("the strip renders Files pinned with no close button and not draggable", () => {
+    const html = tabStripHTML([chatTab(), closedTab(), filesTab()], null);
+    expect(html).toContain(`class="tab-item pinned" data-id="files"`);
+    expect(html).toContain(`lucide-files`);
+    expect(html).not.toContain(`data-close="files"`);
+    expect(html).toContain(`data-id="files" title="Files" role="tab" draggable="false"`);
   });
 
   test("the closed tab is pinned with no close button", () => {

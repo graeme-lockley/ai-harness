@@ -25,6 +25,8 @@ export const KINDS = Object.freeze({
   files: Object.freeze({
     icon: "files",
     label: () => "Files",
+    closable: false,
+    pinned: true,
   }),
   file: Object.freeze({
     icon: "file",
@@ -40,6 +42,10 @@ export function chatTab() {
 
 export function closedTab(count = 0) {
   return tabModel(CLOSED_ID, "closed", "Closed " + count);
+}
+
+export function filesTab() {
+  return tabModel("files", "files", "Files");
 }
 
 export function tabModel(id, kind, title) {
@@ -90,14 +96,14 @@ export function reorderTabs(tabs, from, to) {
   return list;
 }
 
-// panelTabs builds the strip from the saved ids: Chat and Closed are always pinned ahead of
-// the saved tabs, "files" is the Files tab, and resolve(id) names any other open tab as
-// { kind, title }. An id that resolves to nothing, or to an unknown kind, is dropped.
+// panelTabs builds the strip from the saved ids: Chat, Closed and Files are always pinned
+// ahead of the saved tabs, and resolve(id) names any other open tab as { kind, title }. An
+// id that resolves to nothing, or to an unknown kind, is dropped.
 export function panelTabs(ids, resolve = () => null, { closed = 0 } = {}) {
-  const tabs = [chatTab(), closedTab(closed)];
+  const tabs = [chatTab(), closedTab(closed), filesTab()];
   for (const id of ids || []) {
     if (tabs.some((t) => t.id === id)) continue;
-    const found = id === "files" ? { kind: "files" } : resolve(id);
+    const found = resolve(id);
     if (!found || !KINDS[found.kind]) continue;
     tabs.push(tabModel(id, found.kind, found.title));
   }
