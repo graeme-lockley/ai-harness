@@ -77,6 +77,7 @@ beforeAll(async () => {
     .replace(/<script[\s\S]*?<\/script>/g, "");
   localStorage.clear();
   localStorage.setItem(`harness:panel:${PROJECT}`, JSON.stringify({ open: true, width: null, tabIds: ["chat"], active: null }));
+  localStorage.setItem(`harness:zoom:${PROJECT}`, JSON.stringify({ zoom: 1.25 }));
   globalThis.fetch = (async (input: string) => {
     const path = new URL(input, "http://localhost:8742").pathname + (String(input).includes("?") ? `?${String(input).split("?")[1]}` : "");
     requests.push(path);
@@ -98,6 +99,7 @@ afterAll(() => {
 describe("project panel wiring", () => {
   test("a saved open panel with no active tab reopens on Chat", () => {
     expect($("panel").hidden).toBe(false);
+    expect($("board").classList.contains("compact")).toBe(false);
     expect(selected()).toEqual(["chat"]);
     expect(shown()).toEqual(["chat-tab"]);
   });
@@ -191,5 +193,79 @@ describe("project panel wiring", () => {
     await settle();
     expect(selected()).toEqual(["files"]);
     expect(shown()).toEqual(["files-tab"]);
+  });
+});
+
+describe("board zoom wiring", () => {
+  const level = () => $("board").style.getPropertyValue("--board-zoom");
+  const label = () => $("zoom").querySelector(".zoom-level")!.textContent;
+  const stored = () => JSON.parse(localStorage.getItem(`harness:zoom:${PROJECT}`)!).zoom;
+  const button = (zoom: string) => $("zoom").querySelector(`[data-zoom="${zoom}"]`) as HTMLElement;
+
+  test("a seeded zoom record restores the level and label before any interaction", () => {
+    expect(level()).toBe("1.25");
+    expect(label()).toBe("125%");
+  });
+
+  test("the control steps in and out, updates the label and persists to the project key", async () => {
+    button("in").click();
+    await settle();
+    expect(level()).toBe("1.5");
+    expect(label()).toBe("150%");
+    expect(stored()).toBe(1.5);
+    button("out").click();
+    await settle();
+    expect(level()).toBe("1.25");
+    expect(label()).toBe("125%");
+    expect(stored()).toBe(1.25);
+  });
+
+  test("reset returns to 100% and fit floors at 50% for a narrow board", async () => {
+    button("reset").click();
+    await settle();
+    expect(level()).toBe("1");
+    expect(label()).toBe("100%");
+    expect(stored()).toBe(1);
+    Object.defineProperty($("board"), "clientWidth", { value: 100, configurable: true });
+    button("fit").click();
+    await settle();
+    expect(level()).toBe("0.5");
+    expect(label()).toBe("50%");
+    delete ($("board") as any).clientWidth;
+    button("reset").click();
+    await settle();
+    expect(level()).toBe("1");
+  });
+
+  test("ctrl wheel over the board zooms and cancels the browser gesture while plain wheel scrolls", async () => {
+    // happy-dom's WheelEvent drops modifier keys from its init, so set them explicitly.
+    const wheel = (opts: { deltaY: number; ctrlKey?: boolean; metaKey?: boolean; clientX?: number; clientY?: number }) => {
+      const ev = new WheelEvent("wheel", { deltaY: opts.deltaY, cancelable: true, bubbles: true });
+      for (const key of ["ctrlKey", "metaKey", "clientX", "clientY"] as const) {
+        if (key in opts) Object.defineProperty(ev, key, { value: opts[key], configurable: true });
+      }
+      return ev;
+    };
+    const ctrlWheel = wheel({ deltaY: -100, ctrlKey: true, clientX: 50, clientY: 50 });
+    $("board").dispatchEvent(ctrlWheel);
+    await settle();
+    expect(ctrlWheel.defaultPrevented).toBe(true);
+    expect(level()).toBe("1.22");
+    expect(label()).toBe("122%");
+    expect(stored()).toBe(1.22);
+
+    const plainWheel = wheel({ deltaY: 100 });
+    $("board").dispatchEvent(plainWheel);
+    await settle();
+    expect(plainWheel.defaultPrevented).toBe(false);
+    expect(level()).toBe("1.22");
+
+    const metaWheel = wheel({ deltaY: 100, metaKey: true });
+    $("board").dispatchEvent(metaWheel);
+    await settle();
+    expect(metaWheel.defaultPrevented).toBe(true);
+    expect(level()).toBe("1");
+    button("reset").click();
+    await settle();
   });
 });

@@ -24,6 +24,7 @@ import { ansiHTML } from "./ansi";
 import { entryHTML, exitCodeText, logBodyClass, nearBottom } from "./transcript";
 import { icon } from "./icons";
 import { clampWidth, defaultPanel, loadPanel, savePanel } from "./panel";
+import { anchoredScroll, clampZoom, fitZoom, loadZoom, saveZoom, stepZoom, wheelZoom, zoomHTML } from "./zoom";
 import { closeTab as closeTabModel, openTab, panelTabs, reorderTabs, restoreTabs, tabKind, tabModel, tabStripHTML, tabsToIds } from "./tabs";
 import { defaultTreeState, toggleExpand, setChildren, setLoading, defaultChangesState, filesBodyHTML, filesShellHTML } from "./files";
 import { defaultTabState, extOf, fileTabHTML, isRasterImage, languageFor, modeFor, tabReduce } from "./filetab";
@@ -55,6 +56,7 @@ const state = {
   seq: 0,
   boardWS: null,
   panel: defaultPanel(), // { open, width, tabIds, active }
+  zoom: 1,
   tabs: new Map(), // card id -> per-tab state
   activeTab: null, // card id
   tab: "plan", // shared Plan / Body / Edit / Log / Raw sub-tab, not persisted
@@ -163,6 +165,7 @@ async function selectBoard({ project, board }) {
   state.activeTab = null;
   state.tab = "plan";
   state.panel = loadPanel(localStorage, project);
+  applyZoom(loadZoom(localStorage, project), null, false);
   pendingRestore = { ids: state.panel.tabIds, active: state.panel.active };
   $("card-tab").hidden = true;
   $("files-tab").hidden = true;
@@ -658,6 +661,76 @@ function syncPanelChrome() {
   $("panel").hidden = !state.panel.open;
   if (state.panel.open) applyPanelWidth();
 }
+
+// ---------- board zoom ----------
+
+function boardCentre() {
+  const board = $("board");
+  const rect = board.getBoundingClientRect();
+  return { x: rect.left + board.clientWidth / 2, y: rect.top + board.clientHeight / 2 };
+}
+
+function paintZoom() {
+  $("zoom").innerHTML = zoomHTML(state.zoom);
+}
+
+function applyZoom(next, point = null, persist = true) {
+  const from = state.zoom;
+  const to = clampZoom(next);
+  let anchor = null;
+  if (point && to !== from) {
+    const board = $("board");
+    const rect = board.getBoundingClientRect();
+    anchor = {
+      left: board.scrollLeft,
+      top: board.scrollTop,
+      px: point.x - rect.left,
+      py: point.y - rect.top,
+    };
+  }
+  state.zoom = to;
+  $("board").style.setProperty("--board-zoom", String(to));
+  if (anchor) {
+    const board = $("board");
+    const { left, top } = anchoredScroll({ ...anchor, from, to });
+    board.scrollLeft = left;
+    board.scrollTop = top;
+  }
+  paintZoom();
+  if (persist && state.project) saveZoom(localStorage, state.project, to);
+  if (to !== from) scheduleThreads();
+}
+
+$("zoom").addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-zoom]");
+  if (!btn) return;
+  const board = $("board");
+  const point = boardCentre();
+  switch (btn.dataset.zoom) {
+    case "out":
+      applyZoom(stepZoom(state.zoom, -1), point);
+      break;
+    case "in":
+      applyZoom(stepZoom(state.zoom, 1), point);
+      break;
+    case "reset":
+      applyZoom(1, point);
+      break;
+    case "fit":
+      applyZoom(fitZoom(board.clientWidth, $("board-canvas").querySelectorAll(".column").length), point);
+      break;
+  }
+});
+
+$("board").addEventListener(
+  "wheel",
+  (e) => {
+    if (!e.ctrlKey && !e.metaKey) return;
+    e.preventDefault();
+    applyZoom(wheelZoom(state.zoom, e.deltaY), { x: e.clientX, y: e.clientY });
+  },
+  { passive: false },
+);
 
 function persistPanel() {
   if (!state.project) return;
@@ -2745,6 +2818,7 @@ document.addEventListener("click", async (e) => {
 });
 
 wireChat();
+paintZoom();
 
 state.tickTimer = setInterval(() => { paintAgents(); paintCardElapsed(); paintRunElapsed(); }, 1000);
 loadBoards().catch((e) => { setConn(false, e.message); $("board-canvas").innerHTML = `<p class="message err">${esc(e.message)}</p>`; });
