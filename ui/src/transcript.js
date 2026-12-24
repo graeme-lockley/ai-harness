@@ -28,6 +28,28 @@ const TOOL_ICONS = {
   todo: "check",
 };
 
+const TOOL_VERBS = {
+  read: "Read",
+  read_file: "Read",
+  edit: "Edited",
+  edit_file: "Edited",
+  write: "Wrote",
+  write_file: "Wrote",
+  grep: "Searched",
+  find: "Searched",
+  search: "Searched",
+  bash: "Ran",
+  shell: "Ran",
+  command: "Ran",
+  terminal: "Ran",
+};
+
+// toolVerb labels a tool row as the verb the agent performed, falling back to the raw name.
+export function toolVerb(name) {
+  const key = String(name ?? "").toLowerCase();
+  return TOOL_VERBS[key] || String(name ?? "") || "tool";
+}
+
 // toolIcon maps a Pi tool name to a bundled Lucide mark; unknown tools get the terminal glyph.
 export function toolIcon(name) {
   const key = String(name ?? "").toLowerCase();
@@ -152,7 +174,7 @@ export function entryHTML(entry, opts = {}) {
     const name = String(entry.name ?? "");
     const arg = keyArg(entry.args);
     const duration = durationText(entry.started_at, entry.ended_at);
-    const bits = [toolIcon(name), `<span class="tool-name">${esc(name || "tool")}</span>`];
+    const bits = [toolIcon(name), `<span class="tool-name">${esc(toolVerb(name))}</span>`];
     bits.push(`<span class="tool-arg" title="${esc(arg)}">${esc(arg)}</span>`);
     const extraLinks = typeof toolLinks === "function" ? toolLinks(entry) : "";
     if (extraLinks) bits.push(extraLinks);

@@ -8,6 +8,7 @@ import {
   logBodyClass,
   nearBottom,
   relPath,
+  toolVerb,
   THOUGHT_CHARS,
   THOUGHT_LINES,
   thoughtLong,
@@ -26,6 +27,29 @@ describe("toolIcon", () => {
     expect(toolIcon("web_fetch")).toContain("lucide-link");
     expect(toolIcon("something-new")).toContain("lucide-terminal");
     expect(toolIcon(undefined)).toContain("lucide-terminal");
+  });
+});
+
+describe("toolVerb", () => {
+  test("labels known tool families with verbs and falls back to the raw name or tool", () => {
+    expect(toolVerb("read")).toBe("Read");
+    expect(toolVerb("read_file")).toBe("Read");
+    expect(toolVerb("edit")).toBe("Edited");
+    expect(toolVerb("edit_file")).toBe("Edited");
+    expect(toolVerb("write")).toBe("Wrote");
+    expect(toolVerb("write_file")).toBe("Wrote");
+    expect(toolVerb("grep")).toBe("Searched");
+    expect(toolVerb("find")).toBe("Searched");
+    expect(toolVerb("search")).toBe("Searched");
+    expect(toolVerb("bash")).toBe("Ran");
+    expect(toolVerb("shell")).toBe("Ran");
+    expect(toolVerb("command")).toBe("Ran");
+    expect(toolVerb("terminal")).toBe("Ran");
+    expect(toolVerb("BASH")).toBe("Ran");
+    expect(toolVerb("something-new")).toBe("something-new");
+    expect(toolVerb(null)).toBe("tool");
+    expect(toolVerb("")).toBe("tool");
+    expect(toolVerb(undefined)).toBe("tool");
   });
 });
 
@@ -182,6 +206,23 @@ describe("entryHTML", () => {
 
     expect(entryHTML({ kind: "thinking", text: "   \n  " }, opts)).toBe("");
     expect(entryHTML({ kind: "thinking", text: "x" }, { showThinking: false })).toBe("");
+  });
+
+  test("labels tool rows with verbs and keeps unknown names raw", () => {
+    const read = entryHTML({ kind: "tool", name: "read", args: { path: "a.ts" } }, opts);
+    expect(read).toContain(`<span class="tool-name">Read</span>`);
+    const edited = entryHTML({ kind: "tool", name: "edit_file", args: { path: "a.ts" } }, opts);
+    expect(edited).toContain(`<span class="tool-name">Edited</span>`);
+    const wrote = entryHTML({ kind: "tool", name: "write", args: { path: "a.ts" } }, opts);
+    expect(wrote).toContain(`<span class="tool-name">Wrote</span>`);
+    const searched = entryHTML({ kind: "tool", name: "grep", args: { pattern: "TODO" } }, opts);
+    expect(searched).toContain(`<span class="tool-name">Searched</span>`);
+    const ran = entryHTML({ kind: "tool", name: "bash", args: { command: "ls" } }, opts);
+    expect(ran).toContain(`<span class="tool-name">Ran</span>`);
+    const unknown = entryHTML({ kind: "tool", name: "something-new", args: { q: "x" } }, opts);
+    expect(unknown).toContain(`<span class="tool-name">something-new</span>`);
+    const absent = entryHTML({ kind: "tool", args: { q: "x" } }, opts);
+    expect(absent).toContain(`<span class="tool-name">tool</span>`);
   });
 
   test("renders a running tool with icon, name, key argument and spinner", () => {
