@@ -310,3 +310,106 @@ describe("board zoom wiring", () => {
     expect(level()).toBe("1");
   });
 });
+
+describe("board navigator wiring", () => {
+  const reselect = async () => {
+    const select = $("board-select") as HTMLSelectElement;
+    select.value = "0";
+    select.dispatchEvent(new Event("change"));
+    await settle();
+  };
+  const measure = (contentWidth: number, contentHeight: number, clientWidth: number, clientHeight: number) => {
+    const board = $("board");
+    for (const [key, value] of Object.entries({ scrollWidth: contentWidth, scrollHeight: contentHeight, clientWidth, clientHeight })) {
+      Object.defineProperty(board, key, { value, configurable: true });
+    }
+  };
+  const vp = () => $("navigator").querySelector(".nav-viewport")!;
+
+  test("a seeded zoom record renders the navigator for an overflowing board and scroll updates the viewport", async () => {
+    measure(1000, 500, 300, 200);
+    localStorage.setItem(`harness:zoom:${PROJECT}`, JSON.stringify({ zoom: 1.25 }));
+    await reselect();
+    const nav = $("navigator");
+    expect(nav.hidden).toBe(false);
+    expect(nav.querySelector(".nav-map")).not.toBeNull();
+    expect(nav.querySelectorAll(".nav-col").length).toBeGreaterThanOrEqual(2);
+    expect(nav.querySelectorAll(".nav-card").length).toBe(1);
+    expect(vp().getAttribute("x")).toBe("0");
+    expect(vp().getAttribute("y")).toBe("0");
+    expect(vp().getAttribute("width")).toBe("60");
+    expect(vp().getAttribute("height")).toBe("40");
+
+    ($("board") as HTMLElement).scrollLeft = 100;
+    ($("board") as HTMLElement).scrollTop = 50;
+    $("board").dispatchEvent(new Event("scroll"));
+    await settle();
+    expect(vp().getAttribute("x")).toBe("20");
+    expect(vp().getAttribute("y")).toBe("10");
+    expect(vp().getAttribute("width")).toBe("60");
+    expect(vp().getAttribute("height")).toBe("40");
+    expect(nav.querySelectorAll(".nav-card").length).toBe(1);
+  });
+
+  test("the navigator hides when the whole board fits and returns when it overflows", async () => {
+    measure(1000, 500, 300, 200);
+    window.dispatchEvent(new Event("resize"));
+    await settle();
+    expect($("navigator").hidden).toBe(false);
+
+    measure(200, 100, 300, 200);
+    window.dispatchEvent(new Event("resize"));
+    await settle();
+    expect($("navigator").hidden).toBe(true);
+
+    measure(1000, 500, 300, 200);
+    window.dispatchEvent(new Event("resize"));
+    await settle();
+    expect($("navigator").hidden).toBe(false);
+  });
+
+  test("a seeded hidden navigator stays hidden until visible is restored", async () => {
+    measure(1000, 500, 300, 200);
+    localStorage.setItem(`harness:zoom:${PROJECT}`, JSON.stringify({ zoom: 1.25, navigator: { visible: false } }));
+    await reselect();
+    expect($("navigator").hidden).toBe(true);
+    expect($("navigator").innerHTML).toBe("");
+
+    localStorage.setItem(`harness:zoom:${PROJECT}`, JSON.stringify({ zoom: 1.25 }));
+    await reselect();
+    expect($("navigator").hidden).toBe(false);
+    expect(vp()).not.toBeNull();
+  });
+
+  test("opening the panel keeps #navigator inside #board-shell and repaints its viewport", async () => {
+    measure(1000, 500, 400, 200);
+    ($("board") as HTMLElement).scrollLeft = 100;
+    ($("board") as HTMLElement).scrollTop = 50;
+    if (!$("panel").hidden) {
+      $("panel-toggle").click();
+      await settle();
+    }
+    window.dispatchEvent(new Event("resize"));
+    await settle();
+    const nav = $("navigator");
+    expect(nav.parentElement?.id).toBe("board-shell");
+    expect(vp().getAttribute("width")).toBe("80");
+
+    measure(1000, 500, 300, 200);
+    $("panel-toggle").click();
+    await settle();
+    expect($("panel").hidden).toBe(false);
+    expect(nav.parentElement?.id).toBe("board-shell");
+    expect(vp().getAttribute("x")).toBe("20");
+    expect(vp().getAttribute("y")).toBe("10");
+    expect(vp().getAttribute("width")).toBe("60");
+    expect(vp().getAttribute("height")).toBe("40");
+
+    measure(1000, 500, 280, 200);
+    $("panel-resize").dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 900 }));
+    window.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 900 }));
+    window.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 900 }));
+    await settle();
+    expect(vp().getAttribute("width")).toBe("56");
+  });
+});

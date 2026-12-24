@@ -25,6 +25,7 @@ import { entryHTML, exitCodeText, logBodyClass, nearBottom } from "./transcript"
 import { icon } from "./icons";
 import { clampWidth, defaultPanel, loadPanel, savePanel } from "./panel";
 import { anchoredScroll, clampZoom, fitZoom, loadZoom, saveZoom, stepZoom, wheelZoom, zoomHTML } from "./zoom";
+import { NAV_SIZE, contentBounds, defaultNavigator, loadNavigator, navigatorSVG, viewportRect, wholeBoardVisible } from "./navigator";
 import { closeTab as closeTabModel, openTab, panelTabs, reorderTabs, restoreTabs, tabKind, tabModel, tabStripHTML, tabsToIds } from "./tabs";
 import { defaultTreeState, toggleExpand, setChildren, setLoading, defaultChangesState, filesBodyHTML, filesShellHTML } from "./files";
 import { defaultTabState, extOf, fileTabHTML, isRasterImage, languageFor, modeFor, tabReduce } from "./filetab";
@@ -57,6 +58,7 @@ const state = {
   boardWS: null,
   panel: defaultPanel(), // { open, width, tabIds, active }
   zoom: 1,
+  navigator: defaultNavigator(), // { visible }
   tabs: new Map(), // card id -> per-tab state
   activeTab: null, // card id
   tab: "plan", // shared Plan / Body / Edit / Log / Raw sub-tab, not persisted
@@ -165,6 +167,7 @@ async function selectBoard({ project, board }) {
   state.activeTab = null;
   state.tab = "plan";
   state.panel = loadPanel(localStorage, project);
+  state.navigator = loadNavigator(localStorage, project);
   applyZoom(loadZoom(localStorage, project), null, false);
   pendingRestore = { ids: state.panel.tabIds, active: state.panel.active };
   $("card-tab").hidden = true;
@@ -305,6 +308,7 @@ function renderBoard() {
   paintFocus(false);
   syncCovers();
   paintThreads();
+  scheduleNavigator(true);
 }
 
 function paintFocus(scroll = false) {
@@ -547,9 +551,13 @@ $("board").addEventListener("focusout", (e) => {
   }
 });
 
-$("board").addEventListener("scroll", scheduleThreads);
+$("board").addEventListener("scroll", () => {
+  scheduleThreads();
+  scheduleNavigator();
+});
 window.addEventListener("resize", () => {
   scheduleThreads();
+  scheduleNavigator(true);
   if (state.panel.open) applyPanelWidth();
 });
 
@@ -660,6 +668,7 @@ function applyPanelWidth() {
 function syncPanelChrome() {
   $("panel").hidden = !state.panel.open;
   if (state.panel.open) applyPanelWidth();
+  scheduleNavigator(true);
 }
 
 // ---------- board zoom ----------
@@ -698,7 +707,10 @@ function applyZoom(next, point = null, persist = true) {
   }
   paintZoom();
   if (persist && state.project) saveZoom(localStorage, state.project, to);
-  if (to !== from) scheduleThreads();
+  if (to !== from) {
+    scheduleThreads();
+    scheduleNavigator(true);
+  }
 }
 
 function zoomCommand(action) {
@@ -735,6 +747,73 @@ $("board").addEventListener(
   },
   { passive: false },
 );
+
+// ---------- board navigator ----------
+
+function navigatorBox() {
+  return { left: 0, top: 0, ...NAV_SIZE };
+}
+
+function rebuildNavigator() {
+  const nav = $("navigator");
+  if (!state.navigator.visible) {
+    nav.hidden = true;
+    nav.innerHTML = "";
+    return;
+  }
+  const board = $("board");
+  const content = contentBounds({ width: board.scrollWidth, height: board.scrollHeight });
+  const viewport = { left: board.scrollLeft, top: board.scrollTop, width: board.clientWidth, height: board.clientHeight };
+  if (!state.data || wholeBoardVisible(content, viewport)) {
+    nav.hidden = true;
+    return;
+  }
+  const mainRect = board.getBoundingClientRect();
+  const scroll = { left: board.scrollLeft, top: board.scrollTop };
+  const toOverlay = (r) => overlayRect(r, mainRect, scroll);
+  const columns = [...board.querySelectorAll(".column")].map((el, index) => {
+    const cname = el.querySelector(".cname")?.textContent?.trim();
+    return {
+      id: cname || index,
+      holding: el.classList.contains("holding"),
+      rect: toOverlay(el.getBoundingClientRect()),
+    };
+  });
+  const cards = [...board.querySelectorAll(".card")].map((el) => ({
+    id: el.dataset.id,
+    classes: el.className,
+    rect: toOverlay(el.getBoundingClientRect()),
+  }));
+  nav.innerHTML = navigatorSVG({ columns, cards, content, box: navigatorBox(), viewport });
+  nav.hidden = false;
+}
+
+function paintNavigatorViewport() {
+  const viewportEl = $("navigator").querySelector(".nav-viewport");
+  if (!viewportEl) return;
+  const board = $("board");
+  const content = contentBounds({ width: board.scrollWidth, height: board.scrollHeight });
+  const viewport = { left: board.scrollLeft, top: board.scrollTop, width: board.clientWidth, height: board.clientHeight };
+  const rect = viewportRect(viewport, content, navigatorBox());
+  viewportEl.setAttribute("x", String(rect.left));
+  viewportEl.setAttribute("y", String(rect.top));
+  viewportEl.setAttribute("width", String(rect.width));
+  viewportEl.setAttribute("height", String(rect.height));
+}
+
+let navigatorFrame = null;
+let navigatorRebuild = false;
+function scheduleNavigator(rebuild = false) {
+  if (rebuild) navigatorRebuild = true;
+  if (navigatorFrame !== null) return;
+  navigatorFrame = requestAnimationFrame(() => {
+    navigatorFrame = null;
+    const shouldRebuild = navigatorRebuild;
+    navigatorRebuild = false;
+    if (shouldRebuild) rebuildNavigator();
+    else paintNavigatorViewport();
+  });
+}
 
 function persistPanel() {
   if (!state.project) return;
@@ -1296,6 +1375,7 @@ $("panel-resize").addEventListener("pointerdown", (e) => {
   const move = (ev) => {
     state.panel.width = clampWidth(window.innerWidth - ev.clientX, window.innerWidth);
     applyPanelWidth();
+    scheduleNavigator(true);
   };
   const up = () => {
     window.removeEventListener("pointermove", move);
