@@ -604,8 +604,9 @@ function connectAgents() {
 }
 
 function paintAgents() {
-  if (state.agents) {
-    $("agents").innerHTML = seatsHTML(state.agents, { index: state.index, now: Date.now() });
+  const agents = $("agents");
+  if (state.agents && agents) {
+    agents.innerHTML = seatsHTML(state.agents, { index: state.index, now: Date.now() });
   }
   paintSessionSeat();
 }
@@ -1853,7 +1854,7 @@ async function refreshRuns() {
 }
 
 function paintRunElapsed() {
-  const el = $("run-head").querySelector(".elapsed[data-started-at]");
+  const el = $("run-head")?.querySelector(".elapsed[data-started-at]");
   if (el) el.textContent = elapsedText({ started_at: el.dataset.startedAt }, Date.now());
 }
 
