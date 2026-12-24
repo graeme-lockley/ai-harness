@@ -85,7 +85,7 @@ describe("columnInfoHTML", () => {
     expect(html).toContain("lucide-sparkles");
     expect(html).toContain(">Agent</h3>");
     expect(html).toContain(`<div class="ci-lead ci-prose"><p>Run the build agent.</p>`);
-    expect(html).toContain(`prompt <span class="ci-mono">prompts/build.md</span>`);
+    expect(html).toContain(`prompt <span class="ci-mono"><a class="ci-file-link" href="#file/prompts/build.md" title="prompts/build.md">prompts/build.md</a></span>`);
     expect(html).toContain(`budget <span class="ci-mono">45m</span>`);
     expect(html).toContain(`timeout <span class="ci-mono">60m</span>`);
     expect(html).toContain(`attempts <span class="ci-mono">4</span>`);
@@ -328,8 +328,12 @@ describe("columnInfoHTML", () => {
         publish: { type: "keep", prompt: "publish.md" },
       },
     });
-    expect(paths).toContain('prompt <span class="ci-mono">.ai-harness/prompts/plan.md</span>');
-    expect(paths).toContain('prompt <span class="ci-mono">prompts/verify.md</span>');
+    expect(paths).toContain(
+      'prompt <span class="ci-mono"><a class="ci-file-link" href="#file/.ai-harness/prompts/plan.md" title=".ai-harness/prompts/plan.md">.ai-harness/prompts/plan.md</a></span>',
+    );
+    expect(paths).toContain(
+      'prompt <span class="ci-mono"><a class="ci-file-link" href="#file/prompts/verify.md" title="prompts/verify.md">prompts/verify.md</a></span>',
+    );
     expect(paths).toContain('prompt <span class="ci-mono">prompts/&lt;x&gt;.md</span>');
     expect(paths).toContain('prompt <span class="ci-mono">publish.md</span>');
     expect(paths).not.toContain('class="ci-prompt"');
@@ -371,6 +375,53 @@ describe("columnInfoHTML", () => {
     expect(missing).not.toContain("prompt <span");
   });
 
+  test("a single-path prompt renders as a mono link and prose prompts render as markdown", () => {
+    const html = columnInfoHTML({
+      id: "build",
+      definition: {
+        action: { type: "agent", prompt: ".ai-harness/prompts/plan.md" },
+        gates: [
+          { id: "judge", type: "llm", model: "fast", prompt: "prompts/verify.md" },
+          { id: "h", type: "human", prompt: "Looks good?" },
+        ],
+        publish: { type: "keep", prompt: "Confirm." },
+      },
+    });
+    expect(html).toContain(
+      '<span class="ci-mono"><a class="ci-file-link" href="#file/.ai-harness/prompts/plan.md" title=".ai-harness/prompts/plan.md">.ai-harness/prompts/plan.md</a></span>',
+    );
+    expect(html).toContain(
+      '<span class="ci-mono"><a class="ci-file-link" href="#file/prompts/verify.md" title="prompts/verify.md">prompts/verify.md</a></span>',
+    );
+    expect(html).toContain('<div class="ci-prompt"><span class="ci-prompt-label">prompt</span><div class="ci-prose"><p>Looks good?</p>');
+    expect(html).toContain('<div class="ci-prose"><p>Confirm.</p>');
+  });
+
+  test("run fields link only the script path", () => {
+    const html = columnInfoHTML({
+      id: "build",
+      definition: {
+        action: { type: "command", run: "bash .ai-harness/gates/task-graph.sh --check" },
+        gates: [
+          { id: "cov", type: "command", run: "bash .ai-harness/gates/coverage.sh", timeout: "30s" },
+        ],
+        publish: { type: "land", run: "bash .ai-harness/gates/publish.sh" },
+      },
+    });
+    const script = (path: string) =>
+      `<a class="ci-file-link" href="#file/${path}" title="${path}">${path}</a>`;
+    expect(html).toContain(
+      `run <span class="ci-mono">bash ${script(".ai-harness/gates/task-graph.sh")} --check</span>`,
+    );
+    expect(html).toContain(`run <span class="ci-mono">bash ${script(".ai-harness/gates/coverage.sh")}</span>`);
+    expect(html).toContain(`run <span class="ci-mono">bash ${script(".ai-harness/gates/publish.sh")}</span>`);
+    const plain = columnInfoHTML({
+      id: "build",
+      definition: { gates: [{ id: "cmd", type: "command", run: 'echo "<x>" & go test ./...' }] },
+    });
+    expect(plain).toContain('run <span class="ci-mono">echo &quot;&lt;x&gt;&quot; &amp; go test ./...</span>');
+  });
+
   test("prose fields neutralise scripts, event handlers and javascript links", () => {
     const hostile =
       '<script>alert(1)</script>\n\n<img src=x onerror=alert(1)>\n\n[x](javascript:alert(1))\n\n<iframe srcdoc=x></iframe>';
@@ -410,6 +461,7 @@ describe("columnInfoHTML", () => {
           },
           { id: "cmd", type: "command", run: `echo "<script>"`, timeout: `<u>2m</u>` },
           { id: "judge", type: "llm", model: `<b>fast</b>` },
+          { id: "hostile-prompt", type: "human", prompt: `<b>.ai-harness/x.md</b>` },
         ],
         publish: {
           type: "land",
@@ -431,6 +483,8 @@ describe("columnInfoHTML", () => {
     expect(html).not.toContain(`timeout <span class="ci-mono">&lt;u&gt;2m&lt;/u&gt;</span>`);
     expect(html).toContain("&lt;script&gt;field &amp; &quot;q&quot;&lt;/script&gt;");
     expect(html).toContain("&lt;b&gt;fast&lt;/b&gt;");
+    expect(html).toContain('prompt <span class="ci-mono">&lt;b&gt;.ai-harness/x.md&lt;/b&gt;</span>');
+    expect(html).not.toContain("file/.ai-harness/x.md");
     expect(html).toContain("&lt;script&gt;run&lt;/script&gt;");
     expect(html).toContain("&lt;script&gt;timeout&lt;/script&gt;");
     expect(html).toContain("&lt;script&gt;col&lt;/script&gt;");

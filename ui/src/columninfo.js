@@ -4,6 +4,7 @@ import { esc } from "./html";
 import { actionAttempts, attemptRungs, displayName, typeIcon, typeWord, wipText } from "./column";
 import { icon } from "./icons";
 import { renderMarkdown } from "./markdown";
+import { linkifyPaths, pathLinkHTML } from "./filelinks";
 
 const REQUIRED_LISTS = ["fields", "sections", "checklists", "closed", "resolved"];
 
@@ -21,6 +22,7 @@ function definitionOf(col) {
 
 const kvHTML = (label, value) =>
   `<div class="ci-kv">${esc(label)} <span class="ci-mono">${esc(value)}</span></div>`;
+const kvRaw = (label, valueHTML) => `<div class="ci-kv">${esc(label)} ${valueHTML}</div>`;
 
 const proseHTML = (value) => renderMarkdown(String(value));
 const proseBlock = (cls, value) => `<div class="${cls} ci-prose">${proseHTML(value)}</div>`;
@@ -28,10 +30,14 @@ const isPathRef = (value) => {
   const trimmed = String(value).trim();
   return /^\S+$/.test(trimmed) && (trimmed.includes("/") || /\.\w+$/.test(trimmed));
 };
-const promptHTML = (label, value) =>
-  isPathRef(value)
-    ? kvHTML(label, value)
-    : `<div class="ci-prompt"><span class="ci-prompt-label">${esc(label)}</span><div class="ci-prose">${proseHTML(value)}</div></div>`;
+const promptHTML = (label, value) => {
+  if (!isPathRef(value)) {
+    return `<div class="ci-prompt"><span class="ci-prompt-label">${esc(label)}</span><div class="ci-prose">${proseHTML(value)}</div></div>`;
+  }
+  const anchor = pathLinkHTML(value);
+  return kvRaw(label, `<span class="ci-mono">${anchor ?? esc(value)}</span>`);
+};
+const runHTML = (value) => `<span class="ci-mono">${linkifyPaths(value)}</span>`;
 
 function actionHTML(a) {
   if (!a) return "";
@@ -57,7 +63,7 @@ function actionHTML(a) {
       parts.push(`<ol class="ci-ladder">${items.join("")}</ol>`);
     }
   } else if (type === "command") {
-    if (a.run) parts.push(kvHTML("run", a.run));
+    if (a.run) parts.push(kvRaw("run", runHTML(a.run)));
     if (a.timeout) parts.push(kvHTML("timeout", a.timeout));
   }
   return `<section class="ci-sec ci-action">${parts.join("")}</section>`;
@@ -69,9 +75,8 @@ function publishHTML(p) {
   const ic = type === "land" ? icon("git-merge") : "";
   const parts = [`<h3 class="ci-h ci-ic-ink">${ic}Publish ${esc(typeWord(type))}</h3>`];
   if (p.description) parts.push(proseBlock("ci-lead", p.description));
-  for (const key of ["run", "timeout"]) {
-    if (p[key]) parts.push(kvHTML(key, p[key]));
-  }
+  if (p.run) parts.push(kvRaw("run", runHTML(p.run)));
+  if (p.timeout) parts.push(kvHTML("timeout", p.timeout));
   if (p.prompt) parts.push(promptHTML("prompt", p.prompt));
   return `<section class="ci-sec ci-publish">${parts.join("")}</section>`;
 }
@@ -112,7 +117,7 @@ function gateHTML(g) {
   const desc = g.description ? proseBlock("ci-gate-desc", g.description) : "";
   const detail = [];
   if (type === "command") {
-    if (g.run) detail.push(kvHTML("run", g.run));
+    if (g.run) detail.push(kvRaw("run", runHTML(g.run)));
   } else if (type === "card") {
     detail.push(requireHTML(g.require));
   } else if (type === "human") {
