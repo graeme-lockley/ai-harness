@@ -967,6 +967,20 @@ describe("column info popover", () => {
     expect(decl(".ci-gate-time", "font-variant-numeric")).toBe("tabular-nums");
   });
 
+  test("the fixed popover footer and file links use ink and pine tokens", () => {
+    expect(decl(".ci-foot", "flex")).toBe("0 0 auto");
+    expect(decl(".ci-foot", "padding")).toBe("var(--space-2) var(--space-4)");
+    expect(decl(".ci-foot", "border-top")).toBe("1px solid var(--hairline)");
+    expect(decl(".ci-foot", "font-family")).toContain("ui-monospace");
+    expect(decl(".ci-foot", "font-size")).toBe("11px");
+    expect(decl(".ci-file", "color")).toBe("var(--ink)");
+    expect(decl(".ci-file", "text-decoration")).toBe("underline");
+    expect(decl(".ci-file", "text-underline-offset")).toBe("2px");
+    expect(decl(".ci-file:hover", "color")).toBe("var(--pine)");
+    expect(decl(".ci-file:focus-visible", "outline")).toBe("2px solid var(--pine)");
+    expect(decl(".ci-file:focus-visible", "outline-offset")).toBe("2px");
+  });
+
   test("the info button is quiet until hovered or focused", () => {
     expect(decl(".cinfo", "display")).toBe("inline-flex");
     expect(decl(".cinfo", "align-items")).toBe("center");

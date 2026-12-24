@@ -649,5 +649,9 @@ kbd { padding: 1px 6px; font: 12px ui-monospace, SFMono-Regular, Menlo, monospac
 .ci-gate-time { font-size: 11px; font-variant-numeric: tabular-nums; color: var(--muted); }
 .ci-gate-desc { margin: var(--space-1) 0; font-size: 12px; color: var(--ink); }
 .ci-none { margin: 0; font-size: 11px; color: var(--faint); font-style: italic; }
+.ci-foot { flex: 0 0 auto; padding: var(--space-2) var(--space-4); border-top: 1px solid var(--hairline); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
+.ci-file { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
+.ci-file:hover { color: var(--pine); }
+.ci-file:focus-visible { outline: 2px solid var(--pine); outline-offset: 2px; }
 .cinfo { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0; border: 0; background: transparent; color: var(--faint); cursor: pointer; }
 .cinfo:hover, .cinfo:focus { color: var(--ink); background: transparent; }
