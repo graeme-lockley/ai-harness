@@ -24,6 +24,7 @@ describe("icons", () => {
       "hand",
       "link",
       "log-in",
+      "map",
       "maximize",
       "message-square",
       "minus",

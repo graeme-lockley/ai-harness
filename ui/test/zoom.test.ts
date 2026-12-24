@@ -120,6 +120,31 @@ describe("persistence", () => {
       expect(loadZoom(storage, "owner/repo")).toBe(1);
     }
   });
+
+  test("saveZoom preserves a valid navigator field and leaves absent or malformed records zoom-only", () => {
+    const storage = memory();
+    const key = "harness:zoom:owner/repo";
+    storage.setItem(key, JSON.stringify({ zoom: 0.75, navigator: { visible: false } }));
+    saveZoom(storage, "owner/repo", 1.25);
+    expect(storage.entries.get(key)).toBe('{"zoom":1.25,"navigator":{"visible":false}}');
+    storage.setItem(key, JSON.stringify({ zoom: 1, navigator: {} }));
+    saveZoom(storage, "owner/repo", 0.5);
+    expect(storage.entries.get(key)).toBe('{"zoom":0.5,"navigator":{"visible":true}}');
+    for (const raw of [
+      "{oops",
+      "null",
+      "[]",
+      '"nope"',
+      "{}",
+      JSON.stringify({ navigator: "no" }),
+      JSON.stringify({ navigator: [] }),
+      JSON.stringify({ navigator: null }),
+    ]) {
+      storage.setItem(key, raw);
+      saveZoom(storage, "owner/repo", 1);
+      expect(storage.entries.get(key)).toBe('{"zoom":1}');
+    }
+  });
 });
 
 describe("control markup", () => {

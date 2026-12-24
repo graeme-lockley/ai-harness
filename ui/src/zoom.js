@@ -64,7 +64,17 @@ export function loadZoom(storage, project) {
 }
 
 export function saveZoom(storage, project, zoom) {
-  storage.setItem(zoomKey(project), JSON.stringify({ zoom: clampZoom(zoom) }));
+  const next = { zoom: clampZoom(zoom) };
+  let prev;
+  try {
+    prev = JSON.parse(storage.getItem(zoomKey(project)));
+  } catch {
+    prev = null;
+  }
+  if (prev && typeof prev === "object" && !Array.isArray(prev) && prev.navigator && typeof prev.navigator === "object" && !Array.isArray(prev.navigator)) {
+    next.navigator = { visible: prev.navigator.visible !== false };
+  }
+  storage.setItem(zoomKey(project), JSON.stringify(next));
 }
 
 export const zoomPercent = (z) => `${Math.round(clampZoom(z) * 100)}%`;
