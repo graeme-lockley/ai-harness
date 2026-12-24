@@ -102,6 +102,8 @@ describe("columnInfoHTML", () => {
     expect(html).not.toContain(`closed:`);
     expect(html).toContain(`class="ci-gate ci-gate-command"`);
     expect(html).toContain(`<span class="ci-gate-time">timeout 5m</span>`);
+    expect(html.split("timeout 5m</span>").length - 1).toBe(1);
+    expect(html).not.toContain(`timeout <span class="ci-mono">5m</span>`);
     expect(html).toContain(`run <span class="ci-mono">go test ./...</span>`);
     expect(html).toContain(`class="ci-gate ci-gate-human"`);
     expect(html).toContain(`<div class="ci-prompt"><span class="ci-prompt-label">prompt</span><div class="ci-prose"><p>Looks good?</p>`);
@@ -267,6 +269,25 @@ describe("columnInfoHTML", () => {
     expect(html).not.toContain("`");
   });
 
+  test("a command gate shows its timeout once in the head mark", () => {
+    const html = columnInfoHTML({
+      id: "build",
+      definition: {
+        gates: [
+          { id: "cov", type: "command", run: "go test ./...", timeout: "30s" },
+          { id: "quiet", type: "command", run: "true" },
+        ],
+      },
+    });
+    expect(html).toContain(`<span class="ci-gate-time">timeout 30s</span>`);
+    expect(html).not.toContain(`timeout <span class="ci-mono">30s</span>`);
+    expect(html.split("timeout 30s").length - 1).toBe(1);
+    expect(html).toContain(
+      `<span class="ci-gate-id">quiet</span><span class="ci-gate-type">Command</span></div>`,
+    );
+    expect(html).not.toContain('<span class="ci-gate-time">timeout </span>');
+  });
+
   test("wraps markdown blocks in div containers and renders paragraphs", () => {
     const html = columnInfoHTML({
       id: "build",
@@ -405,6 +426,9 @@ describe("columnInfoHTML", () => {
     expect(html).toContain("&lt;i&gt;g&lt;/i&gt;");
     expect(html).toContain(`echo &quot;&lt;x&gt;&quot; &amp;`);
     expect(html).toContain("&lt;b&gt;1m&lt;/b&gt;");
+    expect(html).toContain(`<span class="ci-gate-time">timeout &lt;u&gt;2m&lt;/u&gt;</span>`);
+    expect(html.split("&lt;u&gt;2m&lt;/u&gt;").length - 1).toBe(1);
+    expect(html).not.toContain(`timeout <span class="ci-mono">&lt;u&gt;2m&lt;/u&gt;</span>`);
     expect(html).toContain("&lt;script&gt;field &amp; &quot;q&quot;&lt;/script&gt;");
     expect(html).toContain("&lt;b&gt;fast&lt;/b&gt;");
     expect(html).toContain("&lt;script&gt;run&lt;/script&gt;");

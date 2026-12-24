@@ -113,7 +113,6 @@ function gateHTML(g) {
   const detail = [];
   if (type === "command") {
     if (g.run) detail.push(kvHTML("run", g.run));
-    if (g.timeout) detail.push(kvHTML("timeout", g.timeout));
   } else if (type === "card") {
     detail.push(requireHTML(g.require));
   } else if (type === "human") {
