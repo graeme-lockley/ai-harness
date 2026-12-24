@@ -131,7 +131,7 @@ describe("statusReduce", () => {
     const prev = { live: false, model: "m0", branch: "b0", porcelain: [] };
     const msg = {
       type: "status",
-      status: {
+      data: {
         live: true,
         model: "reasoning",
         branch: "main",
@@ -164,7 +164,7 @@ describe("statusReduce", () => {
     // handles empty/default fields in status
     const sparse = statusReduce(null, {
       type: "status",
-      status: {},
+      data: {},
     });
     expect(sparse).toEqual({
       live: false,
@@ -175,7 +175,7 @@ describe("statusReduce", () => {
 
     const fallbackFiles = statusReduce(null, {
       type: "status",
-      status: {
+      data: {
         files: [{}],
       },
     });

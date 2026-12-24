@@ -24,8 +24,8 @@ import { ansiHTML } from "./ansi";
 import { entryHTML, exitCodeText, logBodyClass, nearBottom } from "./transcript";
 import { icon } from "./icons";
 import { clampWidth, defaultPanel, loadPanel, savePanel } from "./panel";
-import { chatTab, closeTab as closeTabModel, openTab, reorderTabs, restoreTabs, tabModel, tabStripHTML, tabsToIds } from "./tabs";
-import { defaultTreeState, gitMark, treeNodes, filtered, toggleExpand, setChildren, setLoading, treeHTML, defaultChangesState, changesHTML } from "./files";
+import { closeTab as closeTabModel, openTab, panelTabs, reorderTabs, restoreTabs, tabKind, tabModel, tabStripHTML, tabsToIds } from "./tabs";
+import { defaultTreeState, toggleExpand, setChildren, setLoading, defaultChangesState, filesBodyHTML, filesShellHTML } from "./files";
 import { defaultTabState, extOf, fileTabHTML, isRasterImage, languageFor, modeFor, tabReduce } from "./filetab";
 import { matchAndSort, quickopenHTML, rank, walk } from "./quickopen";
 import { makeEditor, editorSpec } from "./editor";
@@ -175,7 +175,6 @@ async function selectBoard({ project, board }) {
   renderChatContextChips();
   renderStrip();
   syncPanelChrome();
-  openSessionWS();
   connectChatSocket();
   fetchModels();
   await snapshotAndStream();
@@ -279,9 +278,11 @@ function triggerSessionPulses(prevIds, currentIds) {
 function restoreProjectTabs() {
   const { ids, active } = pendingRestore;
   pendingRestore = null;
-  const r = restoreTabs(ids, active, (id) => state.index.get(id));
+  const card = (id) => state.index.get(id) && { kind: "card", title: state.index.get(id).title };
+  const r = restoreTabs(ids, active, card);
   state.tabs = new Map();
   for (const tab of r.tabs) {
+    if (tab.kind !== "card") continue;
     const t = newTabState(tab.id);
     t.title = tab.title;
     state.tabs.set(tab.id, t);
@@ -290,7 +291,8 @@ function restoreProjectTabs() {
   state.activeTab = r.active;
   state.panel.active = r.active;
   renderActiveTab();
-  if (state.panel.open && state.activeTab) refreshCard();
+  if (state.panel.open && activeState()) refreshCard();
+  if (state.panel.tabIds.includes("files")) loadInitialTree();
 }
 
 // ---------- board render ----------
@@ -628,15 +630,11 @@ function activeState() {
 }
 
 function tabModels() {
-  const models = [chatTab()];
-  for (const id of state.panel.tabIds) {
-    if (id === "chat") continue;
-    if (state.tabs.has(id)) {
-      const t = state.tabs.get(id);
-      models.push(tabModel(id, "card", t.title || state.index.get(id)?.title || ""));
-    }
-  }
-  return models;
+  return panelTabs(state.panel.tabIds, (id) => {
+    if (state.fileTabs.has(id)) return { kind: "file" };
+    const t = state.tabs.get(id);
+    return t ? { kind: "card", title: t.title || state.index.get(id)?.title || "" } : null;
+  });
 }
 
 function tabCues() {
@@ -672,6 +670,7 @@ function persistPanel() {
 function renderActiveTab() {
   const activeId = state.activeTab;
   $("card-tab").hidden = true;
+  $("chat-tab").hidden = true;
   $("files-tab").hidden = true;
   $("file-tab").hidden = true;
 
@@ -752,48 +751,25 @@ function activateTab(toId) {
 
 // ---------- Session Files, Tree, File Tabs, Quick Open ----------
 
-function openSessionWS() {
-  if (!state.project) return;
-  if (state.sessionWS) {
-    state.sessionWS.onclose = null;
-    state.sessionWS.close();
-    state.sessionWS = null;
+// applySessionFiles folds a session stream message into the Files view and refreshes open
+// file tabs whose git status changed.
+async function applySessionFiles(msg) {
+  const next = statusReduce(state.sessionStatus, msg);
+  if (next === state.sessionStatus) return;
+  state.sessionStatus = next;
+  setChanges(next.porcelain);
+
+  const openPaths = Array.from(state.fileTabs.keys());
+  for (const p of recheckPaths(next.porcelain, openPaths)) {
+    const tab = state.fileTabs.get(p);
+    if (!tab) continue;
+    try {
+      const disk = await apiFile(state.project, p);
+      state.fileTabs.set(p, tabReduce(tab, { type: "version-fetched", file: disk }));
+      if (state.activeTab === p) renderFileTab(p);
+      renderStrip();
+    } catch {}
   }
-  const ws = new WebSocket(wsURL(`/ws/session?project=${encodeURIComponent(state.project)}`));
-  state.sessionWS = ws;
-
-  ws.onmessage = async (ev) => {
-    let msg;
-    try { msg = JSON.parse(ev.data); } catch { return; }
-    const next = statusReduce(state.sessionStatus, msg);
-    if (next !== state.sessionStatus) {
-      state.sessionStatus = next;
-      state.treeState.porcelain = next.porcelain || [];
-      state.changesState.porcelain = next.porcelain || [];
-      if (state.activeTab === "files") renderFilesTab();
-
-      const openPaths = Array.from(state.fileTabs.keys());
-      const changed = recheckPaths(next.porcelain, openPaths);
-      for (const p of changed) {
-        const tab = state.fileTabs.get(p);
-        if (tab) {
-          try {
-            const disk = await apiFile(state.project, p);
-            state.fileTabs.set(p, tabReduce(tab, { type: "version-fetched", file: disk }));
-            if (state.activeTab === p) renderFileTab(p);
-            renderStrip();
-          } catch {}
-        }
-      }
-    }
-  };
-
-  ws.onclose = () => {
-    if (state.sessionWS === ws) {
-      state.sessionWS = null;
-      setTimeout(openSessionWS, 3000);
-    }
-  };
 }
 
 async function loadInitialTree() {
@@ -801,22 +777,43 @@ async function loadInitialTree() {
   try {
     const [treeRes, statRes] = await Promise.all([
       apiTree(state.project, ""),
-      apiStatus(state.project).catch(() => ({ porcelain: [] })),
+      apiStatus(state.project).catch(() => ({ entries: [] })),
     ]);
-    state.treeState = {
-      ...state.treeState,
-      nodes: treeRes?.entries || [],
-      porcelain: statRes?.porcelain || [],
-    };
-    state.changesState = {
-      ...state.changesState,
-      porcelain: statRes?.porcelain || [],
-    };
-    if (state.activeTab === "files") renderFilesTab();
+    state.treeState = setChildren(state.treeState, "", treeRes?.entries || []);
+    setChanges(statRes?.entries);
   } catch (err) {
     state.treeState = { ...state.treeState, error: err.message };
     if (state.activeTab === "files") renderFilesTab();
   }
+}
+
+// setChanges replaces the Changes entries, keeping the diffs of paths still dirty, and fetches
+// the missing diffs while the Changes view is showing.
+function setChanges(entries) {
+  const list = entries || [];
+  const keep = new Set(list.map((e) => e.path));
+  const diffs = Object.fromEntries(Object.entries(state.changesState.diffs).filter(([p]) => keep.has(p)));
+  state.changesState = { ...state.changesState, entries: list, diffs };
+  if (state.changesState.active) loadDiffs();
+  if (state.activeTab === "files") renderFilesTab();
+}
+
+async function loadDiffs() {
+  const { entries, diffs, loading } = state.changesState;
+  const missing = entries.filter((e) => !diffs[e.path] && !loading[e.path]).map((e) => e.path);
+  if (!missing.length) return;
+  for (const p of missing) state.changesState.loading[p] = true;
+  if (state.activeTab === "files") renderFilesTab();
+  await Promise.all(missing.map(async (p) => {
+    try {
+      const d = await apiDiff(state.project, p);
+      state.changesState.diffs[p] = { content: d?.content || "", truncated: Boolean(d?.truncated) };
+    } catch (err) {
+      state.changesState.diffs[p] = { content: err.message, truncated: false };
+    }
+    state.changesState.loading[p] = false;
+  }));
+  if (state.activeTab === "files") renderFilesTab();
 }
 
 async function openFilesTab() {
@@ -826,9 +823,8 @@ async function openFilesTab() {
   }
   syncPanelChrome();
   activateTab("files");
-  if (!state.treeState.nodes.length) {
-    await loadInitialTree();
-  }
+  if (!state.treeState.children[""]) await loadInitialTree();
+  if (state.changesState.active) loadDiffs();
 }
 
 async function openFileTab(filePath) {
@@ -904,12 +900,16 @@ async function saveActiveFile() {
 
 function renderFilesTab() {
   const el = $("files-tab");
-  if (!el) return;
-  if (state.changesState.active) {
-    el.innerHTML = changesHTML(state.changesState);
-  } else {
-    el.innerHTML = treeHTML(state.treeState);
-  }
+  if (!el.querySelector(".files-body")) el.innerHTML = filesShellHTML();
+  const view = state.changesState.active ? "changes" : "tree";
+  for (const b of el.querySelectorAll(".files-toggle-btn")) b.classList.toggle("active", b.dataset.view === view);
+  el.querySelector(".files-filter-bar").hidden = view !== "tree";
+  el.querySelector(".files-body").innerHTML = filesBodyHTML({
+    view,
+    tree: state.treeState,
+    changes: state.changesState,
+    query: state.treeState.filter || "",
+  });
 }
 
 async function renderFileTab(filePath) {
@@ -1001,9 +1001,9 @@ $("files-tab").addEventListener("click", async (e) => {
   const node = e.target.closest(".tree-node");
   if (node) {
     const p = node.dataset.path;
-    const n = state.treeState.nodes.find((item) => item.path === p);
-    if (n && n.kind === "dir") {
-      if (state.treeState.expanded.has(p)) {
+    const kind = node.dataset.kind;
+    if (kind === "dir") {
+      if (state.treeState.expanded[p] || state.treeState.children[p]) {
         state.treeState = toggleExpand(state.treeState, p);
         renderFilesTab();
       } else {
@@ -1022,17 +1022,15 @@ $("files-tab").addEventListener("click", async (e) => {
       }
       return;
     }
-    if (n && n.kind === "file") {
-      await openFileTab(p);
-      return;
-    }
+    await openFileTab(p);
+    return;
   }
 
   const btn = e.target.closest(".files-toggle-btn");
   if (btn) {
-    const view = btn.dataset.view;
-    state.changesState.active = view === "changes";
+    state.changesState.active = btn.dataset.view === "changes";
     renderFilesTab();
+    if (state.changesState.active) loadDiffs();
     return;
   }
 
@@ -1101,6 +1099,7 @@ function togglePanel() {
   state.panel.open = !state.panel.open;
   syncPanelChrome();
   if (state.panel.open) {
+    state.activeTab ??= "chat";
     renderActiveTab();
     const t = activeState();
     if (t && !t.card) refreshCard();
@@ -1114,7 +1113,7 @@ async function openCard(id, sub) {
   if (!id) return;
   if (sub) state.tab = sub;
   state.panel.open = true;
-  state.panel.tabIds = state.panel.tabIds.filter((x) => state.tabs.has(x));
+  state.panel.tabIds = tabsToIds(tabModels());
   let t = state.tabs.get(id);
   const isNew = !t;
   if (!t) {
@@ -1178,29 +1177,13 @@ $("tabstrip").addEventListener("click", async (e) => {
     return;
   }
   const item = e.target.closest(".tab-item");
-  if (item) {
-    const id = item.dataset.id;
-    if (id === "files") {
-      await openFilesTab();
-      return;
-    }
-    if (state.fileTabs.has(id)) {
-      await openFileTab(id);
-      return;
-    }
-    await openCard(id);
-  }
-  if (item) await openCard(item.dataset.id);
   if (!item) return;
   const id = item.dataset.id;
-  if (id === "chat") {
-    state.panel.open = true;
-    syncPanelChrome();
-    activateTab("chat");
-    persistPanel();
-    return;
-  }
-  await openCard(id);
+  const kind = tabKind(tabModels(), id);
+  if (kind === "chat") focusChat();
+  else if (kind === "files") await openFilesTab();
+  else if (kind === "file") await openFileTab(id);
+  else if (kind === "card") await openCard(id);
 });
 
 $("tabstrip").addEventListener("auxclick", async (e) => {
@@ -2045,16 +2028,15 @@ function connectChatSocket() {
   };
 
   ws.onmessage = (ev) => {
+    let msg;
     try {
-      const msg = JSON.parse(ev.data);
-      if (msg.type === "status") {
-        renderChatStatus(msg.data);
-      } else if (msg.type === "entry") {
-        appendChatEntry(msg.data);
-      }
+      msg = JSON.parse(ev.data);
     } catch {
-      /* ignore invalid JSON */
+      return;
     }
+    if (msg.type === "status") renderChatStatus(msg.data);
+    else if (msg.type === "entry") appendChatEntry(msg.data);
+    applySessionFiles(msg);
   };
 
   ws.onclose = () => {

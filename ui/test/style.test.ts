@@ -27,6 +27,13 @@ const PALETTE: Record<string, string> = {
   "--moss": "#5A7A4E",
 };
 
+describe("hidden", () => {
+  test("[hidden] beats every author display rule, so hidden panel views take no space", () => {
+    expect(decl("[hidden]", "display")).toBe("none !important");
+    expect(decl(".files-tab-view", "display")).toBe("flex");
+  });
+});
+
 describe("tokens", () => {
   test("the linen-and-pine palette is declared once on :root", () => {
     const root = rules.get(":root")!;

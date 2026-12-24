@@ -702,27 +702,16 @@ cards. Closing it maximises the board. Binding of the session itself is
 Conceptual invariant 20 and [ADR-0009](adr/0009-project-sessions.md); this
 section is presentation only.
 
-**Shipped: the shell, card tabs, Files, file tabs, and code views.** The docked,
-resizable, closable panel, per-project persistence, compact board, tab strip (icon + label,
-close, middle-click close, drag reorder, overflow), card tabs, the Files tree with git marks,
-file tabs (formatted markdown/code/image/binary, raw, diff, and CodeMirror 6 edit with Save),
-and Changes code view are live; the logic lives in `ui/src/panel.js`, `ui/src/tabs.js`,
-`ui/src/files.js`, `ui/src/filetab.js`, `ui/src/quickopen.js`, and `ui/src/editor.js`
-while `main.js` stays wiring. **Still design: Chat** (the tab model's
-`KINDS` registry leaves room for it without reshaping the list).
-**Shipped: the shell and card tabs.** The docked, resizable, closable panel,
-per-project persistence, compact board, tab strip (icon + label, close,
-middle-click close, drag reorder, overflow) and card tabs are live; the logic
-lives in `ui/src/panel.js` and `ui/src/tabs.js` while `main.js` stays wiring.
-**Still design: Chat, Files, file tabs and code views** (the tab model's
-`KINDS` registry leaves room for them without reshaping the list).
-**Shipped: the shell, card tabs and Chat tab.** The docked, resizable, closable panel,
-per-project persistence, compact board, tab strip (icon + label, close,
-middle-click close, drag reorder, overflow), card tabs, and the permanent Chat tab
-are live; the logic lives in `ui/src/panel.js`, `ui/src/tabs.js`, `ui/src/chat.js`
-and `ui/src/session.js` while `main.js` stays wiring.
-**Still design: Files, file tabs and code views** (the tab model's
-`KINDS` registry leaves room for them without reshaping the list).
+**Shipped: the shell, the permanent Chat tab, card tabs, Files, file tabs and code
+views.** The docked, resizable, closable panel, per-project persistence (a restored
+panel with no live tab opens on Chat), compact board, tab strip (icon + label, close,
+middle-click close, drag reorder, overflow), the Chat tab, card tabs, the Files tab
+(Tree with git marks and a filter, Changes with diffs, quick open), file tabs
+(formatted markdown/code/image/binary, raw, diff, and CodeMirror 6 edit with Save)
+are live. The logic lives in `ui/src/panel.js`, `ui/src/tabs.js`, `ui/src/chat.js`,
+`ui/src/session.js`, `ui/src/files.js`, `ui/src/filetab.js`, `ui/src/quickopen.js`
+and `ui/src/editor.js` while `main.js` stays wiring; `ui/test/main.test.ts` drives
+that wiring against `index.html` so a broken merge fails the UI gate.
 
 ```
   [ board, always visible ]   │  [ tabs: Chat · Files · foo.ts · card title ]
@@ -1114,29 +1103,13 @@ Out of scope for this document to land; constraints for whoever does:
   `ui/src/editor.js` wires CodeMirror 6 loaded lazily via on-demand bundle `public/editor.js`
   (`makeEditor`, `editorSpec`). Keyboard shortcuts `⌘P` / `Ctrl-P` (quick-open) and `⌘S` / `Ctrl-S` (save)
   are wired into `ui/src/keys.js`.
-- **Project panel shell and card tabs are shipped; Chat waits on
-  its API.** Conceptual and [ADR-0009](adr/0009-project-sessions.md) bind
-- **Project panel shell and card tabs are shipped; Chat and Files wait on
-  their APIs.** Conceptual and [ADR-0009](adr/0009-project-sessions.md) bind
-- **Project panel shell, card tabs and Chat tab are shipped; Files waits on
-  its API.** Conceptual and [ADR-0009](adr/0009-project-sessions.md) bind
-  the session; this document binds the chrome (right of the board, tabs,
-  closable, compact board, card tabs retiring the sheet). The shell, tab
-  model, card tabs, Files tab, file tabs, and compact board are live in
-  `panel.js`, `tabs.js`, `files.js`, `filetab.js`, `quickopen.js`, `editor.js`
-  and `main.js`; Chat waits on interactive runner mode and plugs into `tabs.js`'s
-  `KINDS` registry (`chat.js`).
-  closable, compact board, card tabs retiring the sheet). The shell, tab
-  model, card tabs and compact board are live in `panel.js`, `tabs.js` and
-  `main.js`; Chat and Files wait on the session API, the files API,
-  interactive runner mode and the logging transcript / console-renderer
-  cards, and plug into `tabs.js`'s `KINDS` registry (`files.js`, `chat.js`).
-  closable, compact board, card tabs retiring the sheet, permanent Chat tab).
-  The shell, tab model, card tabs, Chat tab and compact board are live in
-  `panel.js`, `tabs.js`, `chat.js`, `session.js` and `main.js`; Files waits
-  on the files API, and plugs into `tabs.js`'s `KINDS` registry (`files.js`).
-  File highlighting has no CDN. The files API must never serve a path
-  outside the session workspace.
+- **Project panel shell, Chat, card tabs and Files are shipped.** Conceptual
+  and [ADR-0009](adr/0009-project-sessions.md) bind the session; this document
+  binds the chrome (right of the board, tabs, closable, compact board, card
+  tabs retiring the sheet, permanent Chat tab). `tabs.js`'s `panelTabs` builds
+  the strip from the saved ids through its `KINDS` registry; Chat and the
+  Files frame read the one `/ws/session` stream. File highlighting has no
+  CDN. The files API must never serve a path outside the session workspace.
 
 ## Open decisions
 

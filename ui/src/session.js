@@ -44,14 +44,14 @@ export async function writeFile(project, path, content, baseVersion = "", opts) 
 }
 
 // statusReduce handles WS /ws/session status messages into a compact state.
-// Status messages have format { type: "status", status: ProjectSessionStatus }
-// where status contains { live, model, branch, files: [...], dirty, ... }.
+// Status messages have format { type: "status", ts, data: ProjectSessionStatus }
+// where data contains { live, model, branch, files: [...], dirty, ... }.
 // Non-status messages or unknown types are ignored, returning prev.
 export function statusReduce(prev = null, msg = null) {
-  if (!msg || msg.type !== "status" || !msg.status) {
+  if (!msg || msg.type !== "status" || !msg.data) {
     return prev;
   }
-  const s = msg.status;
+  const s = msg.data;
   const porcelain = Array.isArray(s.files)
     ? s.files.map((f) => ({
         path: f.path || "",

@@ -124,13 +124,13 @@ export function treeHTML(state = defaultTreeState(), rootPath = "", depth = 0, q
       : entry.kind === "symlink" ? "corner-up-right" : "file";
 
     const markHTML = mark
-      ? `<span class="git-badge ${mark.markClass}" title="${mark.label}">${esc(mark.code)}</span>`
+      ? `<span class="git-mark ${mark.markClass}" title="${mark.label}">${esc(mark.code)}</span>`
       : "";
 
     const classes = [
-      "tree-row",
+      "tree-node",
       isDir ? "tree-dir" : "tree-file",
-      entry.ignored ? "tree-ignored" : "",
+      entry.ignored ? "tree-ignored ignored" : "",
       entry.kind === "symlink" ? "tree-symlink" : "",
     ].filter(Boolean).join(" ");
 
@@ -172,7 +172,7 @@ export function changesHTML(changes = defaultChangesState()) {
     const isLoading = changes.loading[entry.path];
 
     const markHTML = mark !== null
-      ? `<span class="git-badge ${mark.markClass}">${esc(mark.code)}</span>`
+      ? `<span class="git-mark ${mark.markClass}">${esc(mark.code)}</span>`
       : "";
 
     let diffHTML = "";
@@ -184,13 +184,13 @@ export function changesHTML(changes = defaultChangesState()) {
         truncatedNotice = `<div class="diff-truncated-notice">Diff truncated at 1 MiB</div>`;
       }
       const content = (diffData && diffData.content) || "(empty)";
-      diffHTML = `<pre class="changes-diff-content"><code>${esc(content)}</code></pre>${truncatedNotice}`;
+      diffHTML = `<pre class="change-diff"><code>${esc(content)}</code></pre>${truncatedNotice}`;
     }
 
-    return `<div class="changes-item" data-path="${esc(entry.path)}">` +
-      `<div class="changes-header" data-path="${esc(entry.path)}">` +
+    return `<div class="change-item" data-path="${esc(entry.path)}">` +
+      `<div class="change-header" data-path="${esc(entry.path)}">` +
         `<span class="changes-icon">${icon("file", { size: 14 })}</span>` +
-        `<span class="changes-path">${esc(entry.path)}</span>` +
+        `<span class="change-path" data-path="${esc(entry.path)}">${esc(entry.path)}</span>` +
         (entry.renamed_from ? `<span class="changes-renamed">(renamed from ${esc(entry.renamed_from)})</span>` : "") +
         markHTML +
       `</div>` +
@@ -199,4 +199,24 @@ export function changesHTML(changes = defaultChangesState()) {
   });
 
   return `<div class="changes-list">${items.join("")}</div>`;
+}
+
+// filesShellHTML is the Files tab frame: the Tree / Changes toggle, quick open, the tree filter
+// and an empty body. It is written once so the filter input keeps focus while the body repaints.
+export function filesShellHTML() {
+  return `<div class="files-toolbar">` +
+      `<div class="files-view-toggle">` +
+        `<button type="button" class="files-toggle-btn" data-view="tree">Tree</button>` +
+        `<button type="button" class="files-toggle-btn" data-view="changes">Changes</button>` +
+      `</div>` +
+      `<button type="button" class="files-quickopen-btn ghost" title="Quick open (⌘P)">${icon("file", { size: 14 })}Open</button>` +
+    `</div>` +
+    `<div class="files-filter-bar"><input class="files-filter-input" type="search" placeholder="Filter files" autocomplete="off" /></div>` +
+    `<div class="files-body"></div>`;
+}
+
+// filesBodyHTML is the Files tab body for the chosen view.
+export function filesBodyHTML({ view = "tree", tree = defaultTreeState(), changes = defaultChangesState(), query = "" } = {}) {
+  if (view === "changes") return `<div class="changes-view">${changesHTML(changes)}</div>`;
+  return `<div class="files-tree">${treeHTML(tree, "", 0, query)}</div>`;
 }

@@ -78,16 +78,29 @@ export function reorderTabs(tabs, from, to) {
   return list;
 }
 
-export function restoreTabs(ids, active = null, resolve = () => null) {
-  const tabs = [];
+// panelTabs builds the strip from the saved ids: Chat is always first and pinned, "files" is
+// the Files tab, and resolve(id) names any other open tab as { kind, title }. An id that
+// resolves to nothing, or to an unknown kind, is dropped.
+export function panelTabs(ids, resolve = () => null) {
+  const tabs = [chatTab()];
   for (const id of ids || []) {
     if (tabs.some((t) => t.id === id)) continue;
-    const found = resolve(id);
-    if (!found) continue;
-    tabs.push(tabModel(id, "card", found.title));
+    const found = id === "files" ? { kind: "files" } : resolve(id);
+    if (!found || !KINDS[found.kind]) continue;
+    tabs.push(tabModel(id, found.kind, found.title));
   }
-  const live = focusTab(tabs, active);
-  return { tabs, active: live ?? tabs[0]?.id ?? null };
+  return tabs;
+}
+
+// restoreTabs rebuilds the strip on load and focuses the saved tab, else Chat.
+export function restoreTabs(ids, active = null, resolve = undefined) {
+  const tabs = panelTabs(ids, resolve);
+  return { tabs, active: focusTab(tabs, active) ?? "chat" };
+}
+
+// tabKind is the kind of the tab with id, or null when no such tab is open.
+export function tabKind(tabs, id) {
+  return (tabs || []).find((t) => t.id === id)?.kind ?? null;
 }
 
 export function tabsToIds(tabs) {

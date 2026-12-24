@@ -27,6 +27,9 @@
   --header-h: 44px;
   --scrim: rgba(31,28,24,.42);
 }
+/* Any author display rule would otherwise beat the user-agent [hidden] rule and keep a hidden
+   view in the layout. */
+[hidden] { display: none !important; }
 @font-face { font-family: "Schibsted Grotesk"; src: url(/font.woff2) format("woff2"); font-weight: 400 700; font-display: swap; }
 * { box-sizing: border-box; }
 body { margin: 0; font: 14px/1.4 "Schibsted Grotesk", system-ui, sans-serif; color: var(--ink); background: var(--canvas); height: 100vh; display: flex; flex-direction: column; }
@@ -391,11 +394,11 @@ kbd { padding: 1px 6px; font: 12px ui-monospace, SFMono-Regular, Menlo, monospac
 .tree-icon { display: inline-flex; align-items: center; flex-shrink: 0; color: var(--muted); }
 .tree-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .git-mark { font-size: 11px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 600; padding: 0 4px; border-radius: 2px; }
-.git-mark.mark-M { color: var(--ochre); }
-.git-mark.mark-A { color: var(--moss); }
-.git-mark.mark-D { color: var(--rust); }
-.git-mark.mark-R { color: var(--fjord); }
-.git-mark.mark-untracked { color: var(--moss); }
+.git-mark.git-modified { color: var(--ochre); }
+.git-mark.git-added { color: var(--moss); }
+.git-mark.git-deleted { color: var(--rust); }
+.git-mark.git-renamed { color: var(--fjord); }
+.git-mark.git-untracked { color: var(--moss); }
 .changes-view { flex: 1; overflow: auto; padding: var(--space-2) var(--space-3); }
 .changes-empty { font-size: 12px; color: var(--muted); font-style: italic; padding: var(--space-2); }
 .change-item { margin-bottom: var(--space-3); border: 1px solid var(--hairline); border-radius: var(--r-ctl); overflow: hidden; }

@@ -3,6 +3,8 @@ import {
   changesHTML,
   defaultChangesState,
   defaultTreeState,
+  filesBodyHTML,
+  filesShellHTML,
   filtered,
   gitMark,
   setChildren,
@@ -143,5 +145,30 @@ describe("changes view", () => {
     expect(html).toContain("(empty)");
 
     expect(html).toContain("Loading diff…");
+    expect(html).toContain('<span class="change-path" data-path="src/a.ts">');
+  });
+});
+
+describe("Files tab frame", () => {
+  test("the shell carries the view toggle, quick open, the filter and an empty body", () => {
+    const html = filesShellHTML();
+    expect(html).toContain('class="files-toggle-btn" data-view="tree"');
+    expect(html).toContain('class="files-toggle-btn" data-view="changes"');
+    expect(html).toContain('class="files-quickopen-btn ghost"');
+    expect(html).toContain('class="files-filter-input"');
+    expect(html).toContain('<div class="files-body"></div>');
+  });
+
+  test("the body shows the filtered root tree, or the Changes list", () => {
+    const tree = setChildren(defaultTreeState(), "", [
+      { name: "go.mod", path: "go.mod", kind: "file", git: "", ignored: false },
+      { name: "main.go", path: "main.go", kind: "file", git: "", ignored: false },
+    ]);
+    const shown = filesBodyHTML({ tree, query: "mod" });
+    expect(shown).toStartWith('<div class="files-tree"><div class="tree-node tree-file"');
+    expect(shown).toContain("go.mod");
+    expect(shown).not.toContain("main.go");
+    expect(filesBodyHTML()).toContain("No files");
+    expect(filesBodyHTML({ view: "changes" })).toBe(`<div class="changes-view">${changesHTML(defaultChangesState())}</div>`);
   });
 });

@@ -5,8 +5,10 @@ import {
   closeTab,
   focusTab,
   openTab,
+  panelTabs,
   reorderTabs,
   restoreTabs,
+  tabKind,
   tabLabel,
   tabModel,
   tabStripHTML,
@@ -140,28 +142,53 @@ describe("reorderTabs", () => {
   });
 });
 
-describe("restoreTabs", () => {
-  const resolve = (id: string) => (id === ID ? { title: "Rework the drawer" } : id === OTHER ? { title: "Seats" } : null);
+describe("panelTabs", () => {
+  const resolve = (id: string) =>
+    id === ID ? { kind: "card", title: "Rework the drawer" } : id === "src/a.go" ? { kind: "file" } : id === "odd" ? { kind: "nope" } : null;
 
-  test("rebuilds live tabs, drops dead ids quietly and dedupes", () => {
+  test("Chat leads, then Files, file and card tabs in saved order; dead, unknown and repeat ids drop", () => {
+    const tabs = panelTabs(["chat", ID, "dead", "files", "src/a.go", "odd", ID], resolve);
+    expect(tabsToIds(tabs)).toEqual(["chat", ID, "files", "src/a.go"]);
+    expect(tabs.map((t) => t.kind)).toEqual(["chat", "card", "files", "file"]);
+    expect(tabs[1]).toEqual(cardTab(ID, "Rework the drawer"));
+    expect(tabLabel(tabs[3])).toBe("a.go");
+  });
+
+  test("with nothing saved the strip is Chat alone", () => {
+    expect(panelTabs(undefined)).toEqual([chatTab()]);
+    expect(panelTabs([ID])).toEqual([chatTab()]);
+  });
+});
+
+describe("restoreTabs", () => {
+  const resolve = (id: string) => (id === ID ? { kind: "card", title: "Rework the drawer" } : id === OTHER ? { kind: "card", title: "Seats" } : null);
+
+  test("rebuilds live tabs behind Chat and keeps the saved active tab", () => {
     const r = restoreTabs([ID, "dead", OTHER, ID], OTHER, resolve);
-    expect(tabsToIds(r.tabs)).toEqual([ID, OTHER]);
-    expect(r.tabs[0]).toEqual(cardTab(ID, "Rework the drawer"));
+    expect(tabsToIds(r.tabs)).toEqual(["chat", ID, OTHER]);
     expect(r.active).toBe(OTHER);
   });
 
-  test("keeps the active tab when present, else the first, else null", () => {
-    expect(restoreTabs([ID, OTHER], ID, resolve).active).toBe(ID);
-    expect(restoreTabs([ID, OTHER], "dead", resolve).active).toBe(ID);
-    expect(restoreTabs([], ID, resolve)).toEqual({ tabs: [], active: null });
-    expect(restoreTabs(["dead"], ID, resolve)).toEqual({ tabs: [], active: null });
-    expect(restoreTabs(undefined)).toEqual({ tabs: [], active: null });
-    expect(restoreTabs([ID])).toEqual({ tabs: [], active: null });
+  test("a missing, dead or null active tab falls back to Chat", () => {
+    expect(restoreTabs([ID, OTHER], "dead", resolve).active).toBe("chat");
+    expect(restoreTabs(["chat"], null, resolve)).toEqual({ tabs: [chatTab()], active: "chat" });
+    expect(restoreTabs(undefined)).toEqual({ tabs: [chatTab()], active: "chat" });
   });
 
   test("an untitled resolved card falls back to the short id label", () => {
-    const r = restoreTabs([ID], null, () => ({}));
-    expect(tabLabel(r.tabs[0])).toBe("9b41c6e2");
+    const r = restoreTabs([ID], null, () => ({ kind: "card" }));
+    expect(tabLabel(r.tabs[1])).toBe("9b41c6e2");
+  });
+});
+
+describe("tabKind", () => {
+  test("names an open tab's kind and is null for anything else", () => {
+    const tabs = [chatTab(), tabModel("files", "files"), cardTab(ID)];
+    expect(tabKind(tabs, "chat")).toBe("chat");
+    expect(tabKind(tabs, "files")).toBe("files");
+    expect(tabKind(tabs, ID)).toBe("card");
+    expect(tabKind(tabs, "dead")).toBeNull();
+    expect(tabKind(undefined, "chat")).toBeNull();
   });
 });
 
