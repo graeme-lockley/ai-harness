@@ -131,7 +131,9 @@ red danger, and the issue-page drawer.
   (`2 / ∞` when unlimited). A quiet pine-soft wash behind the header tracks
   occupancy through `--fill`; at the limit the fraction turns rust and the
   well darkens a step. Gate count and names, the action word and the publish
-  rule live in a focusable `.cpop` tooltip, not standing copy.
+  rule remain a focusable `.cpop` peek on hover or focus, not standing copy;
+  the full rules live in the column info popover opened by the header's
+  `info` button.
 - **Sub-columns.** Cues, not labelled bands: a compact header stepper carries
   the state icons with counts (ready `circle`, doing `circle-dot`, done
   `check`, published `upload`), and only non-empty groups render in the body,
@@ -542,11 +544,14 @@ Follow Atlassian's four planes, with our warmer tokens:
 | Canvas (`--canvas`) | Page, header |
 | Sunken (`--well`) | Columns |
 | Raised (`--card` + 1px hairline + `0 1px 2px rgba(31,28,24,0.06)`) | Cards |
-| Overlay (card + `0 8px 24px rgba(31,28,24,0.12)`) | Dialogs, command palette |
+| Overlay (card + `0 8px 24px rgba(31,28,24,0.12)`) | Dialogs, command palette, column info popover |
 
 Radius: columns 12px, cards 8px, controls 8px, pills (rare) 999px. The
 project panel is docked beside the board — `--card` surface with a hairline
-left edge, width 360px–60% of the viewport, no box-shadow and no scrim.
+left edge, width 360px–60% of the viewport, no box-shadow and no scrim. The
+column info popover (`#col-info`) also sits on the overlay plane at `z-index:
+20` below the `z-index: 30` modal overlays, fixed to the viewport rather than
+the zoomed board so it stays unscaled at 50% and does not overflow at 150%.
 
 ### Motion
 
@@ -666,9 +671,32 @@ here is a task graph and a live run. Those belong on the face.
   is a pine-soft wash behind the header proportional to occupancy from
   `--fill`; unlimited columns have no wash. At the limit the fraction turns
   rust and the well darkens a step; there is no `full` badge.
-- Action type is the Lucide mark from `action.type`. The action word, gate
-  count and names (`gates 2: go, ui-test`) and publish rule live in a `.cpop`
-  tooltip revealed by hover or focus, not printed as a config line.
+- Action type is the Lucide mark from `action.type` (`sparkles` agent, `hand`
+  human, `terminal` command, `list-checks` card, `git-merge` land), coloured
+  by pipeline meaning: pine agent, ochre human, fjord command/mechanical, ink
+  chrome. The action word, gate count and names (`gates 2: go, ui-test`) and
+  publish rule live in a `.cpop` tooltip revealed by hover or focus, not
+  printed as a config line.
+- **Column definition popover.** Each valid column header carries an `info`
+  button (`.cinfo`, faint until hover/focus turns it ink) that opens
+  `#col-info`, a fixed, unscaled overlay `min(760px, calc(100vw - 32px))`
+  wide on `--card` with a `--hairline` border, `--r-col` radius and
+  `--shadow-overlay`. The head keeps the display name, entry/land marks,
+  tabular WIP and column description; the scrolling body is a two-column grid
+  (`248px 1fr`, collapsing to `1fr` at `max-width: 700px`) with the
+  action/publish/rework/next rail on the left and gates on the right. The body
+  scrolls vertically (`max-height: min(70vh, 640px)`, visible `--muted`
+  scrollbar thumb on a transparent track) while the head stays put. Everything
+  uses linen-and-pine tokens: the header's action/gate icons and words, pine
+  agent, ochre human, fjord command/mechanical, ink chrome, and gate rows with
+  a 2px per-type left rail. Each gate leads with its description then
+  structured facts beneath (`command` run/timeout, `card` require lists,
+  `human` prompt, `llm` model/prompt); the action shows description,
+  prompt/budget/timeout/attempts and the attempt-range escalation ladder, and a
+  column with no gates says `no gates`. Click the button again, click outside,
+  press Escape (focus returns to the button), scroll the board, resize the
+  window or switch board to close it; a board re-render keeps it open when the
+  column survives.
 - **Empty sub-columns collapse.** The header stepper carries the state icons
   and counts; only non-empty groups render in flow order, separated by a
   hairline. Doing, when present, is the visual centre and is allowed to take
@@ -1133,6 +1161,21 @@ Out of scope for this document to land; constraints for whoever does:
   Schibsted Grotesk ships as `font.woff2`, card prose is
   `ui/public/prose.css`, and the Lucide subset (including `link`) is behind
   `icon()` in `ui/src/icons.js`.
+- **Column definition popover shipped.** `ui/src/columninfo.js` owns the pure
+  body builder (`columnInfoHTML`) and viewport placement (`infoRect`) with no
+  DOM, and `ui/src/column.js` holds the new column vocabulary (`typeWord`,
+  `typeIcon`, `attemptRungs`, `actionAttempts`). `main.js` keeps the
+  coverage-exempt wiring: the `.cinfo` header button, fixed `#col-info`
+  placement, click swap/toggle, outside pointerdown, Escape focus return,
+  board scroll close, resize re-placement and re-render sync. `columninfo.test.ts`
+  pins every rendered section, omission, escaping and geometry branch;
+  `column.test.ts` covers the vocabulary helpers; `html.test.ts` pins the info
+  button (`data-act="col-info"`, `data-col`, `aria-haspopup="dialog"`,
+  `aria-expanded`, `aria-label`); `main.test.ts` drives open, swap, Escape,
+  outside pointerdown, scroll, resize, board re-render and board switch;
+  `style.test.ts` pins the overlay surface, two-column grid, narrow collapse,
+  scrollbar, tokens, gate rails, button states and reduced-motion rule; and
+  `icons.test.ts` pins `info`, `shield-check`, `list-checks` and `arrow-right`.
 - **Agent pool ships as seats, a stepper and an inline notice.**
   `ui/src/seats.js` owns the pool rules (`truncate`, `cardIndex`,
   `seatModel`, `poolStep`) and `ui/src/html.js` renders one seat per slot
