@@ -124,7 +124,8 @@ red danger, and the issue-page drawer.
   `owner/repo · board`, a `live`/`offline` pill, agent slots as grey/blue
   chips (`#0 d69ee884 running 1m 32s`), a white `New card` button.
 - **Board.** Horizontal row of 296px wells on `--canvas`. Holding columns
-  (draft, closed, stranded) are dashed. A pipeline column header is a gauge,
+  (draft, stranded) are dashed; closed cards are not a board column and live in
+  the panel's pinned Closed tab. A pipeline column header is a gauge,
   not a config dump: a display name derived from the column id, the action
   mark, entry and land icons, and `occupied / wip` in tabular figures
   (`2 / ∞` when unlimited). A quiet pine-soft wash behind the header tracks
@@ -670,8 +671,9 @@ here is a task graph and a live run. Those belong on the face.
   hairline. Doing, when present, is the visual centre and is allowed to take
   height for hero cards.
 - Columns are 296px, inside the 280–320px range.
-- Holding columns stay quiet. Closed collapses toward a count + recent
-  titles; 28 stacked Primer cards is a filing cabinet.
+- Holding columns stay quiet. Draft and stranded use the dashed well; closed
+  cards are not a board column and live in the panel's pinned Closed tab with
+  its own scroll and filter.
 
 ### Agent pool
 
@@ -703,20 +705,21 @@ cards. Closing it gives the board that width back. Binding of the session itself
 Conceptual invariant 20 and [ADR-0009](adr/0009-project-sessions.md); this
 section is presentation only.
 
-**Shipped: the shell, the permanent Chat tab, card tabs, Files, file tabs and code
-views.** The docked, resizable, closable panel, per-project persistence (a restored
-panel with no live tab opens on Chat), full-size board with zoom controls, tab strip
-(icon + label, close, middle-click close, drag reorder, overflow), the Chat tab,
-card tabs, the Files tab
-(Tree with git marks and a filter, Changes with diffs, quick open), file tabs
+**Shipped: the shell, the permanent Chat and Closed tabs, card tabs, Files, file tabs
+and code views.** The docked, resizable, closable panel, per-project persistence (a
+restored panel with no live tab opens on Chat), full-size board with zoom controls,
+tab strip (icon + label, close, middle-click close, drag reorder, overflow), the Chat
+tab, the pinned Closed tab (live count, filter, on-demand list), card tabs, the Files
+tab (Tree with git marks and a filter, Changes with diffs, quick open), file tabs
 (formatted markdown/code/image/binary, raw, diff, and CodeMirror 6 edit with Save)
-are live. The logic lives in `ui/src/panel.js`, `ui/src/tabs.js`, `ui/src/chat.js`,
-`ui/src/session.js`, `ui/src/files.js`, `ui/src/filetab.js`, `ui/src/quickopen.js`
-and `ui/src/editor.js` while `main.js` stays wiring; `ui/test/main.test.ts` drives
-that wiring against `index.html` so a broken merge fails the UI gate.
+are live. The logic lives in `ui/src/panel.js`, `ui/src/tabs.js`, `ui/src/closed.js`,
+`ui/src/chat.js`, `ui/src/session.js`, `ui/src/files.js`, `ui/src/filetab.js`,
+`ui/src/quickopen.js` and `ui/src/editor.js` while `main.js` stays wiring;
+`ui/test/main.test.ts` drives that wiring against `index.html` so a broken merge fails
+the UI gate.
 
 ```
-  [ board, always visible ]   │  [ tabs: Chat · Files · foo.ts · card title ]
+  [ board, always visible ]   │  [ tabs: Chat · Closed <n> · Files · foo.ts · card title ]
                               │  [ active tab body ]
 ```
 
@@ -765,6 +768,11 @@ that wiring against `index.html` so a broken merge fails the UI gate.
     Tool touches pulse affected cards on the board. While Chat is in the background,
     its tab shows pine breath while Pi is working and an ochre mark when it has replied or
     needs the operator.
+  - **Closed** — permanent and pinned beside Chat, cannot be closed (only the panel
+    can). Its label carries the live count (`Closed <n>`). Selecting it renders the
+    closed cards on demand in their own scrolling list with a filter ranked like the
+    command palette; clicking a row opens a normal card tab. Closed cards stay in
+    the snapshot and `⌘K`, but never occupy a board column.
   - **Files** — the session workspace tree, dirty marks from git status.
     Opening a file opens another tab.
   - **File tabs** — one per open file. Formatted (markdown, mermaid,
@@ -967,7 +975,7 @@ Empty is a designed sentence, not italic grey.
 - Board with no projects: "Nothing is served. Add a project from the CLI."
 - Empty `doing` in an agent column: omit the band.
 - Empty draft: "New card starts here."
-- Empty closed: omit the column.
+- Empty closed list: "No closed cards"; a filter that matches nothing: "No matches".
 - Log with no run: "This card has not run yet." (the `#run-picker` empty state).
 
 No humour. No mascots. Craft, not cute.
@@ -1218,9 +1226,10 @@ Out of scope for this document to land; constraints for whoever does:
 - **Project panel shell, Chat, card tabs and Files are shipped.** Conceptual
   and [ADR-0009](adr/0009-project-sessions.md) bind the session; this document
   binds the chrome (right of the board, tabs, closable, full-size board with
-  zoom controls, card tabs retiring the sheet, permanent Chat tab). `tabs.js`'s `panelTabs` builds
-  the strip from the saved ids through its `KINDS` registry; Chat and the
-  Files frame read the one `/ws/session` stream. File highlighting has no
+  zoom controls, card tabs retiring the sheet, permanent Chat and Closed tabs).
+  `tabs.js`'s `KINDS` registers the chat, closed, card, files and file tab kinds,
+  and `panelTabs` builds the strip from the saved ids with Chat and Closed pinned
+  ahead of them; Chat and the Files frame read the one `/ws/session` stream. File highlighting has no
   CDN. The files API must never serve a path outside the session workspace.
 
 ## Open decisions
@@ -1248,8 +1257,8 @@ Out of scope for this document to land; constraints for whoever does:
   steps start collapsed always or stay open when one failed. Recommended:
   group consecutive same-verb calls; collapse unless a tool errored.
 - Dark theme: not v1.
-- Holding-column treatment for 28+ closed cards: collapse vs virtualised
-  stack. Settle when closed is measured against a real night's board.
+- Closed-list density: the pinned panel tab with a filter is settled; revisit
+  virtualisation only if a real night's closed list measures slow.
 
 ## Sources
 
