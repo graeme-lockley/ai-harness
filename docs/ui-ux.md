@@ -1236,6 +1236,19 @@ Out of scope for this document to land; constraints for whoever does:
   pinned ahead of them; the Files tree and status load on first selection. Chat and
   the Files frame read the one `/ws/session` stream. File highlighting has no
   CDN. The files API must never serve a path outside the session workspace.
+- **Thought bubbles and verb tool rows shipped.** `ui/src/transcript.js`
+  exposes `thoughtLong` with `THOUGHT_LINES = 3` / `THOUGHT_CHARS = 180`,
+  `toolVerb` and `commandExit`: thoughts render as sanitised markdown in a
+  `--well` `.thought` bubble clamped by `-webkit-line-clamp: 3`, tool rows read
+  as Read / Edited / Wrote / Searched / Ran with the raw name as fallback, and
+  a failed result ending `Command exited with code N` (N ≠ 0) shows an ochre
+  `exit N` tag instead of the rust error while real errors stay rust and open.
+  `ui/src/main.js` delegates `data-thought-toggle` (Show more / Show less and
+  `aria-expanded`) and `data-copy-output` (raw `<pre>` text to the clipboard
+  with the app-level `Copied.` notice) from the one `#panel-body` listener, so
+  Chat and a card's Log tab share both. Turns, the summary line, the live
+  line, the Log Summary/Timeline toggle and the time gutter are still later
+  cards.
 
 ## Open decisions
 
