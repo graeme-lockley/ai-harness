@@ -690,8 +690,9 @@ here is a task graph and a live run. Those belong on the face.
   uses linen-and-pine tokens: the header's action/gate icons and words, pine
   agent, ochre human, fjord command/mechanical, ink chrome, and gate rows with
   a 2px per-type left rail. Each gate leads with its description then
-  structured facts beneath (`command` run/timeout, `card` require lists,
-  `human` prompt, `llm` model/prompt); the action shows description,
+  structured facts beneath (`command` run, `card` require lists,
+  `human` prompt, `llm` model/prompt) and each gate's timeout sits once in
+  the gate-head mark; the action shows description,
   prompt/budget/timeout/attempts and the attempt-range escalation ladder, and a
   column with no gates says `no gates`. Prose fields render as DOMPurify-sanitised
   Markdown through `renderMarkdown` with `code` styled from `--well`, while structured
