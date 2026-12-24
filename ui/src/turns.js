@@ -2,7 +2,9 @@
 // current render options and returns the whole conversation model; `main.js` never groups
 // entries itself.
 import { formatElapsed } from "./elapsed";
-import { toolExit, toolVerb } from "./transcript";
+import { esc } from "./html";
+import { formatStamp } from "./runs";
+import { entryHTML, toolExit, toolVerb } from "./transcript";
 
 const SYSTEM_KINDS = new Set(["error", "retry", "stderr", "note"]);
 const NOUNS = {
@@ -187,4 +189,68 @@ export function liveElapsed(turn, now) {
   const nowMs = now instanceof Date ? now.getTime() : typeof now === "string" ? Date.parse(now) : Number(now);
   if (Number.isNaN(start) || !Number.isFinite(nowMs)) return "";
   return formatElapsed(nowMs - start);
+}
+
+function defaultUserHTML(entry) {
+  const lines = String(entry?.text ?? "").split("\n").map(esc).join("<br>");
+  return `<div class="entry chat-user"><div class="chat-bubble prose">${lines}</div></div>`;
+}
+
+function groupOpen(group) {
+  if (group?.kind !== "tool") return false;
+  return (group.entries || []).some((entry) => entry?.error === true && toolExit(entry) === null);
+}
+
+// groupHTML renders one step group: a thought row, a system row, or an expandable group of
+// consecutive same-verb calls (opened when one of those calls is a real error, not an exit).
+export function groupHTML(group, opts = {}) {
+  const entries = Array.isArray(group?.entries) ? group.entries : [];
+  const rowOpts = { ...opts, showGutter: false };
+  if (group?.kind === "tool") {
+    const open = groupOpen(group) ? " open" : "";
+    const rows = entries.map((entry) => entryHTML(entry, rowOpts)).join("");
+    return `<details class="tool-group"${open}><summary class="tool-group-label">${esc(groupLabel(group))}</summary><div class="tool-group-rows">${rows}</div></details>`;
+  }
+  return entries.map((entry) => entryHTML(entry, rowOpts)).join("");
+}
+
+function headerHTML(turn, model) {
+  const bits = [`<span class="turn-mark">π</span>`];
+  if (model) bits.push(`<span class="turn-model">${esc(model)}</span>`);
+  const clock = clockTime(turn?.startAt);
+  if (clock) {
+    const exact = formatStamp(new Date(Date.parse(turn.startAt)));
+    bits.push(`<span class="turn-time" title="${esc(exact)}">${esc(clock)}</span>`);
+  }
+  const duration = turnDuration(turn);
+  if (duration) bits.push(`<span class="turn-duration">${esc(duration)}</span>`);
+  if (turn?.aborted) bits.push(`<span class="turn-aborted">aborted</span>`);
+  return `<div class="turn-head">${bits.join(` <span class="turn-sep">·</span> `)}</div>`;
+}
+
+// turnHTML renders one completed turn: optional operator bubble, a quiet Pi header, folded work
+// with its summary, and the answer below. All transcript rows drop the time gutter.
+export function turnHTML(turn, opts = {}) {
+  if (!turn) return "";
+  const {
+    userHTML = defaultUserHTML,
+    model = "",
+    ...entryOpts
+  } = opts || {};
+  const bubble = turn.user ? userHTML(turn.user) : "";
+  const head = headerHTML(turn, model);
+  const summary = summaryText(turn.counts);
+  const groups = Array.isArray(turn.groups) ? turn.groups : [];
+  const expanded = turn.hasToolError ? " open" : "";
+  const work = summary
+    ? `<details class="turn-work"${expanded}><summary class="turn-summary">${esc(summary)}</summary><div class="turn-steps">${groups.map((group) => groupHTML(group, entryOpts)).join("")}</div></details>`
+    : "";
+  const answers = Array.isArray(turn.entries)
+    ? turn.entries
+        .filter((entry) => entry?.kind === "text")
+        .map((entry) => entryHTML(entry, { ...entryOpts, showGutter: false }))
+        .join("")
+    : "";
+  const answer = answers ? `<div class="turn-answer">${answers}</div>` : "";
+  return `<div class="entry turn">${bubble}<div class="turn-reply">${head}${work}${answer}</div></div>`;
 }

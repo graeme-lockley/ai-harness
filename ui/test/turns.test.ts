@@ -2,11 +2,13 @@ import { describe, expect, test } from "bun:test";
 import {
   answerText,
   clockTime,
+  groupHTML,
   groupLabel,
   liveElapsed,
   stepsOf,
   summaryText,
   turnDuration,
+  turnHTML,
   turnsOf,
 } from "../src/turns";
 
@@ -68,14 +70,14 @@ describe("turnsOf", () => {
       { at: at(0), kind: "text", text: "implicit old answer" },
       { at: at(1), kind: "thinking", text: "old thought" },
       { at: at(2), kind: "user", text: "first" },
-      { at: at(3), kind: "tool", name: "read", args: { path: "a.ts" }, error: false },
+      { at: at(3), kind: "tool", name: "read", args: { path: "a.ts" }, error: false, ended_at: "2026-12-24T04:01:02Z" },
       { at: at(4), kind: "text", text: "first answer" },
       { at: at(5), kind: "text", text: "second paragraph" },
       { at: at(6), kind: "settled" },
       { at: at(7), kind: "settled", aborted: true },
       { at: at(8), kind: "user", text: "second" },
-      { at: at(9), kind: "tool", name: "bash", args: { command: "grep x" }, error: true, result: "no match\n\nCommand exited with code 1" },
-      { at: at(10), kind: "tool", name: "bash", args: { command: "grep y" }, error: true, result: "no match\n\nCommand exited with code 2" },
+      { at: at(9), kind: "tool", name: "bash", args: { command: "grep x" }, error: true, result: "no match\n\nCommand exited with code 1", ended_at: "2026-12-24T04:01:04Z" },
+      { at: at(10), kind: "tool", name: "bash", args: { command: "grep y" }, error: true, result: "no match\n\nCommand exited with code 2", ended_at: "2026-12-24T04:01:05Z" },
       { at: at(11), kind: "tool", name: "read", args: { path: "bad" }, error: true, result: "ENOENT" },
       { at: at(12), kind: "user", text: "third" },
       { at: at(13), kind: "text", text: "third answer" },
@@ -245,5 +247,93 @@ describe("explicit-clock time formatting", () => {
     expect(liveElapsed({ startAt: at(0) }, at(1))).toBe("1m 00s");
     expect(liveElapsed({ startAt: "bad" }, Date.parse(at(1)))).toBe("");
     expect(liveElapsed({ startAt: at(0) }, undefined)).toBe("");
+  });
+});
+
+describe("turnHTML and groupHTML", () => {
+  const settled = () =>
+    turnsOf([
+      { at: "2026-12-24T04:00:00Z", kind: "user", text: "Please <fix>\nit" },
+      { at: "2026-12-24T04:01:00Z", kind: "thinking", text: "plan the work" },
+      { at: "2026-12-24T04:01:01Z", kind: "tool", name: "read", args: { path: "a.ts" }, error: false, ended_at: "2026-12-24T04:01:02Z" },
+      { at: "2026-12-24T04:01:02Z", kind: "tool", name: "read_file", args: { path: "b.ts" }, error: false, ended_at: "2026-12-24T04:01:03Z" },
+      { at: "2026-12-24T04:01:03Z", kind: "tool", name: "bash", args: { command: "grep x" }, error: true, result: "no match\n\nCommand exited with code 1", ended_at: "2026-12-24T04:01:04Z" },
+      { at: "2026-12-24T04:01:04Z", kind: "tool", name: "bash", args: { command: "grep y" }, error: true, result: "no match\n\nCommand exited with code 2", ended_at: "2026-12-24T04:01:05Z" },
+      { at: "2026-12-24T04:01:05Z", kind: "error", message: "system hiccup" },
+      { at: "2026-12-24T04:01:06Z", kind: "text", text: "Fixed [card 12345678](https://x)" },
+      { at: "2026-12-24T04:02:00Z", kind: "settled" },
+    ])[0];
+
+  test("renders the bubble, quiet header, folded summary and answer without gutters", () => {
+    const html = turnHTML(settled(), { model: "pi-<model>", textTransform: (t) => t, showThinking: true, showToolResults: true });
+    expect(html).toContain('class="entry chat-user"');
+    expect(html).toContain("Please &lt;fix&gt;<br>it");
+    expect(html).toContain('<span class="turn-mark">π</span>');
+    expect(html).toContain('<span class="turn-model">pi-&lt;model&gt;</span>');
+    expect(html).toMatch(/<span class="turn-time" title="[^"]+">\d\d:\d\d<\/span>/);
+    expect(html).toContain('<span class="turn-duration">1m 00s</span>');
+    expect(html).toContain('<details class="turn-work">');
+    expect(html).not.toContain('<details class="turn-work" open>');
+    expect(html).toContain('<summary class="turn-summary">Worked through 6 steps · read 2 files · ran 2 commands · 2 exited non-zero</summary>');
+    expect(html).toContain("plan the work");
+    expect(html).toContain('<summary class="tool-group-label">Read 2 files</summary>');
+    expect(html).toContain('<summary class="tool-group-label">Ran 2 commands</summary>');
+    expect(html).toContain("Fixed");
+    expect(html).not.toContain('class="gutter"');
+    expect(html).toContain('class="turn-answer"');
+  });
+
+  test("uses a supplied user renderer, omits an absent model/time/duration and marks aborted", () => {
+    const turn = {
+      user: { kind: "user", text: "hi" },
+      entries: [],
+      groups: [],
+      counts: { steps: 0, filesRead: 0, commandsRun: 0, exitsNonZero: 0 },
+      startAt: "bad",
+      endAt: null,
+      aborted: true,
+      hasToolError: false,
+      settled: { kind: "settled", aborted: true },
+    };
+    const html = turnHTML(turn, { userHTML: (entry: any) => `<b class="mine">${entry.text}</b>` });
+    expect(html).toContain('<b class="mine">hi</b>');
+    expect(html).not.toContain("turn-model");
+    expect(html).not.toContain("turn-time");
+    expect(html).not.toContain("turn-duration");
+    expect(html).not.toContain("turn-work");
+    expect(html).not.toContain("turn-answer");
+    expect(html).toContain('<span class="turn-aborted">aborted</span>');
+    expect(turnHTML(null as any)).toBe("");
+    expect(turnHTML({} as any)).toContain('<span class="turn-mark">π</span>');
+  });
+
+  test("a real tool error opens the work fold and its group, while a shell exit alone does not", () => {
+    const [errored] = turnsOf([
+      { at: "2026-12-24T04:00:00Z", kind: "user", text: "go" },
+      { at: "2026-12-24T04:01:00Z", kind: "tool", name: "read", args: { path: "x" }, error: true, result: "ENOENT", ended_at: "2026-12-24T04:01:01Z" },
+      { at: "2026-12-24T04:02:00Z", kind: "settled" },
+    ]);
+    const open = turnHTML(errored);
+    expect(errored.hasToolError).toBe(true);
+    expect(open).toContain('<details class="turn-work" open>');
+    expect(open).toContain('<details class="tool-group" open>');
+    const exitOnly = settled();
+    expect(turnHTML(exitOnly)).not.toContain('<details class="tool-group" open>');
+    expect(turnHTML(exitOnly)).toContain('<details class="turn-work">');
+  });
+
+  test("groupHTML handles non-tool and tool groups, missing entries and thinking/error rows", () => {
+    const opts = { showThinking: true, showToolResults: true };
+    const thinking = groupHTML({ kind: "thinking", verb: "", entries: [{ kind: "thinking", text: "watch" }] }, opts);
+    expect(thinking).toContain("watch");
+    expect(thinking).not.toContain("gutter");
+    expect(groupHTML({ kind: "error", entries: [{ kind: "error", message: "bad" }] }, opts)).toContain("bad");
+    expect(groupHTML({ kind: "tool", verb: "Read", entries: [] } as any, opts)).toContain("Read 0 files");
+    expect(groupHTML(null as any, opts)).toBe("");
+    const readError = groupHTML({ kind: "tool", verb: "Read", entries: [{ kind: "tool", name: "read", args: { path: "x" }, error: true, result: "ENOENT", ended_at: "2026-12-24T04:01:01Z" }] }, opts);
+    expect(readError).toContain('<details class="tool-group" open>');
+    const readExit = groupHTML({ kind: "tool", verb: "Ran", entries: [{ kind: "tool", name: "bash", args: { command: "x" }, error: true, result: "Command exited with code 2", ended_at: "2026-12-24T04:01:01Z" }] }, opts);
+    expect(readExit).not.toContain("tool-group open");
+    expect(readExit).toContain('tool-state exit');
   });
 });
