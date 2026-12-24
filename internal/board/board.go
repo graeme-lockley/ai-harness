@@ -39,12 +39,13 @@ type Board struct {
 
 // Column is one position on a board.
 type Column struct {
-	ID      string   `yaml:"id"`
-	WIP     *WIP     `yaml:"wip"`
-	Action  *Action  `yaml:"action"`
-	Gates   []Gate   `yaml:"gates"`
-	Publish *Publish `yaml:"publish"`
-	Next    []Next   `yaml:"next"`
+	ID          string   `yaml:"id"`
+	Description string   `yaml:"description"`
+	WIP         *WIP     `yaml:"wip"`
+	Action      *Action  `yaml:"action"`
+	Gates       []Gate   `yaml:"gates"`
+	Publish     *Publish `yaml:"publish"`
+	Next        []Next   `yaml:"next"`
 	// Rework declares where an exhausted failure goes instead of failing in place.
 	Rework *Rework `yaml:"rework"`
 }
@@ -106,29 +107,32 @@ func (w *WIP) UnmarshalYAML(node *yaml.Node) error {
 
 // Action is the work performed at a column.
 type Action struct {
-	Type       string       `yaml:"type"`
-	Prompt     string       `yaml:"prompt"`
-	Run        string       `yaml:"run"`
-	Budget     string       `yaml:"budget"`
-	Timeout    string       `yaml:"timeout"`
-	Attempts   int          `yaml:"attempts"`
-	Escalation []Escalation `yaml:"escalation"`
+	Type        string       `yaml:"type"`
+	Description string       `yaml:"description"`
+	Prompt      string       `yaml:"prompt"`
+	Run         string       `yaml:"run"`
+	Budget      string       `yaml:"budget"`
+	Timeout     string       `yaml:"timeout"`
+	Attempts    int          `yaml:"attempts"`
+	Escalation  []Escalation `yaml:"escalation"`
 }
 
 // Escalation is one rung of an agent action's model ladder.
 type Escalation struct {
-	Attempts int    `yaml:"attempts"`
-	Model    string `yaml:"model"`
+	Attempts    int    `yaml:"attempts"`
+	Model       string `yaml:"model"`
+	Description string `yaml:"description"`
 }
 
 // Gate is an executable acceptance criterion.
 type Gate struct {
-	ID      string `yaml:"id"`
-	Type    string `yaml:"type"`
-	Run     string `yaml:"run"`
-	Timeout string `yaml:"timeout"`
-	Model   string `yaml:"model"`
-	Prompt  string `yaml:"prompt"`
+	ID          string `yaml:"id"`
+	Type        string `yaml:"type"`
+	Description string `yaml:"description"`
+	Run         string `yaml:"run"`
+	Timeout     string `yaml:"timeout"`
+	Model       string `yaml:"model"`
+	Prompt      string `yaml:"prompt"`
 	// Require is what a `card` gate demands of the card.
 	Require *Require `yaml:"require"`
 }
@@ -146,10 +150,11 @@ type Require struct {
 
 // Publish turns done into published.
 type Publish struct {
-	Type    string `yaml:"type"`
-	Run     string `yaml:"run"`
-	Timeout string `yaml:"timeout"`
-	Prompt  string `yaml:"prompt"`
+	Type        string `yaml:"type"`
+	Description string `yaml:"description"`
+	Run         string `yaml:"run"`
+	Timeout     string `yaml:"timeout"`
+	Prompt      string `yaml:"prompt"`
 }
 
 // Next is one successor row; When is a predicate, not yet interpreted.

@@ -14,28 +14,38 @@ version: 1
 entry: intake
 columns:
   - id: intake
+    description: "Take in the card."
     wip: unlimited
-    action: { type: human, prompt: "Confirm." }
+    action: { type: human, description: "A person confirms.", prompt: "Confirm." }
   - id: build
+    description: >-
+      Build the card
+      to green.
     wip: 2
     action:
       type: agent
+      description: "The build agent works the tasks."
       prompt: prompts/build.md
       budget: 45m
       escalation:
-        - { attempts: 3, model: cheap }
+        - { attempts: 3, model: cheap, description: "Fast model first." }
+        - { attempts: 1, model: strong }
     gates:
-      - { id: unit, type: command, run: go test ./..., timeout: 10m }
+      - { id: unit, type: command, description: "Tests pass.", run: go test ./..., timeout: 10m }
       - { id: fidelity, type: llm, model: strong, prompt: prompts/verify.md }
-      - { id: signoff, type: human, prompt: "Does it match the design?" }
-    publish: { type: keep }
+      - { id: signoff, type: human, description: "A person signs off.", prompt: "Does it match the design?" }
+    publish:
+      type: keep
+      description: "Publish the card and land nothing."
   - id: review
+    description: "Check the card."
     wip: 1
-    action: { type: command, run: make check, timeout: 5m, attempts: 2 }
+    action: { type: command, description: "Run the checks.", run: make check, timeout: 5m, attempts: 2 }
     next:
       - { column: build, when: "{{facts.needs_rework}}" }
       - { column: closed }
   - id: archive
+    description: "Keep the card out of play."
 `
 
 func TestParseBoard_Valid(t *testing.T) {
@@ -51,6 +61,52 @@ func TestParseBoard_Valid(t *testing.T) {
 	}
 	if got := b.Columns[2].Next[0]; got.Column != "build" || got.When != "{{facts.needs_rework}}" {
 		t.Errorf("next = %+v", got)
+	}
+	if b.Columns[0].Description != "Take in the card." || b.Columns[1].Description != "Build the card to green." ||
+		b.Columns[2].Description != "Check the card." || b.Columns[3].Description != "Keep the card out of play." {
+		t.Errorf("column descriptions = %q %q %q %q", b.Columns[0].Description, b.Columns[1].Description,
+			b.Columns[2].Description, b.Columns[3].Description)
+	}
+	if b.Columns[0].Action.Description != "A person confirms." ||
+		b.Columns[1].Action.Description != "The build agent works the tasks." ||
+		b.Columns[2].Action.Description != "Run the checks." {
+		t.Errorf("action descriptions = %q %q %q", b.Columns[0].Action.Description,
+			b.Columns[1].Action.Description, b.Columns[2].Action.Description)
+	}
+	escalation := b.Columns[1].Action.Escalation
+	if len(escalation) != 2 || escalation[0].Description != "Fast model first." || escalation[1].Description != "" {
+		t.Errorf("escalation = %+v", escalation)
+	}
+	gates := b.Columns[1].Gates
+	if gates[0].Description != "Tests pass." || gates[1].Description != "" || gates[2].Description != "A person signs off." {
+		t.Errorf("gate descriptions = %q %q %q", gates[0].Description, gates[1].Description, gates[2].Description)
+	}
+	if b.Columns[1].Publish.Description != "Publish the card and land nothing." {
+		t.Errorf("publish description = %q", b.Columns[1].Publish.Description)
+	}
+}
+
+func TestParseBoard_DescriptionErrors(t *testing.T) {
+	cases := []struct {
+		name, yaml, want string
+	}{
+		{"misspelt column key", "id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    descripton: typo\n",
+			"field descripton not found"},
+		{"wrong type", "id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    description: [a]\n",
+			"yaml:"},
+		{"rework description", "id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    rework: { column: a, description: no }\n",
+			"field description not found in type board.Rework"},
+	}
+	for _, tc := range cases {
+		_, errs := ParseBoard("b", []byte(tc.yaml))
+		if !strings.Contains(strings.Join(errs, "\n"), tc.want) {
+			t.Errorf("%s: errors %q, want one containing %q", tc.name, errs, tc.want)
+		}
+	}
+	const bare = "id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    wip: 1\n    action: { type: human }\n"
+	_, errs := ParseBoard("b", []byte(bare))
+	if len(errs) != 0 {
+		t.Errorf("board without descriptions: errors = %v", errs)
 	}
 }
 
