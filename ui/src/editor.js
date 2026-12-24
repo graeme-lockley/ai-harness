@@ -1,14 +1,23 @@
 import { extOf, languageFor } from "./filetab.js";
 
 // editorSpec determines the language key and read-only flag for a session file.
-export function editorSpec(file = {}) {
+export function editorSpec(file = {}, { readOnly = false } = {}) {
   const ext = extOf(file.path || "");
   const lang = languageFor(ext);
-  const readOnly = Boolean(file.binary || file.truncated);
+  const readOnlyFlag = Boolean(readOnly || file.binary || file.truncated);
   return {
     language: lang,
-    readOnly,
+    readOnly: readOnlyFlag,
   };
+}
+
+// editorKind decides which CodeMirror mount a file tab mode needs:
+// "edit" for the editable view, "readonly" for formatted source files,
+// and null for rendered markdown or non-editor views.
+export function editorKind(mode, path = "") {
+  if (mode === "edit") return "edit";
+  if (mode === "formatted" && languageFor(extOf(path)) !== "markdown") return "readonly";
+  return null;
 }
 
 // makeEditor creates a memoised editor manager that loads the lazy chunk once.
@@ -20,8 +29,8 @@ export function makeEditor(loadEditor) {
   };
 
   return {
-    async open(el, { file = {}, onUpdate = null } = {}) {
-      const spec = editorSpec(file);
+    async open(el, { file = {}, onUpdate = null, readOnly = false } = {}) {
+      const spec = editorSpec(file, { readOnly });
       let bundle;
       try {
         bundle = await loadOnce();
