@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/graeme-lockley/ai-harness/api"
 	"github.com/graeme-lockley/ai-harness/internal/cards"
 	"github.com/graeme-lockley/ai-harness/internal/project"
 	"github.com/graeme-lockley/ai-harness/internal/runner"
@@ -181,6 +182,7 @@ func (f *fakeCards) Get(_ context.Context, ref string) (cards.Card, error) {
 
 type promptCall struct {
 	Text string
+	User string
 	Mode string
 }
 
@@ -213,14 +215,21 @@ func newFakeSession() *fakeSession {
 	}
 }
 
-func (f *fakeSession) Prompt(text, mode string) error {
+func (f *fakeSession) Prompt(m runner.PromptMessage) error {
 	f.mu.Lock()
-	f.prompts = append(f.prompts, promptCall{Text: text, Mode: mode})
+	f.prompts = append(f.prompts, promptCall{Text: m.Text, User: m.User, Mode: m.Mode})
+	spec := f.spec
 	fn := f.promptFn
 	err := f.promptErr
 	f.mu.Unlock()
+	if m.User != "" && spec.Transcript != nil {
+		entry := api.TranscriptEntry{At: time.Now().UTC().Format(time.RFC3339Nano),
+			Kind: api.TranscriptEntryKindUser, Text: m.User, Mode: api.TranscriptEntryMode(m.Mode)}
+		line, _ := json.Marshal(entry)
+		_, _ = spec.Transcript.Write(append(line, '\n'))
+	}
 	if fn != nil {
-		return fn(text, mode)
+		return fn(m.Text, m.Mode)
 	}
 	return err
 }

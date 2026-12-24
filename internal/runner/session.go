@@ -70,6 +70,15 @@ type promptPayload struct {
 	Mode string `json:"mode"`
 }
 
+// PromptMessage is one operator message: Text is what crosses the wire to Pi (context preamble
+// included), User is the operator's typed text the transcript records, and Mode is the
+// effective delivery mode.
+type PromptMessage struct {
+	Text string
+	User string
+	Mode string
+}
+
 type commandPayload struct {
 	Name string         `json:"name"`
 	Args map[string]any `json:"args,omitempty"`
@@ -377,10 +386,18 @@ func (s *Session) End() {
 	_ = r.send("end", "end", nil)
 }
 
-// Prompt sends a prompt, steer or follow_up for Pi and waits for the runner's ack.
-func (s *Session) Prompt(text, mode string) error {
+// Prompt sends a prompt, steer or follow_up for Pi and waits for the runner's ack. The operator
+// message is recorded in the transcript before it is sent, so it always precedes Pi's entries;
+// a prompt after the session ended records nothing.
+func (s *Session) Prompt(m PromptMessage) error {
 	r := s.r
-	return r.request("prompt", r.nextID("prompt"), promptPayload{Text: text, Mode: mode})
+	id := r.nextID("prompt")
+	ack, err := r.registerAck(id, func() { r.transcript.user(m.User, m.Mode) })
+	if err != nil {
+		return err
+	}
+	_ = r.send("prompt", id, promptPayload{Text: m.Text, Mode: m.Mode})
+	return r.waitAck(id, ack)
 }
 
 // Abort asks Pi to stop the current turn and waits for the runner's ack; Pi stays alive.
@@ -422,15 +439,32 @@ func (r *sessionRun) nextID(prefix string) string {
 }
 
 func (r *sessionRun) request(typ, id string, payload any) error {
+	ack, err := r.registerAck(id, nil)
+	if err != nil {
+		return err
+	}
+	_ = r.send(typ, id, payload)
+	return r.waitAck(id, ack)
+}
+
+// registerAck checks the session is still live and registers an ack channel for id, all under
+// r.mu; before, when set, runs between the check and the registration.
+func (r *sessionRun) registerAck(id string, before func()) (chan struct{}, error) {
 	r.mu.Lock()
+	defer r.mu.Unlock()
 	if r.ended {
-		r.mu.Unlock()
-		return errSessionEnded
+		return nil, errSessionEnded
+	}
+	if before != nil {
+		before()
 	}
 	ack := make(chan struct{})
 	r.acks[id] = ack
-	r.mu.Unlock()
-	_ = r.send(typ, id, payload)
+	return ack, nil
+}
+
+// waitAck waits for the registered ack or the session ending.
+func (r *sessionRun) waitAck(id string, ack chan struct{}) error {
 	select {
 	case <-ack:
 		return nil

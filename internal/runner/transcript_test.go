@@ -98,6 +98,34 @@ func TestTranscript(t *testing.T) {
 	}
 }
 
+func TestTranscriptUser(t *testing.T) {
+	var b bytes.Buffer
+	now := func() time.Time { return time.Date(2026, 1, 2, 3, 4, 5, 6, time.UTC) }
+	tr := newTranscript(&b, now)
+	tr.user("", "prompt")
+	if b.Len() != 0 {
+		t.Fatalf("empty user wrote %q", b.String())
+	}
+	tr.user("change course", "steer")
+	got := decodeEntries(t, b.String())
+	want := []api.TranscriptEntry{{
+		At: "2026-01-02T03:04:05.000000006Z", Kind: api.TranscriptEntryKindUser,
+		Text: "change course", Mode: api.TranscriptEntryModeSteer,
+	}}
+	if len(got) != 1 || !reflect.DeepEqual(got[0], want[0]) {
+		t.Fatalf("entries = %+v, want %+v", got, want)
+	}
+	if tr.entries != 1 {
+		t.Fatalf("entries count = %d", tr.entries)
+	}
+	// A nil writer still counts no-op writes as no entries.
+	nilTr := newTranscript(nil, now)
+	nilTr.user("hi", "prompt")
+	if nilTr.entries != 0 {
+		t.Fatalf("nil writer entries = %d", nilTr.entries)
+	}
+}
+
 func TestTranscriptNilWriterIsNoOp(t *testing.T) {
 	tr := newTranscript(nil, time.Now)
 	tr.event(json.RawMessage(`{"type":"tool_execution_start","toolName":"bash"}`))

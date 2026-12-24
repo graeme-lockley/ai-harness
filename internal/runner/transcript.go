@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -21,6 +22,7 @@ const ResultCap = 16 << 10
 // transcript turns Pi's events into the structured transcript, one JSONL entry per finished
 // element. A nil writer is a no-op.
 type transcript struct {
+	mu       sync.Mutex
 	w        io.Writer
 	now      func() time.Time
 	text     strings.Builder
@@ -38,11 +40,23 @@ func (t *transcript) write(e api.TranscriptEntry) {
 	if t.w == nil {
 		return
 	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	if e.At == "" {
 		e.At = t.at()
 	}
 	execute.WriteEntry(t.w, e)
 	t.entries++
+}
+
+// user records one operator message delivered to Pi, with the text the operator typed and the
+// effective delivery mode. An empty text writes nothing.
+func (t *transcript) user(text, mode string) {
+	if text == "" {
+		return
+	}
+	t.write(api.TranscriptEntry{Kind: api.TranscriptEntryKindUser, Text: text,
+		Mode: api.TranscriptEntryMode(mode)})
 }
 
 func (t *transcript) emit(kind api.TranscriptEntryKind, text string) {

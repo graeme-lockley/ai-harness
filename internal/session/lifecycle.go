@@ -55,19 +55,20 @@ func (s *Service) Send(ctx context.Context, projectName string, req MessageReque
 		return fmt.Errorf("%w: mode %q is not prompt, steer or follow_up", ErrInvalidRequest, req.Mode)
 	}
 	text := s.promptText(ctx, req.Text, req.Context)
+	user := req.Text
 
 	e := s.entry(projectName)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.live == nil {
-		return s.startLocked(ctx, e, text)
+		return s.startLocked(ctx, e, text, user)
 	}
-	return s.promptLocked(ctx, e, text, req.Mode)
+	return s.promptLocked(ctx, e, text, user, req.Mode)
 }
 
 // startLocked ensures the workspace and starts Pi on the session seat, then sends the first
 // prompt. It requires e.mu held.
-func (s *Service) startLocked(ctx context.Context, e *entry, text string) error {
+func (s *Service) startLocked(ctx context.Context, e *entry, text, user string) error {
 	if err := s.ensureWorkspaceLocked(ctx, e); err != nil {
 		return err
 	}
@@ -130,18 +131,19 @@ func (s *Service) startLocked(ctx context.Context, e *entry, text string) error 
 	}()
 	s.log.Info("session started", "project", e.project, "model", resolved)
 	s.publishStatusLocked(ctx, e)
-	if err := sess.Prompt(text, ModePrompt); err != nil {
+	if err := sess.Prompt(runner.PromptMessage{Text: text, User: user, Mode: ModePrompt}); err != nil {
 		s.stopLiveLocked(e, live, false)
 		sess.End()
 		return err
 	}
+	s.followTranscriptLocked(e)
 	s.log.Info("session message", "project", e.project, "model", resolved, "mode", ModePrompt)
 	return nil
 }
 
 // promptLocked delivers a message to a live Pi: prompt when idle, otherwise steer or follow_up
 // by request mode. It requires e.mu held.
-func (s *Service) promptLocked(ctx context.Context, e *entry, text, reqMode string) error {
+func (s *Service) promptLocked(ctx context.Context, e *entry, text, user, reqMode string) error {
 	mode := ModePrompt
 	if e.busy {
 		mode = ModeSteer
@@ -151,10 +153,11 @@ func (s *Service) promptLocked(ctx context.Context, e *entry, text, reqMode stri
 	}
 	prevBusy := e.busy
 	e.busy = true
-	if err := e.live.sess.Prompt(text, mode); err != nil {
+	if err := e.live.sess.Prompt(runner.PromptMessage{Text: text, User: user, Mode: mode}); err != nil {
 		e.busy = prevBusy
 		return err
 	}
+	s.followTranscriptLocked(e)
 	e.lastActivity = now().UTC()
 	s.resetIdleLocked(e, e.live)
 	s.log.Info("session message", "project", e.project, "model", e.live.resolvedModel, "mode", mode)
@@ -250,9 +253,7 @@ func (s *Service) handleEvent(e *entry, live *liveSession, ev runner.SessionEven
 	}
 	e.lastActivity = now().UTC()
 	s.resetIdleLocked(e, live)
-	if err := s.tailLocked(e); err != nil {
-		s.log.WarnContext(context.Background(), "session transcript follow failed", "project", e.project, "err", err)
-	}
+	s.followTranscriptLocked(e)
 	if ev.Kind == runner.SessionEventExited {
 		s.stopLiveLocked(e, live, true)
 		return
@@ -277,6 +278,14 @@ func (s *Service) handleEvent(e *entry, live *liveSession, ev runner.SessionEven
 		s.publishStatusLocked(context.Background(), e)
 	case "tool_execution_end":
 		s.publishStatusLocked(context.Background(), e)
+	}
+}
+
+// followTranscriptLocked tails the transcript and logs a follow failure without failing the
+// caller. It requires e.mu held.
+func (s *Service) followTranscriptLocked(e *entry) {
+	if err := s.tailLocked(e); err != nil {
+		s.log.WarnContext(context.Background(), "session transcript follow failed", "project", e.project, "err", err)
 	}
 }
 

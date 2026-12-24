@@ -64,7 +64,7 @@ type Workspaces interface {
 
 // Session is the live runner session handle the resource drives.
 type Session interface {
-	Prompt(text, mode string) error
+	Prompt(runner.PromptMessage) error
 	Abort() error
 	Command(name string, args map[string]any) (runner.CommandResult, error)
 	End()

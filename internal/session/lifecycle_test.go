@@ -104,6 +104,12 @@ func TestSend_InFlightModesAndEvents(t *testing.T) {
 			t.Errorf("prompt %d mode = %q, want %q", i, snap.prompts[i].Mode, mode)
 		}
 	}
+	wantUsers := []string{"hello", "one", "two", "three", "four"}
+	for i, user := range wantUsers {
+		if snap.prompts[i].User != user {
+			t.Errorf("prompt %d user = %q, want %q", i, snap.prompts[i].User, user)
+		}
+	}
 
 	_, updates, unwatch, err := h.svc.Watch(ctx, "acme/tools")
 	if err != nil {
@@ -149,8 +155,12 @@ func TestSend_InFlightModesAndEvents(t *testing.T) {
 		t.Errorf("send status = %+v", st)
 	}
 	snap = fs.snapshot()
-	if snap.prompts[len(snap.prompts)-1].Mode != ModePrompt {
-		t.Errorf("idle follow_up mode = %q, want prompt", snap.prompts[len(snap.prompts)-1].Mode)
+	last := snap.prompts[len(snap.prompts)-1]
+	if last.Mode != ModePrompt {
+		t.Errorf("idle follow_up mode = %q, want prompt", last.Mode)
+	}
+	if last.User != "idle follow" {
+		t.Errorf("idle follow_up user = %q, want the typed text", last.User)
 	}
 
 	// A Prompt failure reverts busy to what it was before the attempt.
@@ -625,7 +635,7 @@ func TestSend_ContextPreambleReachesPrompt(t *testing.T) {
 		t.Fatal(err)
 	}
 	prompts := h.runner.last().snapshot().prompts
-	if len(prompts) != 1 || prompts[0].Text != "card: abc \"My card\" (build)\nfile: a.go\n\nhello" {
+	if len(prompts) != 1 || prompts[0].Text != "card: abc \"My card\" (build)\nfile: a.go\n\nhello" || prompts[0].User != "hello" {
 		t.Errorf("prompts = %+v", prompts)
 	}
 	if err := h.svc.Send(ctx, "acme/tools", MessageRequest{
@@ -635,9 +645,64 @@ func TestSend_ContextPreambleReachesPrompt(t *testing.T) {
 		t.Fatal(err)
 	}
 	prompts = h.runner.last().snapshot().prompts
-	if prompts[1].Text != "card: missing (not found)\n\nagain" {
-		t.Errorf("missing card prompt = %q", prompts[1].Text)
+	if prompts[1].Text != "card: missing (not found)\n\nagain" || prompts[1].User != "again" {
+		t.Errorf("missing card prompt = %+v", prompts[1])
 	}
+}
+
+func TestSend_UserEntryStreams(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t)
+	_, updates, unwatch, err := h.svc.Watch(ctx, "acme/tools")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unwatch()
+	if err := h.svc.Send(ctx, "acme/tools", MessageRequest{Text: "hello there"}); err != nil {
+		t.Fatal(err)
+	}
+	var user *api.TranscriptEntry
+	for user == nil {
+		if u := receiveUpdate(t, updates); u.Entry != nil {
+			user = u.Entry
+		}
+	}
+	if user.Kind != api.TranscriptEntryKindUser || user.Text != "hello there" || user.Mode != api.TranscriptEntryModePrompt || user.At == "" {
+		t.Fatalf("streamed user entry = %+v", user)
+	}
+	snap := watchSnapshot(t, h)
+	if len(snap.Entries) != 1 || snap.Entries[0].Kind != api.TranscriptEntryKindUser || snap.Entries[0].Text != "hello there" {
+		t.Fatalf("replay after send = %+v", snap.Entries)
+	}
+	fs := h.runner.last()
+	line := `{"at":"2026-12-23T13:50:56Z","kind":"text","text":"answer"}` + "\n"
+	if _, err := fs.spec.Transcript.Write([]byte(line)); err != nil {
+		t.Fatal(err)
+	}
+	fs.emit(runner.SessionEventPiEvent, `{"type":"agent_settled"}`)
+	var answer *api.TranscriptEntry
+	for answer == nil {
+		if u := receiveUpdate(t, updates); u.Entry != nil {
+			answer = u.Entry
+		}
+	}
+	if answer.Kind != api.TranscriptEntryKindText || answer.Text != "answer" {
+		t.Fatalf("Pi entry = %+v", answer)
+	}
+	snap = watchSnapshot(t, h)
+	if len(snap.Entries) != 2 || snap.Entries[0].Kind != api.TranscriptEntryKindUser || snap.Entries[1].Kind != api.TranscriptEntryKindText {
+		t.Fatalf("replay after Pi entry = %+v", snap.Entries)
+	}
+}
+
+func watchSnapshot(t *testing.T, h *harness) Snapshot {
+	t.Helper()
+	snap, _, unwatch, err := h.svc.Watch(context.Background(), "acme/tools")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unwatch()
+	return snap
 }
 
 func TestAbort(t *testing.T) {
@@ -744,7 +809,15 @@ func TestNew(t *testing.T) {
 		}
 		defer unwatch()
 		fs.emit(runner.SessionEventPiStderr, "")
-		receiveUpdate(t, updates) // transcript entry
+		entry := receiveUpdate(t, updates) // Pi transcript entry after the user entry
+		if entry.Entry == nil || entry.Entry.Kind != api.TranscriptEntryKindText {
+			t.Fatalf("streamed entry = %+v", entry)
+		}
+		before := watchSnapshot(t, h)
+		if len(before.Entries) != 2 || before.Entries[0].Kind != api.TranscriptEntryKindUser ||
+			before.Entries[0].Text != "hello" || before.Entries[1].Kind != api.TranscriptEntryKindText {
+			t.Fatalf("replay before new = %+v", before.Entries)
+		}
 		if err := h.svc.New(ctx, "acme/tools"); err != nil {
 			t.Fatal(err)
 		}

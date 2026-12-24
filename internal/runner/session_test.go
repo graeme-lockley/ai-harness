@@ -458,7 +458,7 @@ func TestSession_PromptAbortCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, gotEvents := collectSessionEvents(s)
-	if err := s.Prompt("change course", "steer"); err != nil {
+	if err := s.Prompt(PromptMessage{Text: "change course", User: "change course", Mode: "steer"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Abort(); err != nil {
@@ -523,14 +523,59 @@ func TestSession_PromptAbortCommand(t *testing.T) {
 	if strings.Contains(logs.String(), "change course") || strings.Contains(logs.String(), "other/model") {
 		t.Errorf("logs contain prompt text: %s", logs.String())
 	}
-	if err := s.Prompt("late", "prompt"); !errors.Is(err, errSessionEnded) {
+	if err := s.Prompt(PromptMessage{Text: "late", User: "late", Mode: "prompt"}); !errors.Is(err, errSessionEnded) {
 		t.Errorf("Prompt after end err = %v", err)
+	}
+	users := 0
+	for _, e := range decodeEntries(t, sessionTranscript(t, spec)) {
+		if e.Kind == api.TranscriptEntryKindUser {
+			users++
+			if e.Text != "change course" {
+				t.Errorf("user entry text = %q", e.Text)
+			}
+		}
+	}
+	if users != 1 {
+		t.Errorf("user entries after late prompt = %d, want 1", users)
 	}
 	if err := s.Abort(); !errors.Is(err, errSessionEnded) {
 		t.Errorf("Abort after end err = %v", err)
 	}
 	if _, err := s.Command("get_state", nil); !errors.Is(err, errSessionEnded) {
 		t.Errorf("Command after end err = %v", err)
+	}
+}
+
+func TestSession_PromptRecordsUserEntry(t *testing.T) {
+	h, logs := newHub(t, fake)
+	spec := sessionSpec(t, "sess-command")
+	s, err := h.Session(context.Background(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ruled := "card: abc \"Fix\" (build)\n\nchange course"
+	if err := s.Prompt(PromptMessage{Text: ruled, User: "change course", Mode: "steer"}); err != nil {
+		t.Fatal(err)
+	}
+	s.End()
+	waitSessionDone(t, s)
+	entries := decodeEntries(t, sessionTranscript(t, spec))
+	if len(entries) == 0 || entries[0].Kind != api.TranscriptEntryKindUser ||
+		entries[0].Text != "change course" || entries[0].Mode != api.TranscriptEntryModeSteer || entries[0].At == "" {
+		t.Fatalf("transcript = %+v", entries)
+	}
+	for _, e := range entries[1:] {
+		if e.Kind == api.TranscriptEntryKindUser {
+			t.Fatalf("extra user entry: %+v", entries)
+		}
+	}
+	for _, m := range sessionMessages(t, spec.Dir) {
+		if m.Type == "prompt" && string(m.Payload) != `{"text":"card: abc \"Fix\" (build)\n\nchange course","mode":"steer"}` {
+			t.Errorf("prompt payload = %s", m.Payload)
+		}
+	}
+	if strings.Contains(logs.String(), "change course") {
+		t.Errorf("logs contain prompt text: %s", logs.String())
 	}
 }
 
@@ -544,7 +589,7 @@ func TestSession_StopWhileWaiting(t *testing.T) {
 		t.Fatal(err)
 	}
 	errCh := make(chan error, 2)
-	go func() { errCh <- s.Prompt("waiting", "prompt") }()
+	go func() { errCh <- s.Prompt(PromptMessage{Text: "waiting", User: "waiting", Mode: "prompt"}) }()
 	go func() {
 		_, err := s.Command("get_state", nil)
 		errCh <- err
