@@ -1848,6 +1848,7 @@ async function refreshRuns() {
     if (id !== state.activeTab || activeState() !== t) return;
     t.runs = runs.runs || [];
     renderRuns();
+    repaintTranscript();
   } catch {
     /* keep the last snapshot; the log status already names the run */
   }
@@ -1975,14 +1976,11 @@ function repaintTranscript() {
   if (!t || t.logFormat !== "transcript") return;
   const el = $("d-log");
   const run = selectedRun();
-  const summary = logView === "summary";
-  const openStates = summary ? [...el.querySelectorAll("details")].map((d) => d.open) : [];
+  const openStates = [...el.querySelectorAll("details")].map((d) => d.open);
   el.innerHTML = logViewBodyHTML(logView, t.logEntries, run, transcriptOpts(run, t));
-  if (summary) {
-    el.querySelectorAll("details").forEach((d, i) => {
-      if (openStates[i]) d.open = true;
-    });
-  }
+  el.querySelectorAll("details").forEach((d, i) => {
+    if (openStates[i]) d.open = true;
+  });
   rebuildToolEls(t);
   afterAppend();
 }

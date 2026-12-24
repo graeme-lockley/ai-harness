@@ -39,6 +39,7 @@ const requests: string[] = [];
 const sockets: string[] = [];
 const copied: string[] = [];
 let activeRuns: unknown[] = [];
+let closedRuns: unknown[] = [];
 let abortFailure: string | null = null;
 let savedClipboard: PropertyDescriptor | undefined;
 const route = (path: string): unknown => {
@@ -46,7 +47,7 @@ const route = (path: string): unknown => {
   if (path.startsWith("/api/boards?")) return { seq: 1, projects: [{ name: PROJECT, boards: [BOARD] }] };
   if (path === "/api/health") return { models: ["fast", "reasoning"], agents: { slots: 1, held: 0, running: [] } };
   if (path === `/api/cards/${ID}`) return CARD;
-  if (path === `/api/cards/${ID}/runs`) return { runs: [] };
+  if (path === `/api/cards/${ID}/runs`) return { runs: closedRuns };
   if (path === `/api/cards/${ACTIVE}`) return ACTIVE_CARD;
   if (path === `/api/cards/${ACTIVE}/runs`) return { runs: activeRuns };
   if (path.startsWith("/api/logs?run=log-run-1")) {
@@ -325,6 +326,7 @@ describe("project panel wiring", () => {
     await settle();
     const view = $("log-view");
     const log = $("d-log");
+    expect(localStorage.getItem("harness:log-view")).toBeNull();
     expect(view.hidden).toBe(false);
     expect(view.querySelector('[data-log-view="timeline"]')!.getAttribute("aria-pressed")).toBe("true");
     expect(view.querySelector('[data-log-view="summary"]')!.getAttribute("aria-pressed")).toBe("false");
@@ -373,6 +375,62 @@ describe("project panel wiring", () => {
     expect($("log-view").querySelector('[data-log-view="timeline"]')!.getAttribute("aria-pressed")).toBe("true");
     expect($("d-log").querySelector(".gutter")).not.toBeNull();
     expect($("d-log").querySelector(".entry.turn")).toBeNull();
+    await clickTab("chat");
+  });
+
+  test("a second card reuses the persisted Log view", async () => {
+    activeRuns = [
+      {
+        id: "log-run-1",
+        column: "build",
+        step: "build",
+        attempt: 1,
+        model: "reasoning",
+        started_at: "2026-12-24T04:02:00Z",
+        ended_at: "2026-12-24T04:02:10Z",
+        outcome: "ok",
+      },
+    ];
+    await closeTabById(ACTIVE);
+    (document.querySelector(`#board .card[data-id="${ACTIVE}"]`) as HTMLElement).click();
+    await settle();
+    (document.querySelector('.tabs button[data-tab="log"]') as HTMLElement).click();
+    await settle();
+    ($("log-view").querySelector('[data-log-view="summary"]') as HTMLButtonElement).click();
+    await settle();
+    expect(localStorage.getItem("harness:log-view")).toBe("summary");
+    await closeTabById(ACTIVE);
+
+    closedRuns = [
+      {
+        id: "log-run-1",
+        column: "build",
+        step: "build",
+        attempt: 1,
+        model: "reasoning",
+        started_at: "2026-12-24T04:02:00Z",
+        ended_at: "2026-12-24T04:02:10Z",
+        outcome: "ok",
+      },
+    ];
+    await clickTab("closed");
+    ($("closed-tab").querySelector(`.card[data-id="${ID}"]`) as HTMLElement).click();
+    await settle();
+    (document.querySelector('.tabs button[data-tab="log"]') as HTMLElement).click();
+    await settle();
+    expect($("log-view").hidden).toBe(false);
+    expect($("log-view").querySelector('[data-log-view="summary"]')!.getAttribute("aria-pressed")).toBe("true");
+    expect($("d-log").querySelector(".entry.turn")).not.toBeNull();
+
+    ($("log-view").querySelector('[data-log-view="timeline"]') as HTMLButtonElement).click();
+    await settle();
+    expect(localStorage.getItem("harness:log-view")).toBe("timeline");
+    expect($("d-log").querySelector(".gutter")).not.toBeNull();
+    closedRuns = [];
+    activeRuns = [];
+    await closeTabById(ID);
+    (document.querySelector(`#board .card[data-id="${ACTIVE}"]`) as HTMLElement).click();
+    await settle();
     await clickTab("chat");
   });
 
@@ -451,14 +509,58 @@ describe("project panel wiring", () => {
     expect(turn.querySelector(".tool-state.ok")).not.toBeNull();
     expect(turn.querySelector(".turn-live-activity")!.textContent).toBe("Thinking");
 
+    const logEl = $("d-log");
+    for (const [key, value] of Object.entries({ scrollHeight: 1000, clientHeight: 200 })) {
+      Object.defineProperty(logEl, key, { value, configurable: true });
+    }
+    logEl.scrollTop = 0;
+    logEl.dispatchEvent(new Event("scroll"));
+    expect($("log-jump").hidden).toBe(false);
+    ($("log-jump") as HTMLElement).click();
+    expect($("log-follow").getAttribute("aria-pressed")).toBe("true");
+    expect(logEl.scrollTop).toBe(1000);
+    expect($("log-jump").hidden).toBe(true);
+    logEl.scrollTop = 0;
+    logEl.dispatchEvent(new Event("scroll"));
+    expect($("log-jump").hidden).toBe(false);
+    ($("log-follow") as HTMLElement).click();
+    expect(logEl.scrollTop).toBe(1000);
+    logEl.scrollTop = 0;
+    entry("2026-12-24T04:00:05Z", { kind: "text", text: "followed line" });
+    await settle();
+    expect(logEl.scrollTop).toBe(1000);
+
+    activeRuns = [
+      {
+        id: "log-live-1",
+        column: "build",
+        step: "build",
+        attempt: 1,
+        model: "reasoning",
+        started_at: "2026-12-24T04:00:00Z",
+        ended_at: "2026-12-24T04:00:10Z",
+        outcome: "ok",
+      },
+    ];
+    ws.push({ type: "end", ts: "2026-12-24T04:00:10Z", data: { run: "log-live-1", outcome: "ok" } });
+    await settle();
+    turn = $("d-log").querySelector(".entry.turn") as HTMLElement;
+    expect(turn.className).not.toContain("live");
+    expect(turn.querySelector(".turn-outcome")!.textContent).toBe("ok");
+    expect(turn.querySelector(".turn-duration")).not.toBeNull();
+    expect(turn.querySelector(".turn-live-activity")).toBeNull();
+    expect((turn.querySelector("details[data-turn-work]") as HTMLDetailsElement).open).toBe(true);
+
     ($("log-view").querySelector('[data-log-view="timeline"]') as HTMLButtonElement).click();
     await settle();
     expect($("d-log").querySelector(".gutter")).not.toBeNull();
     expect($("d-log").querySelector(".tool-state.ok")).not.toBeNull();
     expect($("d-log").querySelector(".entry.turn")).toBeNull();
-    entry("2026-12-24T04:00:05Z", { kind: "thinking", text: "after the tool" });
+    entry("2026-12-24T04:00:06Z", { kind: "thinking", text: "after the tool" });
     await settle();
     expect($("d-log").querySelectorAll(".entry.thinking")).toHaveLength(2);
+    delete (logEl as any).scrollHeight;
+    delete (logEl as any).clientHeight;
     activeRuns = [];
     await clickTab("chat");
   });
