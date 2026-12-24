@@ -416,6 +416,23 @@ describe("project panel shell", () => {
   });
 });
 
+describe("closed tab", () => {
+  test("the closed tab body is a scrolling card list under a token filter bar", () => {
+    expect(indexHTML).toContain(`<div id="closed-tab" class="closed-tab-view" hidden></div>`);
+    expect(decl(".closed-tab-view", "display")).toBe("flex");
+    expect(decl(".closed-tab-view", "flex-direction")).toBe("column");
+    expect(decl(".closed-tab-view", "height")).toBe("100%");
+    expect(decl(".closed-tab-view", "overflow")).toBe("hidden");
+    expect(decl(".closed-body", "overflow")).toBe("auto");
+    expect(decl(".closed-body", "flex")).toBe("1");
+    expect(decl(".closed-body", "min-height")).toBe("0");
+    expect(decl(".closed-filter-bar", "border-bottom")).toBe("1px solid var(--hairline)");
+    expect(decl(".closed-filter-input", "background")).toBe("var(--canvas)");
+    expect(decl(".closed-filter-input", "color")).toBe("var(--ink)");
+    expect(decl(".closed-filter-input", "border")).toBe("1px solid var(--hairline)");
+  });
+});
+
 describe("studio sheet", () => {
   test("the header carries icon actions and the meta line has state and a copyable id", () => {
     expect(decl(".drawer-head-actions", "display")).toBe("flex");
