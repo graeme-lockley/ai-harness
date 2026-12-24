@@ -37,6 +37,7 @@ describe("paletteItems", () => {
       "zoom-out",
       "zoom-reset",
       "zoom-fit",
+      "toggle-navigator",
     ]);
     const blank = paletteItems({ cards, boards, focused: { id: ID } }, "   ");
     expect(blank[0].id).toBe(ID);
@@ -88,6 +89,12 @@ describe("paletteItems", () => {
       hint: "board",
     });
     expect(paletteItems({ cards: new Map(), boards: [] }, "reset")[0]).toMatchObject({ id: "zoom-reset" });
+    expect(paletteItems({ cards: new Map(), boards: [] }, "navigator")[0]).toMatchObject({
+      id: "toggle-navigator",
+      kind: "action",
+      label: "Toggle navigator",
+      hint: "minimap",
+    });
   });
 
   test("empty state, missing query, plain object cards and no focused card are handled", () => {
@@ -106,6 +113,7 @@ describe("paletteItems", () => {
       "zoom-out",
       "zoom-reset",
       "zoom-fit",
+      "toggle-navigator",
     ]);
     expect(paletteItems({ cards: { [ID]: { title: "Only card" } }, boards: [] }, "only")[0]).toMatchObject({
       id: ID,

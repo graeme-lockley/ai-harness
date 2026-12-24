@@ -25,7 +25,7 @@ import { entryHTML, exitCodeText, logBodyClass, nearBottom } from "./transcript"
 import { icon } from "./icons";
 import { clampWidth, defaultPanel, loadPanel, savePanel } from "./panel";
 import { anchoredScroll, clampZoom, fitZoom, loadZoom, saveZoom, stepZoom, wheelZoom, zoomHTML } from "./zoom";
-import { NAV_SIZE, clickScroll, contentBounds, defaultNavigator, dragScroll, loadNavigator, navigatorSVG, panBy, viewportRect, wholeBoardVisible } from "./navigator";
+import { NAV_SIZE, clickScroll, contentBounds, defaultNavigator, dragScroll, loadNavigator, navigatorSVG, navigatorToggleHTML, panBy, saveNavigator, viewportRect, wholeBoardVisible } from "./navigator";
 import { closeTab as closeTabModel, openTab, panelTabs, reorderTabs, restoreTabs, tabKind, tabModel, tabStripHTML, tabsToIds } from "./tabs";
 import { defaultTreeState, toggleExpand, setChildren, setLoading, defaultChangesState, filesBodyHTML, filesShellHTML } from "./files";
 import { defaultTabState, extOf, fileTabHTML, isRasterImage, languageFor, modeFor, tabReduce } from "./filetab";
@@ -680,7 +680,7 @@ function boardCentre() {
 }
 
 function paintZoom() {
-  $("zoom").innerHTML = zoomHTML(state.zoom);
+  $("zoom").innerHTML = zoomHTML(state.zoom) + navigatorToggleHTML(state.navigator.visible);
 }
 
 function applyZoom(next, point = null, persist = true) {
@@ -733,6 +733,11 @@ function zoomCommand(action) {
 }
 
 $("zoom").addEventListener("click", (e) => {
+  const navBtn = e.target.closest("button[data-nav='toggle']");
+  if (navBtn) {
+    toggleNavigator();
+    return;
+  }
   const btn = e.target.closest("button[data-zoom]");
   if (!btn) return;
   zoomCommand(`zoom-${btn.dataset.zoom}`);
@@ -752,6 +757,13 @@ $("board").addEventListener(
 
 function navigatorBox() {
   return { left: 0, top: 0, ...NAV_SIZE };
+}
+
+function toggleNavigator() {
+  state.navigator = { ...state.navigator, visible: !state.navigator.visible };
+  if (state.project) saveNavigator(localStorage, state.project, state.navigator);
+  paintZoom();
+  rebuildNavigator();
 }
 
 function rebuildNavigator() {
@@ -2786,6 +2798,10 @@ async function choosePaletteItem(item) {
     case "zoom-fit":
       closePalette();
       zoomCommand(item.data.action);
+      return;
+    case "toggle-navigator":
+      closePalette();
+      toggleNavigator();
       return;
   }
 }

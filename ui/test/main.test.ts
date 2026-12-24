@@ -508,4 +508,69 @@ describe("board navigator wiring", () => {
     await settle();
   });
 
+
+  test("the zoom control toggles the navigator and persists both zoom and visibility", async () => {
+    measure(1000, 500, 300, 200);
+    localStorage.setItem(`harness:zoom:${PROJECT}`, JSON.stringify({ zoom: 1.25 }));
+    await reselect();
+    const record = () => JSON.parse(localStorage.getItem(`harness:zoom:${PROJECT}`)!);
+    const toggle = () => $("zoom").querySelector("button[data-nav='toggle']") as HTMLElement;
+    expect(toggle().getAttribute("aria-pressed")).toBe("true");
+    expect(toggle().getAttribute("aria-label")).toBe("Hide navigator");
+
+    toggle().click();
+    await settle();
+    expect($("navigator").hidden).toBe(true);
+    expect($("navigator").innerHTML).toBe("");
+    expect(toggle().getAttribute("aria-pressed")).toBe("false");
+    expect(toggle().getAttribute("aria-label")).toBe("Show navigator");
+    expect(record()).toEqual({ zoom: 1.25, navigator: { visible: false } });
+
+    ($("zoom").querySelector('button[data-zoom="reset"]') as HTMLElement).click();
+    await settle();
+    expect(record()).toEqual({ zoom: 1, navigator: { visible: false } });
+    ($("zoom").querySelector('button[data-zoom="in"]') as HTMLElement).click();
+    await settle();
+    expect(record()).toEqual({ zoom: 1.25, navigator: { visible: false } });
+    expect($("navigator").hidden).toBe(true);
+
+    toggle().click();
+    await settle();
+    expect($("navigator").hidden).toBe(false);
+    expect(toggle().getAttribute("aria-pressed")).toBe("true");
+    expect(record()).toEqual({ zoom: 1.25, navigator: { visible: true } });
+  });
+
+  test("the palette toggles the navigator and persists both fields", async () => {
+    measure(1000, 500, 300, 200);
+    window.dispatchEvent(new Event("resize"));
+    await settle();
+    const record = () => JSON.parse(localStorage.getItem(`harness:zoom:${PROJECT}`)!);
+    const toggleNav = async () => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true }));
+      const input = $("palette-input") as HTMLInputElement;
+      input.value = "navigator";
+      input.dispatchEvent(new Event("input"));
+      await settle();
+      const row = [...document.querySelectorAll("#palette-list .palette-item")].find((b) =>
+        b.textContent!.includes("Toggle navigator"),
+      ) as HTMLElement;
+      expect(row).toBeDefined();
+      expect(row.textContent).toContain("minimap");
+      row.click();
+      await settle();
+      expect($("palette").hidden).toBe(true);
+    };
+
+    await toggleNav();
+    expect($("navigator").hidden).toBe(true);
+    expect(record()).toEqual({ zoom: 1.25, navigator: { visible: false } });
+    expect($("zoom").querySelector("button[data-nav='toggle']")?.getAttribute("aria-pressed")).toBe("false");
+
+    await toggleNav();
+    expect($("navigator").hidden).toBe(false);
+    expect(record()).toEqual({ zoom: 1.25, navigator: { visible: true } });
+    expect($("zoom").querySelector("button[data-nav='toggle']")?.getAttribute("aria-pressed")).toBe("true");
+  });
+
 });

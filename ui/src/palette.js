@@ -17,6 +17,7 @@ const ACTIONS = [
   { id: "zoom-out", label: "Zoom out", hint: "board" },
   { id: "zoom-reset", label: "Reset zoom", hint: "board" },
   { id: "zoom-fit", label: "Fit board", hint: "board" },
+  { id: "toggle-navigator", label: "Toggle navigator", hint: "minimap" },
 ];
 
 const textRank = (text, q) => {
