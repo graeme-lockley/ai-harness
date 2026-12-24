@@ -2268,6 +2268,16 @@ describe("column info popover wiring", () => {
     await settle();
     expect(info().hidden).toBe(false);
 
+    info().dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    await settle();
+    expect(info().hidden).toBe(false);
+
+    const inner = info().querySelector(".ci-gate");
+    expect(inner).not.toBeNull();
+    inner!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+    await settle();
+    expect(info().hidden).toBe(false);
+
     document.querySelector("header")!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
     await settle();
     expect(info().hidden).toBe(true);
