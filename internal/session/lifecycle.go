@@ -107,7 +107,9 @@ func (s *Service) startLocked(ctx context.Context, e *entry, text string) error 
 		Events:       eventsPath,
 		Transcript:   transcriptFile,
 	}
-	sess, err := s.runner.Session(ctx, spec)
+	// The runner ends a live session when its context is cancelled, and ctx is the request
+	// that started Pi; Pi must outlive it until idle, new, reset or shutdown ends it.
+	sess, err := s.runner.Session(context.WithoutCancel(ctx), spec)
 	if err != nil {
 		_ = transcriptFile.Close()
 		_ = logFile.Close()

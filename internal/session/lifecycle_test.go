@@ -309,6 +309,24 @@ func TestSend_StartErrors(t *testing.T) {
 	})
 }
 
+func TestSend_PiOutlivesTheStartingRequest(t *testing.T) {
+	h := newHarness(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	if err := h.svc.Send(ctx, "acme/tools", MessageRequest{Text: "hello", Mode: ModePrompt}); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	h.runner.mu.Lock()
+	runCtx := h.runner.ctxs[0]
+	h.runner.mu.Unlock()
+	if err := runCtx.Err(); err != nil {
+		t.Fatalf("runner context ended with the request: %v", err)
+	}
+	if st, err := h.svc.Status(context.Background(), "acme/tools"); err != nil || !st.Live {
+		t.Errorf("status = %+v, %v; want live after the request ended", st, err)
+	}
+}
+
 func TestSend_ResumeAndPromptFile(t *testing.T) {
 	h := newHarness(t)
 	promptDir := filepath.Join(h.ws.Dir(), ".ai-harness", "prompts")

@@ -302,13 +302,15 @@ type fakeSessionSnapshot struct {
 type fakeRunner struct {
 	mu       sync.Mutex
 	sessions []*fakeSession
+	ctxs     []context.Context
 	err      error
 	next     *fakeSession
 }
 
-func (r *fakeRunner) Session(_ context.Context, spec runner.SessionSpec) (Session, error) {
+func (r *fakeRunner) Session(ctx context.Context, spec runner.SessionSpec) (Session, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.ctxs = append(r.ctxs, ctx)
 	if r.err != nil {
 		return nil, r.err
 	}
