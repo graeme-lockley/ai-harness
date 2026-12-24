@@ -122,7 +122,7 @@ red danger, and the issue-page drawer.
 
 - **Header.** 44px, dark, crowded: product name, `<select>` of
   `owner/repo · board`, a `live`/`offline` pill, agent slots as grey/blue
-  chips (`#0 d69ee884 running 1m 32s`), a white `New card` button.
+  chips (`#0 d69ee884 running 1m 32s`).
 - **Board.** Horizontal row of 296px wells on `--canvas`. Holding columns
   (draft, stranded) are dashed; closed cards are not a board column and live in
   the panel's pinned Closed tab. A pipeline column header is a gauge,
@@ -205,7 +205,7 @@ fourth tab) instead of drawn.
 ### Engineer-built tells (this UI, specifically)
 
 - Inverse GitHub header on a light board (two products glued together).
-- Every control at the same visual weight: `New card`, `⚙`, `live`, `#1 free`.
+- Every control at the same visual weight: `⚙`, `live`, `#1 free`.
 - UUIDs and `rev N` as standing copy on cards (fixed: faces derive by state and sub-column; the full id stays in the drawer and on `data-id`).
 - Status as a pile of badges instead of one mark.
 - `prompt("Agent slots:")` and `alert(err.message)` for pool resize and
