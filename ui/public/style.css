@@ -444,8 +444,11 @@ kbd { padding: 1px 6px; font: 12px ui-monospace, SFMono-Regular, Menlo, monospac
 .filetab-binary-view { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-3); padding: var(--space-4); height: 100%; color: var(--muted); }
 .filetab-editor-container { height: 100%; width: 100%; }
 .filetab-fallback-editor { width: 100%; height: 100%; padding: var(--space-3); border: none; font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--card); color: var(--ink); resize: none; outline: none; }
-.filetab-code-view, .filetab-raw-view, .filetab-diff-view { margin: 0; padding: var(--space-3); font-size: 13px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-.filetab-code-view pre, .filetab-raw-view pre, .filetab-diff-view pre { margin: 0; }
+.filetab-code-view { height: 100%; }
+.filetab-code-view .cm-editor { height: 100%; }
+.filetab-code-view pre { margin: 0; padding: var(--space-3); font-size: 13px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.filetab-raw-view, .filetab-diff-view { margin: 0; padding: var(--space-3); font-size: 13px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.filetab-raw-view pre, .filetab-diff-view pre { margin: 0; }
 .filetab-empty { padding: var(--space-4); color: var(--muted); font-style: italic; text-align: center; }
 
 /* ---------- quickopen modal ---------- */

@@ -917,7 +917,11 @@ describe("project panel wiring", () => {
     await settle();
     expect(selected()).toEqual(["go.mod"]);
     expect(shown()).toEqual(["file-tab"]);
-    expect($("file-tab").textContent).toContain("module x");
+    const view = $("file-tab").querySelector(".filetab-code-view")!;
+    expect(view).not.toBeNull();
+    expect(view.querySelector("pre > code")).toBeNull();
+    const text = view.querySelector("textarea")?.value ?? view.querySelector(".cm-content")?.textContent ?? "";
+    expect(text).toContain("module x");
     expect($("file-tab").querySelector(".filetab-code-view pre.mermaid")).toBeNull();
     expect($("file-tab").querySelector(".mermaid-error")).toBeNull();
     await clickTab("files");
@@ -1003,6 +1007,51 @@ describe("project panel wiring", () => {
     (document.querySelector(`#files-tab .tree-node[data-path="${path}"]`) as HTMLElement).click();
     await settle();
   };
+
+  test("source file tabs mount a read-only formatted editor, switch to edit, and clean up", async () => {
+    await closeLeftoverTabs();
+    await clickTab("chat");
+    await openTreeFile("go.mod");
+    expect(selected()).toEqual(["go.mod"]);
+    const codeView = $("file-tab").querySelector(".filetab-code-view")!;
+    expect(codeView).not.toBeNull();
+    expect(codeView.querySelector("pre > code")).toBeNull();
+    const mounted = codeView.querySelector(".cm-editor, textarea") as HTMLElement | null;
+    expect(mounted).not.toBeNull();
+    if (mounted!.tagName === "TEXTAREA") {
+      expect((mounted as HTMLTextAreaElement).readOnly).toBe(true);
+      expect((mounted as HTMLTextAreaElement).value).toContain("module x");
+    } else {
+      expect(codeView.querySelector(".cm-content")!.textContent).toContain("module x");
+    }
+
+    ($("file-tab").querySelector('.filetab-mode-btn[data-mode="edit"]') as HTMLElement).click();
+    await settle();
+    const editContainer = $("file-tab").querySelector(".filetab-editor-container")!;
+    expect(editContainer).not.toBeNull();
+    expect(editContainer.querySelector(".cm-editor, textarea")).not.toBeNull();
+    const fallback = editContainer.querySelector("textarea") as HTMLTextAreaElement | null;
+    if (fallback) expect(fallback.readOnly).toBe(false);
+
+    ($("file-tab").querySelector('.filetab-mode-btn[data-mode="raw"]') as HTMLElement).click();
+    await settle();
+    expect($("file-tab").querySelector(".filetab-code-view")).toBeNull();
+    expect($("file-tab").querySelector(".filetab-editor-container")).toBeNull();
+    expect($("file-tab").textContent).toContain("module x");
+
+    ($("file-tab").querySelector('.filetab-mode-btn[data-mode="formatted"]') as HTMLElement).click();
+    await settle();
+    expect($("file-tab").querySelector(".filetab-code-view")).not.toBeNull();
+    await clickTab("chat");
+    expect($("file-tab").querySelector(".filetab-code-view .cm-editor, .filetab-code-view textarea")).toBeNull();
+    await clickTab("go.mod");
+    await settle();
+    expect($("file-tab").querySelector(".filetab-code-view .cm-editor, .filetab-code-view textarea")).not.toBeNull();
+    await closeTabById("go.mod");
+    expect(tabIdsInStrip()).not.toContain("go.mod");
+    expect(shown()).not.toContain("file-tab");
+    await clickTab("chat");
+  });
 
   test("closing the active file tab returns to the most recently viewed tab", async () => {
     await closeLeftoverTabs();

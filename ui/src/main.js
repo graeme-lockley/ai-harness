@@ -32,7 +32,7 @@ import { closedBodyHTML, closedCount, closedShellHTML } from "./closed";
 import { defaultTreeState, toggleExpand, setChildren, setLoading, defaultChangesState, filesBodyHTML, filesShellHTML } from "./files";
 import { defaultTabState, extOf, fileTabHTML, isRasterImage, languageFor, modeFor, tabReduce } from "./filetab";
 import { matchAndSort, quickopenHTML, rank, walk } from "./quickopen";
-import { makeEditor, editorSpec } from "./editor";
+import { makeEditor, editorKind } from "./editor";
 import { tree as apiTree, file as apiFile, diff as apiDiff, writeFile as apiWriteFile, status as apiStatus, statusReduce, recheckPaths } from "./session";
 import { chatUserHTML, composerMode, historyPush, historyRecall, loadDraft, messageBody, parseSlash, saveDraft, slashCompletions, truncatedRow, unreadCue } from "./chat";
 import { chatModelOptionsHTML, chatModelState } from "./chatmodel";
@@ -1010,6 +1010,7 @@ function activateTab(toId) {
     rememberEdit(prev);
     stopLog(prev);
   }
+  if (prevId && prevId !== toId && isFileTab(prevId)) destroyFileEditor(prevId);
   state.activeTab = toId ?? null;
   state.mru = touchMru(state.mru, toId);
   state.panel.active = state.activeTab;
@@ -1152,6 +1153,14 @@ async function openFileTab(filePath) {
   activateTab(filePath);
 }
 
+function destroyFileEditor(filePath) {
+  const ed = state.activeEditors.get(filePath);
+  if (ed) {
+    ed.destroy();
+    state.activeEditors.delete(filePath);
+  }
+}
+
 async function closeFileTab(filePath, force = false) {
   const tab = state.fileTabs.get(filePath);
   if (!tab) return;
@@ -1159,10 +1168,7 @@ async function closeFileTab(filePath, force = false) {
     const ok = await confirmInApp(confirmSpec("discard"));
     if (!ok) return;
   }
-  if (state.activeEditors.has(filePath)) {
-    state.activeEditors.get(filePath).destroy();
-    state.activeEditors.delete(filePath);
-  }
+  destroyFileEditor(filePath);
   const list = tabModels();
   state.fileTabs.delete(filePath);
   const r = closeTabModel(list, filePath, state.activeTab, state.mru);
@@ -1220,6 +1226,7 @@ function renderFilesTab() {
 async function renderFileTab(filePath) {
   const el = $("file-tab");
   if (!el) return;
+  destroyFileEditor(filePath);
   const tab = state.fileTabs.get(filePath);
   if (!tab) {
     el.innerHTML = `<div class="filetab-empty">No file loaded</div>`;
@@ -1229,23 +1236,31 @@ async function renderFileTab(filePath) {
   renderDiagrams(el);
 
   const mode = modeFor(tab.file || {}, { userMode: tab.userMode, dirty: tab.dirty });
-  if (mode === "edit") {
-    const container = el.querySelector(".filetab-editor-container");
-    if (container) {
-      if (state.activeEditors.has(filePath)) {
-        state.activeEditors.get(filePath).destroy();
-        state.activeEditors.delete(filePath);
-      }
-      const ed = await editorManager.open(container, {
-        file: tab.file,
-        onUpdate: (newVal) => {
-          state.fileTabs.set(filePath, tabReduce(tab, { type: "edited", text: newVal }));
-          renderStrip();
-        },
-      });
-      state.activeEditors.set(filePath, ed);
-    }
+  const kind = editorKind(mode, tab.file?.path || filePath);
+  if (!kind) return;
+  const selector = kind === "edit" ? ".filetab-editor-container" : ".filetab-code-view";
+  const container = el.querySelector(selector);
+  if (!container) return;
+  const ed = await editorManager.open(
+    container,
+    kind === "edit"
+      ? {
+          file: tab.file,
+          onUpdate: (newVal) => {
+            state.fileTabs.set(filePath, tabReduce(tab, { type: "edited", text: newVal }));
+            renderStrip();
+          },
+        }
+      : {
+          file: tab.file,
+          readOnly: true,
+        }
+  );
+  if (!container.isConnected || state.activeTab !== filePath || !state.fileTabs.has(filePath)) {
+    ed.destroy();
+    return;
   }
+  state.activeEditors.set(filePath, ed);
 }
 
 async function openQuickopen() {
