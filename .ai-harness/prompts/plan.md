@@ -70,9 +70,13 @@ Do **not** tick Tasks or Quality — those gates run later.
 8. **Risks** name restart/land/docs hazards this change could introduce. If Conceptual would
    then lie, this card must update it (or say it is a later card).
 9. **`pr_title`** (frontmatter field) is the PR's Conventional Commits title, ≤80 chars:
-   `<type>(<scope>): <imperative summary of the whole card>`. Type follows `kind` (defect→`fix`,
-   refactor→`refactor`, gap→`feat` or `docs`, improvement→`feat`/`perf`/`test`); scope is the
-   main package or area (`gitclient`, `cards`, `docs`). A later column opens the PR with it.
+   `<type>(<scope>): <imperative summary of the whole card>`. Write it as a **quoted** YAML
+   string: `pr_title: "feat(ui): open cards as tabs in a closable project panel"`. The value
+   always contains a `: ` (after `<scope>`), and an unquoted `key: value: …` is invalid YAML —
+   the harvest is refused and the shape gate then reports `pr_title` missing. Type follows
+   `kind` (defect→`fix`, refactor→`refactor`, gap→`feat` or `docs`,
+   improvement→`feat`/`perf`/`test`); scope is the main package or area (`gitclient`, `cards`,
+   `docs`). A later column opens the PR with it.
 
 ## Gates (do not do their job)
 
