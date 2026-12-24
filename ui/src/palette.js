@@ -27,7 +27,7 @@ const textRank = (text, q) => {
   return -1;
 };
 
-const cardRank = (id, card, q) => {
+export const cardRank = (id, card, q) => {
   const rank = textRank(card?.title, q);
   if (rank >= 0) return rank;
   const full = String(id ?? "").toLowerCase();
