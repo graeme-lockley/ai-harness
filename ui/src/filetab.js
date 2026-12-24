@@ -5,6 +5,9 @@ import { rawFileURL } from "./session.js";
 // RASTER_EXTS represents images that can be rendered inline safely via <img>.
 const RASTER_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico"]);
 
+// PDF_EXTS represents documents rendered inline as a PDF frame.
+const PDF_EXTS = new Set(["pdf"]);
+
 // MARKDOWN_EXTS represents markdown documents.
 const MARKDOWN_EXTS = new Set(["md", "markdown"]);
 
@@ -19,6 +22,11 @@ export function extOf(path = "") {
 // isRasterImage checks if path has a raster image extension.
 export function isRasterImage(path = "") {
   return RASTER_EXTS.has(extOf(path));
+}
+
+// isPDF checks if path has a PDF extension.
+export function isPDF(path = "") {
+  return PDF_EXTS.has(extOf(path));
 }
 
 // languageFor maps file extensions to CodeMirror / editor language identifiers.
@@ -62,7 +70,7 @@ export function languageFor(ext = "") {
 }
 
 // modeFor determines the active display mode for a file:
-// returns "formatted" | "image" | "binary" | "raw" | "diff" | "edit"
+// returns "formatted" | "image" | "pdf" | "binary" | "raw" | "diff" | "edit"
 // file: { path, size, binary, truncated, content, version }
 // opts: { userMode, dirty }
 export function modeFor(file = {}, { userMode = null, dirty = false } = {}) {
@@ -72,6 +80,7 @@ export function modeFor(file = {}, { userMode = null, dirty = false } = {}) {
 
   if (isBinary) {
     if (isRasterImage(path)) return "image";
+    if (isPDF(path)) return "pdf";
     return "binary";
   }
 
@@ -303,6 +312,14 @@ export function fileTabHTML(state = defaultTabState(), project = "") {
     case "image": {
       const src = rawFileURL(project, f.path);
       bodyHTML = `<div class="filetab-image-view"><img src="${esc(src)}" alt="${esc(f.path)}" /></div>`;
+      break;
+    }
+
+    case "pdf": {
+      const src = rawFileURL(project, f.path);
+      bodyHTML = `<div class="filetab-pdf-view">` +
+        `<iframe class="filetab-pdf-frame" src="${esc(src)}" title="${esc(f.path)}"></iframe>` +
+      `</div>`;
       break;
     }
 

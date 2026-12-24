@@ -435,6 +435,15 @@ describe("project panel shell", () => {
   });
 });
 
+describe("pdf document frame", () => {
+  test("the PDF frame fills the file tab body", () => {
+    expect(decl(".filetab-pdf-view", "height")).toBe("100%");
+    expect(decl(".filetab-pdf-frame", "width")).toBe("100%");
+    expect(decl(".filetab-pdf-frame", "height")).toBe("100%");
+    expect(decl(".filetab-pdf-frame", "border")).toBe("none");
+  });
+});
+
 describe("closed tab", () => {
   test("the closed tab body is a scrolling card list under a token filter bar", () => {
     expect(indexHTML).toContain(`<div id="closed-tab" class="closed-tab-view" hidden></div>`);

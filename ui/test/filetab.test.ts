@@ -3,6 +3,7 @@ import {
   defaultTabState,
   extOf,
   fileTabHTML,
+  isPDF,
   isRasterImage,
   languageFor,
   modeFor,
@@ -26,6 +27,14 @@ describe("file tab modes and helpers", () => {
     expect(isRasterImage("script.js")).toBe(false);
   });
 
+  test("isPDF detects PDF extensions case-insensitively", () => {
+    expect(isPDF("scan.pdf")).toBe(true);
+    expect(isPDF("SCAN.PDF")).toBe(true);
+    expect(isPDF("a/b.pdf")).toBe(true);
+    expect(isPDF("logo.svg")).toBe(false);
+    expect(isPDF("notes.pdf.txt")).toBe(false);
+  });
+
   test("languageFor maps common programming language extensions", () => {
     expect(languageFor("js")).toBe("javascript");
     expect(languageFor("ts")).toBe("typescript");
@@ -45,6 +54,9 @@ describe("file tab modes and helpers", () => {
     // Binary files
     expect(modeFor({ path: "img.png", binary: true })).toBe("image");
     expect(modeFor({ path: "app.wasm", binary: true })).toBe("binary");
+    expect(modeFor({ path: "scan.pdf", binary: true })).toBe("pdf");
+    expect(modeFor({ path: "SCAN.PDF", binary: true })).toBe("pdf");
+    expect(modeFor({ path: "scan.pdf", binary: false })).toBe("formatted");
 
     // Text files
     expect(modeFor({ path: "README.md", binary: false })).toBe("formatted");
@@ -213,6 +225,36 @@ describe("fileTabHTML", () => {
     const html = fileTabHTML(s, "owner/repo");
     expect(html).toContain('class="filetab-image-view"');
     expect(html).toContain('src="/api/session/file?project=owner%2Frepo&amp;path=logo.png&amp;raw=1"');
+  });
+
+  test("renders PDF document view for binary PDF", () => {
+    const s = {
+      ...defaultTabState("scan.pdf"),
+      file: { path: "scan.pdf", size: 4096, binary: true },
+    };
+    const html = fileTabHTML(s, "owner/repo");
+    expect(html).toContain('class="filetab-pdf-view"');
+    expect(html).toContain('class="filetab-pdf-frame"');
+    expect(html).toContain('src="/api/session/file?project=owner%2Frepo&amp;path=scan.pdf&amp;raw=1"');
+    expect(html).toContain('title="scan.pdf"');
+    expect(html).not.toContain("filetab-mode-btn");
+  });
+
+  test("degrades on empty or truncated PDF without throwing", () => {
+    const empty = {
+      ...defaultTabState("empty.pdf"),
+      file: { path: "empty.pdf", size: 0, binary: false, content: "" },
+    };
+    const emptyHtml = fileTabHTML(empty, "owner/repo");
+    expect(emptyHtml).toContain('class="filetab-code-view"');
+
+    const truncated = {
+      ...defaultTabState("big.pdf"),
+      file: { path: "big.pdf", size: 2097152, binary: true, truncated: true },
+    };
+    const truncatedHtml = fileTabHTML(truncated, "owner/repo");
+    expect(truncatedHtml).toContain('class="filetab-pdf-frame"');
+    expect(truncatedHtml).toContain("File is larger than 1 MiB and truncated. Read-only.");
   });
 
   test("renders binary download view for non-raster binary", () => {
