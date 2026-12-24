@@ -212,10 +212,30 @@ func getBoardsAt(t *testing.T, path string, boards httpserver.BoardLister, cs ht
 }
 
 func TestGetBoards(t *testing.T) {
-	data := testgit.HarnessFiles[".ai-harness/boards/build.board.yaml"] +
-		"  - id: implement\n    wip: 2\n    action: { type: agent, prompt: p.md }\n" +
-		"    gates:\n      - { id: unit, type: command, run: go test }\n    publish: { type: land }\n" +
-		"    rework: { column: intake }\n  - id: archive\n"
+	data := testgit.HarnessFiles[".ai-harness/boards/build.board.yaml"] + `
+  - id: implement
+    description: "Build the card."
+    wip: 2
+    action:
+      type: agent
+      description: "The build agent works the card."
+      prompt: p.md
+      budget: 30m
+      attempts: 2
+      escalation:
+        - { attempts: 1, model: fast, description: "Fast first." }
+        - { model: reasoning }
+    gates:
+      - { id: shape, type: card, description: "The card is complete.", require: { fields: [estimate], closed: [depends_on] } }
+      - { id: unit, type: command, description: "Tests pass.", run: go test, timeout: 10m }
+      - { id: fidelity, type: llm, description: "Review fidelity.", model: strong, prompt: v.md }
+    publish: { type: land, description: "Land: fast-forward main.", timeout: 10m }
+    rework: { column: intake }
+    next:
+      - { column: archive, when: "{{facts.ok}}" }
+      - { column: closed }
+  - id: archive
+`
 	valid, errs := board.ParseBoard("build", []byte(data))
 	if len(errs) != 0 {
 		t.Fatal(errs)
@@ -311,11 +331,56 @@ func TestGetBoards(t *testing.T) {
 		t.Errorf("invalid board keeps its drafts visible: %+v", b[1].Draft)
 	}
 	if impl.Wip == nil || *impl.Wip != 2 || impl.Action != api.ColumnActionAgent || impl.Publish != api.ColumnPublishLand ||
-		len(impl.Gates) != 1 || impl.Gates[0] != "unit" {
+		!reflect.DeepEqual(impl.Gates, []string{"shape", "unit", "fidelity"}) {
 		t.Errorf("implement = %+v", impl)
 	}
 	if archive.Action != "" || archive.Publish != "" {
 		t.Errorf("archive = %+v", archive)
+	}
+	if intake.Definition.Description != "" || intake.Definition.Action == nil ||
+		intake.Definition.Action.Type != api.ColumnDefinitionActionTypeHuman ||
+		len(intake.Definition.Gates) != 0 || len(intake.Definition.Next) != 0 ||
+		intake.Definition.Publish != nil || intake.Definition.Rework != nil {
+		t.Errorf("intake definition = %+v", intake.Definition)
+	}
+	wantImpl := api.ColumnDefinition{
+		Description: "Build the card.",
+		Action: &api.ColumnDefinitionAction{
+			Description: "The build agent works the card.",
+			Type:        api.ColumnDefinitionActionTypeAgent,
+			Prompt:      "p.md",
+			Budget:      "30m",
+			Attempts:    2,
+			Escalation: []api.ColumnDefinitionEscalation{
+				{Attempts: 1, Model: "fast", Description: "Fast first."},
+				{Model: "reasoning"},
+			},
+		},
+		Gates: []api.ColumnDefinitionGate{
+			{Id: "shape", Type: api.ColumnDefinitionGateTypeCard, Description: "The card is complete.",
+				Require: &api.ColumnDefinitionRequire{
+					Fields: []string{"estimate"}, Sections: []string{}, Checklists: []string{},
+					Closed: []string{"depends_on"}, Resolved: []string{},
+				}},
+			{Id: "unit", Type: api.ColumnDefinitionGateTypeCommand, Description: "Tests pass.", Run: "go test", Timeout: "10m"},
+			{Id: "fidelity", Type: api.ColumnDefinitionGateTypeLlm, Description: "Review fidelity.", Model: "strong", Prompt: "v.md"},
+		},
+		Publish: &api.ColumnDefinitionPublish{
+			Description: "Land: fast-forward main.", Type: api.ColumnDefinitionPublishTypeLand, Timeout: "10m",
+		},
+		Rework: &api.ColumnDefinitionRework{Column: "intake", Limit: 1},
+		Next: []api.ColumnDefinitionNext{
+			{Column: "archive", When: "{{facts.ok}}"},
+			{Column: "closed"},
+		},
+	}
+	if !reflect.DeepEqual(impl.Definition, wantImpl) {
+		t.Errorf("implement definition = %+v\nwant %+v", impl.Definition, wantImpl)
+	}
+	if !reflect.DeepEqual(archive.Definition, api.ColumnDefinition{
+		Gates: []api.ColumnDefinitionGate{}, Next: []api.ColumnDefinitionNext{},
+	}) {
+		t.Errorf("archive definition = %+v", archive.Definition)
 	}
 	if b[1].State != api.BoardStateInvalid || len(b[1].Errors) != 1 || len(b[1].Columns) != 0 || b[1].Entry != "" {
 		t.Errorf("invalid board = %+v", b[1])
@@ -324,6 +389,145 @@ func TestGetBoards(t *testing.T) {
 		if !strings.Contains(rec.Body.String(), want) {
 			t.Errorf("body missing %s", want)
 		}
+	}
+}
+
+func TestBoardSnapshot_ColumnDefinitionOmissions(t *testing.T) {
+	const src = `id: b
+version: 1
+entry: bare
+columns:
+  - id: bare
+  - id: cmd
+    wip: 1
+    action: { type: command, run: make, timeout: 5m, attempts: 3 }
+    gates:
+      - { id: sign, type: human, prompt: "ok?" }
+      - { id: all, type: card, require: { fields: [estimate], sections: [Scope], checklists: [Tasks], closed: [depends_on], resolved: [other_card] } }
+    publish: { type: command, run: ship.sh, prompt: p.md, timeout: 2m }
+`
+	b, errs := board.ParseBoard("b", []byte(src))
+	if len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	const id = "6e492a7c-bb12-46a1-bf88-c96427f02a33"
+	rec := getBoards(t, stubBoards{pbs: []project.ProjectBoards{{
+		Project: project.Project{ID: id, Name: "acme/tools"},
+		Boards:  []board.Loaded{{Ref: board.BoardRef{ID: "b", Priority: 1}, Board: b}},
+	}}}, &stubCards{})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var snap api.BoardsSnapshot
+	if err := json.Unmarshal(rec.Body.Bytes(), &snap); err != nil {
+		t.Fatal(err)
+	}
+	cols := snap.Projects[0].Boards[0].Columns
+	if len(cols) != 2 {
+		t.Fatalf("columns = %+v", cols)
+	}
+	bare, cmd := cols[0].Definition, cols[1].Definition
+	if !reflect.DeepEqual(bare, api.ColumnDefinition{
+		Gates: []api.ColumnDefinitionGate{}, Next: []api.ColumnDefinitionNext{},
+	}) {
+		t.Errorf("bare definition = %+v", bare)
+	}
+	wantCmd := api.ColumnDefinition{
+		Action: &api.ColumnDefinitionAction{
+			Type: api.ColumnDefinitionActionTypeCommand, Run: "make", Timeout: "5m", Attempts: 3,
+		},
+		Gates: []api.ColumnDefinitionGate{
+			{Id: "sign", Type: api.ColumnDefinitionGateTypeHuman, Prompt: "ok?"},
+			{Id: "all", Type: api.ColumnDefinitionGateTypeCard, Require: &api.ColumnDefinitionRequire{
+				Fields: []string{"estimate"}, Sections: []string{"Scope"}, Checklists: []string{"Tasks"},
+				Closed: []string{"depends_on"}, Resolved: []string{"other_card"},
+			}},
+		},
+		Publish: &api.ColumnDefinitionPublish{
+			Type: api.ColumnDefinitionPublishTypeCommand, Run: "ship.sh", Prompt: "p.md", Timeout: "2m",
+		},
+		Next: []api.ColumnDefinitionNext{},
+	}
+	if !reflect.DeepEqual(cmd, wantCmd) {
+		t.Errorf("cmd definition = %+v\nwant %+v", cmd, wantCmd)
+	}
+	var raw struct {
+		Projects []struct {
+			Boards []struct {
+				Columns []struct {
+					Id         string         `json:"id"`
+					Definition map[string]any `json:"definition"`
+				} `json:"columns"`
+			} `json:"boards"`
+		} `json:"projects"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+		t.Fatal(err)
+	}
+	rawCols := raw.Projects[0].Boards[0].Columns
+	bareRaw := rawCols[0].Definition
+	if len(bareRaw) != 2 {
+		t.Errorf("bare raw definition keys = %v", bareRaw)
+	}
+	for _, key := range []string{"description", "action", "publish", "rework"} {
+		if _, ok := bareRaw[key]; ok {
+			t.Errorf("bare definition has %q: %v", key, bareRaw)
+		}
+	}
+	if gates, ok := bareRaw["gates"].([]any); !ok || len(gates) != 0 {
+		t.Errorf("bare gates = %v", bareRaw["gates"])
+	}
+	if next, ok := bareRaw["next"].([]any); !ok || len(next) != 0 {
+		t.Errorf("bare next = %v", bareRaw["next"])
+	}
+	compact := func(v any) string {
+		var buf bytes.Buffer
+		enc := json.NewEncoder(&buf)
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(v); err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSpace(buf.String())
+	}
+	if got := compact(bareRaw); got != `{"gates":[],"next":[]}` {
+		t.Errorf("bare raw definition = %s", got)
+	}
+	if _, ok := bareRaw["description"]; ok {
+		t.Errorf("bare definition has description: %v", bareRaw)
+	}
+	cmdRaw := rawCols[1].Definition
+	if _, ok := cmdRaw["description"]; ok {
+		t.Errorf("cmd definition has description: %v", cmdRaw)
+	}
+	if _, ok := cmdRaw["rework"]; ok {
+		t.Errorf("cmd definition has rework: %v", cmdRaw)
+	}
+	actionRaw := cmdRaw["action"].(map[string]any)
+	for _, key := range []string{"description", "prompt", "budget", "escalation"} {
+		if _, ok := actionRaw[key]; ok {
+			t.Errorf("command action has %q: %v", key, actionRaw)
+		}
+	}
+	gatesRaw := cmdRaw["gates"].([]any)
+	signRaw := gatesRaw[0].(map[string]any)
+	for _, key := range []string{"description", "run", "timeout", "model", "require"} {
+		if _, ok := signRaw[key]; ok {
+			t.Errorf("human gate has %q: %v", key, signRaw)
+		}
+	}
+	allRaw := gatesRaw[1].(map[string]any)
+	requireRaw := allRaw["require"].(map[string]any)
+	if len(requireRaw) != 5 {
+		t.Errorf("require keys = %v", requireRaw)
+	}
+	for _, key := range []string{"fields", "sections", "checklists", "closed", "resolved"} {
+		if list, ok := requireRaw[key].([]any); !ok || len(list) != 1 {
+			t.Errorf("require %s = %v", key, requireRaw[key])
+		}
+	}
+	publishRaw := cmdRaw["publish"].(map[string]any)
+	if _, ok := publishRaw["description"]; ok {
+		t.Errorf("command publish has description: %v", publishRaw)
 	}
 }
 

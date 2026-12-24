@@ -140,6 +140,7 @@ func toColumn(c board.Column, pos cards.Positions) api.Column {
 	col := api.Column{
 		Id: c.ID, Gates: []string{},
 		Ready: at(cards.Ready), Doing: at(cards.Doing), Done: at(cards.Done), Published: at(cards.Published),
+		Definition: toColumnDefinition(c),
 	}
 	col.Full = !c.Open(len(col.Ready) + len(col.Doing) + len(col.Done) + len(col.Published))
 	if c.WIP != nil && !c.WIP.Unlimited {

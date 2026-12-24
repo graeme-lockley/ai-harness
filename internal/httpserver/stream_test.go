@@ -234,6 +234,63 @@ func TestBoardStream_SinceCurrentWaits(t *testing.T) {
 	}
 }
 
+func TestBoardStream_CarriesColumnDefinition(t *testing.T) {
+	const src = `id: good
+version: 1
+entry: a
+columns:
+  - id: a
+    description: "Do the thing."
+    gates:
+      - { id: check, type: command, description: "Check the thing.", run: make check }
+`
+	good, errs := board.ParseBoard("good", []byte(src))
+	if len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	const id = "6e492a7c-bb12-46a1-bf88-c96427f02a33"
+	boards := stubBoards{pbs: []project.ProjectBoards{{
+		Project: project.Project{ID: id, Name: "acme/tools"},
+		Boards: []board.Loaded{
+			{Ref: board.BoardRef{ID: "good", Priority: 1}, Board: good},
+			{Ref: board.BoardRef{ID: "bad"}, Errors: []string{`entry "x" is not a column of this board`}},
+		},
+	}}}
+	log := logging.Discard()
+	hub := boardstream.New(log)
+	srv := httpserver.New(runtime.New("", 1, "", ""), nil, boards, &stubCards{seq: 7}, log)
+	srv.SetHub(hub)
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(func() {
+		hub.Close()
+		ts.Close()
+	})
+	dial := func(boardID string) *websocket.Conn {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		url := fmt.Sprintf("ws%s/ws/board?project=acme/tools&board=%s&since=0", strings.TrimPrefix(ts.URL, "http"), boardID)
+		c, _, err := websocket.Dial(ctx, url, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = c.CloseNow() })
+		return c
+	}
+	m := readMessage(t, dial("good"))
+	if m.Type != boardstream.TypeBoard || m.Data.Board.Id != "good" || len(m.Data.Board.Columns) != 1 {
+		t.Fatalf("first message = %+v", m)
+	}
+	def := m.Data.Board.Columns[0].Definition
+	if def.Description != "Do the thing." || len(def.Gates) != 1 || def.Gates[0].Id != "check" ||
+		def.Gates[0].Description != "Check the thing." {
+		t.Errorf("stream definition = %+v", def)
+	}
+	bad := readMessage(t, dial("bad"))
+	if bad.Data.Board.Id != "bad" || bad.Data.Board.State != api.BoardStateInvalid || len(bad.Data.Board.Columns) != 0 {
+		t.Errorf("invalid board message = %+v", bad.Data.Board)
+	}
+}
+
 func TestBoardStream_Closes(t *testing.T) {
 	cases := []struct {
 		name   string
