@@ -715,10 +715,12 @@ tab strip (icon + label, close, middle-click close, drag reorder, overflow), the
 tab, the pinned Closed tab (live count, filter, on-demand list), card tabs, the pinned
 Files tab (Tree with git marks and a filter, Changes with diffs, quick open; its tree
 and status load on first selection), file tabs
-(formatted markdown/code/image/binary, raw, diff, and CodeMirror 6 edit with Save)
+(formatted rendered markdown or read-only syntax-highlighted CodeMirror for source files,
+image/binary, raw, diff, and CodeMirror 6 edit with Save)
 are live. The logic lives in `ui/src/panel.js`, `ui/src/tabs.js`, `ui/src/closed.js`,
 `ui/src/chat.js`, `ui/src/session.js`, `ui/src/files.js`, `ui/src/filetab.js`,
-`ui/src/quickopen.js` and `ui/src/editor.js` while `main.js` stays wiring;
+`ui/src/languages.js`, `ui/src/codemirror-languages.js`, `ui/src/quickopen.js` and
+`ui/src/editor.js` while `main.js` stays wiring;
 `ui/test/main.test.ts` drives that wiring against `index.html` so a broken merge fails
 the UI gate.
 
@@ -1280,9 +1282,13 @@ Out of scope for this document to land; constraints for whoever does:
   `treeHTML`) and Changes view (`changesHTML`). `ui/src/filetab.js` manages tab modes (`modeFor`,
   `languageFor`, `extOf`, `isRasterImage`, `isPDF`) and the stale/dirty state machine
   (`tabReduce`, `fileTabHTML`), including the inline image and PDF document frames.
-  `ui/src/quickopen.js` provides fuzzy rank and directory walk (`walk`, `matchAndSort`, `quickopenHTML`).
-  `ui/src/editor.js` wires CodeMirror 6 loaded lazily via on-demand bundle `public/editor.js`
-  (`makeEditor`, `editorSpec`). Keyboard shortcuts `⌘P` / `Ctrl-P` (quick-open) and `⌘S` / `Ctrl-S` (save)
+  `ui/src/languages.js` holds the pure extension-to-language table (`languageFor`,
+  `SUPPORTED_LANGUAGES`) and `ui/src/codemirror-languages.js` maps ids to CodeMirror parsers
+  inside the lazy chunk. `ui/src/quickopen.js` provides fuzzy rank and directory walk (`walk`,
+  `matchAndSort`, `quickopenHTML`). `ui/src/editor.js` wires CodeMirror 6 loaded lazily via
+  on-demand bundle `public/editor.js` (`makeEditor`, `editorSpec`, `editorKind`): formatted source
+  files mount read-only and Edit mounts editable, while formatted markdown keeps the rendered view.
+  Keyboard shortcuts `⌘P` / `Ctrl-P` (quick-open) and `⌘S` / `Ctrl-S` (save)
   are wired into `ui/src/keys.js`.
 - **Project panel shell, Chat, card tabs and Files are shipped.** Conceptual
   and [ADR-0009](adr/0009-project-sessions.md) bind the session; this document

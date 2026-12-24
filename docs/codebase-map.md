@@ -58,12 +58,12 @@ two-word command name (hyphenate it as `harness-server`) — a docs guard reject
 | `ui/src/covers.js` | Extraction for the doing-card cover and live log ribbon | cover/status helpers | `bun test` pure | no DOM |
 | `ui/src/diagrams.js` | Lazy Mermaid loading and rendering | `makeDiagrams` | injected loader in `bun test` | memoises the library; strict security level |
 | `ui/src/drawer.js` | DOM-free builders for the card tab face | card tab string builders | `bun test` pure | `main.js` injects and wires |
-| `ui/src/editor.js` | Lazy CodeMirror loading and editor controller seam | `makeEditor`, `editorSpec` | injected loader in `bun test` | memoises chunk; textarea fallback |
+| `ui/src/editor.js` | Lazy CodeMirror loading and editor controller seam | `makeEditor`, `editorSpec`, `editorKind` | injected loader in `bun test` | memoises chunk; formatted source mounts read-only; textarea fallback |
 | `ui/src/editor-entry.js` | Lazy CodeMirror chunk entry over the shared language map | entry module | exercised via bundle/editor tests | separate chunk so boards/files skipping the editor never load it |
 | `ui/src/edits.js` | Unsaved-edit guard and per-tab editor view | `DISCARD`, `dirty`, `guard`, `editView` | `bun test` pure | decision lives here, not in DOM wiring |
 | `ui/src/elapsed.js` | Elapsed-time rules and formatting with explicit clock | `timedRun`, `elapsedText`, `formatElapsed` | `bun test` pure | pass the clock, never `Date.now` in logic |
 | `ui/src/files.js` | Files-tab tree and Changes-view vocabulary | `treeNodes`, `filtered`, `gitMark`, `treeHTML`, `changesHTML` | `bun test` pure | lazy expand, porcelain marks, inline diffs |
-| `ui/src/filetab.js` | File tab mode selection, state machine and body HTML | `modeFor`, `languageFor`, `isPDF`, `tabReduce`, `fileTabHTML` | `bun test` pure | formatted/raw/diff/edit/image/pdf/binary, `fileTabHTML` renders markdown through `renderMarkdown` (sanitised sink), stale & dirty machine |
+| `ui/src/filetab.js` | File tab mode selection, state machine and body HTML | `modeFor`, `languageFor`, `isPDF`, `tabReduce`, `fileTabHTML` | `bun test` pure | formatted/raw/diff/edit/image/pdf/binary; the code view is the pre-mount fallback for the read-only editor; `fileTabHTML` renders markdown through `renderMarkdown` (sanitised sink); stale & dirty machine |
 | `ui/src/focus.js` | Board focus traversal (j/k/h/l clamping) | `boardCards`, focus movement | `bun test` pure | `main.js` only applies classes and scrolls |
 | `ui/src/html.js` | Pure HTML builders for the board page | `esc`, `short`, `depIndex`, `depMatch`, `blocksOf`, board builders | `bun test` pure | takes state as arguments |
 | `ui/src/icons.js` | Bundled Lucide SVG subset | `ICONS`, `icon` | `bun test` snapshot/pure | no CDN, no runtime dependency |
