@@ -1917,7 +1917,7 @@ type ClientInterface interface {
 	//
 	// With `raw=1` the handler streams the bytes instead of JSON: the response carries a
 	// sniffed content type, `X-Content-Type-Options: nosniff`, HTML and SVG forced to
-	// `text/plain`, and `Content-Disposition: inline` for images.
+	// `text/plain`, and `Content-Disposition: inline` for images and PDFs.
 	//
 	// Corresponds with GET /session/file (the `GetSessionFile` operationId).
 	GetSessionFile(ctx context.Context, params *GetSessionFileParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -2652,7 +2652,7 @@ func (c *Client) GetSessionDiff(ctx context.Context, params *GetSessionDiffParam
 //
 // With `raw=1` the handler streams the bytes instead of JSON: the response carries a
 // sniffed content type, `X-Content-Type-Options: nosniff`, HTML and SVG forced to
-// `text/plain`, and `Content-Disposition: inline` for images.
+// `text/plain`, and `Content-Disposition: inline` for images and PDFs.
 //
 // Corresponds with GET /session/file (the `GetSessionFile` operationId).
 func (c *Client) GetSessionFile(ctx context.Context, params *GetSessionFileParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -4703,7 +4703,7 @@ type ClientWithResponsesInterface interface {
 	//
 	// With `raw=1` the handler streams the bytes instead of JSON: the response carries a
 	// sniffed content type, `X-Content-Type-Options: nosniff`, HTML and SVG forced to
-	// `text/plain`, and `Content-Disposition: inline` for images.
+	// `text/plain`, and `Content-Disposition: inline` for images and PDFs.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -7542,7 +7542,7 @@ func (c *ClientWithResponses) GetSessionDiffWithResponse(ctx context.Context, pa
 //
 // With `raw=1` the handler streams the bytes instead of JSON: the response carries a
 // sniffed content type, `X-Content-Type-Options: nosniff`, HTML and SVG forced to
-// `text/plain`, and `Content-Disposition: inline` for images.
+// `text/plain`, and `Content-Disposition: inline` for images and PDFs.
 //
 // Returns a wrapper object for the known response body format(s).
 //

@@ -949,7 +949,7 @@ paths:
 
         With `raw=1` the handler streams the bytes instead of JSON: the response carries a
         sniffed content type, `X-Content-Type-Options: nosniff`, HTML and SVG forced to
-        `text/plain`, and `Content-Disposition: inline` for images.
+        `text/plain`, and `Content-Disposition: inline` for images and PDFs.
       parameters:
         - name: project
           in: query
@@ -977,7 +977,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "200":
-          description: "The file as JSON, or its bytes when `raw=1` (sniffed content type, `X-Content-Type-Options: nosniff`, HTML/SVG as `text/plain`, `Content-Disposition: inline` for images)"
+          description: "The file as JSON, or its bytes when `raw=1` (sniffed content type, `X-Content-Type-Options: nosniff`, HTML/SVG as `text/plain`, `Content-Disposition: inline` for images and PDFs)"
           content:
             application/json:
               schema:
