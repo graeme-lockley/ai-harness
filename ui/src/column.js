@@ -25,8 +25,6 @@ export const SUB_ICON = Object.freeze({
 // `full`: all four sub-columns count against WIP.
 export const occupancy = (col) => SUB_COLUMNS.reduce((n, sub) => n + (col[sub]?.length || 0), 0);
 
-export const columnEmpty = (col) => occupancy(col) === 0;
-
 export const wipText = (col) => `${occupancy(col)} / ${col.wip || "∞"}`;
 
 export const fill = (col) =>
