@@ -44,14 +44,15 @@ func entryUpdateMessage(entry api.TranscriptEntry, truncated bool) []byte {
 	return data
 }
 
-// forwardSessionUpdates converts session updates into wire messages. It closes out when src
-// ends or ctx is cancelled.
+// forwardSessionUpdates converts session updates into wire messages. It closes out only when
+// src ends, because ServePush reads a closed feed as the source dropping a slow subscriber; on
+// a cancelled ctx it returns with out open, so a client close is logged as the client's.
 func forwardSessionUpdates(ctx context.Context, out chan<- []byte, src <-chan session.Update) {
-	defer close(out)
 	for {
 		select {
 		case u, ok := <-src:
 			if !ok {
+				close(out)
 				return
 			}
 			var msg []byte

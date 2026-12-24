@@ -197,9 +197,8 @@ func TestSessionStream_ReplayAndFollow(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitForString(t, e.logs.String, `"reason":"client"`)
-	if e.unwatch.Load() == 0 {
-		t.Error("unwatch not called")
-	}
+	// The handler logs the client close inside ServePush and unwatches only after it returns.
+	waitForString(t, func() string { return fmt.Sprint(e.unwatch.Load() > 0) }, "true")
 }
 
 func TestSessionStream_GuardRejectsBadOrigin(t *testing.T) {

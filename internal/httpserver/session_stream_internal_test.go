@@ -43,14 +43,16 @@ func TestForwardSessionUpdates(t *testing.T) {
 		}
 	})
 
-	t.Run("cancelled context exits", func(t *testing.T) {
+	t.Run("cancelled context exits and leaves out open", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		src := make(chan session.Update)
 		out := make(chan []byte)
 		forwardSessionUpdates(ctx, out, src)
-		if _, ok := <-out; ok {
-			t.Error("out not closed")
+		select {
+		case <-out:
+			t.Error("out closed on cancel, which ServePush would read as a slow subscriber")
+		default:
 		}
 	})
 
