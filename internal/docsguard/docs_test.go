@@ -471,3 +471,20 @@ func TestAgentsListsSessionSkill(t *testing.T) {
 func TestReadmeDescribesSessionPrompt(t *testing.T) {
 	assertContains(t, ".ai-harness/README.md", "session", ".ai-harness/prompts/session.md")
 }
+
+func TestCoverageGateDocsMatchScripts(t *testing.T) {
+	const gateSentence = "The build board's `coverage` gate sets `SKIP_RUNNER=1` (Go only), and its `runner-test` and `ui-test` gates run `bun install --frozen-lockfile` before testing when their tree changed."
+	const buildSentence = "After you finish, the harness will run, in order: not-main, has-commits, clean-tree, gofmt, govet, generated-files, the `coverage` gate (`SKIP_RUNNER=1 ./scripts/check-coverage.sh`, Go coverage only), then `runner-test` (`bun install --frozen-lockfile` then `bun test` when `runner/` changed), then `ui-test` (`bun install --frozen-lockfile` then `bun run test` when `ui/` changed), `go test -race`, every commit Conventional with `Card: <id>`, `facts.sha == HEAD`, push-branch, then a card gate that every Task is ticked and Work log is non-empty."
+	const skillSentence = "The **coverage gate** after build runs the script with `SKIP_RUNNER=1` (Go only); `runner-test` and `ui-test` own the Bun suites and run `bun install --frozen-lockfile` before testing when their tree changed."
+
+	for _, rel := range []string{
+		"AGENTS.md",
+		".cursor/rules/go-test-coverage.mdc",
+		".cursor/skills/go-coverage/SKILL.md",
+		"docs/technical-design.md",
+	} {
+		assertContains(t, rel, gateSentence)
+	}
+	assertContains(t, ".ai-harness/prompts/build.md", buildSentence)
+	assertContains(t, ".pi/skills/go-coverage/SKILL.md", skillSentence)
+}
