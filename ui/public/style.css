@@ -67,7 +67,13 @@ button:disabled { opacity: .5; cursor: default; }
 @media (max-width: 900px) { .seats .seats-count { display: inline-flex; } .seats .seat { display: none; } }
 
 #app { flex: 1; min-height: 0; display: flex; }
-main { position: relative; flex: 1; min-width: 0; overflow: auto; display: flex; gap: 12px; padding: var(--space-4); align-items: flex-start; }
+main { position: relative; flex: 1; min-width: 0; overflow: auto; --board-zoom: 1; }
+#board-shell { position: relative; flex: 1; min-width: 0; display: flex; }
+#board-canvas { display: flex; gap: 12px; align-items: flex-start; padding: var(--space-4); width: max-content; zoom: var(--board-zoom); }
+#zoom { position: absolute; right: var(--space-3); bottom: var(--space-3); z-index: 2; display: flex; align-items: center; gap: 2px; padding: var(--space-1); border: 1px solid var(--hairline); border-radius: var(--r-ctl); background: var(--card); box-shadow: var(--shadow-raised); }
+#zoom button { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; height: 28px; padding: 0 var(--space-1); border-color: transparent; background: transparent; color: var(--muted); }
+#zoom button:hover { background: var(--well); color: var(--ink); }
+#zoom .zoom-level { font-size: 12px; font-variant-numeric: tabular-nums; padding: 0 var(--space-1); }
 aside#panel { position: relative; flex: 0 0 auto; display: flex; flex-direction: column; min-width: 0; background: var(--card); border-left: 1px solid var(--hairline); }
 aside#panel[hidden] { display: none; }
 .panel-resize { position: absolute; top: 0; bottom: 0; left: -4px; width: 8px; cursor: col-resize; z-index: 2; }

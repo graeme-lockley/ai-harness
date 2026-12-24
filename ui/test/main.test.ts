@@ -106,6 +106,12 @@ describe("project panel wiring", () => {
     expect(sockets.filter((p) => p === "/ws/session")).toHaveLength(1);
   });
 
+  test("the board renders cards inside #board-canvas while #board stays the scroll container", () => {
+    expect($("board").querySelector(":scope > #board-canvas")).not.toBeNull();
+    expect($("board-canvas").querySelectorAll(".card").length).toBe(1);
+    expect($("board").querySelector(":scope > .card")).toBeNull();
+  });
+
   test("Chat renders the stream's wire entries and starts over on reconnect", async () => {
     const ws = live.find((s) => s.path === "/ws/session")!;
     ws.onopen?.();

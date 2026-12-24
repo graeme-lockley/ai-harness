@@ -22,7 +22,10 @@
   </header>
 
   <div id="app">
-    <main id="board"></main>
+    <div id="board-shell">
+      <main id="board"><div id="board-canvas"></div></main>
+      <div id="zoom" class="zoom-ctl" role="group" aria-label="Board zoom"></div>
+    </div>
     <aside id="panel" hidden aria-label="Panel">
       <div id="panel-resize" class="panel-resize" role="separator" aria-orientation="vertical" aria-label="Resize panel"></div>
       <div id="tabstrip" class="tabstrip" role="tablist"></div>

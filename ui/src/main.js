@@ -148,7 +148,7 @@ async function loadBoards() {
   const idx = Math.max(0, state.boards.findIndex((b) => `${b.project}/${b.board}` === saved));
   sel.value = String(idx);
   if (state.boards.length) selectBoard(state.boards[idx]);
-  else $("board").innerHTML = `<p class="empty">No boards served.</p>`;
+  else $("board-canvas").innerHTML = `<p class="empty">No boards served.</p>`;
 }
 
 async function selectBoard({ project, board }) {
@@ -298,7 +298,7 @@ function restoreProjectTabs() {
 // ---------- board render ----------
 
 function renderBoard() {
-  $("board").innerHTML = boardHTML(state.data, { selected: state.activeTab, positions: state.positions });
+  $("board-canvas").innerHTML = boardHTML(state.data, { selected: state.activeTab, positions: state.positions });
   paintFocus(false);
   syncCovers();
   paintThreads();
@@ -2747,5 +2747,5 @@ document.addEventListener("click", async (e) => {
 wireChat();
 
 state.tickTimer = setInterval(() => { paintAgents(); paintCardElapsed(); paintRunElapsed(); }, 1000);
-loadBoards().catch((e) => { setConn(false, e.message); $("board").innerHTML = `<p class="message err">${esc(e.message)}</p>`; });
+loadBoards().catch((e) => { setConn(false, e.message); $("board-canvas").innerHTML = `<p class="message err">${esc(e.message)}</p>`; });
 connectAgents();

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { atRule, parseCSS, withoutRoot } from "./css";
+import { BOARD } from "../src/zoom";
 
 // The stylesheet contract: only the decisions the card fixed are asserted here, never every
 // declaration.
@@ -357,7 +358,6 @@ describe("header", () => {
     expect(css).not.toContain("aside#drawer");
     expect(css).not.toContain("#scrim");
     expect(css).not.toContain("sheet-in");
-    // the header names its height once; the folded empty column reuses the 44px strip
     expect(decl(":root", "--header-h")).toBe("44px");
     expect(decl("header", "height")).toBe("var(--header-h)");
   });
@@ -373,7 +373,9 @@ describe("header", () => {
 describe("project panel shell", () => {
   test("the panel is a flex sibling of the board inside #app, never an overlay", () => {
     expect(indexHTML).toContain(`<div id="app">`);
-    expect(indexHTML).toContain(`<main id="board"></main>`);
+    expect(indexHTML).toContain(`<div id="board-shell">`);
+    expect(indexHTML).toContain(`<main id="board"><div id="board-canvas"></div></main>`);
+    expect(indexHTML).toContain(`<div id="zoom" class="zoom-ctl" role="group" aria-label="Board zoom"></div>`);
     expect(indexHTML).toContain(`<aside id="panel" hidden aria-label="Panel">`);
     expect(indexHTML).toContain(`id="panel-resize"`);
     expect(indexHTML).toContain(`id="tabstrip"`);
@@ -475,12 +477,53 @@ describe("rails and spacing", () => {
   });
 
   test("the board spacing is the tuned one", () => {
-    expect(decl("main", "gap")).toBe("12px");
-    expect(decl("main", "padding")).toBe("var(--space-4)");
+    expect(decl("#board-canvas", "gap")).toBe("12px");
+    expect(decl("#board-canvas", "padding")).toBe("var(--space-4)");
     expect(decl(".column", "padding")).toBe("var(--space-3)");
     expect(decl(".card", "padding")).toBe("7px 9px");
     expect(decl(".card", "margin-bottom")).toBe("var(--space-2)");
     expect(decl(".card .m", "gap")).toBe("var(--space-1) var(--space-2)");
+  });
+});
+
+describe("board canvas and zoom control", () => {
+  test("main is the scroll container and #board-canvas takes the flex row and CSS zoom", () => {
+    expect(decl("main", "position")).toBe("relative");
+    expect(decl("main", "min-width")).toBe("0");
+    expect(decl("main", "overflow")).toBe("auto");
+    expect(decl("main", "--board-zoom")).toBe("1");
+    expect(decl("main", "display")).toBeUndefined();
+    expect(decl("main", "gap")).toBeUndefined();
+    expect(decl("main", "padding")).toBeUndefined();
+    expect(decl("#board-canvas", "zoom")).toBe("var(--board-zoom)");
+    expect(decl("#board-canvas", "display")).toBe("flex");
+    expect(decl("#board-canvas", "gap")).toBe("12px");
+    expect(decl("#board-canvas", "padding")).toBe("var(--space-4)");
+    expect(decl("#board-canvas", "align-items")).toBe("flex-start");
+    expect(decl("#board-canvas", "width")).toBe("max-content");
+  });
+
+  test("#board-shell owns the floating control outside the scroll container", () => {
+    expect(decl("#board-shell", "position")).toBe("relative");
+    expect(decl("#board-shell", "flex")).toBe("1");
+    expect(decl("#board-shell", "min-width")).toBe("0");
+    expect(decl("#board-shell", "display")).toBe("flex");
+    expect(decl("#zoom", "position")).toBe("absolute");
+    expect(decl("#zoom", "right")).toBe("var(--space-3)");
+    expect(decl("#zoom", "bottom")).toBe("var(--space-3)");
+    expect(decl("#zoom", "z-index")).toBe("2");
+    expect(decl("#zoom", "border")).toBe("1px solid var(--hairline)");
+    expect(decl("#zoom", "background")).toBe("var(--card)");
+    expect(decl("#zoom", "border-radius")).toBe("var(--r-ctl)");
+    expect(decl("#zoom", "box-shadow")).toBe("var(--shadow-raised)");
+    expect(css).not.toContain("main.compact");
+  });
+
+  test("the fit maths constants match the stylesheet", () => {
+    const px = (value: string | undefined) => Number((value || "").replace("px", ""));
+    expect(px(decl(".column", "width"))).toBe(BOARD.column);
+    expect(px(decl("#board-canvas", "gap"))).toBe(BOARD.gap);
+    expect(px(decl(":root", "--space-4"))).toBe(BOARD.pad);
   });
 });
 
