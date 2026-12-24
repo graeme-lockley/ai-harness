@@ -778,6 +778,87 @@ that wiring against `index.html` so a broken merge fails the UI gate.
 - **Session seat and header mark.** See **Agent pool**. Two browser tabs on
   the same project share the session; either may send.
 
+### Pi's output (north star)
+
+Chat and a card's Log tab both render Pi's transcript through one builder
+(`entryHTML`), and today both read as a **log**: every thought, tool call and
+answer is one timestamped row of equal weight. A real session shows the cost —
+6 answers buried under 74 tool rows and 40 thoughts, each behind a
+`2026-12-24 07:35:48` gutter that takes a third of the panel. Functional, not
+calm. The direction is a **conversation** in Chat and a **timeline** in the
+Log tab, built from the same parts.
+
+**What already works and stays:** tool rows with icon, key argument and
+duration; expanding a tool to see its output; markdown answers; card links and
+board pulses on tool touches.
+
+**What reads as engineer-built:**
+
+- **No turns.** The operator's prompts are not in the transcript, so a reload
+  shows answers without questions, and an exchange ends in a grey `SETTLED`
+  row rather than a boundary.
+- **Flat hierarchy.** A one-line `ls` gets the same space as the paragraph
+  that explains the root cause.
+- **Raw thoughts.** The first line is the summary; the rest is escaped italic
+  text, so a 4,000-character thought expands into an unformatted wall.
+- **Alarm inflation.** A `grep` with no match exits 1 and gets the same red ✗
+  as a tool that broke.
+- **Log chrome in a conversation.** The absolute-time gutter belongs to an
+  audit view, not a chat.
+
+**Chat — the turn is the unit.**
+
+```
+                              ┌──────────────────────────────┐
+                              │ Card 4f8496df is stuck. Why? │   you, pine bubble
+                              └──────────────────────────────┘
+  π  Pi · 07:35 · 4m 12s
+  ┌ › Worked through 18 steps · read 6 files · ran 11 commands · 2 exited 1 ┐
+  └──────────────────────────────────────────────────────────────────────────┘
+  Root cause                                                    answer, prose
+  4f8496df · Board navigator was stuck because …
+  Copy · Open card
+```
+
+1. **Turns.** The operator's message is a filled pine bubble on the right.
+   Pi's reply sits left under one quiet header: model, start time, how long
+   it worked. No per-row timestamps; exact times on hover.
+2. **Answer first, activity second, reasoning third.** A settled turn folds
+   its work into one summary line (steps, files read, commands run, anything
+   that needs attention). The answer below it is the content. Expanding the
+   line shows the steps.
+3. **Thoughts caption the work that follows.** Pi thinks, then acts on it.
+   Each thought is a soft `--well` bubble, **markdown rendered**, clamped to
+   about three lines with *Show more*, and the tool calls it led to sit under
+   it. The work reads as a narrative, not an interleaved log.
+4. **Tools read as verbs.** *Read* `internal/cards/complete.go`, *Searched*
+   "harvest refused", *Ran* `harness card edit …`; runs of one kind group
+   ("Read 5 files"). Expanding keeps today's behaviour; output sits in a code
+   block with copy, edits show as a diff. A tool **error** stays rust; a
+   command that only **exited non-zero** gets a small ochre `exit 1` tag.
+5. **Live is one calm line.** While Pi works, its turn shows what it is doing
+   now and the elapsed time (`Running harness logs 4f8496df -f · 0:42`) with
+   Stop; expanding shows every step. Streaming text gets a caret, not rows.
+6. **Type carries hierarchy.** Proportional type at a readable measure for
+   prose; monospace only for code, paths and commands. Colour has one job
+   each: pine for the operator and success, ochre for attention, rust for
+   failure.
+7. **Actionable things look actionable.** Card ids are chips with the card
+   title; paths open a file tab; each answer offers Copy and, when it names a
+   card, Open card.
+
+**Log tab — the timeline stays.** A card run is audited, not conversed with:
+the time gutter and every step are the point. It reuses the thought bubble,
+verb tool row and output block, keeps its gutter, and gains a **Summary /
+Timeline** toggle (Summary is the Chat turn shape, for a quick read of what an
+agent did). Command and land runs stay terminal text.
+
+**What this needs.** Grouping entries into turns and steps, markdown for
+thoughts, verb labels and the summary line are `ui/` work in
+`ui/src/transcript.js` and `ui/src/chat.js`. One server change: the session
+must append the operator's prompt to the transcript as a `user` entry, or
+turns lose their left-hand side after a reload.
+
 ### Drawer (historical)
 
 **Retired.** The full-height studio sheet and `#scrim` are gone; the card
@@ -1150,6 +1231,10 @@ Out of scope for this document to land; constraints for whoever does:
   follows `WS /ws/logs` into a bounded in-place ribbon; quiet Mermaid keeps an
   unparseable cover off the board. (`CardRef.last_run` is settled: the
   snapshot carries the compact run summary.)
+- **Pi's output:** how far to group tool calls (only consecutive calls of one
+  verb, or a whole step under its thought), and whether a settled turn's
+  steps start collapsed always or stay open when one failed. Recommended:
+  group consecutive same-verb calls; collapse unless a tool errored.
 - Dark theme: not v1.
 - Holding-column treatment for 28+ closed cards: collapse vs virtualised
   stack. Settle when closed is measured against a real night's board.
