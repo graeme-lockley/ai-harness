@@ -1,0 +1,139 @@
+// Pure builder for the column definition popover body. No DOM and no measurement: main.js
+// owns the overlay element, placement and event wiring; tests drive this module directly.
+import { esc } from "./html";
+import { actionAttempts, attemptRungs, displayName, typeIcon, typeWord, wipText } from "./column";
+import { icon } from "./icons";
+
+const REQUIRED_LISTS = ["fields", "sections", "checklists", "closed", "resolved"];
+
+function definitionOf(col) {
+  const d = col.definition ?? {};
+  return {
+    description: d.description || "",
+    action: d.action || null,
+    gates: d.gates || [],
+    publish: d.publish || null,
+    rework: d.rework || null,
+    next: d.next || [],
+  };
+}
+
+const kvHTML = (label, value) =>
+  `<div class="ci-kv">${esc(label)} <span class="ci-mono">${esc(value)}</span></div>`;
+
+function actionHTML(a) {
+  if (!a) return "";
+  const type = a.type || "";
+  const ic = typeIcon(type);
+  const parts = [
+    `<h3 class="ci-h ci-ic-${esc(type)}">${ic ? icon(ic) : ""}${esc(typeWord(type))}</h3>`,
+  ];
+  if (a.description) parts.push(`<p class="ci-lead">${esc(a.description)}</p>`);
+  if (a.prompt) parts.push(kvHTML("prompt", a.prompt));
+  if (type === "agent") {
+    if (a.budget) parts.push(kvHTML("budget", a.budget));
+    if (a.timeout) parts.push(kvHTML("timeout", a.timeout));
+    parts.push(kvHTML("attempts", actionAttempts(a)));
+    const rungs = attemptRungs(a);
+    if (rungs.length) {
+      const items = rungs.map(
+        (r) =>
+          `<li>attempts ${esc(r.range)} → <span class="ci-model">${esc(r.model)}</span>${
+            r.description ? `<p class="ci-rung-desc">${esc(r.description)}</p>` : ""
+          }</li>`,
+      );
+      parts.push(`<ol class="ci-ladder">${items.join("")}</ol>`);
+    }
+  } else if (type === "command") {
+    if (a.run) parts.push(kvHTML("run", a.run));
+    if (a.timeout) parts.push(kvHTML("timeout", a.timeout));
+  }
+  return `<section class="ci-sec ci-action">${parts.join("")}</section>`;
+}
+
+function publishHTML(p) {
+  if (!p) return "";
+  const type = p.type || "";
+  const ic = type === "land" ? icon("git-merge") : "";
+  const parts = [`<h3 class="ci-h ci-ic-ink">${ic}Publish ${esc(typeWord(type))}</h3>`];
+  if (p.description) parts.push(`<p class="ci-lead">${esc(p.description)}</p>`);
+  for (const key of ["run", "timeout", "prompt"]) {
+    if (p[key]) parts.push(kvHTML(key, p[key]));
+  }
+  return `<section class="ci-sec ci-publish">${parts.join("")}</section>`;
+}
+
+function reworkHTML(r) {
+  if (!r) return "";
+  return `<section class="ci-sec ci-rework"><h3 class="ci-h ci-ic-ink">${icon("rotate-ccw")}Rework</h3><div class="ci-kv">${esc(displayName(r.column))} <span class="ci-mono">limit ${esc(r.limit)}</span></div></section>`;
+}
+
+function nextHTML(rows) {
+  if (!rows.length) return "";
+  const items = rows
+    .map(
+      (n) =>
+        `<li>${esc(displayName(n.column))}${n.when ? ` <code class="ci-when">${esc(n.when)}</code>` : ""}</li>`,
+    )
+    .join("");
+  return `<section class="ci-sec ci-next"><h3 class="ci-h ci-ic-ink">${icon("arrow-right")}Next</h3><ul class="ci-next">${items}</ul></section>`;
+}
+
+function requireHTML(req) {
+  const rows = [];
+  for (const key of REQUIRED_LISTS) {
+    const list = req?.[key] || [];
+    if (list.length) rows.push(`<div class="ci-kv">${key}: ${esc(list.join(", "))}</div>`);
+  }
+  return rows.join("");
+}
+
+function gateHTML(g) {
+  const type = g.type || "";
+  const ic = typeIcon(type);
+  const head = [];
+  if (ic) head.push(icon(ic, { size: 14 }));
+  head.push(`<span class="ci-gate-id">${esc(g.id)}</span>`);
+  head.push(`<span class="ci-gate-type">${esc(typeWord(type))}</span>`);
+  if (g.timeout) head.push(`<span class="ci-gate-time">timeout ${esc(g.timeout)}</span>`);
+  const desc = g.description ? `<p class="ci-gate-desc">${esc(g.description)}</p>` : "";
+  const detail = [];
+  if (type === "command") {
+    if (g.run) detail.push(kvHTML("run", g.run));
+    if (g.timeout) detail.push(kvHTML("timeout", g.timeout));
+  } else if (type === "card") {
+    detail.push(requireHTML(g.require));
+  } else if (type === "human") {
+    if (g.prompt) detail.push(kvHTML("prompt", g.prompt));
+  } else if (type === "llm") {
+    if (g.model) detail.push(kvHTML("model", g.model));
+    if (g.prompt) detail.push(kvHTML("prompt", g.prompt));
+  }
+  return `<li class="ci-gate ci-gate-${esc(type)}"><div class="ci-gate-head">${head.join("")}</div>${desc}${detail.join("")}</li>`;
+}
+
+function gatesHTML(gates) {
+  const body = gates.length
+    ? `<ul class="ci-gates">${gates.map(gateHTML).join("")}</ul>`
+    : `<p class="ci-none">no gates</p>`;
+  return `<section class="ci-sec ci-gates"><h3 class="ci-h ci-ic-ink">${icon("shield-check")}Gates</h3>${body}</section>`;
+}
+
+export function columnInfoHTML(col, { entry = false } = {}) {
+  const d = definitionOf(col);
+  const marks = [];
+  if (entry) marks.push(`<span class="ci-mark" aria-label="entry">${icon("log-in")}</span>`);
+  if (col.publish === "land") marks.push(`<span class="ci-mark" aria-label="land">${icon("git-merge")}</span>`);
+  const desc = d.description ? `<p class="ci-desc">${esc(d.description)}</p>` : "";
+  const head = `<div class="ci-head"><div class="ci-title"><span class="ci-name">${esc(displayName(col.id))}</span>${marks.join("")}<span class="ci-wip${col.full ? " limit" : ""}">${esc(wipText(col))}</span></div>${desc}</div>`;
+  const rail = [
+    actionHTML(d.action),
+    publishHTML(d.publish),
+    reworkHTML(d.rework),
+    nextHTML(d.next),
+  ]
+    .filter(Boolean)
+    .join("");
+  const main = gatesHTML(d.gates);
+  return `${head}<div class="ci-body"><div class="ci-rail">${rail}</div><div class="ci-main">${main}</div></div>`;
+}

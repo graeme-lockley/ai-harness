@@ -54,6 +54,7 @@ two-word command name (hyphenate it as `harness-server`) — a docs guard reject
 | `ui/src/codemirror-languages.js` | Language id to CodeMirror extension map, including Go, Rust, SQL, C/C++ and stream-parsed shell/YAML/TOML | `extensionForLanguage` | exercised through `editor`/bundle tests | imported only by `ui/src/editor-entry.js` so parser packages stay out of `app.js` |
 | `ui/src/closed.js` | Pure Closed panel-tab vocabulary: count, ranked filter, shell and body markup | `closedCount`, `closedRows`, `closedShellHTML`, `closedBodyHTML` | `bun test` pure | reuses `cardRank`; DOM wiring lives in `main.js` |
 | `ui/src/column.js` | Pure column vocabulary for the board header | `displayName`, `actionMark`, `fill`, `gateSummary`, `wipText`, `SUB_ICON` | `bun test` pure | no per-board table |
+| `ui/src/columninfo.js` | Column definition popover body and viewport placement | `columnInfoHTML`, `infoRect` | `ui/test/columninfo.test.ts` pure | no DOM; reads `col.definition`, all text escaped |
 | `ui/src/confirm.js` | In-app confirmation vocabulary | `confirmSpec` | `bun test` pure | `main.js` owns the dialog loop |
 | `ui/src/covers.js` | Extraction for the doing-card cover and live log ribbon | cover/status helpers | `bun test` pure | no DOM |
 | `ui/src/diagrams.js` | Lazy Mermaid loading and rendering | `makeDiagrams` | injected loader in `bun test` | memoises the library; strict security level |
