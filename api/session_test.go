@@ -71,6 +71,37 @@ func TestSessionMessageRequestJSON(t *testing.T) {
 	}
 }
 
+func TestTranscriptEntryUserJSON(t *testing.T) {
+	in := api.TranscriptEntry{
+		At: "2026-01-01T00:00:00Z", Kind: api.TranscriptEntryKindUser,
+		Text: "hi", Mode: api.TranscriptEntryModeSteer,
+	}
+	if !in.Kind.Valid() {
+		t.Fatalf("kind %q not valid", in.Kind)
+	}
+	b, err := json.Marshal(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out api.TranscriptEntry
+	if err := json.Unmarshal(b, &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Kind != api.TranscriptEntryKindUser || out.Text != "hi" || out.Mode != api.TranscriptEntryModeSteer {
+		t.Fatalf("round-trip = %+v", out)
+	}
+	for _, m := range []api.TranscriptEntryMode{
+		api.TranscriptEntryModePrompt, api.TranscriptEntryModeSteer, api.TranscriptEntryModeFollowUp,
+	} {
+		if !m.Valid() {
+			t.Fatalf("mode %q not valid", m)
+		}
+	}
+	if api.TranscriptEntryMode("bogus").Valid() {
+		t.Fatal("bogus mode valid")
+	}
+}
+
 func TestHealthSessionJSONRoundTrip(t *testing.T) {
 	in := api.Health{
 		Status: api.HealthStatusOk, Listen: "127.0.0.1:8741",

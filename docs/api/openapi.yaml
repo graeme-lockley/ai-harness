@@ -2190,6 +2190,8 @@ components:
         One finished element of an agent run's transcript (`<run>.transcript.jsonl`): a line
         of the file and one entry served by `GET /logs?format=transcript` or
         `GET /ws/logs?format=transcript`. Per-kind fields are absent when they do not apply.
+        A project session's transcript also holds `user` entries for the messages the
+        operator delivered to Pi; run transcripts never contain `user`.
       required: [at, kind]
       properties:
         at:
@@ -2197,11 +2199,18 @@ components:
           description: RFC 3339; when the hub received the element
         kind:
           type: string
-          enum: [text, thinking, tool, retry, error, settled, stderr, note]
+          enum: [text, thinking, tool, retry, error, settled, stderr, note, user]
           description: Element kind
         text:
           type: string
-          description: A block or line, whole, with trailing newlines trimmed (`text`, `thinking`, `stderr`, `note`)
+          description: |
+            A block or line, whole, with trailing newlines trimmed (`text`, `thinking`,
+            `stderr`, `note`). For `user` it is the operator's typed text without the
+            context preamble.
+        mode:
+          type: string
+          enum: [prompt, steer, follow_up]
+          description: How the operator message was delivered to Pi (`user`)
         call_id:
           type: string
           description: Tool call id joining a start entry to its end entry (`tool`)

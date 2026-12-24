@@ -431,6 +431,7 @@ const (
 	TranscriptEntryKindText     TranscriptEntryKind = "text"
 	TranscriptEntryKindThinking TranscriptEntryKind = "thinking"
 	TranscriptEntryKindTool     TranscriptEntryKind = "tool"
+	TranscriptEntryKindUser     TranscriptEntryKind = "user"
 )
 
 // Valid indicates whether the value is a known member of the TranscriptEntryKind enum.
@@ -451,6 +452,29 @@ func (e TranscriptEntryKind) Valid() bool {
 	case TranscriptEntryKindThinking:
 		return true
 	case TranscriptEntryKindTool:
+		return true
+	case TranscriptEntryKindUser:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for TranscriptEntryMode.
+const (
+	TranscriptEntryModeFollowUp TranscriptEntryMode = "follow_up"
+	TranscriptEntryModePrompt   TranscriptEntryMode = "prompt"
+	TranscriptEntryModeSteer    TranscriptEntryMode = "steer"
+)
+
+// Valid indicates whether the value is a known member of the TranscriptEntryMode enum.
+func (e TranscriptEntryMode) Valid() bool {
+	switch e {
+	case TranscriptEntryModeFollowUp:
+		return true
+	case TranscriptEntryModePrompt:
+		return true
+	case TranscriptEntryModeSteer:
 		return true
 	default:
 		return false
@@ -1274,6 +1298,8 @@ type SessionTreeEntryKind string
 // TranscriptEntry One finished element of an agent run's transcript (`<run>.transcript.jsonl`): a line
 // of the file and one entry served by `GET /logs?format=transcript` or
 // `GET /ws/logs?format=transcript`. Per-kind fields are absent when they do not apply.
+// A project session's transcript also holds `user` entries for the messages the
+// operator delivered to Pi; run transcripts never contain `user`.
 type TranscriptEntry struct {
 	// Aborted The agent was aborted (`settled`)
 	Aborted bool `json:"aborted,omitempty"`
@@ -1305,6 +1331,9 @@ type TranscriptEntry struct {
 	// Message Retry, error or refusal detail (`retry`, `error`)
 	Message string `json:"message,omitempty"`
 
+	// Mode How the operator message was delivered to Pi (`user`)
+	Mode TranscriptEntryMode `json:"mode,omitempty"`
+
 	// Name Tool name (`tool`)
 	Name string `json:"name,omitempty"`
 
@@ -1314,7 +1343,9 @@ type TranscriptEntry struct {
 	// StartedAt RFC 3339; when the tool call started (`tool`)
 	StartedAt string `json:"started_at,omitempty"`
 
-	// Text A block or line, whole, with trailing newlines trimmed (`text`, `thinking`, `stderr`, `note`)
+	// Text A block or line, whole, with trailing newlines trimmed (`text`, `thinking`,
+	// `stderr`, `note`). For `user` it is the operator's typed text without the
+	// context preamble.
 	Text string `json:"text,omitempty"`
 
 	// Truncated The result was cut at 16 KiB (`tool`)
@@ -1323,6 +1354,9 @@ type TranscriptEntry struct {
 
 // TranscriptEntryKind Element kind
 type TranscriptEntryKind string
+
+// TranscriptEntryMode How the operator message was delivered to Pi (`user`)
+type TranscriptEntryMode string
 
 // CardRefParam defines model for CardRefParam.
 type CardRefParam = string
