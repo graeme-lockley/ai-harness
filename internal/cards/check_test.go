@@ -293,6 +293,32 @@ func TestCheck_WaitsOnUnknownDependency(t *testing.T) {
 	}
 }
 
+func TestCheck_WaitsOnStoredNumericDependency(t *testing.T) {
+	ctx := context.Background()
+	f := depsFixture(t)
+	id := f.inDeps(t, "body\n")
+	f.exec(t, `UPDATE cards SET fields = ? WHERE id = ?`, `{"depends_on":[1.83604e+07]}`, id)
+	if err := f.svc.Check(ctx, id); !errors.Is(err, ErrWaiting) {
+		t.Fatalf("check = %v, want ErrWaiting", err)
+	}
+	recs := f.records(t, "card waiting")
+	if len(recs) != 1 || recs[0]["reason"] != `unknown dependency "1.83604e+07"` || recs[0]["waiting"] != float64(1) {
+		t.Errorf("card waiting = %v", recs)
+	}
+}
+
+func TestCheck_FailsOnStoredNumericDependency(t *testing.T) {
+	ctx := context.Background()
+	f := resolvedFixture(t)
+	id := f.inPlan(t, "body\n")
+	f.exec(t, `UPDATE cards SET fields = ? WHERE id = ?`, `{"depends_on":[1.83604e+07]}`, id)
+	must(t, f.svc.Check(ctx, id))
+	c := f.position(t, id)
+	if c.LastRun == nil || c.LastRun.Outcome != execute.Stuck || c.LastRun.Summary != `depends_on: unknown dependency "1.83604e+07"` {
+		t.Errorf("last run = %+v", c.LastRun)
+	}
+}
+
 func TestCheck_WaitsOnCycle(t *testing.T) {
 	ctx := context.Background()
 	f := depsFixture(t)

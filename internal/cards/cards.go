@@ -238,7 +238,7 @@ func (s *Service) New(ctx context.Context, req NewRequest) (Card, error) {
 		if err != nil {
 			return Card{}, err
 		}
-		front, body = parsed.Fields(), parsedBody
+		front, body = parsed.FieldsAs(d.Templates[req.Template].Template.TextFields()), parsedBody
 	}
 	pos := Position{Column: Draft}
 	if req.Submit {
@@ -378,12 +378,15 @@ func (s *Service) Edit(ctx context.Context, ref string, req EditRequest) (Card, 
 	if err != nil {
 		return Card{}, err
 	}
-	front := parsed.Fields()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c, err := s.Get(ctx, ref)
 	if err != nil {
 		return Card{}, err
+	}
+	front := parsed.Fields()
+	if d, err := s.defs.Lookup(ctx, c.ProjectID, c.Board); err == nil {
+		front = parsed.FieldsAs(d.Templates[c.Template].Template.TextFields())
 	}
 	if c.Running != "" {
 		return Card{}, fmt.Errorf("%w: card %s is running %s", ErrRunning, c.ID, c.Running)

@@ -352,6 +352,96 @@ func TestSubmit_Errors(t *testing.T) {
 	}
 }
 
+func TestNewAndEdit_KeepDeclaredTextFieldsAsWritten(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	tp, errs := template.Parse("story", []byte(`---
+id: story
+version: 1
+fields:
+  - { name: doc, type: url }
+  - { name: code, type: string }
+  - { name: kind, type: enum, values: [a, b] }
+  - { name: depends_on, type: list }
+  - { name: flag, type: bool }
+sections:
+  - { heading: Scope }
+---
+`))
+	if len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	f.defs.d.Templates = map[string]template.Loaded{"story": {Template: tp}}
+	dep, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story",
+		Content: "---\nid: 18360400-9e88-4000-8000-000000000000\n---\nbody\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	content := "---\ndepends_on: [18360400]\ndoc: 12345e67\ncode: 00123456\nkind: 0x1f\nflag: 18360400\n---\nbody\n"
+	c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: content})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{
+		"depends_on": []any{"18360400"},
+		"doc":        "12345e67",
+		"code":       "00123456",
+		"kind":       "0x1f",
+		"flag":       18360400,
+	}
+	if !reflect.DeepEqual(c.Fields, want) {
+		t.Errorf("new fields = %#v", c.Fields)
+	}
+	if !strings.Contains(c.File, `"18360400"`) || !strings.Contains(c.File, `"00123456"`) {
+		t.Errorf("file = %q", c.File)
+	}
+	if !reflect.DeepEqual(c.WaitingOn, []string{dep.ID}) {
+		t.Errorf("waiting on = %v, want [%s]", c.WaitingOn, dep.ID)
+	}
+
+	// The rendered file re-parses to the same text.
+	parsed, _, err := cardfile.Parse([]byte(c.File))
+	if err != nil {
+		t.Fatal(err)
+	}
+	again := parsed.FieldsAs(tp.TextFields())
+	for k, v := range want {
+		if !reflect.DeepEqual(again[k], v) {
+			t.Errorf("re-parsed %s = %#v, want %#v", k, again[k], v)
+		}
+	}
+	edited, err := f.svc.Edit(ctx, c.ID, EditRequest{Content: "---\ndepends_on: [18360400]\ncode: 12345678901234567890\n---\nnew\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantEdit := map[string]any{"depends_on": []any{"18360400"}, "code": "12345678901234567890"}
+	if !reflect.DeepEqual(edited.Fields, wantEdit) {
+		t.Errorf("edited fields = %#v", edited.Fields)
+	}
+	stored, err := f.svc.Get(ctx, c.ID)
+	if err != nil || !reflect.DeepEqual(stored.Fields, wantEdit) {
+		t.Errorf("stored fields = %#v, %v", stored.Fields, err)
+	}
+}
+
+func TestEdit_LookupFailureFallsBackToPlainFields(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.defs.failLookupAt = 1
+	got, err := f.svc.Edit(ctx, c.ID, EditRequest{Content: "---\nestimate: m\ndepends_on: [18360400]\n---\nbody\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.Fields, map[string]any{"estimate": "m", "depends_on": []any{18360400}}) {
+		t.Errorf("fields = %#v", got.Fields)
+	}
+}
+
 func TestEdit(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)

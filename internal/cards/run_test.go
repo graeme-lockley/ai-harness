@@ -12,6 +12,7 @@ import (
 	"github.com/graeme-lockley/ai-harness/api"
 	"github.com/graeme-lockley/ai-harness/internal/board"
 	"github.com/graeme-lockley/ai-harness/internal/execute"
+	"github.com/graeme-lockley/ai-harness/internal/template"
 )
 
 func TestKinds_LandIsOneString(t *testing.T) {
@@ -680,6 +681,27 @@ func TestRequeue_InterruptedCommandPublishStaysInDone(t *testing.T) {
 	}
 	if again := f.dispatch(t, id); again.Step != "publish" || again.Run != "ship" || again.Dir != job.Dir {
 		t.Errorf("redispatch = %+v", again)
+	}
+}
+
+func TestComplete_HarvestKeepsDeclaredTextFieldsAsWritten(t *testing.T) {
+	ctx := context.Background()
+	f := runFixture(t, 1)
+	tp, errs := template.Parse("story", []byte(resolvedTemplate))
+	if len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	f.defs.d.Templates = map[string]template.Loaded{"story": {Template: tp}}
+	id := f.at(t, "check")
+	must(t, f.svc.Start(ctx, id))
+	job := f.dispatch(t, id)
+	f.complete(t, execute.Result{RunID: job.RunID, Outcome: execute.OK, Content: "---\ndepends_on: [18360400]\n---\nbody\n"})
+	c := f.position(t, id)
+	if !reflect.DeepEqual(c.Fields, map[string]any{"depends_on": []any{"18360400"}}) {
+		t.Errorf("harvested fields = %#v", c.Fields)
+	}
+	if !strings.Contains(c.File, `"18360400"`) {
+		t.Errorf("file = %q", c.File)
 	}
 }
 

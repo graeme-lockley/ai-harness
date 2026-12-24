@@ -413,7 +413,7 @@ func (s *Service) Complete(ctx context.Context, res execute.Result) error {
 	if err != nil {
 		return err
 	}
-	col, _, colErr := s.column(ctx, c)
+	col, d, colErr := s.column(ctx, c)
 	invalidBoard := colErr != nil
 	if invalidBoard && (kind != execute.KindLand || res.Outcome != execute.OK) {
 		return s.abandon(ctx, c, res, step, colErr)
@@ -426,7 +426,8 @@ func (s *Service) Complete(ctx context.Context, res execute.Result) error {
 		if parsed, body, err := cardfile.Parse([]byte(res.Content)); err != nil {
 			s.log.WarnContext(ctx, "card harvest refused", "card", c.ID, "run_id", res.RunID, "err", err)
 		} else {
-			c.Header, c.Fields, notes = cardfile.Apply(c.Header, parsed.Fields())
+			fields := parsed.FieldsAs(d.Templates[c.Template].Template.TextFields())
+			c.Header, c.Fields, notes = cardfile.Apply(c.Header, fields)
 			c.Body, harvested = body, true
 		}
 	}
