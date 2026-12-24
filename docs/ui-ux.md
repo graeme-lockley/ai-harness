@@ -696,7 +696,16 @@ here is a task graph and a live run. Those belong on the face.
   prompt/budget/timeout/attempts and the attempt-range escalation ladder, and a
   column with no gates says `no gates`. Prose fields render as DOMPurify-sanitised
   Markdown through `renderMarkdown` with `code` styled from `--well`, while structured
-  values stay escaped monospace. Click the button again, click outside,
+  values stay escaped monospace. Workspace file references are links: a single
+  path-like `prompt` is a mono anchor, path tokens inside a `run` command keep the
+  command text plain, path mentions in prose are auto-linked in the Markdown source,
+  and the fixed footer links `.ai-harness/boards/<board>.board.yaml` for the current
+  board. Every path link targets `#file/<percent-encoded path>` and opens the file
+  in the panel's File tab after closing the popover; prompt, run and footer anchors
+  use `class="ci-file-link"` and carry the raw path in `title`, while prose path
+  mentions become Markdown anchors before DOMPurify sanitises the prose. Only
+  workspace-relative files are linked, so URLs, absolute paths, `..` traversal,
+  directories and ratios stay plain. Click the button again, click outside,
   press Escape (focus returns to the button), scroll the board, resize the
   window or switch board to close it; a board re-render keeps it open when the
   column survives.
@@ -1167,17 +1176,25 @@ Out of scope for this document to land; constraints for whoever does:
 - **Column definition popover shipped.** `ui/src/columninfo.js` owns the pure
   body builder (`columnInfoHTML`) and viewport placement (`infoRect`) with no
   DOM, and `ui/src/column.js` holds the new column vocabulary (`typeWord`,
-  `typeIcon`, `attemptRungs`, `actionAttempts`). `main.js` keeps the
-  coverage-exempt wiring: the `.cinfo` header button, fixed `#col-info`
-  placement, click swap/toggle, outside pointerdown, Escape focus return,
-  board scroll close, resize re-placement and re-render sync. `columninfo.test.ts`
-  pins every rendered section, omission, escaping and geometry branch;
-  `column.test.ts` covers the vocabulary helpers; `html.test.ts` pins the info
-  button (`data-act="col-info"`, `data-col`, `aria-haspopup="dialog"`,
+  `typeIcon`, `attemptRungs`, `actionAttempts`). `ui/src/filelinks.js` owns the
+  pure workspace path policy (`workspacePath`, `fileHref`, `filePathFromHref`,
+  `pathLinkHTML`, `linkifyPaths`, `linkifyProsePaths`, `boardFilePath`) used by
+  prompt paths, `run` scripts, prose mentions and the board footer.
+  `main.js` keeps the coverage-exempt wiring: the `.cinfo` header button, fixed
+  `#col-info` placement, click swap/toggle, outside pointerdown, Escape focus
+  return, board scroll close, resize re-placement, re-render sync, and the
+  `#file/` click branch that closes the popover before `openFileTab`.
+  `columninfo.test.ts` pins every rendered section, omission, escaping, path
+  links, footer and geometry branch; `filelinks.test.ts` covers validation,
+  encoding, tokenising, protected prose zones and board ids; `column.test.ts`
+  covers the vocabulary helpers; `html.test.ts` pins the info button
+  (`data-act="col-info"`, `data-col`, `aria-haspopup="dialog"`,
   `aria-expanded`, `aria-label`); `main.test.ts` drives open, swap, Escape,
-  outside pointerdown, scroll, resize, board re-render and board switch;
-  `style.test.ts` pins the overlay surface, two-column grid, narrow collapse,
-  scrollbar, tokens, gate rails, button states and reduced-motion rule; and
+  outside pointerdown, scroll, resize, board re-render, board switch, a
+  popover file link opening the file tab and closing the popover, and an
+  invalid `#file/` href opening nothing; `style.test.ts` pins the overlay
+  surface, two-column grid, narrow collapse, scrollbar, tokens, gate rails,
+  footer, file-link states, button states and reduced-motion rule; and
   `icons.test.ts` pins `info`, `shield-check`, `list-checks` and `arrow-right`.
   Popover prose fields render as DOMPurify-sanitised Markdown through `renderMarkdown`
   with `code` styled from `--well` in `ui/public/style.css`, while structured values
