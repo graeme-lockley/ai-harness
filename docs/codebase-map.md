@@ -81,6 +81,7 @@ two-word command name (hyphenate it as `harness-server`) — a docs guard reject
 | `ui/src/tabs.js` | Tab-list model, kind registry and strip markup | `tabModel`, `openTab`, `closeTab`, `focusTab`, `reorderTabs`, `restoreTabs`, `tabStripHTML` | `bun test` pure | kinds registry leaves room for Chat/Files/file tabs |
 | `ui/src/threads.js` | Dependency-edge SVG geometry for the board overlay | `blocksOf`, edge/overlay helpers | `bun test` pure | `main.js` measures rects |
 | `ui/src/transcript.js` | Transcript entry rendering vocabulary | entry renderers | `bun test` pure | `main.js` appends incrementally |
+| `ui/src/zoom.js` | Board zoom model: clamping, stepping, wheel/pointer anchoring, fit maths, per-project storage and control markup | `clampZoom`, `stepZoom`, `wheelZoom`, `contentWidth`, `fitZoom`, `anchoredScroll`, `zoomKey`, `loadZoom`, `saveZoom`, `zoomPercent`, `zoomHTML` | `bun test` pure with a stub storage | `main.js` only applies the level and wires gestures; per-project `harness:zoom:<project>` |
 | `ui/guard.ts` | Host/Origin guard for browser requests to the UI | `Guard` | `ui/test/guard.test.ts` | returns `bad_host` / `bad_origin` or null |
 | `ui/handler.ts` | UI proxy: assets, `/api/*` forward, `/ws/*` relay | `Link`, handler factory | `ui/test/handler.test.ts` in process | no process wiring here |
 | `ui/server.ts` | Process wrapper: `Bun.serve`, env, generated bundle | server boot | exempt from coverage — no tests | logic belongs in `handler.ts`/`guard.ts` |

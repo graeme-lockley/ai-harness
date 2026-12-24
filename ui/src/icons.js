@@ -23,6 +23,10 @@ export const ICONS = Object.freeze({
     '<path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />\n  <path d="m10 17 5-5-5-5" />\n  <path d="M15 12H3" />',
   link:
     '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />\n  <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />',
+  maximize:
+    '<path d="M8 3H5a2 2 0 0 0-2 2v3" />\n  <path d="M21 8V5a2 2 0 0 0-2-2h-3" />\n  <path d="M3 16v3a2 2 0 0 0 2 2h3" />\n  <path d="M16 21h3a2 2 0 0 0 2-2v-3" />',
+  minus: '<path d="M5 12h14" />',
+  plus: '<path d="M5 12h14" />\n  <path d="M12 5v14" />',
   terminal: '<path d="M12 19h8" />\n  <path d="m4 17 6-6-6-6" />',
   "git-merge":
     '<circle cx="18" cy="18" r="3" />\n  <circle cx="6" cy="6" r="3" />\n  <path d="M6 21V9a9 9 0 0 0 9 9" />',
