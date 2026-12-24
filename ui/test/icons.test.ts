@@ -5,6 +5,7 @@ describe("icons", () => {
   test("every icon in the subset is a 24-box, 1.5-stroke, currentColor drawing", () => {
     expect(Object.keys(ICONS).sort()).toEqual([
       "arrow-down",
+      "arrow-right",
       "arrow-up",
       "bell",
       "check",
@@ -22,7 +23,9 @@ describe("icons", () => {
       "git-branch",
       "git-merge",
       "hand",
+      "info",
       "link",
+      "list-checks",
       "log-in",
       "map",
       "maximize",
@@ -34,6 +37,7 @@ describe("icons", () => {
       "rotate-ccw",
       "send",
       "settings",
+      "shield-check",
       "sparkles",
       "sticky-note",
       "terminal",

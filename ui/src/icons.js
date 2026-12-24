@@ -2,6 +2,7 @@
 // lucide-static v1.96.0 (ISC licence, https://lucide.dev). No runtime dependency and no CDN.
 export const ICONS = Object.freeze({
   "arrow-down": '<path d="M12 5v14" />\n  <path d="m19 12-7 7-7-7" />',
+  "arrow-right": '<path d="M5 12h14" />\n  <path d="m12 5 7 7-7 7" />',
   "arrow-up": '<path d="m5 12 7-7 7 7" />\n  <path d="M12 19V5" />',
   "chevrons-up": '<path d="m17 11-5-5-5 5" />\n  <path d="m17 18-5-5-5 5" />',
   copy: '<rect width="14" height="14" x="8" y="8" rx="2" ry="2" />\n  <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />',
@@ -19,6 +20,12 @@ export const ICONS = Object.freeze({
     '<path d="M18 11V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2" />\n  <path d="M14 10V4a2 2 0 0 0-2-2 2 2 0 0 0-2 2v2" />\n  <path d="M10 10.5V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2v8" />\n  <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" />',
   "panel-left":
     '<rect width="18" height="18" x="3" y="3" rx="2" />\n  <path d="M9 3v18" />',
+  info:
+    '<circle cx="12" cy="12" r="10" />\n  <path d="M12 16v-4" />\n  <path d="M12 8h.01" />',
+  "list-checks":
+    '<path d="m3 17 2 2 4-4" />\n  <path d="m3 7 2 2 4-4" />\n  <path d="M13 6h8" />\n  <path d="M13 12h8" />\n  <path d="M13 18h8" />',
+  "shield-check":
+    '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" />\n  <path d="m9 12 2 2 4-4" />',
   "log-in":
     '<path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />\n  <path d="m10 17 5-5-5-5" />\n  <path d="M15 12H3" />',
   map:
