@@ -67,6 +67,7 @@ two-word command name (hyphenate it as `harness-server`) — a docs guard reject
 | `ui/src/icons.js` | Bundled Lucide SVG subset | `ICONS`, `icon` | `bun test` snapshot/pure | no CDN, no runtime dependency |
 | `ui/src/keys.js` | Keyboard map and `?` overlay table | `keyAction`, binding table | `bun test` pure over event shapes | map and overlay cannot drift |
 | `ui/src/links.js` | Card-id linkification across markdown and transcript text | `linkifyCardIds` | `bun test` pure | skips code blocks, inline code, and URLs |
+| `ui/src/logview.js` | Log tab Summary / Timeline view preference, toggle markup and body dispatch | `LOG_VIEW_KEY`, `normalizeLogView`, `loadLogView`, `saveLogView`, `logViewToggleHTML`, `logViewBodyHTML` | `bun test` pure with a stub storage | per-browser `harness:log-view`; toggle only for transcript; Summary delegates to `replyTurnHTML` |
 | `ui/src/main.js` | DOM wiring: sockets, dialogs, events, state | page boot | exempt from coverage — no tests | keep logic out; put pure rules in sibling modules |
 | `ui/src/markdown.js` | Sanitised card markdown rendering | `renderMarkdown` | `bun test` pure | DOMPurify every HTML sink; raw textarea shows `c.file` untouched |
 | `ui/src/mentions.js` | Composer @-mentions matching, parsing and chip rendering | `mentionCandidates`, `mentionToken`, `parseMentions`, `contextFromMentions`, `mentionChipHTML` | `bun test` pure | 100% coverage, no DOM |
