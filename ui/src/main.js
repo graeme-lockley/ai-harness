@@ -262,7 +262,7 @@ function applyBoard(board) {
   renderBoard();
   renderStrip();
   if (isClosedTab(state.activeTab)) renderClosedTab();
-  if (state.activeTab && activeState() && !activeState().editing) refreshCard();
+  if (state.activeTab && activeState()) refreshCard();
 
   // Detect card pulses from session tool touches
   triggerSessionPulses(prevIds, currentIds);
@@ -1626,7 +1626,7 @@ function renderCard() {
   paintLogTail();
 
   const edit = editView(t, c);
-  $("d-edit").value = edit.value;
+  if ($("d-edit").value !== edit.value) $("d-edit").value = edit.value;
   t.editedRevision = edit.revision;
   const run = c.last_run;
   $("d-raw").textContent = JSON.stringify({ position: c.position, facts: c.facts, last_run: run, notes: c.notes }, null, 2);

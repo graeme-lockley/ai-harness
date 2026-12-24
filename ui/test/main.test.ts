@@ -26,6 +26,8 @@ const ACTIVE_CARD = cardFixture(ACTIVE, "Build the Closed tab", "build", "ready"
 let activeCard = ACTIVE_CARD;
 let cardGate: Promise<void> | null = null;
 let cardFailure: string | null = null;
+let saveReply: { status: number; error: { code: string; message: string } } | null = null;
+const saveRequests: { content: string; revision?: number }[] = [];
 const ACTIVE_REF = { id: ACTIVE, title: ACTIVE_CARD.title, priority: "normal" };
 const BOARD = {
   id: "build",
@@ -207,6 +209,12 @@ beforeAll(async () => {
       if (cardFailure) {
         return Response.json({ error: { code: "card_failed", message: cardFailure } }, { status: 500 });
       }
+    }
+    if (init?.method === "PUT" && path === `/api/cards/${ACTIVE}/content`) {
+      const body = init.body ? JSON.parse(String(init.body)) : {};
+      saveRequests.push(body);
+      if (saveReply) return Response.json({ error: saveReply.error }, { status: saveReply.status });
+      return Response.json(activeCard);
     }
     if (init?.method === "PUT" && path.startsWith("/api/session/model?")) {
       const body = init.body ? JSON.parse(String(init.body)) : {};
@@ -1359,6 +1367,202 @@ describe("project panel wiring", () => {
       if (tabsInStrip().includes(ACTIVE)) await closeTabById(ACTIVE);
       await clickTab("chat");
       if (savedPanel) localStorage.setItem(panelKey, savedPanel);
+    }
+  });
+
+  const resetCardFixtures = async (boardWS: FakeSocket) => {
+    cardGate = null;
+    cardFailure = null;
+    saveReply = null;
+    activeCard = ACTIVE_CARD;
+    saveRequests.length = 0;
+    (document.querySelector('.tabs button[data-tab="plan"]') as HTMLElement)?.click();
+    const strip = [...document.querySelectorAll("#tabstrip .tab-item")].map((t) => (t as HTMLElement).dataset.id);
+    if (strip.includes(ACTIVE) && selected().includes(ACTIVE)) {
+      $("d-reload").click();
+      await settle();
+    }
+    if (strip.includes(ACTIVE)) await closeTabById(ACTIVE);
+    await clickTab("chat");
+    boardWS.push({ type: "board", seq: 30, data: { board: BOARD } });
+    await settle();
+  };
+
+  const openActiveForDraft = async () => {
+    const edit = $("d-edit") as HTMLTextAreaElement;
+    const strip = [...document.querySelectorAll("#tabstrip .tab-item")].map((t) => (t as HTMLElement).dataset.id);
+    if (strip.includes(ACTIVE)) await closeTabById(ACTIVE);
+    await clickTab("chat");
+    activeCard = { ...ACTIVE_CARD, position: { column: "plan", sub_column: "doing" } };
+    (document.querySelector(`#board .card[data-id="${ACTIVE}"]`) as HTMLElement).click();
+    await settle();
+    (document.querySelector('.tabs button[data-tab="edit"]') as HTMLElement).click();
+    edit.value = "my unsaved draft";
+    edit.dispatchEvent(new Event("input"));
+    edit.focus();
+    edit.setSelectionRange(2, 5);
+    return edit;
+  };
+
+  test("a board push refreshes the active card tab while an unsaved draft exists", async () => {
+    const boardWS = live.find((s) => s.path === "/ws/board")!;
+    const cardCalls = () => requests.filter((r) => r === `/api/cards/${ACTIVE}`).length;
+    try {
+      const edit = await openActiveForDraft();
+      activeCard = {
+        ...ACTIVE_CARD,
+        title: "Advanced to review",
+        position: { column: "release", sub_column: "doing" },
+        awaiting: "review",
+        revision: 2,
+        body: "## Scope\n\nFresh body.\n",
+        file: "---\nid: x\nrevision: 2\n---\n",
+      };
+      const before = cardCalls();
+      boardWS.push({ type: "board", seq: 21, data: { board: BOARD } });
+      await settle();
+      expect(cardCalls()).toBe(before + 1);
+      expect($("d-title").textContent).toContain("Advanced to review");
+      expect($("d-meta").querySelector(".d-col")!.textContent).toBe("Release");
+      const strip = $("d-now").querySelector(".now-strip.awaiting");
+      expect(strip).not.toBeNull();
+      expect(strip!.querySelector('[data-act="pass"]')).not.toBeNull();
+      expect(strip!.querySelector('[data-act="fail"]')).not.toBeNull();
+      expect(edit.value).toBe("my unsaved draft");
+      expect(document.activeElement).toBe(edit);
+      expect(edit.selectionStart).toBe(2);
+      expect(edit.selectionEnd).toBe(5);
+    } finally {
+      await resetCardFixtures(boardWS);
+    }
+  });
+
+  test("a delayed refresh does not overwrite text typed while it is in flight", async () => {
+    const boardWS = live.find((s) => s.path === "/ws/board")!;
+    let resolveGate = () => {};
+    try {
+      const edit = await openActiveForDraft();
+      cardGate = new Promise<void>((resolve) => { resolveGate = resolve; });
+      activeCard = {
+        ...ACTIVE_CARD,
+        title: "Advanced while typing",
+        position: { column: "release", sub_column: "doing" },
+        awaiting: "review",
+        revision: 2,
+        file: "---\nid: x\nrevision: 2\n---\n",
+      };
+      boardWS.push({ type: "board", seq: 22, data: { board: BOARD } });
+      await settle();
+      edit.value = "my unsaved draft plus more";
+      edit.dispatchEvent(new Event("input"));
+      edit.setSelectionRange(4, 9);
+      expect($("d-title").textContent).toContain(ACTIVE_CARD.title);
+      cardGate = null;
+      resolveGate();
+      await settle();
+      expect(edit.value).toBe("my unsaved draft plus more");
+      expect($("d-title").textContent).toContain("Advanced while typing");
+      expect($("d-meta").querySelector(".d-col")!.textContent).toBe("Release");
+      expect(document.activeElement).toBe(edit);
+      expect(edit.selectionStart).toBe(4);
+      expect(edit.selectionEnd).toBe(9);
+    } finally {
+      cardGate = null;
+      resolveGate();
+      await resetCardFixtures(boardWS);
+    }
+  });
+
+  test("switching Edit to Plan shows the fresh card and switching back restores the draft", async () => {
+    const boardWS = live.find((s) => s.path === "/ws/board")!;
+    try {
+      const edit = await openActiveForDraft();
+      activeCard = {
+        ...ACTIVE_CARD,
+        title: "Fresh plan title",
+        position: { column: "release", sub_column: "doing" },
+        awaiting: "review",
+        revision: 2,
+        body: "## Tasks\n\nFresh body text.\n",
+        file: "---\nid: x\nrevision: 2\n---\n",
+      };
+      boardWS.push({ type: "board", seq: 23, data: { board: BOARD } });
+      await settle();
+      (document.querySelector('.tabs button[data-tab="plan"]') as HTMLElement).click();
+      expect($("tab-plan").hidden).toBe(false);
+      expect($("tab-edit").hidden).toBe(true);
+      expect($("tab-plan").textContent).toContain("Fresh body text.");
+      expect($("d-title").textContent).toContain("Fresh plan title");
+      (document.querySelector('.tabs button[data-tab="edit"]') as HTMLElement).click();
+      expect($("tab-edit").hidden).toBe(false);
+      expect(edit.value).toBe("my unsaved draft");
+    } finally {
+      await resetCardFixtures(boardWS);
+    }
+  });
+
+  test("Save after a refresh while editing sends the pinned revision and reports a stale file", async () => {
+    const boardWS = live.find((s) => s.path === "/ws/board")!;
+    try {
+      const edit = await openActiveForDraft();
+      activeCard = {
+        ...ACTIVE_CARD,
+        title: "Moved on",
+        position: { column: "release", sub_column: "doing" },
+        awaiting: "review",
+        revision: 2,
+        file: "---\nid: x\nrevision: 2\n---\n",
+      };
+      boardWS.push({ type: "board", seq: 24, data: { board: BOARD } });
+      await settle();
+
+      $("d-save").click();
+      await settle();
+      expect(saveRequests.at(-1)).toEqual({ content: "my unsaved draft", revision: 1 });
+      expect($("d-message").textContent).toBe("Saved.");
+      expect($("d-message").className).not.toContain("err");
+      expect(edit.value).toBe("---\nid: x\nrevision: 2\n---\n");
+
+      edit.value = "second draft";
+      edit.dispatchEvent(new Event("input"));
+      activeCard = { ...activeCard, revision: 3, file: "---\nid: x\nrevision: 3\n---\n" };
+      boardWS.push({ type: "board", seq: 25, data: { board: BOARD } });
+      await settle();
+      saveReply = { status: 409, error: { code: "stale_revision", message: "card changed" } };
+      const before = saveRequests.length;
+      $("d-save").click();
+      await settle();
+      expect(saveRequests).toHaveLength(before + 1);
+      expect(saveRequests.at(-1)).toEqual({ content: "second draft", revision: 2 });
+      expect($("d-message").textContent).toContain("stale_revision");
+      expect($("d-message").className).toContain("err");
+      expect($("d-reload").hidden).toBe(false);
+      expect(edit.value).toBe("second draft");
+    } finally {
+      await resetCardFixtures(boardWS);
+    }
+  });
+
+  test("a failed refresh while editing shows the error and keeps the draft", async () => {
+    const boardWS = live.find((s) => s.path === "/ws/board")!;
+    try {
+      const edit = await openActiveForDraft();
+      const before = saveRequests.length;
+      cardFailure = "card refresh offline";
+      boardWS.push({ type: "board", seq: 26, data: { board: BOARD } });
+      await settle();
+      expect($("d-message").hidden).toBe(false);
+      expect($("d-message").textContent).toContain("card refresh offline");
+      expect($("d-message").className).toContain("err");
+      expect(edit.value).toBe("my unsaved draft");
+
+      cardFailure = null;
+      $("d-save").click();
+      await settle();
+      expect(saveRequests).toHaveLength(before + 1);
+      expect(saveRequests.at(-1)).toEqual({ content: "my unsaved draft", revision: 1 });
+    } finally {
+      await resetCardFixtures(boardWS);
     }
   });
 });
