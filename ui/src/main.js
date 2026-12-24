@@ -2501,8 +2501,6 @@ async function sendChatMessage() {
   try {
     showChatError("");
     await sessionSend(state.project, body);
-    // Render local user bubble
-    appendChatEntry({ kind: "user", text });
     // Update history
     state.chat.history = historyPush(state.chat.history, text);
     state.chat.historyCursor = state.chat.history.length;

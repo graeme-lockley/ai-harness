@@ -282,6 +282,29 @@ describe("project panel wiring", () => {
     await clickTab("chat");
   });
 
+  test("Chat renders operator messages only from the stream", async () => {
+    const ws = live.find((s) => s.path === "/ws/session")!;
+    const bubbles = () => $("chat-transcript").querySelectorAll(".chat-user");
+    const before = bubbles().length;
+    const input = $("chat-input") as HTMLTextAreaElement;
+    input.value = "hello operator";
+    $("chat-send").click();
+    await settle();
+    // Sending does not append locally: the bubble waits for the streamed entry.
+    expect(input.value).toBe("");
+    expect(bubbles().length).toBe(before);
+    ws.push({ type: "entry", ts: "2026-12-24T04:03:00Z", data: { entry: { at: "2026-12-24T04:03:00Z", kind: "user", text: "hello operator", mode: "prompt" } } });
+    await settle();
+    expect(bubbles().length).toBe(before + 1);
+    expect(bubbles()[before].textContent).toContain("hello operator");
+    // A reconnect replays the same entry and still renders it once.
+    ws.onopen?.();
+    ws.push({ type: "entry", ts: "2026-12-24T04:03:01Z", data: { entry: { at: "2026-12-24T04:03:01Z", kind: "user", text: "hello operator", mode: "prompt" } } });
+    await settle();
+    expect(bubbles().length).toBe(1);
+    expect(bubbles()[0].textContent).toContain("hello operator");
+  });
+
   test("clicking a card opens its tab and shows the card, not Chat", async () => {
     (document.querySelector(`#board .card[data-id="${ACTIVE}"]`) as HTMLElement).click();
     await settle();
