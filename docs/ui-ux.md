@@ -783,8 +783,9 @@ the UI gate.
     opening the fold. A live turn shows one activity line (`Running <arg>` or `Thinking`) with
     elapsed and Stop, expands every streamed step and streams answer text below. `settled` is
     never a row and aborted turns say `aborted`. Older transcripts with no `user` entries open
-    with an implicit turn and a truncated replay keeps its notice. The Log tab keeps its time
-    gutter and timeline rows; Chat never renders a gutter.
+    with an implicit turn and a truncated replay keeps its notice. The Log tab defaults to
+    Timeline with its time gutter and flat rows and offers a Summary view that renders the
+    same turn without an operator bubble; Chat never renders a gutter.
     Tool touches pulse affected cards on the board. While Chat is in the background,
     its tab shows pine breath while Pi is working and an ochre mark when it has replied or
     needs the operator.
@@ -835,9 +836,11 @@ Log tab, built from the same parts.
 duration; expanding a tool to see its output; markdown answers; card links and
 board pulses on tool touches.
 
-**Shipped in Chat.** Chat now renders turns through `ui/src/turns.js`, following
-the north-star sketch below. The Log tab keeps its time gutter and flat timeline
-rows; the Log Summary/Timeline toggle remains later work.
+**Shipped in Chat and the Log Summary.** Chat renders turns through
+`ui/src/turns.js`, and the Log tab's Summary / Timeline toggle
+(`ui/src/logview.js`, default Timeline, per-browser `harness:log-view`) renders
+the same answer-only reply through `ui/src/transcript.js` while Timeline keeps
+the gutter and flat rows below.
 
 **What reads as engineer-built:**
 
@@ -904,8 +907,11 @@ agent did). Command and land runs stay terminal text.
 summary line, the live line and answer actions are `ui/` work in
 `ui/src/turns.js` and `ui/src/transcript.js`; the session appends the operator's
 prompt to the transcript as a `user` entry, so turns keep their left-hand side
-after a reload. The Log tab keeps its gutter and timeline rows; a Log
-Summary/Timeline toggle is still later work.
+after a reload. The Log tab keeps its gutter and timeline rows by default and
+gains the Summary / Timeline toggle: Summary renders the run as one answer-only
+turn through the shared reply builder, Timeline stays the default, the choice is
+stored per browser under `harness:log-view`, and command/land terminal runs show
+no toggle.
 
 ### Drawer (historical)
 
@@ -975,7 +981,12 @@ full log stays one tab away.
    calls rust and open by default, a running call spins), and retry/error/settled/stderr/note as quiet system rows (errors
    rust). A time gutter offsets each entry from the run's start with local time
    on hover. Filters hide/show thinking and tool results; follow sticks to the
-   bottom while live and a `jump to live` control appears when scrolled up.
+   bottom while live and a `jump to live` control appears when scrolled up. A
+   Summary / Timeline toggle appears only for agent transcripts: Timeline is
+   the default gutter/timeline view, Summary renders the run as one Chat-style
+   turn with its header, collapsed work and answer, and the choice persists per
+   browser under `harness:log-view` (the Thinking and Tool results filters stay
+   per-tab and are not persisted).
    Command and land runs, and runs with neither a transcript nor saved events,
    fall back to monospaced terminal text (`.log-body.terminal`) with ANSI colours mapped
    to the token palette, `harness:` lines styled as quiet notes, rendered
@@ -1284,8 +1295,10 @@ Out of scope for this document to land; constraints for whoever does:
   and, when a card resolves, Open card; live turns show one activity line with
   elapsed and Stop, and `main.js` diffs turns incrementally while preserving
   open `<details>` and ticking elapsed in place. The Log tab keeps its time
-  gutter and timeline rows; the Log Summary/Timeline toggle is still later
-  work.
+  gutter and timeline rows as the default, gains a per-browser persisted
+  Summary / Timeline toggle (`harness:log-view`) whose Summary view renders the
+  run through `replyTurnHTML`, updates live as entries stream, and hides the
+  toggle for command/land terminal runs and Raw.
 
 ## Open decisions
 
@@ -1309,8 +1322,8 @@ Out of scope for this document to land; constraints for whoever does:
   snapshot carries the compact run summary.)
 - **Pi's output: settled.** Chat groups consecutive same-verb calls, collapses
   a settled turn's work unless a tool errored, omits zero summary parts, and
-  keeps the Log tab's gutter/timeline; only the Log Summary/Timeline toggle
-  remains later work.
+  keeps the Log tab's gutter/timeline as its default view beside the persisted
+  Summary view (one answer-only turn).
 - Dark theme: not v1.
 - Closed-list density: the pinned panel tab with a filter is settled; revisit
   virtualisation only if a real night's closed list measures slow.
