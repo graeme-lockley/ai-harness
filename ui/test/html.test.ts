@@ -490,6 +490,24 @@ describe("boardHTML", () => {
     expect(land).toContain(`<span class="step step-published" title="published 0">`);
   });
 
+  test("the column header carries an info button after the WIP fraction", () => {
+    const html = boardHTML(
+      {
+        draft: [],
+        entry: "build",
+        columns: [column({ id: "menard-lang", action: "human", wip: null, gates: [], publish: "keep", published: [] })],
+        closed: [],
+      },
+      ctx(),
+    );
+    const button = `<button class="cinfo" data-act="col-info" data-col="menard-lang" aria-haspopup="dialog" aria-expanded="false" aria-label="Column definition: Menard Lang" title="Column definition">`;
+    expect(html).toContain(`<div class="chead" tabindex="0">`);
+    expect(html).toContain(button);
+    expect(html).toContain("lucide-info");
+    expect(html.indexOf(`<span class="cwip">0 / ∞</span>`)).toBeLessThan(html.indexOf(button));
+    expect(html.indexOf(button)).toBeLessThan(html.indexOf(`<div class="cstep">`));
+  });
+
   test("the hover popover carries the gate count, names and publish rule", () => {
     const html = boardHTML(
       {

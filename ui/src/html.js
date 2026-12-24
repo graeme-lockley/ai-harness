@@ -225,7 +225,8 @@ function columnHeadHTML(col, board) {
     })
     .join("");
   const bits = [col.action, col.wip ? `wip ${col.wip}` : "wip ∞", gateSummary(col), col.publish ? `publish: ${col.publish}` : ""].filter(Boolean);
-  return `<div class="chead" tabindex="0">${actionMark(col)}<span class="cname">${esc(displayName(col.id))}</span>${entry}${publish}<span class="cwip${col.full ? " limit" : ""}">${esc(wipText(col))}</span><div class="cstep">${steps}</div><div class="cpop" role="tooltip">${esc(bits.join(" · "))}</div></div>`;
+  const info = `<button class="cinfo" data-act="col-info" data-col="${esc(col.id)}" aria-haspopup="dialog" aria-expanded="false" aria-label="Column definition: ${esc(displayName(col.id))}" title="Column definition">${icon("info")}</button>`;
+  return `<div class="chead" tabindex="0">${actionMark(col)}<span class="cname">${esc(displayName(col.id))}</span>${entry}${publish}<span class="cwip${col.full ? " limit" : ""}">${esc(wipText(col))}</span>${info}<div class="cstep">${steps}</div><div class="cpop" role="tooltip">${esc(bits.join(" · "))}</div></div>`;
 }
 
 export function boardHTML(b, ctx) {
