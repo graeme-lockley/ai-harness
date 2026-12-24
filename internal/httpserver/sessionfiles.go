@@ -158,7 +158,7 @@ func (s *Server) handleSessionDiff(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleSessionRaw streams a file: peek up to 512 bytes, sniff, rewind and copy the bytes with
-// nosniff. HTML and SVG are forced to text/plain; images get Content-Disposition: inline.
+// nosniff. HTML and SVG are forced to text/plain; images and PDFs get Content-Disposition: inline.
 func (s *Server) handleSessionRaw(w http.ResponseWriter, r *http.Request, project, path string) {
 	opened, err := s.sessionFiles.Open(r.Context(), project, path)
 	if sessionError(w, err) {
@@ -181,7 +181,7 @@ func (s *Server) handleSessionRaw(w http.ResponseWriter, r *http.Request, projec
 	h.Set("Content-Type", ct)
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Content-Length", strconv.FormatInt(opened.Size, 10))
-	if strings.HasPrefix(ct, "image/") {
+	if strings.HasPrefix(ct, "image/") || ct == "application/pdf" {
 		h.Set("Content-Disposition", "inline")
 	}
 	w.WriteHeader(http.StatusOK)

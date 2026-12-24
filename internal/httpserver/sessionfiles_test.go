@@ -418,6 +418,7 @@ func TestSessionRawStreaming(t *testing.T) {
 		{"svg", []byte(`<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"></svg>`), "text/plain; charset=utf-8", false},
 		{"svg bare", []byte(`<svg xmlns="http://www.w3.org/2000/svg"></svg>`), "text/plain; charset=utf-8", false},
 		{"png", []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"), "image/png", true},
+		{"pdf", []byte("%PDF-1.7\n1 0 obj\n<<>>\nendobj\n"), "application/pdf", true},
 		{"text", []byte("hello world"), "text/plain; charset=utf-8", false},
 		{"empty", nil, "text/plain; charset=utf-8", false},
 	}
