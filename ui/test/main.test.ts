@@ -30,7 +30,7 @@ let saveReply: { status: number; error: { code: string; message: string } } | nu
 const saveRequests: { content: string; revision?: number }[] = [];
 const ACTIVE_REF = { id: ACTIVE, title: ACTIVE_CARD.title, priority: "normal" };
 const BUILD_DEFINITION = {
-  description: "Build the card on its branch.",
+  description: "Build the card on its branch. See docs/ui-ux.md.",
   action: {
     type: "agent",
     description: "Run the build agent.",
@@ -2353,6 +2353,49 @@ describe("column info popover wiring", () => {
         await settle();
       }
     }
+  });
+
+  test("clicking a popover file link opens the file tab and closes the popover", async () => {
+    stubRect(colBtn("build"), 100, 100);
+    await open("build");
+    expect(info().hidden).toBe(false);
+    const link = info().querySelector('a[href="#file/docs/ui-ux.md"]') as HTMLAnchorElement;
+    expect(link).not.toBeNull();
+    expect(link.textContent).toBe("docs/ui-ux.md");
+    const fileCalls = () => requests.filter((r) => r.startsWith("/api/session/file")).length;
+    const before = fileCalls();
+    link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    await settle();
+    expect(info().hidden).toBe(true);
+    expect(info().innerHTML).toBe("");
+    expect(colBtn("build").getAttribute("aria-expanded")).toBe("false");
+    expect(fileCalls()).toBe(before + 1);
+    expect(selected()).toEqual(["docs/ui-ux.md"]);
+    expect(shown()).toEqual(["file-tab"]);
+    expect(requests.at(-1)).toContain("path=docs%2Fui-ux.md");
+    const close = document.querySelector('#tabstrip .tab-item[data-id="docs/ui-ux.md"] .tab-close') as HTMLElement | null;
+    if (close) {
+      close.click();
+      await settle();
+    }
+  });
+
+  test("a popover file link with an invalid href opens nothing", async () => {
+    stubRect(colBtn("build"), 100, 100);
+    await open("build");
+    const fileCalls = () => requests.filter((r) => r.startsWith("/api/session/file")).length;
+    const before = fileCalls();
+    const bad = document.createElement("a");
+    bad.setAttribute("href", "#file/..%2Fsecrets");
+    info().appendChild(bad);
+    bad.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    await settle();
+    expect(fileCalls()).toBe(before);
+    expect(shown()).not.toContain("file-tab");
+    expect(info().hidden).toBe(false);
+    key("Escape");
+    await settle();
+    expect(info().hidden).toBe(true);
   });
 
   test("selecting another board closes the dialog", async () => {

@@ -39,6 +39,7 @@ import { chatUserHTML, composerMode, historyPush, historyRecall, loadDraft, mess
 import { chatModelOptionsHTML, chatModelState } from "./chatmodel";
 import { liveElapsed, liveTurnHTML, turnHTML, turnsOf } from "./turns";
 import { linkifyCardIds } from "./links";
+import { filePathFromHref } from "./filelinks";
 import { loadLogView, logViewBodyHTML, logViewToggleHTML, saveLogView } from "./logview";
 import { sessionModels, sessionSeatState, sessionViewModel, streamEntry } from "./session";
 import { contextFromMentions, mentionCandidates, mentionChipHTML, mentionToken, parseMentions } from "./mentions";
@@ -352,7 +353,7 @@ function placeColumnInfo(btn) {
 function paintColumnInfo(col) {
   const el = $("col-info");
   if (!el) return;
-  el.innerHTML = columnInfoHTML(col, { entry: col.id === state.data?.entry });
+  el.innerHTML = columnInfoHTML(col, { entry: col.id === state.data?.entry, board: state.board });
 }
 
 function openColumnInfo(id, btn) {
@@ -3340,6 +3341,17 @@ $("panel-toggle").innerHTML = icon("panel-left");
 
 // Delegated click handler for links and chips opening cards and files
 document.addEventListener("click", async (e) => {
+  const fileLink = e.target.closest('a[href^="#file/"]');
+  if (fileLink) {
+    e.preventDefault();
+    const path = filePathFromHref(fileLink.getAttribute("href") || "");
+    if (path) {
+      closeColumnInfo();
+      await openFileTab(path);
+    }
+    return;
+  }
+
   const cardLink = e.target.closest('a[href^="#card/"], .mention-chip.card, .tool-card-link');
   if (cardLink) {
     e.preventDefault();
