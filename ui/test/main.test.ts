@@ -119,6 +119,16 @@ describe("project panel wiring", () => {
     expect(shown()).toEqual(["chat-tab"]);
   });
 
+  test("the strip shows Chat, Closed and Files pinned with no saved files id", () => {
+    expect(requests.filter((r) => r.startsWith("/api/session/tree"))).toHaveLength(0);
+    const items = [...document.querySelectorAll("#tabstrip .tab-item")] as HTMLElement[];
+    expect(items.map((t) => t.dataset.id)).toEqual(["chat", "closed", "files"]);
+    const files = items.find((t) => t.dataset.id === "files")!;
+    expect(files.classList.contains("pinned")).toBe(true);
+    expect(files.querySelector(".tab-close")).toBeNull();
+    expect(files.getAttribute("draggable")).toBe("false");
+  });
+
   test("the session stream is opened once", () => {
     expect(sockets.filter((p) => p === "/ws/session")).toHaveLength(1);
   });
@@ -189,8 +199,17 @@ describe("project panel wiring", () => {
     await clickTab("files");
     expect(shown()).toEqual(["files-tab"]);
     const ids = [...document.querySelectorAll("#tabstrip .tab-item")].map((t) => (t as HTMLElement).dataset.id);
-    expect(ids).toEqual(["chat", "closed", ACTIVE, "files"]);
-    expect(JSON.parse(localStorage.getItem(`harness:panel:${PROJECT}`)!).tabIds).toEqual(["chat", "closed", ACTIVE, "files"]);
+    expect(ids).toEqual(["chat", "closed", "files", ACTIVE]);
+    expect(JSON.parse(localStorage.getItem(`harness:panel:${PROJECT}`)!).tabIds).toEqual(["chat", "closed", "files", ACTIVE]);
+  });
+
+  test("opening Files fetches the session tree once and switching tabs does not refetch it", async () => {
+    const treeCalls = () => requests.filter((r) => r.startsWith("/api/session/tree")).length;
+    expect(treeCalls()).toBe(1);
+    await clickTab("chat");
+    await clickTab(ACTIVE);
+    await clickTab("files");
+    expect(treeCalls()).toBe(1);
   });
 
   test("clicking a file in the tree opens it in a file tab", async () => {
@@ -200,6 +219,20 @@ describe("project panel wiring", () => {
     expect(shown()).toEqual(["file-tab"]);
     expect($("file-tab").textContent).toContain("module x");
     await clickTab("files");
+  });
+
+  test("a board switch with Chat active fetches no tree and the first Files click fetches it", async () => {
+    const treeCalls = () => requests.filter((r) => r.startsWith("/api/session/tree")).length;
+    await clickTab("chat");
+    const before = treeCalls();
+    const select = $("board-select") as HTMLSelectElement;
+    select.value = "0";
+    select.dispatchEvent(new Event("change"));
+    await settle();
+    expect(selected()).toEqual(["chat"]);
+    expect(treeCalls()).toBe(before);
+    await clickTab("files");
+    expect(treeCalls()).toBe(before + 1);
   });
 
   test("closing and reopening the panel keeps the active tab", async () => {

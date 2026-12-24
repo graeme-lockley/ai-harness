@@ -166,6 +166,8 @@ async function selectBoard({ project, board }) {
   stopLog(activeState());
   state.tabs = new Map();
   state.fileTabs = new Map();
+  state.treeState = defaultTreeState();
+  state.changesState = defaultChangesState();
   state.activeEditors.clear();
   state.closedQuery = "";
   state.closedPositions = new Map();
@@ -307,7 +309,7 @@ function restoreProjectTabs() {
   state.panel.active = r.active;
   renderActiveTab();
   if (state.panel.open && activeState()) refreshCard();
-  if (state.panel.tabIds.includes("files")) loadInitialTree();
+  if (state.activeTab === "files") loadInitialTree();
 }
 
 // ---------- board render ----------
