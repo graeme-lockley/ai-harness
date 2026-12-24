@@ -145,9 +145,10 @@ function gutterHTML(entry, runStartedAt) {
   return `<span class="gutter" title="${esc(formatStamp(new Date(at)))}">${esc(label)}</span>`;
 }
 
-function systemRow(kind, label, text, entry, runStartedAt) {
+function systemRow(kind, label, text, entry, runStartedAt, showGutter) {
   const body = text ? `<span class="sys-text">${esc(text)}</span>` : "";
-  return `<div class="entry system ${esc(kind)}">${gutterHTML(entry, runStartedAt)}<div class="entry-main"><span class="sys-label">${esc(label)}</span>${body}</div></div>`;
+  const gutter = showGutter ? gutterHTML(entry, runStartedAt) : "";
+  return `<div class="entry system ${esc(kind)}">${gutter}<div class="entry-main"><span class="sys-label">${esc(label)}</span>${body}</div></div>`;
 }
 
 // entryHTML renders exactly one transcript entry. Filters hide thinking or tool results;
@@ -158,10 +159,11 @@ export function entryHTML(entry, opts = {}) {
     showThinking = true,
     showToolResults = true,
     runStartedAt = "",
+    showGutter = true,
     textTransform = (t) => t,
     toolLinks = () => "",
   } = opts || {};
-  const gutter = gutterHTML(entry, runStartedAt);
+  const gutter = showGutter ? gutterHTML(entry, runStartedAt) : "";
   const kind = entry.kind;
 
   if (kind === "text") {
@@ -212,20 +214,20 @@ export function entryHTML(entry, opts = {}) {
   if (kind === "retry") {
     const progress = [entry.attempt, entry.max_attempts].filter((v) => v !== undefined && v !== null && v !== "").join("/");
     const text = [progress, entry.message].filter(Boolean).join(" · ");
-    return systemRow(kind, kind, text, entry, runStartedAt);
+    return systemRow(kind, kind, text, entry, runStartedAt, showGutter);
   }
 
   if (kind === "error") {
     const text = entry.message ?? entry.text ?? "";
-    return systemRow(kind, kind, String(text), entry, runStartedAt);
+    return systemRow(kind, kind, String(text), entry, runStartedAt, showGutter);
   }
 
   if (kind === "settled") {
-    return systemRow(kind, kind, entry.aborted ? "aborted" : "", entry, runStartedAt);
+    return systemRow(kind, kind, entry.aborted ? "aborted" : "", entry, runStartedAt, showGutter);
   }
 
   if (kind === "stderr" || kind === "note") {
-    return systemRow(kind, kind, String(entry.text ?? ""), entry, runStartedAt);
+    return systemRow(kind, kind, String(entry.text ?? ""), entry, runStartedAt, showGutter);
   }
 
   return "";

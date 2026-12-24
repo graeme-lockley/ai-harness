@@ -412,6 +412,26 @@ describe("entryHTML", () => {
     expect(entryHTML({ at: START, kind: "note", text: "agent finished" }, opts)).toContain("agent finished");
     expect(entryHTML({ kind: "stderr" }, opts)).toContain("sys-label");
   });
+  test("showGutter false omits the gutter for every row kind while default keeps it", () => {
+    const rows = [
+      { at: START, kind: "text", text: "answer" },
+      { at: START, kind: "thinking", text: "thought" },
+      { at: START, kind: "tool", name: "bash", args: { command: "ls" }, ended_at: START },
+      { at: START, kind: "tool", name: "bash", args: { command: "ls" }, result: "Command exited with code 1", error: true },
+      { at: START, kind: "retry", attempt: 1, max_attempts: 2, message: "again" },
+      { at: START, kind: "error", message: "boom" },
+      { at: START, kind: "stderr", text: "warn" },
+      { at: START, kind: "note", text: "done" },
+      { at: START, kind: "settled", aborted: true },
+    ];
+    for (const row of rows) {
+      expect(entryHTML(row, { ...opts, showGutter: true })).toContain('class="gutter"');
+      expect(entryHTML(row, { ...opts, showGutter: false })).not.toContain('class="gutter"');
+    }
+    const list = transcriptHTML(rows, { ...opts, showGutter: false });
+    expect(list).not.toContain('class="gutter"');
+    expect(list).toContain("answer");
+  });
   test("entryHTML applies optional textTransform and toolLinks hooks", () => {
     const textEntry = { at: START, kind: "text", text: "hello 386573dd" };
     const toolEntry = {

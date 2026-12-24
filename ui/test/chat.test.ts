@@ -274,6 +274,14 @@ describe("chatEntryHTML and truncatedRow", () => {
     expect(toolHtml).toContain("386573dd");
   });
 
+  test("forwards showGutter to transcript entry rows", () => {
+    const entry = { at: "2026-12-21T19:47:46Z", kind: "text", text: "answer" };
+    expect(chatEntryHTML(entry)).toContain('class="gutter"');
+    const html = chatEntryHTML(entry, { showGutter: false } as any);
+    expect(html).not.toContain('class="gutter"');
+    expect(html).toContain("answer");
+  });
+
   test("truncatedRow renders quiet notice", () => {
     const row = truncatedRow();
     expect(row).toBe(
