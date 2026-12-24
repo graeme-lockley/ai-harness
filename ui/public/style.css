@@ -469,6 +469,12 @@ kbd { padding: 1px 6px; font: 12px ui-monospace, SFMono-Regular, Menlo, monospac
 #chat-transcript { flex: 1; min-height: 0; overflow: auto; padding: var(--space-3); }
 .entry.chat-user { justify-content: flex-end; }
 .chat-bubble { max-width: 80%; background: var(--pine); border-radius: var(--r-ctl); padding: var(--space-2) var(--space-3); font-size: 13px; color: var(--card); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* The operator bubble is the one pine surface that also carries .prose; prose.css loads
+   after this sheet, so scope the warm-white text high enough to out-specify .prose. */
+.entry.chat-user .chat-bubble { background: var(--pine); color: var(--card); }
+.entry.chat-user .chat-bubble a { color: var(--card); }
+.entry.chat-user .chat-bubble a:hover { color: var(--pine-soft); }
+.entry.chat-user .chat-bubble code { color: var(--ink); }
 .entry.turn { flex-direction: column; gap: var(--space-3); }
 .entry.turn > .entry.chat-user { width: 100%; }
 .turn-reply { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { atRule, parseCSS, withoutRoot } from "./css";
+import { atRule, contrast, parseCSS, specificity, withoutRoot } from "./css";
 import { BOARD } from "../src/zoom";
 import { NAV_SIZE } from "../src/navigator";
 
@@ -9,7 +9,9 @@ import { NAV_SIZE } from "../src/navigator";
 const raw = readFileSync(new URL("../public/style.css", import.meta.url), "utf8");
 const indexHTML = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
 const css = raw.replace(/\/\*[\s\S]*?\*\//g, "");
+const proseRaw = readFileSync(new URL("../public/prose.css", import.meta.url), "utf8");
 const rules = parseCSS(raw);
+const proseRules = parseCSS(proseRaw);
 const decl = (selector: string, prop: string) => rules.get(selector)?.get(prop);
 
 const PALETTE: Record<string, string> = {
@@ -748,5 +750,54 @@ describe("focus, palette and confirmations", () => {
     expect(decl(".answer-open-card", "text-decoration")).toBe("none");
     expect(decl(".answer-copy:hover", "color")).toBe("var(--pine)");
     expect(decl(".answer-copy:hover", "border-radius")).toBe("var(--r-ctl)");
+  });
+});
+
+describe("operator bubble", () => {
+  test("the operator bubble is pine with warm-white text that out-specifies prose", () => {
+    expect(decl(".entry.chat-user .chat-bubble", "background")).toBe("var(--pine)");
+    expect(decl(".entry.chat-user .chat-bubble", "color")).toBe("var(--card)");
+    expect(indexHTML.indexOf("/prose.css")).toBeGreaterThan(indexHTML.indexOf("/style.css"));
+    expect(specificity(".entry.chat-user .chat-bubble")).toBeGreaterThan(specificity(".prose"));
+    expect(contrast(PALETTE["--pine"], PALETTE["--card"])).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(PALETTE["--pine"], PALETTE["--ink"])).toBeLessThan(4.5);
+  });
+
+  test("links and inline code inside the pine bubble stay legible", () => {
+    expect(decl(".entry.chat-user .chat-bubble a", "color")).toBe("var(--card)");
+    expect(decl(".entry.chat-user .chat-bubble a:hover", "color")).toBe("var(--pine-soft)");
+    expect(decl(".entry.chat-user .chat-bubble code", "color")).toBe("var(--ink)");
+    expect(proseRules.get(".prose code")?.get("background")).toBe("var(--well)");
+    expect(specificity(".entry.chat-user .chat-bubble a")).toBeGreaterThan(
+      specificity(".prose a"),
+    );
+    expect(specificity(".entry.chat-user .chat-bubble a:hover")).toBeGreaterThan(
+      specificity(".prose a:hover"),
+    );
+    expect(specificity(".entry.chat-user .chat-bubble code")).toBeGreaterThan(
+      specificity(".prose code"),
+    );
+    expect(contrast(PALETTE["--ink"], PALETTE["--well"])).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
+describe("css contract helpers", () => {
+  test("specificity weighs ids over classes over elements", () => {
+    expect(specificity(".prose")).toBe(10);
+    expect(specificity("a")).toBe(1);
+    expect(specificity(".prose a")).toBe(11);
+    expect(specificity(".prose a:hover")).toBe(21);
+    expect(specificity("[hidden]")).toBe(10);
+    expect(specificity(":root")).toBe(10);
+    expect(specificity("::after")).toBe(10);
+    expect(specificity("#x .y div")).toBe(111);
+    expect(specificity("main section h1")).toBe(3);
+  });
+
+  test("contrast is the WCAG ratio of the two colours", () => {
+    expect(contrast("#000000", "#FFFFFF")).toBeCloseTo(21, 5);
+    expect(contrast("#FFFFFF", "#000000")).toBeCloseTo(21, 5);
+    expect(contrast("#2F5D50", "#FFFDF8")).toBeCloseTo(7.37, 2);
+    expect(contrast("#2F5D50", "#2F5D50")).toBeCloseTo(1, 5);
   });
 });

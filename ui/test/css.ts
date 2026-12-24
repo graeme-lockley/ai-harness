@@ -45,3 +45,33 @@ export const atRule = (source: string, prelude: string): string => {
 // The sheet with the :root token block removed, for scanning raw colour literals in chrome.
 export const withoutRoot = (source: string): string =>
   source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/:root\s*\{[^{}]*\}/g, "");
+
+// Selector weight as ids*100 + classes*10 + elements: `#id`, `.class`, `[attr]` and
+// `:pseudo`/`::pseudo` all carry class weight, element names one each. Enough to compare a
+// scoped chat rule against `.prose` without a browser.
+export const specificity = (selector: string): number => {
+  const ids = selector.match(/#[\w-]+/g)?.length ?? 0;
+  const classes = selector.match(/\.[\w-]+/g)?.length ?? 0;
+  const attrs = selector.match(/\[[^\]]*\]/g)?.length ?? 0;
+  const pseudos = selector.match(/::?[\w-]+/g)?.length ?? 0;
+  const elements = selector
+    .replace(/#[\w-]+|\[[^\]]*\]|\.[\w-]+|::?[\w-]+/g, " ")
+    .split(/[\s>+~]+/)
+    .filter((part) => part.length > 0).length;
+  return ids * 100 + (classes + attrs + pseudos) * 10 + elements;
+};
+
+// WCAG 2.x contrast ratio between two `#RRGGBB` colours, so AA is asserted from the tokens.
+export const contrast = (a: string, b: string): number => {
+  const channel = (hex: string, at: number): number => {
+    const v = parseInt(hex.slice(at, at + 2), 16) / 255;
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  };
+  const luminance = (hex: string): number =>
+    0.2126 * channel(hex, 1) + 0.7152 * channel(hex, 3) + 0.0722 * channel(hex, 5);
+  const la = luminance(a);
+  const lb = luminance(b);
+  const hi = la >= lb ? la : lb;
+  const lo = la >= lb ? lb : la;
+  return (hi + 0.05) / (lo + 0.05);
+};
