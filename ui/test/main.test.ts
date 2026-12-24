@@ -190,8 +190,11 @@ describe("project panel wiring", () => {
     await settle();
     expect($("chat-conn").textContent).toBe("busy");
     expect($("chat-transcript").textContent).toContain("Hello from Pi");
-    const rows = $("chat-transcript").children.length;
-    expect(rows).toBeGreaterThanOrEqual(3);
+    const rows = $("chat-transcript").children;
+    expect(rows).toHaveLength(2);
+    expect(rows[0].classList.contains("chat-truncated")).toBe(true);
+    expect(rows[1].classList.contains("turn")).toBe(true);
+    expect(rows[1].querySelector(".chat-user")!.textContent).toContain("old");
 
     ws.onopen?.();
     ws.push({ type: "entry", ts: "2026-12-24T04:02:01Z", data: { entry: { at: "2026-12-24T04:02:01Z", kind: "text", text: "Hello from Pi" } } });
@@ -313,6 +316,37 @@ describe("project panel wiring", () => {
     await settle();
     expect(bubbles().length).toBe(1);
     expect(bubbles()[0].textContent).toContain("hello operator");
+  });
+
+  test("streamed entries append turns incrementally and fold settled work", async () => {
+    const ws = live.find((s) => s.path === "/ws/session")!;
+    ws.onopen?.();
+    ws.push({ type: "status", ts: "2026-12-24T04:10:00Z", data: { project: PROJECT, live: true, busy: true, model: "reasoning", branch: "main", dirty: 0, files: [] } });
+    ws.push({ type: "entry", ts: "2026-12-24T04:10:00Z", data: { entry: { at: "2026-12-24T04:10:00Z", kind: "user", text: "run the tests", mode: "prompt" } } });
+    ws.push({ type: "entry", ts: "2026-12-24T04:10:01Z", data: { entry: { at: "2026-12-24T04:10:01Z", kind: "tool", call_id: "turn-call-1", name: "bash", args: { command: "go test ./..." }, started_at: "2026-12-24T04:10:01Z" } } });
+    ws.push({ type: "entry", ts: "2026-12-24T04:10:02Z", data: { entry: { at: "2026-12-24T04:10:02Z", kind: "tool", call_id: "turn-call-1", name: "bash", ended_at: "2026-12-24T04:10:02Z", result: "ok", error: false } } });
+    ws.push({ type: "entry", ts: "2026-12-24T04:10:03Z", data: { entry: { at: "2026-12-24T04:10:03Z", kind: "text", text: "All green" } } });
+    ws.push({ type: "entry", ts: "2026-12-24T04:10:04Z", data: { entry: { at: "2026-12-24T04:10:04Z", kind: "settled", aborted: false } } });
+    await settle();
+    const turns = () => $("chat-transcript").querySelectorAll(":scope > .entry.turn");
+    expect(turns()).toHaveLength(1);
+    const first = turns()[0];
+    expect(first.querySelector(".chat-bubble")!.textContent).toBe("run the tests");
+    expect(first.querySelector(".turn-summary")!.textContent).toBe("Worked through 1 step · ran 1 command");
+    expect(first.querySelector(".turn-work")!.hasAttribute("open")).toBe(false);
+    expect(first.querySelector(".turn-answer")!.textContent).toContain("All green");
+    expect(first.querySelector(".tool-group-label")!.textContent).toBe("Ran 1 command");
+    expect(first.querySelector(".turn-head")!.textContent).toContain("reasoning");
+    expect(first.querySelector(".turn-head")!.textContent).toContain("3s");
+
+    ws.push({ type: "entry", ts: "2026-12-24T04:11:00Z", data: { entry: { at: "2026-12-24T04:11:00Z", kind: "user", text: "next", mode: "prompt" } } });
+    ws.push({ type: "entry", ts: "2026-12-24T04:11:01Z", data: { entry: { at: "2026-12-24T04:11:01Z", kind: "text", text: "Done" } } });
+    ws.push({ type: "entry", ts: "2026-12-24T04:11:02Z", data: { entry: { at: "2026-12-24T04:11:02Z", kind: "settled", aborted: true } } });
+    await settle();
+    expect(turns()).toHaveLength(2);
+    expect(turns()[0]).toBe(first);
+    expect(turns()[1].querySelector(".turn-aborted")!.textContent).toBe("aborted");
+    expect(turns()[1].querySelector(".turn-answer")!.textContent).toContain("Done");
   });
 
   test("clicking a card opens its tab and shows the card, not Chat", async () => {

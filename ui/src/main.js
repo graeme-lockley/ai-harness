@@ -33,7 +33,9 @@ import { defaultTabState, extOf, fileTabHTML, isRasterImage, languageFor, modeFo
 import { matchAndSort, quickopenHTML, rank, walk } from "./quickopen";
 import { makeEditor, editorSpec } from "./editor";
 import { tree as apiTree, file as apiFile, diff as apiDiff, writeFile as apiWriteFile, status as apiStatus, statusReduce, recheckPaths } from "./session";
-import { chatEntryHTML, composerMode, historyPush, historyRecall, loadDraft, messageBody, parseSlash, saveDraft, slashCompletions, truncatedRow, unreadCue } from "./chat";
+import { chatUserHTML, composerMode, historyPush, historyRecall, loadDraft, messageBody, parseSlash, saveDraft, slashCompletions, truncatedRow, unreadCue } from "./chat";
+import { turnHTML, turnsOf } from "./turns";
+import { linkifyCardIds } from "./links";
 import { sessionModels, sessionSeatState, sessionViewModel, streamEntry } from "./session";
 import { contextFromMentions, mentionCandidates, mentionChipHTML, mentionToken, parseMentions } from "./mentions";
 import { harnessTouch, pulseClass, resolveTouch, touchesWithin } from "./pulse";
@@ -92,6 +94,7 @@ const state = {
     status: null,
     entries: [],
     toolEls: new Map(),
+    turnEls: [],
     follow: true,
     showThinking: true,
     showToolResults: true,
@@ -2136,10 +2139,23 @@ function focusChat() {
 // ---------- chat tab and session stream ----------
 
 function chatTranscriptOpts() {
+  const cardIndex = state.index;
+  const status = state.chat.status || {};
   return {
     showThinking: state.chat.showThinking,
     showToolResults: state.chat.showToolResults,
-    cardIndex: state.index,
+    cardIndex,
+    model: status.model || "",
+    userHTML: (entry) => chatUserHTML(entry?.text ?? "", cardIndex),
+    textTransform: (raw) => linkifyCardIds(raw, cardIndex),
+    toolLinks: (toolEntry) => {
+      const touch = harnessTouch(toolEntry);
+      if (!touch) return "";
+      const resolved = resolveTouch(touch, cardIndex);
+      const target = resolved || touch.ref;
+      if (!target) return "";
+      return `<a class="tool-card-link" href="#card/${esc(target)}" title="Open card">${esc(short(target))}</a>`;
+    },
   };
 }
 
@@ -2172,20 +2188,72 @@ function rebuildChatToolEls() {
   }
 }
 
+function renderChatTurn(turn) {
+  return turnHTML(turn, chatTranscriptOpts());
+}
+
 function repaintChatTranscript() {
   const el = $("chat-transcript");
   if (!el) return;
-  el.innerHTML = state.chat.entries
-    .map((e) => (e.truncated ? truncatedRow() : chatEntryHTML(e, chatTranscriptOpts())))
-    .join("");
+  const notices = state.chat.entries.filter((e) => e.truncated).map(truncatedRow).join("");
+  const turns = turnsOf(state.chat.entries, { showThinking: state.chat.showThinking });
+  el.innerHTML = notices + turns.map(renderChatTurn).join("");
+  state.chat.turnEls = [...el.querySelectorAll(":scope > .entry.turn")];
   rebuildChatToolEls();
   if (state.chat.follow) followChat();
   paintChatControls();
 }
 
+function replaceChatTurn(index, turn) {
+  const old = state.chat.turnEls[index];
+  if (!old) return;
+  const openStates = [...old.querySelectorAll("details")].map((d) => d.open);
+  const tmp = document.createElement("template");
+  tmp.innerHTML = renderChatTurn(turn);
+  const fresh = tmp.content.firstElementChild;
+  if (!fresh || fresh.outerHTML === old.outerHTML) return;
+  fresh.querySelectorAll("details").forEach((d, i) => {
+    if (openStates[i]) d.open = true;
+  });
+  old.replaceWith(fresh);
+  state.chat.turnEls[index] = fresh;
+}
+
+function appendChatTurn(turn) {
+  const el = $("chat-transcript");
+  if (!el) return;
+  const html = renderChatTurn(turn);
+  if (!html) return;
+  el.insertAdjacentHTML("beforeend", html);
+  const node = el.lastElementChild;
+  if (node) state.chat.turnEls.push(node);
+}
+
+function syncChatTurns(previousCount) {
+  const turns = turnsOf(state.chat.entries, { showThinking: state.chat.showThinking });
+  if (turns.length < previousCount) {
+    repaintChatTranscript();
+    return;
+  }
+  if (turns.length > previousCount) {
+    if (previousCount > 0) replaceChatTurn(previousCount - 1, turns[previousCount - 1]);
+    for (let i = previousCount; i < turns.length; i++) appendChatTurn(turns[i]);
+    return;
+  }
+  if (turns.length > 0) replaceChatTurn(turns.length - 1, turns[turns.length - 1]);
+}
+
 function appendChatEntry(entry) {
   const el = $("chat-transcript");
   if (!entry || !el) return;
+  if (entry.truncated) {
+    state.chat.entries.push(entry);
+    el.insertAdjacentHTML("beforeend", truncatedRow());
+    if (state.chat.follow) followChat();
+    paintChatControls();
+    return;
+  }
+  const previousCount = state.chat.turnEls.length;
 
   if (entry.kind === "tool" && entry.ended_at && entry.call_id) {
     const idx = state.chat.entries.findIndex(
@@ -2193,19 +2261,9 @@ function appendChatEntry(entry) {
     );
     if (idx >= 0) {
       const start = state.chat.entries[idx];
-      const merged = { ...start, ...entry, at: start.at };
-      state.chat.entries[idx] = merged;
-      const node = state.chat.toolEls.get(entry.call_id);
-      const html = chatEntryHTML(merged, chatTranscriptOpts());
-      if (node && html) {
-        const tmp = document.createElement("template");
-        tmp.innerHTML = html;
-        const fresh = tmp.content.firstElementChild;
-        if (fresh) {
-          node.replaceWith(fresh);
-          state.chat.toolEls.set(entry.call_id, fresh);
-        }
-      }
+      state.chat.entries[idx] = { ...start, ...entry, at: start.at };
+      syncChatTurns(previousCount);
+      rebuildChatToolEls();
       if (state.chat.follow) followChat();
       paintChatControls();
       return;
@@ -2224,21 +2282,12 @@ function appendChatEntry(entry) {
   }
 
   state.chat.entries.push(entry);
-  const html = entry.truncated ? truncatedRow() : chatEntryHTML(entry, chatTranscriptOpts());
-  if (html) {
-    el.insertAdjacentHTML("beforeend", html);
-    if (entry.kind === "tool" && entry.call_id) {
-      const node = el.lastElementChild;
-      if (node) state.chat.toolEls.set(entry.call_id, node);
-    }
-  }
+  syncChatTurns(previousCount);
+  rebuildChatToolEls();
 
-  if (entry.kind === "text" || entry.kind === "user") {
-    // When Pi responds, if Chat is not active, set cue
-    if (entry.kind === "text" && state.activeTab !== "chat") {
-      state.chat.cue = "replied";
-      renderStrip();
-    }
+  if (entry.kind === "text" && state.activeTab !== "chat") {
+    state.chat.cue = "replied";
+    renderStrip();
   }
 
   if (state.chat.follow) followChat();
@@ -2347,6 +2396,7 @@ function connectChatSocket() {
     // Every connect replays the bounded transcript, so start the view empty.
     state.chat.entries = [];
     state.chat.toolEls.clear();
+    state.chat.turnEls = [];
     $("chat-transcript").innerHTML = "";
     setChatConn(true);
   };
@@ -2467,6 +2517,8 @@ async function sendChatMessage() {
       if (slash.command === "new") {
         await sessionNew(state.project);
         state.chat.entries = [];
+        state.chat.turnEls = [];
+        state.chat.toolEls.clear();
         const el = $("chat-transcript");
         if (el) el.innerHTML = "";
       } else if (slash.command === "compact") {
