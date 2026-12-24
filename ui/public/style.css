@@ -628,6 +628,14 @@ kbd { padding: 1px 6px; font: 12px ui-monospace, SFMono-Regular, Menlo, monospac
 .ci-ladder li, .ci-next li { font-size: 11px; color: var(--muted); }
 .ci-ladder li + li, .ci-next li + li, .ci-gate + .ci-gate { margin-top: var(--space-2); }
 .ci-rung-desc { margin: var(--space-1) 0 0; font-size: 11px; color: var(--muted); }
+.ci-prose p, .ci-prose ul, .ci-prose ol { margin: 0 0 var(--space-1); }
+.ci-prose > :first-child { margin-top: 0; }
+.ci-prose > :last-child { margin-bottom: 0; }
+.ci-prose code { font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--well); padding: 1px 4px; border-radius: 4px; }
+.ci-prose a { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
+.ci-prose pre { background: var(--well); border: 1px solid var(--hairline); border-radius: var(--r-ctl); padding: var(--space-2); overflow: auto; }
+.ci-prompt { margin: 0 0 var(--space-2); }
+.ci-prompt-label { display: block; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--muted); }
 .ci-model { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ink); }
 .ci-when { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); }
 .ci-gate { padding: var(--space-2) 0 var(--space-2) var(--space-3); border-left: 2px solid var(--hairline); }

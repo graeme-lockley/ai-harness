@@ -938,6 +938,23 @@ describe("column info popover", () => {
     expect(decl(".ci-when", "font-family")).toContain("ui-monospace");
   });
 
+  test("popover prose styles inline code from the well token and resets block margins", () => {
+    expect(decl(".ci-prose p", "margin")).toBe("0 0 var(--space-1)");
+    expect(decl(".ci-prose ul", "margin")).toBe("0 0 var(--space-1)");
+    expect(decl(".ci-prose ol", "margin")).toBe("0 0 var(--space-1)");
+    expect(decl(".ci-prose > :first-child", "margin-top")).toBe("0");
+    expect(decl(".ci-prose > :last-child", "margin-bottom")).toBe("0");
+    expect(decl(".ci-prose code", "background")).toBe("var(--well)");
+    expect(decl(".ci-prose code", "border-radius")).toBe("4px");
+    expect(decl(".ci-prose code", "font")).toContain("ui-monospace");
+    expect(decl(".ci-prose a", "text-decoration")).toBe("underline");
+    expect(decl(".ci-prose pre", "background")).toBe("var(--well)");
+    expect(decl(".ci-prompt", "margin")).toBe("0 0 var(--space-2)");
+    expect(decl(".ci-prompt-label", "display")).toBe("block");
+    expect(decl(".ci-prompt-label", "font-family")).toContain("ui-monospace");
+    expect(decl(".ci-prompt-label", "color")).toBe("var(--muted)");
+  });
+
   test("gates carry a typed rail and readable row details", () => {
     expect(decl(".ci-gate", "border-left")).toBe("2px solid var(--hairline)");
     expect(decl(".ci-gate-command", "border-left-color")).toBe("var(--fjord)");
