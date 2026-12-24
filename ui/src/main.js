@@ -1025,15 +1025,18 @@ function activateTab(toId) {
     persistPanel();
     return;
   }
+  let refreshing;
   if (prevId !== toId) {
     showMessage("");
     $("d-reload").hidden = !next.stale;
     renderStrip();
     renderRuns();
     renderCard();
+    refreshing = refreshCard();
   }
   if (state.panel.open) switchTab(state.tab);
   persistPanel();
+  return refreshing;
 }
 
 // ---------- Session Files, Tree, File Tabs, Quick Open ----------
@@ -1446,8 +1449,8 @@ async function openCard(id, sub) {
     state.panel.tabIds = tabsToIds(r.tabs);
   }
   syncPanelChrome();
-  activateTab(id);
-  if (isNew || !t.card) await refreshCard();
+  const refreshing = activateTab(id);
+  if (isNew || !t.card) await (refreshing || refreshCard());
   persistPanel();
 }
 

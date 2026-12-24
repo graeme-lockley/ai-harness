@@ -23,6 +23,9 @@ const cardFixture = (id: string, title: string, column: string, sub_column = "")
 });
 const CARD = cardFixture(ID, "Talk to the project session", "closed");
 const ACTIVE_CARD = cardFixture(ACTIVE, "Build the Closed tab", "build", "ready");
+let activeCard = ACTIVE_CARD;
+let cardGate: Promise<void> | null = null;
+let cardFailure: string | null = null;
 const ACTIVE_REF = { id: ACTIVE, title: ACTIVE_CARD.title, priority: "normal" };
 const BOARD = {
   id: "build",
@@ -51,7 +54,7 @@ const route = (path: string): unknown => {
   if (path === "/api/health") return { models: healthModels, agents: { slots: 1, held: 0, running: [] } };
   if (path === `/api/cards/${ID}`) return CARD;
   if (path === `/api/cards/${ID}/runs`) return { runs: closedRuns };
-  if (path === `/api/cards/${ACTIVE}`) return ACTIVE_CARD;
+  if (path === `/api/cards/${ACTIVE}`) return activeCard;
   if (path === `/api/cards/${ACTIVE}/runs`) return { runs: activeRuns };
   if (path.startsWith("/api/logs?run=log-run-1")) {
     return {
@@ -198,6 +201,12 @@ beforeAll(async () => {
     requests.push(path);
     if (abortFailure && path.startsWith("/api/session/abort")) {
       return Response.json({ error: { code: "abort_failed", message: abortFailure } }, { status: 500 });
+    }
+    if (path === `/api/cards/${ACTIVE}`) {
+      if (cardGate) await cardGate;
+      if (cardFailure) {
+        return Response.json({ error: { code: "card_failed", message: cardFailure } }, { status: 500 });
+      }
     }
     if (init?.method === "PUT" && path.startsWith("/api/session/model?")) {
       const body = init.body ? JSON.parse(String(init.body)) : {};
@@ -1202,6 +1211,155 @@ describe("project panel wiring", () => {
     expect(selected()).toEqual(["chat"]);
     expect(shown()).toEqual(["chat-tab"]);
     await clickTab("chat");
+  });
+
+  test("switching back to a background card tab refreshes it once and shows the awaiting strip", async () => {
+    const cardCalls = () => requests.filter((r) => r === `/api/cards/${ACTIVE}`).length;
+    const boardWS = live.find((s) => s.path === "/ws/board")!;
+    const tabsInStrip = () => [...document.querySelectorAll("#tabstrip .tab-item")].map((t) => (t as HTMLElement).dataset.id);
+    let resolveGate = () => {};
+    try {
+      if (tabsInStrip().includes(ACTIVE)) await closeTabById(ACTIVE);
+      await clickTab("chat");
+      activeCard = { ...ACTIVE_CARD, position: { column: "plan", sub_column: "doing" } };
+      const beforeOpen = cardCalls();
+      (document.querySelector(`#board .card[data-id="${ACTIVE}"]`) as HTMLElement).click();
+      await settle();
+      expect(cardCalls()).toBe(beforeOpen + 1);
+      expect($("d-meta").querySelector(".d-col")!.textContent).toBe("Plan");
+      expect($("d-now").querySelector(".now-strip.awaiting")).toBeNull();
+
+      await clickTab("chat");
+      activeCard = { ...ACTIVE_CARD, position: { column: "release", sub_column: "doing" }, awaiting: "release" };
+      const releaseBoard = {
+        ...BOARD,
+        columns: [
+          { ...BOARD.columns[0], ready: [], doing: [] },
+          { id: "release", action: "human", wip: 1, gates: [], publish: "land", full: false, ready: [], doing: [{ ...ACTIVE_REF, awaiting: "release" }], done: [], published: [] },
+        ],
+      };
+      boardWS.push({ type: "board", seq: 6, data: { board: releaseBoard } });
+      await settle();
+      expect(selected()).toEqual(["chat"]);
+
+      cardGate = new Promise<void>((resolve) => { resolveGate = resolve; });
+      const beforeSwitch = cardCalls();
+      await clickTab(ACTIVE);
+      expect($("d-meta").querySelector(".d-col")!.textContent).toBe("Plan");
+      expect($("d-now").querySelector(".now-strip.awaiting")).toBeNull();
+      expect(cardCalls()).toBe(beforeSwitch + 1);
+
+      cardGate = null;
+      resolveGate();
+      await settle();
+      expect($("d-meta").querySelector(".d-col")!.textContent).toBe("Release");
+      const strip = $("d-now").querySelector(".now-strip.awaiting");
+      expect(strip).not.toBeNull();
+      expect(strip!.querySelector('[data-act="pass"]')).not.toBeNull();
+      expect(strip!.querySelector('[data-act="fail"]')).not.toBeNull();
+      expect(cardCalls()).toBe(beforeSwitch + 1);
+    } finally {
+      cardGate = null;
+      resolveGate();
+      cardFailure = null;
+      activeCard = ACTIVE_CARD;
+      if (tabsInStrip().includes(ACTIVE)) await closeTabById(ACTIVE);
+      await clickTab("chat");
+      boardWS.push({ type: "board", seq: 7, data: { board: BOARD } });
+      await settle();
+    }
+  });
+
+  test("a failed card refresh on activation keeps the cached card and reports the error", async () => {
+    const tabsInStrip = () => [...document.querySelectorAll("#tabstrip .tab-item")].map((t) => (t as HTMLElement).dataset.id);
+    try {
+      if (tabsInStrip().includes(ACTIVE)) await closeTabById(ACTIVE);
+      await clickTab("chat");
+      activeCard = { ...ACTIVE_CARD, position: { column: "plan", sub_column: "doing" } };
+      (document.querySelector(`#board .card[data-id="${ACTIVE}"]`) as HTMLElement).click();
+      await settle();
+      expect($("d-meta").querySelector(".d-col")!.textContent).toBe("Plan");
+
+      await clickTab("chat");
+      cardFailure = "card refresh offline";
+      activeCard = { ...ACTIVE_CARD, title: "Changed while away", position: { column: "release", sub_column: "doing" }, awaiting: "release" };
+      await clickTab(ACTIVE);
+      expect($("d-title").textContent).toContain(ACTIVE_CARD.title);
+      expect($("d-meta").querySelector(".d-col")!.textContent).toBe("Plan");
+      expect($("d-now").querySelector(".now-strip.awaiting")).toBeNull();
+      expect($("d-message").hidden).toBe(false);
+      expect($("d-message").textContent).toContain("card refresh offline");
+      expect($("d-message").className).toContain("err");
+    } finally {
+      cardFailure = null;
+      cardGate = null;
+      activeCard = ACTIVE_CARD;
+      if (tabsInStrip().includes(ACTIVE)) await closeTabById(ACTIVE);
+      await clickTab("chat");
+    }
+  });
+
+  test("a card refresh resolved after leaving the tab is discarded", async () => {
+    const tabsInStrip = () => [...document.querySelectorAll("#tabstrip .tab-item")].map((t) => (t as HTMLElement).dataset.id);
+    let resolveGate = () => {};
+    try {
+      if (tabsInStrip().includes(ACTIVE)) await closeTabById(ACTIVE);
+      await clickTab("chat");
+      activeCard = { ...ACTIVE_CARD, position: { column: "plan", sub_column: "doing" } };
+      (document.querySelector(`#board .card[data-id="${ACTIVE}"]`) as HTMLElement).click();
+      await settle();
+      await clickTab("chat");
+
+      cardGate = new Promise<void>((resolve) => { resolveGate = resolve; });
+      activeCard = { ...ACTIVE_CARD, position: { column: "release", sub_column: "doing" }, awaiting: "release" };
+      await clickTab(ACTIVE);
+      expect($("d-meta").querySelector(".d-col")!.textContent).toBe("Plan");
+      await clickTab("chat");
+      cardGate = null;
+      resolveGate();
+      await settle();
+      expect(selected()).toEqual(["chat"]);
+      expect(shown()).toEqual(["chat-tab"]);
+      expect($("d-title").textContent).toContain(ACTIVE_CARD.title);
+      expect($("d-meta").querySelector(".d-col")!.textContent).toBe("Plan");
+      expect($("d-now").querySelector(".now-strip.awaiting")).toBeNull();
+    } finally {
+      cardGate = null;
+      resolveGate();
+      cardFailure = null;
+      activeCard = ACTIVE_CARD;
+      if (tabsInStrip().includes(ACTIVE)) await closeTabById(ACTIVE);
+      await clickTab("chat");
+    }
+  });
+
+  test("a cardless background card tab fetches once when a close fallback activates it", async () => {
+    const cardCalls = () => requests.filter((r) => r === `/api/cards/${ACTIVE}`).length;
+    const panelKey = `harness:panel:${PROJECT}`;
+    const savedPanel = localStorage.getItem(panelKey);
+    const tabsInStrip = () => [...document.querySelectorAll("#tabstrip .tab-item")].map((t) => (t as HTMLElement).dataset.id);
+    try {
+      const before = cardCalls();
+      localStorage.setItem(panelKey, JSON.stringify({ open: true, width: null, tabIds: ["chat", ACTIVE, ID], active: ID }));
+      const select = $("board-select") as HTMLSelectElement;
+      select.value = "0";
+      select.dispatchEvent(new Event("change"));
+      await settle();
+      expect(selected()).toEqual([ID]);
+      expect(cardCalls()).toBe(before);
+
+      await closeTabById(ID);
+      expect(selected()).toEqual([ACTIVE]);
+      expect(cardCalls()).toBe(before + 1);
+      expect($("d-title").textContent).toContain(ACTIVE_CARD.title);
+    } finally {
+      cardGate = null;
+      cardFailure = null;
+      activeCard = ACTIVE_CARD;
+      if (tabsInStrip().includes(ACTIVE)) await closeTabById(ACTIVE);
+      await clickTab("chat");
+      if (savedPanel) localStorage.setItem(panelKey, savedPanel);
+    }
   });
 });
 
