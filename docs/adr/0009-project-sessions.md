@@ -50,7 +50,7 @@ tree.
   to the session workspace (no path traversal, no symlink escape). Write refuses
   when the file has changed since the client last read it.
 - **The board stays on screen.** Presentation (the right-hand project panel, tabs,
-  compact board, closed panel) is [Web UI / UX](../ui-ux.md), not this ADR.
+  full-size board with zoom controls, closed panel) is [Web UI / UX](../ui-ux.md), not this ADR.
 
 ## Considered options
 
