@@ -1662,6 +1662,16 @@ $("d-actions").addEventListener("click", onActionClick);
 $("d-now").addEventListener("click", onActionClick);
 
 $("panel-body").addEventListener("click", async (e) => {
+  const thought = e.target.closest("[data-thought-toggle]");
+  if (thought) {
+    const body = thought.parentElement?.querySelector(".thought-body");
+    if (body) {
+      const open = body.classList.toggle("clamped") === false;
+      thought.textContent = open ? "Show less" : "Show more";
+      thought.setAttribute("aria-expanded", String(open));
+    }
+    return;
+  }
   const copy = e.target.closest("[data-copy]");
   if (!copy) return;
   try {

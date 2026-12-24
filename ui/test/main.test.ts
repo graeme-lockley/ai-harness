@@ -159,6 +159,39 @@ describe("project panel wiring", () => {
     expect($("chat-transcript").textContent!.match(/Hello from Pi/g)).toHaveLength(1);
   });
 
+  test("a long thought clamps in Chat and its toggle flips Show more / Show less", async () => {
+    const ws = live.find((s) => s.path === "/ws/session")!;
+    ws.onopen?.();
+    ws.push({
+      type: "entry",
+      ts: "2026-12-24T04:02:02Z",
+      data: {
+        entry: {
+          at: "2026-12-24T04:02:02Z",
+          kind: "thinking",
+          text: "**first** line\nsecond line\nthird line\nfourth line",
+        },
+      },
+    });
+    await settle();
+    const bubble = $("chat-transcript").querySelector(".thought-body")!;
+    expect(bubble.className).toBe("thought-body prose clamped");
+    const toggle = $("chat-transcript").querySelector(".thought-toggle") as HTMLButtonElement;
+    expect(toggle.textContent).toBe("Show more");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(bubble.innerHTML).toContain("<strong>first</strong>");
+
+    toggle.click();
+    expect(bubble.className).toBe("thought-body prose");
+    expect(toggle.textContent).toBe("Show less");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+
+    toggle.click();
+    expect(bubble.className).toBe("thought-body prose clamped");
+    expect(toggle.textContent).toBe("Show more");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  });
+
   test("clicking a card opens its tab and shows the card, not Chat", async () => {
     (document.querySelector(`#board .card[data-id="${ACTIVE}"]`) as HTMLElement).click();
     await settle();

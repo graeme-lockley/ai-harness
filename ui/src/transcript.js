@@ -81,6 +81,17 @@ export function gutterLabel(at, startedAt) {
   return `+${formatElapsed(when - start)}`;
 }
 
+export const THOUGHT_LINES = 3;
+export const THOUGHT_CHARS = 180;
+
+// thoughtLong decides whether a thought needs a Show more toggle: more than three non-blank
+// lines or more than 180 characters (about three lines in the panel).
+export function thoughtLong(text) {
+  const s = String(text ?? "");
+  const lines = s.split("\n").filter((line) => line.trim() !== "").length;
+  return lines > THOUGHT_LINES || s.length > THOUGHT_CHARS;
+}
+
 // nearBottom is the follow threshold: within one short control of the bottom counts as pinned.
 export function nearBottom(scrollTop, scrollHeight, clientHeight) {
   return scrollHeight - scrollTop - clientHeight < 40;
@@ -126,12 +137,13 @@ export function entryHTML(entry, opts = {}) {
 
   if (kind === "thinking") {
     if (!showThinking) return "";
-    const text = String(entry.text ?? "");
-    const nl = text.indexOf("\n");
-    const first = (nl < 0 ? text : text.slice(0, nl)) || "Thinking";
-    const rest = nl < 0 ? "" : text.slice(nl + 1).trim();
-    const more = rest ? `<div class="thinking-full">${esc(rest)}</div>` : "";
-    return `<div class="entry thinking">${gutter}<details class="thinking-details"><summary>${esc(first)}</summary>${more}</details></div>`;
+    const text = String(entry.text ?? "").trim();
+    if (!text) return "";
+    const clamped = thoughtLong(text);
+    const toggle = clamped
+      ? `<button class="thought-toggle" type="button" data-thought-toggle aria-expanded="false">Show more</button>`
+      : "";
+    return `<div class="entry thinking">${gutter}<div class="thought"><div class="thought-body prose${clamped ? " clamped" : ""}">${renderMarkdown(text)}</div>${toggle}</div></div>`;
   }
 
   if (kind === "tool") {

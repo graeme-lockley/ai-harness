@@ -274,12 +274,12 @@ pre#d-raw { margin: 0; font: 12px/1.45 ui-monospace, Menlo, monospace; white-spa
 .entry-main { flex: 1; min-width: 0; }
 .entry.text .entry-main { color: var(--ink); }
 .entry.text .prose { font-size: 13px; }
-.entry.thinking { color: var(--muted); }
-.entry.thinking details { flex: 1; min-width: 0; }
-.thinking-details { overflow: hidden; }
-.thinking-details summary { cursor: pointer; color: var(--muted); font-style: italic; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.thinking-details[open] summary { white-space: normal; }
-.thinking-full { margin: var(--space-1) 0 0; padding: var(--space-2) var(--space-3); border-left: 2px solid var(--hairline); color: var(--muted); font-style: italic; white-space: pre-wrap; overflow-wrap: anywhere; }
+.entry.thinking .thought { flex: 1; min-width: 0; padding: var(--space-2) var(--space-3); border-radius: var(--r-ctl); background: var(--well); }
+.thought-body.prose { color: var(--ink); }
+.thought-body.clamped { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.thought-body.prose > :last-child { margin-bottom: 0; }
+.thought .prose code { background: var(--card); }
+.thought-toggle { margin-top: var(--space-1); padding: 0; border: 0; background: transparent; color: var(--muted); font-size: 11px; cursor: pointer; }
 .tool-row { display: flex; align-items: center; gap: var(--space-2); min-width: 0; white-space: nowrap; }
 summary.tool-row { list-style: none; cursor: pointer; margin: -2px -6px; padding: 2px 6px; border-radius: var(--r-ctl); }
 summary.tool-row::-webkit-details-marker { display: none; }

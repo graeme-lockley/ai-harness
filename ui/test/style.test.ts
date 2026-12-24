@@ -204,7 +204,13 @@ describe("run timeline and terminal", () => {
     expect(decl(".gutter", "color")).toBe("var(--faint)");
     expect(decl(".gutter", "font-variant-numeric")).toBe("tabular-nums");
     expect(decl(".entry.text .entry-main", "color")).toBe("var(--ink)");
-    expect(decl(".entry.thinking", "color")).toBe("var(--muted)");
+    expect(decl(".entry.thinking .thought", "background")).toBe("var(--well)");
+    expect(decl(".entry.thinking .thought", "border-radius")).toBe("var(--r-ctl)");
+    expect(decl(".thought-body.prose", "color")).toBe("var(--ink)");
+    expect(decl(".thought-body.clamped", "-webkit-line-clamp")).toBe("3");
+    expect(decl(".thought-body.clamped", "overflow")).toBe("hidden");
+    expect(decl(".thought .prose code", "background")).toBe("var(--card)");
+    expect(decl(".thought-toggle", "color")).toBe("var(--muted)");
     expect(decl(".entry.tool.failed .tool-row", "color")).toBe("var(--rust)");
     expect(decl(".tool-state.ok", "color")).toBe("var(--moss)");
     expect(decl(".tool-state.bad", "color")).toBe("var(--rust)");
@@ -239,8 +245,8 @@ describe("run timeline and terminal", () => {
     expect(decl(".tool-arg", "text-overflow")).toBe("ellipsis");
     expect(decl("summary.tool-row", "cursor")).toBe("pointer");
     expect(decl("summary.tool-row:hover", "background")).toBe("var(--well)");
-    expect(decl(".thinking-details summary", "text-overflow")).toBe("ellipsis");
-    expect(decl(".thinking-details[open] summary", "white-space")).toBe("normal");
+    expect(rules.has(".thinking-details")).toBe(false);
+    expect(rules.has(".thinking-full")).toBe(false);
   });
 
   test("terminal output and ANSI classes map to tokens, never literals", () => {

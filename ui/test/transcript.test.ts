@@ -8,6 +8,9 @@ import {
   logBodyClass,
   nearBottom,
   relPath,
+  THOUGHT_CHARS,
+  THOUGHT_LINES,
+  thoughtLong,
   toolIcon,
   transcriptHTML,
 } from "../src/transcript";
@@ -143,17 +146,42 @@ describe("entryHTML", () => {
     expect(bare).not.toContain("gutter");
   });
 
-  test("renders thinking collapsed to its first line and honours the filter", () => {
-    const html = entryHTML({ at: START, kind: "thinking", text: "first line\nsecond <line>" }, opts);
-    expect(html).toContain("entry thinking");
-    expect(html).toContain("<details");
-    expect(html).not.toContain("<details open");
-    expect(html).toContain("<summary>first line</summary>");
-    expect(html).toContain(`<div class="thinking-full">second &lt;line&gt;</div>`);
-    expect(html).not.toContain("first line</div>");
-    expect(entryHTML({ kind: "thinking", text: "one paragraph" }, opts)).not.toContain("thinking-full");
+  test("thoughtLong is a three-line or 180-character heuristic", () => {
+    expect(THOUGHT_LINES).toBe(3);
+    expect(THOUGHT_CHARS).toBe(180);
+    expect(thoughtLong("short one liner")).toBe(false);
+    expect(thoughtLong("a\nb\nc")).toBe(false);
+    expect(thoughtLong("a\nb\nc\n")).toBe(false);
+    expect(thoughtLong("x".repeat(180))).toBe(false);
+    expect(thoughtLong("a\nb\nc\nd")).toBe(true);
+    expect(thoughtLong("x".repeat(181))).toBe(true);
+    expect(thoughtLong("a\n\n\nb\nc\n")).toBe(false);
+    expect(thoughtLong(null)).toBe(false);
+    expect(thoughtLong(undefined)).toBe(false);
+  });
+
+  test("renders thoughts as sanitised markdown bubbles with a clamp toggle", () => {
+    const short = entryHTML({ at: START, kind: "thinking", text: "**bold** \`code\`\n- item" }, opts);
+    expect(short).toContain("entry thinking");
+    expect(short).toContain(`<div class="thought"><div class="thought-body prose">`);
+    expect(short).toContain("<strong>bold</strong>");
+    expect(short).toContain("<code>code</code>");
+    expect(short).toContain("<li>item</li>");
+    expect(short).not.toContain("clamped");
+    expect(short).not.toContain("data-thought-toggle");
+    expect(short).toContain(`<span class="gutter" title="`);
+    expect(short).toContain(">+0s</span>");
+
+    const long = entryHTML({ at: START, kind: "thinking", text: "line one\nline two\nline three\nline four" }, opts);
+    expect(long).toContain(`class="thought-body prose clamped"`);
+    expect(long).toContain(`<button class="thought-toggle" type="button" data-thought-toggle aria-expanded="false">Show more</button>`);
+
+    const hostile = entryHTML({ kind: "thinking", text: "safe <script>alert(1)</script>" }, opts);
+    expect(hostile).not.toContain("<script");
+    expect(hostile).toContain("safe");
+
+    expect(entryHTML({ kind: "thinking", text: "   \n  " }, opts)).toBe("");
     expect(entryHTML({ kind: "thinking", text: "x" }, { showThinking: false })).toBe("");
-    expect(entryHTML({ kind: "thinking", text: "" }, opts)).toContain("<summary>Thinking</summary>");
   });
 
   test("renders a running tool with icon, name, key argument and spinner", () => {

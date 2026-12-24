@@ -215,6 +215,11 @@ describe("chatEntryHTML and truncatedRow", () => {
     });
     expect(toolHtml).toContain('class="entry tool');
     expect(toolHtml).toContain("echo hi");
+
+    const thoughtHtml = chatEntryHTML({ kind: "thinking", text: "**plan** the \`work\`" });
+    expect(thoughtHtml).toContain("thought-body prose");
+    expect(thoughtHtml).toContain("<strong>plan</strong>");
+    expect(thoughtHtml).toContain("<code>work</code>");
   });
 
   test("renders user entry with mention chips resolved against cardIndex", () => {
