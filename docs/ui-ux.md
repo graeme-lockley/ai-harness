@@ -728,6 +728,14 @@ the UI gate.
   and opens the panel. Closing pauses nothing: Pi keeps working, unsaved
   buffers and open tabs stay. Reopening restores width, tabs and the active
   tab. Default for a project that has never opened the panel is **closed**.
+- **Closing focuses the most recently viewed tab.** Closing the active tab moves
+  focus to the most recently activated tab that is still open — the tab viewed
+  before it, and so on — rather than a positional neighbour, so closing a file tab
+  after viewing Chat returns to Chat and the panel never goes blank. Closing a
+  background tab leaves the active tab alone. The history is held in memory only
+  (`state.mru`, maintained by `touchMru` from `ui/src/tabs.js`, which `closeTab`
+  also consults); it is not persisted, so the saved `active` remains the sole
+  focus across reloads.
 - **Full-size board and zoom controls.** The panel never narrows columns,
   folds empty ones, or changes card faces; it just takes its flex width beside
   the board, and closing it gives the board that space back. `main#board` is
