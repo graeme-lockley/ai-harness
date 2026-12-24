@@ -779,6 +779,18 @@ describe("operator bubble", () => {
     );
     expect(contrast(PALETTE["--ink"], PALETTE["--well"])).toBeGreaterThanOrEqual(4.5);
   });
+
+  test("the file mention chip takes ink inside the pine bubble", () => {
+    expect(decl(".entry.chat-user .chat-bubble .mention-chip.file", "color")).toBe("var(--ink)");
+    expect(decl(".mention-chip.file", "background")).toBe("var(--well)");
+    expect(specificity(".entry.chat-user .chat-bubble .mention-chip.file")).toBeGreaterThan(
+      specificity(".mention-chip.file"),
+    );
+    expect(contrast(PALETTE["--ink"], PALETTE["--well"])).toBeGreaterThanOrEqual(4.5);
+    expect(decl(".mention-chip.card", "background")).toBe("var(--pine-soft)");
+    expect(decl(".mention-chip.card", "color")).toBe("var(--pine)");
+    expect(contrast(PALETTE["--pine"], PALETTE["--pine-soft"])).toBeGreaterThanOrEqual(4.5);
+  });
 });
 
 describe("css contract helpers", () => {

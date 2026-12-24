@@ -544,6 +544,7 @@ kbd { padding: 1px 6px; font: 12px ui-monospace, SFMono-Regular, Menlo, monospac
 .mention-chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border-radius: var(--r-ctl); font-size: 12px; line-height: 1.4; vertical-align: baseline; text-decoration: none; }
 .mention-chip.card { background: var(--pine-soft); color: var(--pine); }
 .mention-chip.file { background: var(--well); color: var(--muted); }
+.entry.chat-user .chat-bubble .mention-chip.file { color: var(--ink); }
 .mention-chip .icon { vertical-align: -2px; }
 .tool-card-link { display: inline-flex; align-items: center; padding: 0 4px; border-radius: var(--r-ctl); background: var(--pine-soft); color: var(--pine); font-size: 11px; text-decoration: none; font-variant-numeric: tabular-nums; }
 
