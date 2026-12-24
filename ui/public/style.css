@@ -487,6 +487,9 @@ kbd { padding: 1px 6px; font: 12px ui-monospace, SFMono-Regular, Menlo, monospac
 .tool-group-label:hover { color: var(--ink); }
 .tool-group-rows { display: flex; flex-direction: column; gap: 6px; margin-top: var(--space-1); padding-left: var(--space-2); border-left: 1px solid var(--hairline); }
 .turn-answer { min-width: 0; }
+.answer-actions { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-1); font-size: 11px; }
+.answer-copy, .answer-open-card { font-size: 11px; color: var(--muted); background: none; border: 1px solid transparent; padding: 1px 4px; cursor: pointer; text-decoration: none; font-family: inherit; }
+.answer-copy:hover, .answer-open-card:hover { color: var(--pine); border-color: var(--hairline); border-radius: var(--r-ctl); }
 .turn-answer.streaming::after { content: "▍"; color: var(--pine); margin-left: 2px; }
 .turn-live-row { display: flex; align-items: flex-start; gap: var(--space-2); }
 .turn-live-steps { flex: 1; min-width: 0; }

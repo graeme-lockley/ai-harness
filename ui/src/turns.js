@@ -2,7 +2,7 @@
 // current render options and returns the whole conversation model; `main.js` never groups
 // entries itself.
 import { formatElapsed } from "./elapsed";
-import { esc } from "./html";
+import { depMatch, esc } from "./html";
 import { formatStamp } from "./runs";
 import { entryHTML, keyArg, toolExit, toolVerb } from "./transcript";
 
@@ -228,6 +228,30 @@ function headerHTML(turn, model) {
   return `<div class="turn-head">${bits.join(` <span class="turn-sep">·</span> `)}</div>`;
 }
 
+// answerCardId finds the first card id or unique prefix named in an answer that resolves in the
+// board index, so the answer can offer Open card without guessing.
+export function answerCardId(md, index = new Map()) {
+  const text = String(md ?? "");
+  const re = /\b([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})?|[0-9a-fA-F]{8,32})\b/g;
+  for (const match of text.matchAll(re)) {
+    const [resolved] = depMatch(match[1], index);
+    if (resolved) return resolved;
+  }
+  return "";
+}
+
+// answerActionsHTML renders an answer's Copy action and, when the answer names a known card,
+// its Open card link.
+export function answerActionsHTML(text, cardIndex = new Map()) {
+  const raw = String(text ?? "");
+  if (!raw) return "";
+  const cardId = answerCardId(raw, cardIndex);
+  const open = cardId
+    ? ` <a class="answer-open-card" href="#card/${esc(cardId)}" data-id="${esc(cardId)}">Open card</a>`
+    : "";
+  return `<div class="answer-actions"><button class="answer-copy" type="button" data-copy-answer="${esc(raw)}">Copy</button>${open}</div>`;
+}
+
 // turnHTML renders one completed turn: optional operator bubble, a quiet Pi header, folded work
 // with its summary, and the answer below. All transcript rows drop the time gutter.
 export function turnHTML(turn, opts = {}) {
@@ -251,7 +275,8 @@ export function turnHTML(turn, opts = {}) {
         .map((entry) => entryHTML(entry, { ...entryOpts, showGutter: false }))
         .join("")
     : "";
-  const answer = answers ? `<div class="turn-answer">${answers}</div>` : "";
+  const actions = answerActionsHTML(answerText(turn), entryOpts.cardIndex);
+  const answer = answers ? `<div class="turn-answer">${answers}${actions}</div>` : "";
   return `<div class="entry turn">${bubble}<div class="turn-reply">${head}${work}${answer}</div></div>`;
 }
 
@@ -289,6 +314,7 @@ export function liveTurnHTML(turn, opts = {}) {
         .map((entry) => entryHTML(entry, { ...entryOpts, showGutter: false }))
         .join("")
     : "";
-  const answer = answers ? `<div class="turn-answer streaming">${answers}</div>` : "";
+  const actions = answerActionsHTML(answerText(turn), entryOpts.cardIndex);
+  const answer = answers ? `<div class="turn-answer streaming">${answers}${actions}</div>` : "";
   return `<div class="entry turn live">${bubble}<div class="turn-reply">${head}${live}${answer}</div></div>`;
 }

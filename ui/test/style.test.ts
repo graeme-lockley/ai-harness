@@ -731,4 +731,14 @@ describe("focus, palette and confirmations", () => {
     expect(decl(".turn-answer.streaming::after", "color")).toBe("var(--pine)");
     expect(decl(".turn-stop", "flex")).toBe("none");
   });
+
+  test("answer actions stay quiet until hovered", () => {
+    expect(decl(".answer-actions", "display")).toBe("flex");
+    expect(decl(".answer-actions", "gap")).toBe("var(--space-2)");
+    expect(decl(".answer-copy", "color")).toBe("var(--muted)");
+    expect(decl(".answer-copy", "font-size")).toBe("11px");
+    expect(decl(".answer-open-card", "text-decoration")).toBe("none");
+    expect(decl(".answer-copy:hover", "color")).toBe("var(--pine)");
+    expect(decl(".answer-copy:hover", "border-radius")).toBe("var(--r-ctl)");
+  });
 });

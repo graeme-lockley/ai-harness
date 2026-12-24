@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
+  answerActionsHTML,
+  answerCardId,
   answerText,
   clockTime,
   groupHTML,
@@ -390,5 +392,52 @@ describe("liveActivity and liveTurnHTML", () => {
     expect(html).not.toContain("turn-answer");
     expect(html).not.toContain("chat-user");
     expect(liveTurnHTML(null as any)).toBe("");
+  });
+});
+
+describe("answer actions", () => {
+  const index = new Map([
+    ["9b41c6e2-336a-4f5a-911d-4df84063e656", { title: "Talk to the project session" }],
+    ["4f8496df-1111-2222-3333-444444444444", { title: "Stuck card" }],
+  ]);
+
+  test("finds a named card by full id or unique prefix and ignores unresolved tokens", () => {
+    expect(answerCardId("Root cause 9b41c6e2-336a-4f5a-911d-4df84063e656 and more", index)).toBe("9b41c6e2-336a-4f5a-911d-4df84063e656");
+    expect(answerCardId("See 4f8496df for details", index)).toBe("4f8496df-1111-2222-3333-444444444444");
+    expect(answerCardId("No card here 12345678", index)).toBe("");
+    expect(answerCardId("", index)).toBe("");
+    expect(answerCardId(null as any)).toBe("");
+    const ambiguous = new Map([
+      ["4f8496df-1111-2222-3333-444444444444", { title: "a" }],
+      ["4f8496df-aaaa-bbbb-cccc-dddddddddddd", { title: "b" }],
+    ]);
+    expect(answerCardId("See 4f8496df", ambiguous)).toBe("");
+  });
+
+  test("renders Copy and, only when a card is named, Open card with escaped raw text", () => {
+    expect(answerActionsHTML("")).toBe("");
+    const plain = answerActionsHTML('Say "hi"\nnext', index);
+    expect(plain).toContain('data-copy-answer="Say &quot;hi&quot;\nnext">Copy</button>');
+    expect(plain).not.toContain("Open card");
+    const card = answerActionsHTML("Fixed 4f8496df", index);
+    expect(card).toContain(">Copy</button>");
+    expect(card).toContain('<a class="answer-open-card" href="#card/4f8496df-1111-2222-3333-444444444444" data-id="4f8496df-1111-2222-3333-444444444444">Open card</a>');
+  });
+
+  test("turnHTML and liveTurnHTML include answer actions with the board index", () => {
+    const turn = turnsOf([
+      { at: "2026-12-24T04:00:00Z", kind: "user", text: "why" },
+      { at: "2026-12-24T04:00:01Z", kind: "text", text: "Card 4f8496df is stuck" },
+      { at: "2026-12-24T04:00:02Z", kind: "settled" },
+    ])[0];
+    expect(turnHTML(turn, { cardIndex: index })).toContain("answer-open-card");
+    expect(turnHTML(turn, { cardIndex: index })).toContain('data-copy-answer="Card 4f8496df is stuck"');
+    expect(turnHTML(turn, {})).toContain("answer-copy");
+    expect(turnHTML(turn, {})).not.toContain("answer-open-card");
+    const live = turnsOf([
+      { at: "2026-12-24T04:00:00Z", kind: "user", text: "why" },
+      { at: "2026-12-24T04:00:01Z", kind: "text", text: "Card 4f8496df is stuck" },
+    ])[0];
+    expect(liveTurnHTML(live, { cardIndex: index, now: Date.parse("2026-12-24T04:00:05Z") })).toContain("answer-open-card");
   });
 });

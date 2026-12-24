@@ -396,6 +396,35 @@ describe("project panel wiring", () => {
     expect($("chat-transcript").querySelector(".turn-aborted")!.textContent).toBe("aborted");
   });
 
+  test("an answer offers Copy of its raw prose and Open card when it names a card", async () => {
+    const ws = live.find((s) => s.path === "/ws/session")!;
+    ws.onopen?.();
+    const raw = `Card ${ACTIVE} is stuck because the navigator overflowed.`;
+    ws.push({ type: "status", ts: "2026-12-24T04:12:00Z", data: { project: PROJECT, live: true, busy: false, model: "reasoning", branch: "main", dirty: 0, files: [] } });
+    ws.push({ type: "entry", ts: "2026-12-24T04:12:00Z", data: { entry: { at: "2026-12-24T04:12:00Z", kind: "user", text: "why is it stuck?", mode: "prompt" } } });
+    ws.push({ type: "entry", ts: "2026-12-24T04:12:01Z", data: { entry: { at: "2026-12-24T04:12:01Z", kind: "text", text: raw } } });
+    ws.push({ type: "entry", ts: "2026-12-24T04:12:02Z", data: { entry: { at: "2026-12-24T04:12:02Z", kind: "settled" } } });
+    await settle();
+
+    const answer = $("chat-transcript").querySelector(".turn-answer")!;
+    const copy = answer.querySelector("[data-copy-answer]") as HTMLButtonElement;
+    expect(copy.textContent).toBe("Copy");
+    const open = answer.querySelector(".answer-open-card") as HTMLAnchorElement;
+    expect(open.textContent).toBe("Open card");
+    expect(open.getAttribute("href")).toBe(`#card/${ACTIVE}`);
+
+    copied.length = 0;
+    copy.click();
+    await settle();
+    expect(copied).toEqual([raw]);
+    expect($("notice").textContent).toBe("Copied.");
+
+    open.click();
+    await settle();
+    expect(selected()).toEqual([ACTIVE]);
+    await clickTab("chat");
+  });
+
   test("clicking a card opens its tab and shows the card, not Chat", async () => {
     (document.querySelector(`#board .card[data-id="${ACTIVE}"]`) as HTMLElement).click();
     await settle();
