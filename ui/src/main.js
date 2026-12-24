@@ -26,7 +26,8 @@ import { icon } from "./icons";
 import { clampWidth, defaultPanel, loadPanel, savePanel } from "./panel";
 import { anchoredScroll, clampZoom, fitZoom, loadZoom, saveZoom, stepZoom, wheelZoom, zoomHTML } from "./zoom";
 import { NAV_SIZE, clickScroll, contentBounds, defaultNavigator, dragScroll, loadNavigator, navigatorSVG, navigatorToggleHTML, panBy, saveNavigator, viewportRect, wholeBoardVisible } from "./navigator";
-import { closeTab as closeTabModel, openTab, panelTabs, reorderTabs, restoreTabs, tabKind, tabModel, tabStripHTML, tabsToIds } from "./tabs";
+import { CLOSED_ID, closeTab as closeTabModel, openTab, panelTabs, reorderTabs, restoreTabs, tabKind, tabModel, tabStripHTML, tabsToIds } from "./tabs";
+import { closedBodyHTML, closedCount, closedShellHTML } from "./closed";
 import { defaultTreeState, toggleExpand, setChildren, setLoading, defaultChangesState, filesBodyHTML, filesShellHTML } from "./files";
 import { defaultTabState, extOf, fileTabHTML, isRasterImage, languageFor, modeFor, tabReduce } from "./filetab";
 import { matchAndSort, quickopenHTML, rank, walk } from "./quickopen";
@@ -79,6 +80,8 @@ const state = {
   changesState: defaultChangesState(),
   fileTabs: new Map(), // path -> defaultTabState
   activeEditors: new Map(), // path -> editorController
+  closedQuery: "",
+  closedPositions: new Map(), // closed card id -> "column/sub" for flash on move
   quickopenOpen: false,
   quickopenPaths: [],
   quickopenHits: [],
@@ -164,6 +167,8 @@ async function selectBoard({ project, board }) {
   state.tabs = new Map();
   state.fileTabs = new Map();
   state.activeEditors.clear();
+  state.closedQuery = "";
+  state.closedPositions = new Map();
   state.activeTab = null;
   state.tab = "plan";
   state.panel = loadPanel(localStorage, project);
@@ -174,6 +179,8 @@ async function selectBoard({ project, board }) {
   $("files-tab").hidden = true;
   $("file-tab").hidden = true;
   $("chat-tab").hidden = true;
+  $("closed-tab").hidden = true;
+  $("closed-tab").innerHTML = "";
   // Restore draft for this project
   const input = $("chat-input");
   if (input) input.value = loadDraft(project, localStorage);
@@ -241,6 +248,8 @@ function applyBoard(board) {
 
   if (pendingRestore) restoreProjectTabs();
   renderBoard();
+  renderStrip();
+  if (isClosedTab(state.activeTab)) renderClosedTab();
   if (state.activeTab && activeState() && !activeState().editing) refreshCard();
 
   // Detect card pulses from session tool touches
@@ -285,7 +294,7 @@ function restoreProjectTabs() {
   const { ids, active } = pendingRestore;
   pendingRestore = null;
   const card = (id) => state.index.get(id) && { kind: "card", title: state.index.get(id).title };
-  const r = restoreTabs(ids, active, card);
+  const r = restoreTabs(ids, active, card, { closed: closedCount(state.data) });
   state.tabs = new Map();
   for (const tab of r.tabs) {
     if (tab.kind !== "card") continue;
@@ -519,6 +528,18 @@ $("board").addEventListener("click", (e) => {
   if (el) openCard(el.dataset.id);
 });
 
+$("closed-tab").addEventListener("input", (e) => {
+  const el = e.target.closest(".closed-filter-input");
+  if (!el) return;
+  state.closedQuery = el.value;
+  renderClosedTab();
+});
+
+$("closed-tab").addEventListener("click", (e) => {
+  const el = e.target.closest(".card");
+  if (el) openCard(el.dataset.id);
+});
+
 $("board").addEventListener("mouseover", (e) => {
   const el = e.target.closest(".card");
   if (el && !el.contains(e.relatedTarget)) {
@@ -632,6 +653,10 @@ function isFilesTab(id) {
   return id === "files";
 }
 
+function isClosedTab(id) {
+  return id === CLOSED_ID;
+}
+
 function isFileTab(id) {
   return !!id && id !== "files" && state.fileTabs.has(id);
 }
@@ -641,11 +666,15 @@ function activeState() {
 }
 
 function tabModels() {
-  return panelTabs(state.panel.tabIds, (id) => {
-    if (state.fileTabs.has(id)) return { kind: "file" };
-    const t = state.tabs.get(id);
-    return t ? { kind: "card", title: t.title || state.index.get(id)?.title || "" } : null;
-  });
+  return panelTabs(
+    state.panel.tabIds,
+    (id) => {
+      if (state.fileTabs.has(id)) return { kind: "file" };
+      const t = state.tabs.get(id);
+      return t ? { kind: "card", title: t.title || state.index.get(id)?.title || "" } : null;
+    },
+    { closed: closedCount(state.data) },
+  );
 }
 
 function tabCues() {
@@ -907,9 +936,17 @@ function renderActiveTab() {
   $("chat-tab").hidden = true;
   $("files-tab").hidden = true;
   $("file-tab").hidden = true;
+  $("closed-tab").hidden = true;
 
   if (!activeId) {
     renderStrip();
+    return;
+  }
+
+  if (isClosedTab(activeId)) {
+    $("closed-tab").hidden = false;
+    renderStrip();
+    renderClosedTab();
     return;
   }
 
@@ -1048,6 +1085,25 @@ async function loadDiffs() {
     state.changesState.loading[p] = false;
   }));
   if (state.activeTab === "files") renderFilesTab();
+}
+
+function renderClosedTab() {
+  const el = $("closed-tab");
+  if (!el.querySelector(".closed-body")) el.innerHTML = closedShellHTML();
+  el.querySelector(".closed-body").innerHTML = closedBodyHTML({
+    cards: state.data?.closed || [],
+    query: state.closedQuery,
+    selected: state.activeTab,
+    positions: state.closedPositions,
+  });
+}
+
+// openClosedTab shows the pinned Closed tab in the panel without re-opening the board's
+// closed holding column.
+function openClosedTab() {
+  state.panel.open = true;
+  syncPanelChrome();
+  activateTab(CLOSED_ID);
 }
 
 async function openFilesTab() {
@@ -1415,6 +1471,7 @@ $("tabstrip").addEventListener("click", async (e) => {
   const id = item.dataset.id;
   const kind = tabKind(tabModels(), id);
   if (kind === "chat") focusChat();
+  else if (kind === "closed") await openClosedTab();
   else if (kind === "files") await openFilesTab();
   else if (kind === "file") await openFileTab(id);
   else if (kind === "card") await openCard(id);

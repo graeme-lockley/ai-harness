@@ -77,7 +77,7 @@ const settle = async () => {
 };
 const $ = (id: string) => document.getElementById(id)!;
 const selected = () => [...document.querySelectorAll("#tabstrip .tab-item")].filter((t) => t.getAttribute("aria-selected") === "true").map((t) => (t as HTMLElement).dataset.id);
-const shown = () => ["chat-tab", "card-tab", "files-tab", "file-tab"].filter((id) => !$(id).hidden);
+const shown = () => ["chat-tab", "card-tab", "files-tab", "file-tab", "closed-tab"].filter((id) => !$(id).hidden);
 const clickTab = async (id: string) => {
   (document.querySelector(`#tabstrip .tab-item[data-id="${id}"]`) as HTMLElement).click();
   await settle();
@@ -589,4 +589,84 @@ describe("board navigator wiring", () => {
     expect($("zoom").querySelector("button[data-nav='toggle']")?.getAttribute("aria-pressed")).toBe("true");
   });
 
+});
+
+describe("Closed tab wiring", () => {
+  const secondId = "22222222-3333-4444-5555-666666666666";
+  const reselect = async () => {
+    const select = $("board-select") as HTMLSelectElement;
+    select.value = "0";
+    select.dispatchEvent(new Event("change"));
+    await settle();
+  };
+  const input = () => $("closed-tab").querySelector(".closed-filter-input") as HTMLInputElement;
+  const filter = async (value: string) => {
+    input().value = value;
+    input().dispatchEvent(new Event("input", { bubbles: true }));
+    await settle();
+  };
+
+  test("the strip shows Closed pinned with no close button and clicking it shows only the closed tab", async () => {
+    const tab = document.querySelector('#tabstrip .tab-item[data-id="closed"]') as HTMLElement;
+    expect(tab).not.toBeNull();
+    expect(tab.classList.contains("pinned")).toBe(true);
+    expect(tab.textContent).toContain("Closed 1");
+    expect(tab.querySelector(".tab-close")).toBeNull();
+    await clickTab("closed");
+    expect(selected()).toEqual(["closed"]);
+    expect(shown()).toEqual(["closed-tab"]);
+    expect($("closed-tab").querySelector(`.card[data-id="${ID}"]`)).not.toBeNull();
+    expect($("board-canvas").querySelector(`.card[data-id="${ID}"]`)).toBeNull();
+  });
+
+  test("a non-matching filter shows No matches and clearing it brings the row back", async () => {
+    await filter("zzzz-no-such-card");
+    expect($("closed-tab").querySelector(".empty")!.textContent).toBe("No matches");
+    await filter("");
+    expect($("closed-tab").querySelector(`.card[data-id="${ID}"]`)).not.toBeNull();
+  });
+
+  test("clicking a closed row opens a normal card tab", async () => {
+    ($("closed-tab").querySelector(`.card[data-id="${ID}"]`) as HTMLElement).click();
+    await settle();
+    expect(selected()).toEqual([ID]);
+    expect(shown()).toEqual(["card-tab"]);
+    expect($("d-title").textContent).toContain(CARD.title);
+  });
+
+  test("a board push updates the Closed count without switching tabs", async () => {
+    await clickTab("closed");
+    const boardWS = live.find((s) => s.path === "/ws/board")!;
+    boardWS.push({
+      type: "board",
+      seq: 4,
+      data: { board: { ...BOARD, closed: [...BOARD.closed, { id: secondId, title: "Second closed card", priority: "normal" }] } },
+    });
+    await settle();
+    expect(document.querySelector('#tabstrip .tab-item[data-id="closed"]')!.textContent).toContain("Closed 2");
+    expect(selected()).toEqual(["closed"]);
+    expect(shown()).toEqual(["closed-tab"]);
+    expect($("closed-tab").querySelector(`.card[data-id="${secondId}"]`)).not.toBeNull();
+    boardWS.push({ type: "board", seq: 5, data: { board: BOARD } });
+    await settle();
+    expect(document.querySelector('#tabstrip .tab-item[data-id="closed"]')!.textContent).toContain("Closed 1");
+  });
+
+  test("the closed-tab click handler opens a card tab", async () => {
+    ($("closed-tab").querySelector(`.card[data-id="${ID}"]`) as HTMLElement).click();
+    await settle();
+    expect(selected()).toEqual([ID]);
+    expect(shown()).toEqual(["card-tab"]);
+    await clickTab("closed");
+  });
+
+  test("switching boards clears the closed filter", async () => {
+    await filter("no-such-card-again");
+    expect($("closed-tab").querySelector(".empty")!.textContent).toBe("No matches");
+    await reselect();
+    await clickTab("closed");
+    expect(input().value).toBe("");
+    expect($("closed-tab").querySelector(".empty")).toBeNull();
+    expect($("closed-tab").querySelector(`.card[data-id="${ID}"]`)).not.toBeNull();
+  });
 });
