@@ -764,16 +764,20 @@ describe("operator bubble", () => {
   });
 
   test("links and inline code inside the pine bubble stay legible", () => {
-    expect(decl(".entry.chat-user .chat-bubble a", "color")).toBe("var(--card)");
-    expect(decl(".entry.chat-user .chat-bubble a:hover", "color")).toBe("var(--pine-soft)");
+    expect(decl(".entry.chat-user .chat-bubble a:not(.mention-chip)", "color")).toBe(
+      "var(--card)",
+    );
+    expect(decl(".entry.chat-user .chat-bubble a:not(.mention-chip):hover", "color")).toBe(
+      "var(--pine-soft)",
+    );
     expect(decl(".entry.chat-user .chat-bubble code", "color")).toBe("var(--ink)");
     expect(proseRules.get(".prose code")?.get("background")).toBe("var(--well)");
-    expect(specificity(".entry.chat-user .chat-bubble a")).toBeGreaterThan(
+    expect(specificity(".entry.chat-user .chat-bubble a:not(.mention-chip)")).toBeGreaterThan(
       specificity(".prose a"),
     );
-    expect(specificity(".entry.chat-user .chat-bubble a:hover")).toBeGreaterThan(
-      specificity(".prose a:hover"),
-    );
+    expect(
+      specificity(".entry.chat-user .chat-bubble a:not(.mention-chip):hover"),
+    ).toBeGreaterThan(specificity(".prose a:hover"));
     expect(specificity(".entry.chat-user .chat-bubble code")).toBeGreaterThan(
       specificity(".prose code"),
     );
@@ -787,8 +791,21 @@ describe("operator bubble", () => {
       specificity(".mention-chip.file"),
     );
     expect(contrast(PALETTE["--ink"], PALETTE["--well"])).toBeGreaterThanOrEqual(4.5);
+  });
+
+  test("the card mention chip keeps pine on pine-soft inside the pine bubble", () => {
     expect(decl(".mention-chip.card", "background")).toBe("var(--pine-soft)");
     expect(decl(".mention-chip.card", "color")).toBe("var(--pine)");
+    // The bubble's anchor repaint must exclude chips, or card chips become card-on-pine-soft
+    // (1.24:1) and vanish on hover; every scoped anchor rule must carry the :not guard.
+    const bubbleAnchors = [...rules.keys()].filter((k) =>
+      k.startsWith(".entry.chat-user .chat-bubble a"),
+    );
+    expect(bubbleAnchors.length).toBe(2);
+    for (const selector of bubbleAnchors) {
+      expect(selector).toContain(":not(.mention-chip)");
+      expect(specificity(selector)).toBeGreaterThan(specificity(".mention-chip.card"));
+    }
     expect(contrast(PALETTE["--pine"], PALETTE["--pine-soft"])).toBeGreaterThanOrEqual(4.5);
   });
 });
