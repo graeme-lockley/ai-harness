@@ -25,6 +25,4 @@ and run `go generate ./api` rather than editing `api/api.gen.go`.
 - Prefer `httptest` and stubs. Do not rely on live Pi for unit coverage.
 - Assert `slog` records for every new state change. Never log credentials or card content.
 
-The **coverage gate** after build will run the script. You still write the tests; you do not
-have to run the full suite if you just changed one package — but if you know a branch is
-uncovered, fix it before you finish.
+The **coverage gate** after build runs the script with `SKIP_RUNNER=1` (Go only); `runner-test` and `ui-test` own the Bun suites and run `bun install --frozen-lockfile` before testing when their tree changed. You still write the tests; you do not have to run the full suite if you just changed one package — but if you know a branch is uncovered, fix it before you finish.

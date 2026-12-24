@@ -36,11 +36,7 @@ a path: `echo "$HARNESS_FACTS"`, never `cat` it. You are already on
 
 ## Gates (do not do their job)
 
-After you finish, the harness will run, in order: not-main, has-commits, clean-tree, gofmt,
-govet, generated-files, `./scripts/check-coverage.sh`, `go test -race`, bun test of `runner/`
-when that tree changed, `bun run test` of `ui/` when that tree changed, every commit
-Conventional with `Card: <id>`, `facts.sha == HEAD`,
-push-branch, then a card gate that every Task is ticked and Work log is non-empty.
+After you finish, the harness will run, in order: not-main, has-commits, clean-tree, gofmt, govet, generated-files, the `coverage` gate (`SKIP_RUNNER=1 ./scripts/check-coverage.sh`, Go coverage only), then `runner-test` (`bun install --frozen-lockfile` then `bun test` when `runner/` changed), then `ui-test` (`bun install --frozen-lockfile` then `bun run test` when `ui/` changed), `go test -race`, every commit Conventional with `Card: <id>`, `facts.sha == HEAD`, push-branch, then a card gate that every Task is ticked and Work log is non-empty.
 
 - You **may** run a focused `go test` for the package you just changed so you are not surprised.
   Your shell carries the harness's own `HARNESS_*` variables, which break tests that start

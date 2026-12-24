@@ -19,7 +19,7 @@ When changing Go code:
 This repo also requires **100% of lines and functions** for the TypeScript trees `runner/`
 and `ui/`, enforced by their `bunfig.toml` (`coverageThreshold = 1.0`).
 `./scripts/check-coverage.sh` runs both suites unless `SKIP_RUNNER=1`; CI runs them in the
-`runner` and `ui` jobs. The only exempt files are the DOM wiring `ui/src/main.js` and the
+`runner` and `ui` jobs. The build board's `coverage` gate sets `SKIP_RUNNER=1` (Go only), and its `runner-test` and `ui-test` gates run `bun install --frozen-lockfile` before testing when their tree changed. The only exempt files are the DOM wiring `ui/src/main.js` and the
 process wrapper `ui/server.ts` — logic belongs in tested modules (`ui/handler.ts`,
 `ui/guard.ts`, `ui/src/api.js`, …). Ship tests with TypeScript changes too.
 

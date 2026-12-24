@@ -11,6 +11,8 @@ This project requires **100% statement coverage** on every Go change. Generated 
 files are excluded by `scripts/check-coverage.sh`; hand-written code is not. Change
 `docs/api/openapi.yaml` and run `go generate ./api` rather than editing `api/api.gen.go`.
 
+The build board's `coverage` gate sets `SKIP_RUNNER=1` (Go only), and its `runner-test` and `ui-test` gates run `bun install --frozen-lockfile` before testing when their tree changed.
+
 ## Required before done
 
 1. Tests ship in the same change as the code.
