@@ -10,5 +10,5 @@ if ! command -v bun >/dev/null; then
   echo "runner/ changed but bun is not on PATH" >&2
   exit 1
 fi
-(cd runner && bun test)
+(cd runner && bun install --frozen-lockfile && bun test)
 echo "runner tests ok"
