@@ -271,6 +271,78 @@ func (e ColumnPublish) Valid() bool {
 	}
 }
 
+// Defines values for ColumnDefinitionActionType.
+const (
+	ColumnDefinitionActionTypeAgent   ColumnDefinitionActionType = "agent"
+	ColumnDefinitionActionTypeCommand ColumnDefinitionActionType = "command"
+	ColumnDefinitionActionTypeHuman   ColumnDefinitionActionType = "human"
+)
+
+// Valid indicates whether the value is a known member of the ColumnDefinitionActionType enum.
+func (e ColumnDefinitionActionType) Valid() bool {
+	switch e {
+	case ColumnDefinitionActionTypeAgent:
+		return true
+	case ColumnDefinitionActionTypeCommand:
+		return true
+	case ColumnDefinitionActionTypeHuman:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ColumnDefinitionGateType.
+const (
+	ColumnDefinitionGateTypeCard    ColumnDefinitionGateType = "card"
+	ColumnDefinitionGateTypeCommand ColumnDefinitionGateType = "command"
+	ColumnDefinitionGateTypeHuman   ColumnDefinitionGateType = "human"
+	ColumnDefinitionGateTypeLlm     ColumnDefinitionGateType = "llm"
+)
+
+// Valid indicates whether the value is a known member of the ColumnDefinitionGateType enum.
+func (e ColumnDefinitionGateType) Valid() bool {
+	switch e {
+	case ColumnDefinitionGateTypeCard:
+		return true
+	case ColumnDefinitionGateTypeCommand:
+		return true
+	case ColumnDefinitionGateTypeHuman:
+		return true
+	case ColumnDefinitionGateTypeLlm:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ColumnDefinitionPublishType.
+const (
+	ColumnDefinitionPublishTypeAgent   ColumnDefinitionPublishType = "agent"
+	ColumnDefinitionPublishTypeCommand ColumnDefinitionPublishType = "command"
+	ColumnDefinitionPublishTypeHuman   ColumnDefinitionPublishType = "human"
+	ColumnDefinitionPublishTypeKeep    ColumnDefinitionPublishType = "keep"
+	ColumnDefinitionPublishTypeLand    ColumnDefinitionPublishType = "land"
+)
+
+// Valid indicates whether the value is a known member of the ColumnDefinitionPublishType enum.
+func (e ColumnDefinitionPublishType) Valid() bool {
+	switch e {
+	case ColumnDefinitionPublishTypeAgent:
+		return true
+	case ColumnDefinitionPublishTypeCommand:
+		return true
+	case ColumnDefinitionPublishTypeHuman:
+		return true
+	case ColumnDefinitionPublishTypeKeep:
+		return true
+	case ColumnDefinitionPublishTypeLand:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for HealthStatus.
 const (
 	HealthStatusOk          HealthStatus = "ok"
@@ -838,8 +910,13 @@ type CardRuns struct {
 type Column struct {
 	// Action Action type; absent when the column has no action
 	Action ColumnAction `json:"action,omitempty"`
-	Doing  []CardRef    `json:"doing"`
-	Done   []CardRef    `json:"done"`
+
+	// Definition A column's full definition as loaded from the board file: its prose description, action,
+	// gates, publish rule, rework rule and successors. `gates` and `next` are always arrays
+	// (`[]` when empty); every other member is omitted when undeclared.
+	Definition ColumnDefinition `json:"definition"`
+	Doing      []CardRef        `json:"doing"`
+	Done       []CardRef        `json:"done"`
 
 	// Full The column holds `wip` cards across its four sub-columns, so nothing more can enter it
 	Full bool `json:"full"`
@@ -865,6 +942,158 @@ type ColumnAction string
 
 // ColumnPublish Publish type; absent means keep
 type ColumnPublish string
+
+// ColumnDefinition A column's full definition as loaded from the board file: its prose description, action,
+// gates, publish rule, rework rule and successors. `gates` and `next` are always arrays
+// (`[]` when empty); every other member is omitted when undeclared.
+type ColumnDefinition struct {
+	// Action The work a column performs, as declared in the board file.
+	Action *ColumnDefinitionAction `json:"action,omitempty"`
+
+	// Description Free-form prose explaining what happens in this column; absent when undeclared
+	Description string `json:"description,omitempty"`
+
+	// Gates Gates in run order; always an array, `[]` when the column has none
+	Gates []ColumnDefinitionGate `json:"gates"`
+
+	// Next Successor rows in declared order; always an array, `[]` when undeclared
+	Next []ColumnDefinitionNext `json:"next"`
+
+	// Publish The rule that turns a done card into a published card.
+	Publish *ColumnDefinitionPublish `json:"publish,omitempty"`
+
+	// Rework Where an exhausted failure goes instead of failing in place.
+	Rework *ColumnDefinitionRework `json:"rework,omitempty"`
+}
+
+// ColumnDefinitionAction The work a column performs, as declared in the board file.
+type ColumnDefinitionAction struct {
+	// Attempts Declared attempt count; 0 is undeclared and behaves as 1
+	Attempts int `json:"attempts,omitempty"`
+
+	// Budget Agent time budget such as `45m`; absent when undeclared
+	Budget string `json:"budget,omitempty"`
+
+	// Description Free-form prose explaining the action; absent when undeclared
+	Description string `json:"description,omitempty"`
+
+	// Escalation Model ladder for an agent action; absent when no ladder is declared
+	Escalation []ColumnDefinitionEscalation `json:"escalation,omitempty"`
+
+	// Prompt Prompt file path for an agent action; absent when undeclared
+	Prompt string `json:"prompt,omitempty"`
+
+	// Run Command line for a command action; absent when undeclared
+	Run string `json:"run,omitempty"`
+
+	// Timeout Command timeout such as `10m`; absent when undeclared
+	Timeout string `json:"timeout,omitempty"`
+
+	// Type Action kind
+	Type ColumnDefinitionActionType `json:"type"`
+}
+
+// ColumnDefinitionActionType Action kind
+type ColumnDefinitionActionType string
+
+// ColumnDefinitionEscalation One rung of an agent action's model ladder.
+type ColumnDefinitionEscalation struct {
+	// Attempts Attempts spent on this rung; absent or 0 behaves as 1
+	Attempts int `json:"attempts,omitempty"`
+
+	// Description Free-form prose explaining this rung; absent when undeclared
+	Description string `json:"description,omitempty"`
+
+	// Model Model name for this rung
+	Model string `json:"model"`
+}
+
+// ColumnDefinitionGate One gate in a column's run order.
+type ColumnDefinitionGate struct {
+	// Description Free-form prose explaining the gate's purpose; absent when undeclared
+	Description string `json:"description,omitempty"`
+
+	// Id Gate id, unique within the column
+	Id string `json:"id"`
+
+	// Model Model name for an llm gate; absent when undeclared
+	Model string `json:"model,omitempty"`
+
+	// Prompt Prompt file path for an llm or human gate; absent when undeclared
+	Prompt string `json:"prompt,omitempty"`
+
+	// Require What a `card` gate demands of the card; every list is always an array.
+	Require *ColumnDefinitionRequire `json:"require,omitempty"`
+
+	// Run Command line for a command gate; absent when undeclared
+	Run string `json:"run,omitempty"`
+
+	// Timeout Command timeout such as `10m`; absent when undeclared
+	Timeout string `json:"timeout,omitempty"`
+
+	// Type Gate kind
+	Type ColumnDefinitionGateType `json:"type"`
+}
+
+// ColumnDefinitionGateType Gate kind
+type ColumnDefinitionGateType string
+
+// ColumnDefinitionNext One successor row from a column.
+type ColumnDefinitionNext struct {
+	// Column Target column id
+	Column string `json:"column"`
+
+	// When Predicate served verbatim; the predicate language is not settled
+	When string `json:"when,omitempty"`
+}
+
+// ColumnDefinitionPublish The rule that turns a done card into a published card.
+type ColumnDefinitionPublish struct {
+	// Description Free-form prose explaining the publish rule; absent when undeclared
+	Description string `json:"description,omitempty"`
+
+	// Prompt Prompt file path for an agent or human publish; absent when undeclared
+	Prompt string `json:"prompt,omitempty"`
+
+	// Run Command line for a command publish; absent when undeclared
+	Run string `json:"run,omitempty"`
+
+	// Timeout Command timeout such as `10m`; absent when undeclared
+	Timeout string `json:"timeout,omitempty"`
+
+	// Type Publish kind
+	Type ColumnDefinitionPublishType `json:"type"`
+}
+
+// ColumnDefinitionPublishType Publish kind
+type ColumnDefinitionPublishType string
+
+// ColumnDefinitionRequire What a `card` gate demands of the card; every list is always an array.
+type ColumnDefinitionRequire struct {
+	// Checklists Checklist sections whose boxes must all be ticked
+	Checklists []string `json:"checklists"`
+
+	// Closed List fields whose named cards must be closed
+	Closed []string `json:"closed"`
+
+	// Fields Template fields that must be present
+	Fields []string `json:"fields"`
+
+	// Resolved List fields whose entries must resolve to exactly one existing card
+	Resolved []string `json:"resolved"`
+
+	// Sections Card body sections that must be present
+	Sections []string `json:"sections"`
+}
+
+// ColumnDefinitionRework Where an exhausted failure goes instead of failing in place.
+type ColumnDefinitionRework struct {
+	// Column Target column id
+	Column string `json:"column"`
+
+	// Limit Effective retry limit; a missing or zero declared limit defaults to 1
+	Limit int `json:"limit"`
+}
 
 // Error defines model for Error.
 type Error struct {
@@ -1635,6 +1864,9 @@ type ClientInterface interface {
 	// clone (at registration and after each pull). An invalid board is reported with
 	// `state: invalid` and its errors; it does not hide the others.
 	//
+	// Each column carries its full `definition` (its prose description, action, gates, publish,
+	// rework and next) as loaded from the board file.
+	//
 	// `seq` is the store's change counter as read before the snapshot. A client that follows the
 	// board stream subscribes with `since` set to it, so no change between the two is missed.
 	//
@@ -2119,6 +2351,9 @@ func (c *Client) SetAgents(ctx context.Context, body SetAgentsJSONRequestBody, r
 // lists, highest priority first. Boards are as last loaded from the project's definition
 // clone (at registration and after each pull). An invalid board is reported with
 // `state: invalid` and its errors; it does not hide the others.
+//
+// Each column carries its full `definition` (its prose description, action, gates, publish,
+// rework and next) as loaded from the board file.
 //
 // `seq` is the store's change counter as read before the snapshot. A client that follows the
 // board stream subscribes with `since` set to it, so no change between the two is missed.
@@ -4398,6 +4633,9 @@ type ClientWithResponsesInterface interface {
 	// lists, highest priority first. Boards are as last loaded from the project's definition
 	// clone (at registration and after each pull). An invalid board is reported with
 	// `state: invalid` and its errors; it does not hide the others.
+	//
+	// Each column carries its full `definition` (its prose description, action, gates, publish,
+	// rework and next) as loaded from the board file.
 	//
 	// `seq` is the store's change counter as read before the snapshot. A client that follows the
 	// board stream subscribes with `since` set to it, so no change between the two is missed.
@@ -7087,6 +7325,9 @@ func (c *ClientWithResponses) SetAgentsWithResponse(ctx context.Context, body Se
 // lists, highest priority first. Boards are as last loaded from the project's definition
 // clone (at registration and after each pull). An invalid board is reported with
 // `state: invalid` and its errors; it does not hide the others.
+//
+// Each column carries its full `definition` (its prose description, action, gates, publish,
+// rework and next) as loaded from the board file.
 //
 // `seq` is the store's change counter as read before the snapshot. A client that follows the
 // board stream subscribes with `since` set to it, so no change between the two is missed.

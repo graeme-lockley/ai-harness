@@ -134,6 +134,9 @@ paths:
         clone (at registration and after each pull). An invalid board is reported with
         `state: invalid` and its errors; it does not hide the others.
 
+        Each column carries its full `definition` (its prose description, action, gates, publish,
+        rework and next) as loaded from the board file.
+
         `seq` is the store's change counter as read before the snapshot. A client that follows the
         board stream subscribes with `since` set to it, so no change between the two is missed.
       parameters:
@@ -1647,7 +1650,7 @@ components:
 
     Column:
       type: object
-      required: [id, wip, full, gates, ready, doing, done, published]
+      required: [id, wip, full, gates, ready, doing, done, published, definition]
       properties:
         id:
           type: string
@@ -1692,6 +1695,196 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/CardRef"
+        definition:
+          $ref: "#/components/schemas/ColumnDefinition"
+
+    ColumnDefinition:
+      type: object
+      description: |
+        A column's full definition as loaded from the board file: its prose description, action,
+        gates, publish rule, rework rule and successors. `gates` and `next` are always arrays
+        (`[]` when empty); every other member is omitted when undeclared.
+      required: [gates, next]
+      properties:
+        description:
+          type: string
+          description: Free-form prose explaining what happens in this column; absent when undeclared
+        action:
+          $ref: "#/components/schemas/ColumnDefinitionAction"
+          x-go-type-skip-optional-pointer: false
+        gates:
+          type: array
+          items:
+            $ref: "#/components/schemas/ColumnDefinitionGate"
+          description: Gates in run order; always an array, `[]` when the column has none
+        publish:
+          $ref: "#/components/schemas/ColumnDefinitionPublish"
+          x-go-type-skip-optional-pointer: false
+        rework:
+          $ref: "#/components/schemas/ColumnDefinitionRework"
+          x-go-type-skip-optional-pointer: false
+        next:
+          type: array
+          items:
+            $ref: "#/components/schemas/ColumnDefinitionNext"
+          description: Successor rows in declared order; always an array, `[]` when undeclared
+
+    ColumnDefinitionAction:
+      type: object
+      description: The work a column performs, as declared in the board file.
+      required: [type]
+      properties:
+        description:
+          type: string
+          description: Free-form prose explaining the action; absent when undeclared
+        type:
+          type: string
+          enum: [human, agent, command]
+          description: Action kind
+        prompt:
+          type: string
+          description: Prompt file path for an agent action; absent when undeclared
+        run:
+          type: string
+          description: Command line for a command action; absent when undeclared
+        budget:
+          type: string
+          description: Agent time budget such as `45m`; absent when undeclared
+        timeout:
+          type: string
+          description: Command timeout such as `10m`; absent when undeclared
+        attempts:
+          type: integer
+          description: Declared attempt count; 0 is undeclared and behaves as 1
+        escalation:
+          type: array
+          items:
+            $ref: "#/components/schemas/ColumnDefinitionEscalation"
+          description: Model ladder for an agent action; absent when no ladder is declared
+
+    ColumnDefinitionEscalation:
+      type: object
+      description: One rung of an agent action's model ladder.
+      required: [model]
+      properties:
+        attempts:
+          type: integer
+          description: Attempts spent on this rung; absent or 0 behaves as 1
+        model:
+          type: string
+          description: Model name for this rung
+        description:
+          type: string
+          description: Free-form prose explaining this rung; absent when undeclared
+
+    ColumnDefinitionGate:
+      type: object
+      description: One gate in a column's run order.
+      required: [id, type]
+      properties:
+        id:
+          type: string
+          description: Gate id, unique within the column
+        type:
+          type: string
+          enum: [command, human, llm, card]
+          description: Gate kind
+        description:
+          type: string
+          description: Free-form prose explaining the gate's purpose; absent when undeclared
+        run:
+          type: string
+          description: Command line for a command gate; absent when undeclared
+        timeout:
+          type: string
+          description: Command timeout such as `10m`; absent when undeclared
+        model:
+          type: string
+          description: Model name for an llm gate; absent when undeclared
+        prompt:
+          type: string
+          description: Prompt file path for an llm or human gate; absent when undeclared
+        require:
+          $ref: "#/components/schemas/ColumnDefinitionRequire"
+          x-go-type-skip-optional-pointer: false
+
+    ColumnDefinitionRequire:
+      type: object
+      description: What a `card` gate demands of the card; every list is always an array.
+      required: [fields, sections, checklists, closed, resolved]
+      properties:
+        fields:
+          type: array
+          items:
+            type: string
+          description: Template fields that must be present
+        sections:
+          type: array
+          items:
+            type: string
+          description: Card body sections that must be present
+        checklists:
+          type: array
+          items:
+            type: string
+          description: Checklist sections whose boxes must all be ticked
+        closed:
+          type: array
+          items:
+            type: string
+          description: List fields whose named cards must be closed
+        resolved:
+          type: array
+          items:
+            type: string
+          description: List fields whose entries must resolve to exactly one existing card
+
+    ColumnDefinitionPublish:
+      type: object
+      description: The rule that turns a done card into a published card.
+      required: [type]
+      properties:
+        description:
+          type: string
+          description: Free-form prose explaining the publish rule; absent when undeclared
+        type:
+          type: string
+          enum: [keep, land, command, agent, human]
+          description: Publish kind
+        run:
+          type: string
+          description: Command line for a command publish; absent when undeclared
+        timeout:
+          type: string
+          description: Command timeout such as `10m`; absent when undeclared
+        prompt:
+          type: string
+          description: Prompt file path for an agent or human publish; absent when undeclared
+
+    ColumnDefinitionRework:
+      type: object
+      description: Where an exhausted failure goes instead of failing in place.
+      required: [column, limit]
+      properties:
+        column:
+          type: string
+          description: Target column id
+        limit:
+          type: integer
+          minimum: 1
+          description: Effective retry limit; a missing or zero declared limit defaults to 1
+
+    ColumnDefinitionNext:
+      type: object
+      description: One successor row from a column.
+      required: [column]
+      properties:
+        column:
+          type: string
+          description: Target column id
+        when:
+          type: string
+          description: Predicate served verbatim; the predicate language is not settled
 
     CardRef:
       type: object
