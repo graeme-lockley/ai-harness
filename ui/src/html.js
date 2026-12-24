@@ -239,7 +239,6 @@ export function boardHTML(b, ctx) {
       ${subs.map((s) => subHTML(col, s, ctx)).join("")}
     </div>`);
   }
-  parts.push(holdingHTML("closed", b.closed, ctx));
   if (b.stranded?.length) parts.push(holdingHTML("stranded", b.stranded, ctx));
   return parts.join("");
 }

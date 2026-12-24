@@ -5,13 +5,14 @@ import { readFileSync } from "node:fs";
 
 const PROJECT = "acme/tools";
 const ID = "9b41c6e2-336a-4f5a-911d-4df84063e656";
-const CARD = {
-  id: ID,
-  title: "Talk to the project session",
+const ACTIVE = "386573dd-aaaa-bbbb-cccc-000000000001";
+const cardFixture = (id: string, title: string, column: string, sub_column = "") => ({
+  id,
+  title,
   board: "build",
   template: "story",
   priority: "normal",
-  position: { column: "closed", sub_column: "" },
+  position: { column, sub_column },
   facts: {},
   fields: {},
   notes: [],
@@ -19,8 +20,20 @@ const CARD = {
   body: "## Scope\n\nChat.\n",
   file: "---\nid: x\n---\n",
   revision: 1,
+});
+const CARD = cardFixture(ID, "Talk to the project session", "closed");
+const ACTIVE_CARD = cardFixture(ACTIVE, "Build the Closed tab", "build", "ready");
+const ACTIVE_REF = { id: ACTIVE, title: ACTIVE_CARD.title, priority: "normal" };
+const BOARD = {
+  id: "build",
+  entry: "build",
+  columns: [
+    { id: "build", action: "agent", wip: 2, gates: [], publish: "keep", full: false, ready: [ACTIVE_REF], doing: [], done: [], published: [] },
+  ],
+  draft: [],
+  closed: [{ id: ID, title: CARD.title, priority: "normal" }],
+  stranded: [],
 };
-const BOARD = { id: "build", entry: "plan", columns: [], draft: [], closed: [{ id: ID, title: CARD.title, priority: "normal" }], stranded: [] };
 
 const requests: string[] = [];
 const sockets: string[] = [];
@@ -30,6 +43,8 @@ const route = (path: string): unknown => {
   if (path === "/api/health") return { models: ["fast", "reasoning"], agents: { slots: 1, held: 0, running: [] } };
   if (path === `/api/cards/${ID}`) return CARD;
   if (path === `/api/cards/${ID}/runs`) return { runs: [] };
+  if (path === `/api/cards/${ACTIVE}`) return ACTIVE_CARD;
+  if (path === `/api/cards/${ACTIVE}/runs`) return { runs: [] };
   if (path.startsWith("/api/session/tree")) return { entries: [{ name: "go.mod", path: "go.mod", kind: "file", size: 9, git: ".M", ignored: false }] };
   if (path.startsWith("/api/session/status")) return { entries: [{ path: "go.mod", codes: ".M", renamed_from: "" }] };
   if (path.startsWith("/api/session/file")) return { path: "go.mod", size: 9, version: "v1", binary: false, truncated: false, content: "module x\n" };
@@ -111,6 +126,7 @@ describe("project panel wiring", () => {
   test("the board renders cards inside #board-canvas while #board stays the scroll container", () => {
     expect($("board").querySelector(":scope > #board-canvas")).not.toBeNull();
     expect($("board-canvas").querySelectorAll(".card").length).toBe(1);
+    expect($("board-canvas").querySelector(`.card[data-id="${ID}"]`)).toBeNull();
     expect($("board").querySelector(":scope > .card")).toBeNull();
   });
 
@@ -134,11 +150,11 @@ describe("project panel wiring", () => {
   });
 
   test("clicking a card opens its tab and shows the card, not Chat", async () => {
-    (document.querySelector(`#board .card[data-id="${ID}"]`) as HTMLElement).click();
+    (document.querySelector(`#board .card[data-id="${ACTIVE}"]`) as HTMLElement).click();
     await settle();
-    expect(selected()).toEqual([ID]);
+    expect(selected()).toEqual([ACTIVE]);
     expect(shown()).toEqual(["card-tab"]);
-    expect($("d-title").textContent).toContain(CARD.title);
+    expect($("d-title").textContent).toContain(ACTIVE_CARD.title);
   });
 
   test("clicking the Chat tab shows Chat and never fetches a card called chat", async () => {
@@ -168,13 +184,13 @@ describe("project panel wiring", () => {
     (document.querySelector('#files-tab .files-toggle-btn[data-view="tree"]') as HTMLElement).click();
     await settle();
 
-    await clickTab(ID);
+    await clickTab(ACTIVE);
     expect(shown()).toEqual(["card-tab"]);
     await clickTab("files");
     expect(shown()).toEqual(["files-tab"]);
     const ids = [...document.querySelectorAll("#tabstrip .tab-item")].map((t) => (t as HTMLElement).dataset.id);
-    expect(ids).toEqual(["chat", ID, "files"]);
-    expect(JSON.parse(localStorage.getItem(`harness:panel:${PROJECT}`)!).tabIds).toEqual(["chat", ID, "files"]);
+    expect(ids).toEqual(["chat", ACTIVE, "files"]);
+    expect(JSON.parse(localStorage.getItem(`harness:panel:${PROJECT}`)!).tabIds).toEqual(["chat", ACTIVE, "files"]);
   });
 
   test("clicking a file in the tree opens it in a file tab", async () => {
@@ -479,7 +495,7 @@ describe("board navigator wiring", () => {
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
       await settle();
     }
-    expect(focusId()).toBe(ID);
+    expect(focusId()).toBe(ACTIVE);
 
     const nav = $("navigator") as HTMLElement;
     nav.focus();
@@ -491,18 +507,18 @@ describe("board navigator wiring", () => {
     await press("ArrowRight");
     expect(board.scrollLeft).toBe(150);
     expect(board.scrollTop).toBe(0);
-    expect(focusId()).toBe(ID);
+    expect(focusId()).toBe(ACTIVE);
     await press("ArrowDown");
     expect(board.scrollLeft).toBe(150);
     expect(board.scrollTop).toBe(100);
-    expect(focusId()).toBe(ID);
+    expect(focusId()).toBe(ACTIVE);
     await press("ArrowLeft");
     expect(board.scrollLeft).toBe(0);
     expect(board.scrollTop).toBe(100);
     await press("ArrowUp");
     expect(board.scrollLeft).toBe(0);
     expect(board.scrollTop).toBe(0);
-    expect(focusId()).toBe(ID);
+    expect(focusId()).toBe(ACTIVE);
 
     boardWS.push({ type: "board", seq: 3, data: { board: BOARD } });
     await settle();

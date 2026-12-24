@@ -363,7 +363,8 @@ describe("boardHTML", () => {
     expect(html).toContain(`<span class="cact" aria-label="human">`);
     expect(html).toContain("lucide-hand");
     expect(html).toContain(`<div class="column holding"><h2><span>draft</span><span>1</span></h2>`);
-    expect(html).toContain(`<div class="column holding"><h2><span>closed</span><span>1</span></h2>`);
+    expect(html).not.toContain("<span>closed</span>");
+    expect(html).not.toContain(`<div class="column holding"><h2><span>closed</span>`);
     expect(html).toContain(`<h2><span>stranded</span><span>1</span></h2>`);
   });
 
