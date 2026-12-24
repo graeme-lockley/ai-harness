@@ -1,5 +1,20 @@
 import { describe, expect, test } from "bun:test";
-import { ACTION_ICON, SUB_ICON, actionMark, displayName, fill, gateSummary, occupancy, wipText } from "../src/column";
+import {
+  ACTION_ICON,
+  SUB_ICON,
+  TYPE_ICON,
+  TYPE_WORD,
+  actionAttempts,
+  actionMark,
+  attemptRungs,
+  displayName,
+  fill,
+  gateSummary,
+  occupancy,
+  typeIcon,
+  typeWord,
+  wipText,
+} from "../src/column";
 import { icon } from "../src/icons";
 
 const card = (id: string) => ({ id, title: id });
@@ -57,5 +72,48 @@ describe("column vocabulary", () => {
     expect(gateSummary({ gates: ["go", "ui-test"] })).toBe("gates 2: go, ui-test");
     expect(gateSummary({ gates: [] })).toBe("no gates");
     expect(gateSummary({})).toBe("no gates");
+  });
+
+  test("typeWord maps known types and falls back to display names", () => {
+    expect(TYPE_WORD).toEqual({ agent: "Agent", human: "Human", command: "Command", card: "Card", llm: "LLM", keep: "Keep", land: "Land" });
+    for (const [type, word] of Object.entries(TYPE_WORD)) expect(typeWord(type)).toBe(word);
+    expect(typeWord("robot-arm")).toBe("Robot Arm");
+    expect(typeWord("")).toBe("");
+    expect(typeWord(undefined)).toBe("");
+  });
+
+  test("typeIcon maps the icon-bearing types and returns empty for the rest", () => {
+    expect(TYPE_ICON).toEqual({ agent: "sparkles", human: "hand", command: "terminal", card: "list-checks", llm: "sparkles", land: "git-merge" });
+    for (const [type, name] of Object.entries(TYPE_ICON)) expect(typeIcon(type)).toBe(name);
+    expect(typeIcon("keep")).toBe("");
+    expect(typeIcon("robot")).toBe("");
+    expect(typeIcon(undefined)).toBe("");
+  });
+
+  test("attemptRungs walks cumulative escalation ranges", () => {
+    expect(
+      attemptRungs({
+        escalation: [
+          { attempts: 3, model: "fast", description: "first pass" },
+          { attempts: 1, model: "reasoning" },
+        ],
+      }),
+    ).toEqual([
+      { from: 1, to: 3, range: "1–3", model: "fast", description: "first pass" },
+      { from: 4, to: 4, range: "4", model: "reasoning", description: "" },
+    ]);
+    expect(attemptRungs({ escalation: [{ attempts: 0, model: "fast" }] })).toEqual([
+      { from: 1, to: 1, range: "1", model: "fast", description: "" },
+    ]);
+    expect(attemptRungs({ escalation: [] })).toEqual([]);
+    expect(attemptRungs({})).toEqual([]);
+    expect(attemptRungs(undefined)).toEqual([]);
+  });
+
+  test("actionAttempts sums a ladder or falls back to attempts and 1", () => {
+    expect(actionAttempts({ escalation: [{ attempts: 3, model: "fast" }, { attempts: 2, model: "reasoning" }] })).toBe(5);
+    expect(actionAttempts({ attempts: 4 })).toBe(4);
+    expect(actionAttempts({ attempts: 0 })).toBe(1);
+    expect(actionAttempts({})).toBe(1);
   });
 });

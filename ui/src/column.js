@@ -46,3 +46,53 @@ export const gateSummary = (col) => {
   const gates = col.gates || [];
   return gates.length ? `gates ${gates.length}: ${gates.join(", ")}` : "no gates";
 };
+
+export const TYPE_WORD = Object.freeze({
+  agent: "Agent",
+  human: "Human",
+  command: "Command",
+  card: "Card",
+  llm: "LLM",
+  keep: "Keep",
+  land: "Land",
+});
+
+export const typeWord = (type) => (Object.hasOwn(TYPE_WORD, type) ? TYPE_WORD[type] : displayName(type));
+
+export const TYPE_ICON = Object.freeze({
+  agent: "sparkles",
+  human: "hand",
+  command: "terminal",
+  card: "list-checks",
+  llm: "sparkles",
+  land: "git-merge",
+});
+
+export const typeIcon = (type) => (Object.hasOwn(TYPE_ICON, type) ? TYPE_ICON[type] : "");
+
+// attemptRungs mirrors internal/board/flow.go's cumulative escalation ladder: each rung takes
+// max(attempts, 1) attempts and continues from the previous rung's last attempt.
+export const attemptRungs = (action) => {
+  const rungs = [];
+  let next = 1;
+  for (const r of action?.escalation || []) {
+    const attempts = Math.max(r.attempts || 0, 1);
+    const from = next;
+    const to = next + attempts - 1;
+    rungs.push({
+      from,
+      to,
+      range: from === to ? String(from) : `${from}–${to}`,
+      model: r.model || "",
+      description: r.description || "",
+    });
+    next = to + 1;
+  }
+  return rungs;
+};
+
+export const actionAttempts = (action) => {
+  const rungs = attemptRungs(action);
+  if (rungs.length) return rungs[rungs.length - 1].to;
+  return action?.attempts > 0 ? action.attempts : 1;
+};
