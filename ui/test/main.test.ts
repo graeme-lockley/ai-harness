@@ -38,12 +38,19 @@ const route = (path: string): unknown => {
   return null;
 };
 
+const live: FakeSocket[] = [];
 class FakeSocket {
   onopen: (() => void) | null = null;
   onmessage: ((ev: { data: string }) => void) | null = null;
   onclose: (() => void) | null = null;
+  path: string;
   constructor(url: string) {
-    sockets.push(new URL(url).pathname);
+    this.path = new URL(url).pathname;
+    sockets.push(this.path);
+    live.push(this);
+  }
+  push(msg: unknown) {
+    this.onmessage?.({ data: JSON.stringify(msg) });
   }
   send() {}
   close() {}
@@ -97,6 +104,25 @@ describe("project panel wiring", () => {
 
   test("the session stream is opened once", () => {
     expect(sockets.filter((p) => p === "/ws/session")).toHaveLength(1);
+  });
+
+  test("Chat renders the stream's wire entries and starts over on reconnect", async () => {
+    const ws = live.find((s) => s.path === "/ws/session")!;
+    ws.onopen?.();
+    const status = { project: PROJECT, live: true, busy: true, model: "reasoning", branch: "main", dirty: 0, files: [] };
+    ws.push({ type: "status", ts: "2026-12-24T04:02:00Z", data: status });
+    ws.push({ type: "entry", ts: "2026-12-24T04:02:00Z", data: { entry: { at: "2026-12-24T04:01:00Z", kind: "user", text: "old" }, truncated: true } });
+    ws.push({ type: "entry", ts: "2026-12-24T04:02:01Z", data: { entry: { at: "2026-12-24T04:02:01Z", kind: "text", text: "Hello from Pi" } } });
+    await settle();
+    expect($("chat-conn").textContent).toBe("busy");
+    expect($("chat-transcript").textContent).toContain("Hello from Pi");
+    const rows = $("chat-transcript").children.length;
+    expect(rows).toBeGreaterThanOrEqual(3);
+
+    ws.onopen?.();
+    ws.push({ type: "entry", ts: "2026-12-24T04:02:01Z", data: { entry: { at: "2026-12-24T04:02:01Z", kind: "text", text: "Hello from Pi" } } });
+    await settle();
+    expect($("chat-transcript").textContent!.match(/Hello from Pi/g)).toHaveLength(1);
   });
 
   test("clicking a card opens its tab and shows the card, not Chat", async () => {

@@ -43,6 +43,12 @@ export async function writeFile(project, path, content, baseVersion = "", opts) 
   }, opts);
 }
 
+// streamEntry unwraps a WS /ws/session entry message's data, { entry, truncated? }, into the
+// transcript entry and whether earlier entries were dropped before it.
+export function streamEntry(data) {
+  return { entry: data?.entry ?? null, truncated: Boolean(data?.truncated) };
+}
+
 // statusReduce handles WS /ws/session status messages into a compact state.
 // Status messages have format { type: "status", ts, data: ProjectSessionStatus }
 // where data contains { live, model, branch, files: [...], dirty, ... }.

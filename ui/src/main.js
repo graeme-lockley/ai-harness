@@ -31,7 +31,7 @@ import { matchAndSort, quickopenHTML, rank, walk } from "./quickopen";
 import { makeEditor, editorSpec } from "./editor";
 import { tree as apiTree, file as apiFile, diff as apiDiff, writeFile as apiWriteFile, status as apiStatus, statusReduce, recheckPaths } from "./session";
 import { chatEntryHTML, composerMode, historyPush, historyRecall, loadDraft, messageBody, parseSlash, saveDraft, slashCompletions, truncatedRow, unreadCue } from "./chat";
-import { sessionModels, sessionSeatState, sessionViewModel } from "./session";
+import { sessionModels, sessionSeatState, sessionViewModel, streamEntry } from "./session";
 import { contextFromMentions, mentionCandidates, mentionChipHTML, mentionToken, parseMentions } from "./mentions";
 import { harnessTouch, pulseClass, resolveTouch, touchesWithin } from "./pulse";
 
@@ -2024,6 +2024,10 @@ function connectChatSocket() {
   state.chat.ws = ws;
 
   ws.onopen = () => {
+    // Every connect replays the bounded transcript, so start the view empty.
+    state.chat.entries = [];
+    state.chat.toolEls.clear();
+    $("chat-transcript").innerHTML = "";
     setChatConn(true);
   };
 
@@ -2035,7 +2039,11 @@ function connectChatSocket() {
       return;
     }
     if (msg.type === "status") renderChatStatus(msg.data);
-    else if (msg.type === "entry") appendChatEntry(msg.data);
+    else if (msg.type === "entry") {
+      const { entry, truncated } = streamEntry(msg.data);
+      if (truncated) appendChatEntry({ truncated: true });
+      appendChatEntry(entry);
+    }
     applySessionFiles(msg);
   };
 

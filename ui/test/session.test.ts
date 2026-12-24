@@ -202,7 +202,16 @@ describe("recheckPaths", () => {
   });
 });
 import { describe, expect, test } from "bun:test";
-import { sessionModels, sessionSeatState, sessionViewModel } from "../src/session";
+import { sessionModels, sessionSeatState, sessionViewModel, streamEntry } from "../src/session";
+
+describe("streamEntry", () => {
+  test("unwraps the wire's data.entry and the truncated flag", () => {
+    const entry = { at: "2026-12-24T04:02:00Z", kind: "text", text: "hi" };
+    expect(streamEntry({ entry })).toEqual({ entry, truncated: false });
+    expect(streamEntry({ entry, truncated: true })).toEqual({ entry, truncated: true });
+    expect(streamEntry(undefined)).toEqual({ entry: null, truncated: false });
+  });
+});
 
 describe("sessionViewModel", () => {
   test("returns empty defaults when status is null, undefined, or not an object", () => {
