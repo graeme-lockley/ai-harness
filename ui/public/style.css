@@ -633,6 +633,8 @@ kbd { padding: 1px 6px; font: 12px ui-monospace, SFMono-Regular, Menlo, monospac
 .ci-prose > :last-child { margin-bottom: 0; }
 .ci-prose code { font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--well); padding: 1px 4px; border-radius: 4px; }
 .ci-prose a { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
+.ci-prose a:hover { color: var(--pine); }
+.ci-prose a:focus-visible { outline: 2px solid var(--pine); outline-offset: 2px; }
 .ci-prose pre { background: var(--well); border: 1px solid var(--hairline); border-radius: var(--r-ctl); padding: var(--space-2); overflow: auto; }
 .ci-prompt { margin: 0 0 var(--space-2); }
 .ci-prompt-label { display: block; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: var(--muted); }
@@ -653,5 +655,8 @@ kbd { padding: 1px 6px; font: 12px ui-monospace, SFMono-Regular, Menlo, monospac
 .ci-file { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
 .ci-file:hover { color: var(--pine); }
 .ci-file:focus-visible { outline: 2px solid var(--pine); outline-offset: 2px; }
+.ci-file-link { color: var(--ink); text-decoration: underline; text-underline-offset: 2px; }
+.ci-file-link:hover { color: var(--pine); }
+.ci-file-link:focus-visible { outline: 2px solid var(--pine); outline-offset: 2px; }
 .cinfo { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0; border: 0; background: transparent; color: var(--faint); cursor: pointer; }
 .cinfo:hover, .cinfo:focus { color: var(--ink); background: transparent; }

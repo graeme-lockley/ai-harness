@@ -948,6 +948,9 @@ describe("column info popover", () => {
     expect(decl(".ci-prose code", "border-radius")).toBe("4px");
     expect(decl(".ci-prose code", "font")).toContain("ui-monospace");
     expect(decl(".ci-prose a", "text-decoration")).toBe("underline");
+    expect(decl(".ci-prose a:hover", "color")).toBe("var(--pine)");
+    expect(decl(".ci-prose a:focus-visible", "outline")).toBe("2px solid var(--pine)");
+    expect(decl(".ci-prose a:focus-visible", "outline-offset")).toBe("2px");
     expect(decl(".ci-prose pre", "background")).toBe("var(--well)");
     expect(decl(".ci-prompt", "margin")).toBe("0 0 var(--space-2)");
     expect(decl(".ci-prompt-label", "display")).toBe("block");
@@ -979,6 +982,12 @@ describe("column info popover", () => {
     expect(decl(".ci-file:hover", "color")).toBe("var(--pine)");
     expect(decl(".ci-file:focus-visible", "outline")).toBe("2px solid var(--pine)");
     expect(decl(".ci-file:focus-visible", "outline-offset")).toBe("2px");
+    expect(decl(".ci-file-link", "color")).toBe("var(--ink)");
+    expect(decl(".ci-file-link", "text-decoration")).toBe("underline");
+    expect(decl(".ci-file-link", "text-underline-offset")).toBe("2px");
+    expect(decl(".ci-file-link:hover", "color")).toBe("var(--pine)");
+    expect(decl(".ci-file-link:focus-visible", "outline")).toBe("2px solid var(--pine)");
+    expect(decl(".ci-file-link:focus-visible", "outline-offset")).toBe("2px");
   });
 
   test("the info button is quiet until hovered or focused", () => {
