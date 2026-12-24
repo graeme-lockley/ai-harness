@@ -54,6 +54,19 @@ func (t Template) FieldOrder() []string {
 	return names
 }
 
+// TextFields names every declared field whose value stays the text it was written as: string,
+// url, enum and list. bool and unknown types are omitted, so a zero Template names none.
+func (t Template) TextFields() map[string]bool {
+	text := map[string]bool{}
+	for _, f := range t.Fields {
+		switch f.Type {
+		case "string", "url", "enum", "list":
+			text[f.Name] = true
+		}
+	}
+	return text
+}
+
 // Loaded is one template file and the problems found with it.
 type Loaded struct {
 	Template Template

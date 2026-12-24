@@ -58,6 +58,38 @@ func TestParse_ThisRepo(t *testing.T) {
 	if !dependsOn {
 		t.Error("this repo's story template must declare depends_on as an optional list")
 	}
+	text := tp.TextFields()
+	wantText := map[string]bool{"kind": true, "estimate": true, "pr_title": true, "depends_on": true}
+	if !reflect.DeepEqual(text, wantText) {
+		t.Errorf("TextFields = %v, want %v", text, wantText)
+	}
+}
+
+func TestTextFields(t *testing.T) {
+	tp, errs := Parse("story", []byte(`---
+id: story
+version: 1
+fields:
+  - { name: doc, type: url }
+  - { name: flag, type: bool }
+  - { name: words, type: string }
+  - { name: kind, type: enum, values: [a, b] }
+  - { name: deps, type: list }
+---
+`))
+	if len(errs) != 0 {
+		t.Fatalf("errors: %v", errs)
+	}
+	want := map[string]bool{"doc": true, "words": true, "kind": true, "deps": true}
+	if got := tp.TextFields(); !reflect.DeepEqual(got, want) {
+		t.Errorf("TextFields = %v, want %v", got, want)
+	}
+	if got := (Template{}).TextFields(); got == nil || len(got) != 0 {
+		t.Errorf("zero Template TextFields = %v", got)
+	}
+	if got := (Template{Fields: []Field{{Name: "odd", Type: "unknown"}}}).TextFields(); len(got) != 0 {
+		t.Errorf("unknown type TextFields = %v", got)
+	}
 }
 
 func TestParse_Invalid(t *testing.T) {
