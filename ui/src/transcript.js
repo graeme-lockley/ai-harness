@@ -52,10 +52,13 @@ export function toolVerb(name) {
 
 const EXIT_SUFFIX = /(?:^|\n\n)Command exited with code (\d+)\s*$/;
 
-// commandExit extracts Pi's trailing non-zero command exit code from a failed tool result, or
-// returns null when the result is a real error or a zero exit.
-export function commandExit(entry) {
+const SHELL_TOOLS = new Set(["bash", "shell", "command", "terminal"]);
+
+// toolExit extracts Pi's trailing non-zero shell exit code from a failed tool result, or
+// returns null when the tool is not a shell, the result is a real error, or the exit is zero.
+export function toolExit(entry) {
   if (!entry || entry.error !== true) return null;
+  if (!SHELL_TOOLS.has(String(entry.name ?? "").toLowerCase())) return null;
   const result = typeof entry.result === "string" ? entry.result : "";
   const m = EXIT_SUFFIX.exec(result);
   if (!m) return null;
@@ -185,7 +188,7 @@ export function entryHTML(entry, opts = {}) {
 
   if (kind === "tool") {
     const running = !entry.ended_at;
-    const exit = commandExit(entry);
+    const exit = toolExit(entry);
     const failed = entry.error === true && exit === null;
     const name = String(entry.name ?? "");
     const arg = keyArg(entry.args);

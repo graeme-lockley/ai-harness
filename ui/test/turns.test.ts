@@ -1,0 +1,249 @@
+import { describe, expect, test } from "bun:test";
+import {
+  answerText,
+  clockTime,
+  groupLabel,
+  liveElapsed,
+  stepsOf,
+  summaryText,
+  turnDuration,
+  turnsOf,
+} from "../src/turns";
+
+const at = (minute: number) => `2026-12-24T04:${String(minute).padStart(2, "0")}:00Z`;
+
+describe("stepsOf", () => {
+  test("groups thoughts, consecutive same-verb tools and individual system rows", () => {
+    const entries = [
+      { kind: "thinking", text: "plan" },
+      { kind: "tool", name: "read", args: { path: "a.ts" }, at: at(1) },
+      { kind: "tool", name: "read_file", args: { path: "b.ts" }, at: at(2) },
+      { kind: "tool", name: "bash", args: { command: "ls" }, at: at(3) },
+      { kind: "thinking", text: "again" },
+      { kind: "tool", name: "grep", args: { pattern: "x" }, at: at(4) },
+      { kind: "note", text: "note" },
+      { kind: "tool", name: "grep", args: { pattern: "y" }, at: at(5) },
+      { kind: "error", message: "boom" },
+      { kind: "retry", attempt: 1, max_attempts: 2, message: "retry" },
+      { kind: "stderr", text: "warn" },
+      { kind: "text", text: "answer" },
+      { kind: "mystery" },
+      { kind: "user", text: "user" },
+      { kind: "settled" },
+      { truncated: true },
+      null,
+    ];
+    const groups = stepsOf(entries);
+    expect(groups.map((g) => `${g.kind}:${g.verb}:${g.entries.length}`)).toEqual([
+      "thinking::1",
+      "tool:Read:2",
+      "tool:Ran:1",
+      "thinking::1",
+      "tool:Searched:1",
+      "note::1",
+      "tool:Searched:1",
+      "error::1",
+      "retry::1",
+      "stderr::1",
+    ]);
+    expect(new Set(groups.map((g) => g.key)).size).toBe(groups.length);
+    expect(stepsOf(entries).map((g) => g.key)).toEqual(stepsOf([...entries, { kind: "thinking", text: "more" }]).slice(0, groups.length).map((g) => g.key));
+    expect(stepsOf(undefined as any)).toEqual([]);
+  });
+
+  test("every group carries the entries it grouped", () => {
+    const a = { kind: "thinking", text: "think" };
+    const b = { kind: "tool", name: "read", args: { path: "a" } };
+    const c = { kind: "error", message: "bad" };
+    expect(stepsOf([a, b, c])[0].entries).toEqual([a]);
+    expect(stepsOf([a, b, c])[1].entries).toEqual([b]);
+    expect(stepsOf([a, b, c])[2].entries).toEqual([c]);
+  });
+});
+
+describe("turnsOf", () => {
+  test("splits on user and settled, ignores orphans/markers, and carries the model fields", () => {
+    const entries = [
+      { truncated: true },
+      { at: at(0), kind: "text", text: "implicit old answer" },
+      { at: at(1), kind: "thinking", text: "old thought" },
+      { at: at(2), kind: "user", text: "first" },
+      { at: at(3), kind: "tool", name: "read", args: { path: "a.ts" }, error: false },
+      { at: at(4), kind: "text", text: "first answer" },
+      { at: at(5), kind: "text", text: "second paragraph" },
+      { at: at(6), kind: "settled" },
+      { at: at(7), kind: "settled", aborted: true },
+      { at: at(8), kind: "user", text: "second" },
+      { at: at(9), kind: "tool", name: "bash", args: { command: "grep x" }, error: true, result: "no match\n\nCommand exited with code 1" },
+      { at: at(10), kind: "tool", name: "bash", args: { command: "grep y" }, error: true, result: "no match\n\nCommand exited with code 2" },
+      { at: at(11), kind: "tool", name: "read", args: { path: "bad" }, error: true, result: "ENOENT" },
+      { at: at(12), kind: "user", text: "third" },
+      { at: at(13), kind: "text", text: "third answer" },
+      { at: at(14), kind: "settled", aborted: true },
+      { at: at(15), kind: "user", text: "fourth" },
+      { at: at(16), kind: "settled" },
+    ];
+    const turns = turnsOf(entries);
+    expect(turns).toHaveLength(5);
+    expect(turns.map((t) => t.index)).toEqual([0, 1, 2, 3, 4]);
+
+    const old = turns[0];
+    expect(old.user).toBeNull();
+    expect(old.entries).toHaveLength(2);
+    expect(old.startAt).toBe(at(0));
+    expect(old.replyStartAt).toBe(at(0));
+    expect(old.endAt).toBe(at(1));
+    expect(old.settled).toBeNull();
+    expect(old.aborted).toBe(false);
+    expect(old.answerText).toBe("implicit old answer");
+    expect(answerText(old)).toBe("implicit old answer");
+
+    const first = turns[1];
+    expect(first.user.text).toBe("first");
+    expect(first.startAt).toBe(at(2));
+    expect(first.replyStartAt).toBe(at(3));
+    expect(first.endAt).toBe(at(6));
+    expect(first.settled.kind).toBe("settled");
+    expect(first.aborted).toBe(false);
+    expect(first.counts).toEqual({ steps: 1, filesRead: 1, commandsRun: 0, exitsNonZero: 0 });
+    expect(first.answerText).toBe("first answer\n\nsecond paragraph");
+    expect(first.hasToolError).toBe(false);
+
+    const second = turns[2];
+    expect(second.endAt).toBe(at(11));
+    expect(second.aborted).toBe(false);
+    expect(second.settled).toBeNull();
+    expect(second.counts).toEqual({ steps: 3, filesRead: 1, commandsRun: 2, exitsNonZero: 2 });
+    expect(second.hasToolError).toBe(true);
+
+    const third = turns[3];
+    expect(third.aborted).toBe(true);
+    expect(third.endAt).toBe(at(14));
+
+    const fourth = turns[4];
+    expect(fourth.entries).toEqual([]);
+    expect(fourth.startAt).toBe(at(15));
+    expect(fourth.replyStartAt).toBeNull();
+    expect(fourth.endAt).toBe(at(16));
+    expect(fourth.counts).toEqual({ steps: 0, filesRead: 0, commandsRun: 0, exitsNonZero: 0 });
+    expect(fourth.answerText).toBe("");
+
+    expect(turnsOf([...entries, { at: at(18), kind: "user", text: "fifth" }])).toHaveLength(6);
+    expect(turnsOf([...entries, { at: at(18), kind: "user", text: "fifth" }])[5].endAt).toBeNull();
+  });
+
+  test("an open turn has no endAt and a superseded empty turn ends at its user time", () => {
+    const turns = turnsOf([
+      { at: at(1), kind: "user", text: "a" },
+      { at: at(2), kind: "user", text: "b" },
+      { at: at(3), kind: "text", text: "answer" },
+    ]);
+    expect(turns).toHaveLength(2);
+    expect(turns[0].endAt).toBe(at(1));
+    expect(turns[1].endAt).toBeNull();
+    expect(turns[1].startAt).toBe(at(2));
+    expect(turns[1].replyStartAt).toBe(at(3));
+  });
+
+  test("settled without at falls back to the last reply or null, and settled with no replies still forms a turn", () => {
+    const turns = turnsOf([
+      { at: at(1), kind: "user", text: "a" },
+      { at: at(2), kind: "text", text: "answer" },
+      { kind: "settled" },
+      { at: at(3), kind: "user", text: "b" },
+      { kind: "settled", aborted: true },
+      { kind: "settled" },
+    ]);
+    expect(turns).toHaveLength(2);
+    expect(turns[0].endAt).toBe(at(2));
+    expect(turns[1].endAt).toBeNull();
+    expect(turns[1].replyStartAt).toBeNull();
+    expect(turns[1].aborted).toBe(true);
+  });
+
+  test("showThinking false drops thoughts before grouping and counting, even before a user", () => {
+    const entries = [
+      { at: at(0), kind: "thinking", text: "leading" },
+      { at: at(1), kind: "user", text: "operator" },
+      { at: at(2), kind: "thinking", text: "hidden" },
+      { at: at(3), kind: "tool", name: "bash", args: { command: "ls" } },
+      { at: at(4), kind: "text", text: "answer" },
+      { at: at(5), kind: "settled" },
+    ];
+    const visible = turnsOf(entries, { showThinking: false });
+    expect(visible).toHaveLength(1);
+    expect(visible[0].user.text).toBe("operator");
+    expect(visible[0].counts.steps).toBe(1);
+    expect(visible[0].groups).toHaveLength(1);
+    expect(visible[0].groups[0].kind).toBe("tool");
+    expect(visible[0].endAt).toBe(at(5));
+    expect(turnsOf(entries)[0].user).toBeNull();
+    expect(turnsOf(entries)[1].counts.steps).toBe(2);
+    expect(turnsOf(null as any)).toEqual([]);
+  });
+
+  test("answerText handles absent turns, arrays and null text safely", () => {
+    expect(answerText(null)).toBe("");
+    expect(answerText({ entries: [{ kind: "text", text: "one" }, { kind: "tool" }, { kind: "text", text: null }] })).toBe("one\n\n");
+    expect(answerText([{ kind: "text", text: "two" }])).toBe("two");
+    const turns = turnsOf([{ at: at(1), kind: "text", text: null }, { at: at(2), kind: "mystery" }]);
+    expect(turns).toHaveLength(1);
+    expect(turns[0].answerText).toBe("");
+  });
+});
+
+describe("summaryText and groupLabel", () => {
+  test("omits zero parts and uses singular forms", () => {
+    expect(summaryText()).toBe("");
+    expect(summaryText({})).toBe("");
+    expect(summaryText({ steps: 0, filesRead: 3 })).toBe("");
+    expect(summaryText({ steps: 1 })).toBe("Worked through 1 step");
+    expect(summaryText({ steps: 2, filesRead: 1 })).toBe("Worked through 2 steps · read 1 file");
+    expect(summaryText({ steps: 2, commandsRun: 1 })).toBe("Worked through 2 steps · ran 1 command");
+    expect(summaryText({ steps: 2, exitsNonZero: 1 })).toBe("Worked through 2 steps · 1 exited non-zero");
+    expect(summaryText({ steps: 18, filesRead: 6, commandsRun: 11, exitsNonZero: 2 })).toBe(
+      "Worked through 18 steps · read 6 files · ran 11 commands · 2 exited non-zero",
+    );
+  });
+
+  test("labels known verb groups and falls back to call(s)", () => {
+    const group = (verb: string, n: number) => ({ verb, entries: Array.from({ length: n }, () => ({})) });
+    expect(groupLabel(group("Read", 1))).toBe("Read 1 file");
+    expect(groupLabel(group("Read", 5))).toBe("Read 5 files");
+    expect(groupLabel(group("Ran", 3))).toBe("Ran 3 commands");
+    expect(groupLabel(group("Searched", 1))).toBe("Searched 1 pattern");
+    expect(groupLabel(group("Searched", 2))).toBe("Searched 2 patterns");
+    expect(groupLabel(group("Edited", 1))).toBe("Edited 1 call");
+    expect(groupLabel(group("Edited", 2))).toBe("Edited 2 calls");
+    expect(groupLabel({ verb: "Custom" } as any)).toBe("Custom 0 calls");
+    expect(groupLabel(undefined as any)).toBe("tool 0 calls");
+  });
+});
+
+describe("explicit-clock time formatting", () => {
+  test("clockTime formats local HH:MM and rejects invalid stamps", () => {
+    const date = new Date("2026-12-24T04:05:00Z");
+    const expected = `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+    expect(clockTime("2026-12-24T04:05:00Z")).toBe(expected);
+    expect(clockTime(date)).toBe(expected);
+    expect(clockTime(date.getTime())).toBe(expected);
+    expect(clockTime("not a date")).toBe("");
+    expect(clockTime(null)).toBe("");
+  });
+
+  test("turnDuration reads replyStartAt to settled.at or endAt", () => {
+    expect(turnDuration({ replyStartAt: at(0), endAt: at(1), settled: { at: at(2) } })).toBe("2m 00s");
+    expect(turnDuration({ replyStartAt: at(0), endAt: at(1) })).toBe("1m 00s");
+    expect(turnDuration({ replyStartAt: at(0), endAt: null, settled: null })).toBe("");
+    expect(turnDuration({ replyStartAt: "bad", endAt: at(1) })).toBe("");
+    expect(turnDuration(null as any)).toBe("");
+  });
+
+  test("liveElapsed reads startAt to the passed clock", () => {
+    expect(liveElapsed({ startAt: at(0) }, Date.parse(at(1)))).toBe("1m 00s");
+    expect(liveElapsed({ startAt: at(0) }, new Date(at(1)))).toBe("1m 00s");
+    expect(liveElapsed({ startAt: at(0) }, at(1))).toBe("1m 00s");
+    expect(liveElapsed({ startAt: "bad" }, Date.parse(at(1)))).toBe("");
+    expect(liveElapsed({ startAt: at(0) }, undefined)).toBe("");
+  });
+});

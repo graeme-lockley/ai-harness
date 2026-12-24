@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
-  commandExit,
+  toolExit,
   durationText,
   entryHTML,
   exitCodeText,
@@ -54,20 +54,24 @@ describe("toolVerb", () => {
   });
 });
 
-describe("commandExit", () => {
-  test("extracts Pi's trailing non-zero exit code and treats everything else as an error", () => {
-    expect(commandExit({ error: true, result: "no match\n\nCommand exited with code 1" })).toBe(1);
-    expect(commandExit({ error: true, result: "boom\n\nCommand exited with code 2" })).toBe(2);
-    expect(commandExit({ error: true, result: "Command exited with code 3" })).toBe(3);
-    expect(commandExit({ error: true, result: "Command exited with code 4   \n" })).toBe(4);
-    expect(commandExit({ error: true, result: "Command exited with code 0" })).toBeNull();
-    expect(commandExit({ error: false, result: "no match\n\nCommand exited with code 1" })).toBeNull();
-    expect(commandExit({ error: true, result: "ENOENT" })).toBeNull();
-    expect(commandExit({ error: true, result: "Command exited with code 1\n\nmore" })).toBeNull();
-    expect(commandExit({ error: true, result: "no match", truncated: true })).toBeNull();
-    expect(commandExit({ error: true, result: 42 })).toBeNull();
-    expect(commandExit({ error: true })).toBeNull();
-    expect(commandExit(null)).toBeNull();
+describe("toolExit", () => {
+  test("extracts Pi's trailing non-zero exit code for shell tools and treats everything else as an error", () => {
+    const shell = { name: "bash", error: true };
+    expect(toolExit({ ...shell, result: "no match\n\nCommand exited with code 1" })).toBe(1);
+    expect(toolExit({ ...shell, name: "shell", result: "boom\n\nCommand exited with code 2" })).toBe(2);
+    expect(toolExit({ ...shell, name: "command", result: "Command exited with code 3" })).toBe(3);
+    expect(toolExit({ ...shell, name: "terminal", result: "Command exited with code 4   \n" })).toBe(4);
+    expect(toolExit({ ...shell, name: "BASH", result: "Command exited with code 5" })).toBe(5);
+    expect(toolExit({ ...shell, result: "Command exited with code 0" })).toBeNull();
+    expect(toolExit({ ...shell, error: false, result: "no match\n\nCommand exited with code 1" })).toBeNull();
+    expect(toolExit({ ...shell, result: "ENOENT" })).toBeNull();
+    expect(toolExit({ ...shell, result: "Command exited with code 1\n\nmore" })).toBeNull();
+    expect(toolExit({ ...shell, result: "no match", truncated: true })).toBeNull();
+    expect(toolExit({ ...shell, result: 42 })).toBeNull();
+    expect(toolExit({ name: "bash", error: true })).toBeNull();
+    expect(toolExit({ name: "read", error: true, result: "Command exited with code 1" })).toBeNull();
+    expect(toolExit({ error: true, result: "Command exited with code 1" })).toBeNull();
+    expect(toolExit(null)).toBeNull();
   });
 });
 
