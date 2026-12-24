@@ -455,6 +455,24 @@ describe("columnInfoHTML", () => {
     expect(hostile).toContain('href="#file/docs/ui-ux.md"');
   });
 
+  test("the popover footer links the board definition file when the board id is known", () => {
+    const col = { id: "build", definition: {} };
+    const plain = columnInfoHTML(col);
+    expect(plain).not.toContain("ci-foot");
+    expect(columnInfoHTML(col, {})).toBe(plain);
+    expect(columnInfoHTML(col, { board: "" })).toBe(plain);
+    expect(columnInfoHTML(col, { board: "../x" })).toBe(plain);
+    expect(columnInfoHTML({ id: "build" }, { board: "../x" })).not.toContain("ci-foot");
+
+    const foot = columnInfoHTML(col, { board: "build" });
+    expect(foot).toContain('class="ci-foot"');
+    expect(foot).toContain(
+      '<a class="ci-file ci-file-link" href="#file/.ai-harness/boards/build.board.yaml" title=".ai-harness/boards/build.board.yaml">.ai-harness/boards/build.board.yaml</a>',
+    );
+    expect(foot.endsWith("</div>")).toBe(true);
+    expect(foot.indexOf('class="ci-foot"')).toBeGreaterThan(foot.indexOf('class="ci-body"'));
+  });
+
   test("prose fields neutralise scripts, event handlers and javascript links", () => {
     const hostile =
       '<script>alert(1)</script>\n\n<img src=x onerror=alert(1)>\n\n[x](javascript:alert(1))\n\n<iframe srcdoc=x></iframe>';

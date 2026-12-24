@@ -4,7 +4,13 @@ import { esc } from "./html";
 import { actionAttempts, attemptRungs, displayName, typeIcon, typeWord, wipText } from "./column";
 import { icon } from "./icons";
 import { renderMarkdown } from "./markdown";
-import { linkifyPaths, linkifyProsePaths, pathLinkHTML } from "./filelinks";
+import {
+  boardFilePath,
+  fileHref,
+  linkifyPaths,
+  linkifyProsePaths,
+  pathLinkHTML,
+} from "./filelinks";
 
 const REQUIRED_LISTS = ["fields", "sections", "checklists", "closed", "resolved"];
 
@@ -136,7 +142,14 @@ function gatesHTML(gates) {
   return `<section class="ci-sec ci-gates"><h3 class="ci-h ci-ic-ink">${icon("shield-check")}Gates</h3>${body}</section>`;
 }
 
-export function columnInfoHTML(col, { entry = false } = {}) {
+function footerHTML(board) {
+  const file = boardFilePath(board);
+  if (!file) return "";
+  const href = fileHref(file);
+  return `<div class="ci-foot"><a class="ci-file ci-file-link" href="${esc(href)}" title="${esc(file)}">${esc(file)}</a></div>`;
+}
+
+export function columnInfoHTML(col, { entry = false, board = "" } = {}) {
   const d = definitionOf(col);
   const marks = [];
   if (entry) marks.push(`<span class="ci-mark" aria-label="entry">${icon("log-in")}</span>`);
@@ -152,7 +165,7 @@ export function columnInfoHTML(col, { entry = false } = {}) {
     .filter(Boolean)
     .join("");
   const main = gatesHTML(d.gates);
-  return `${head}<div class="ci-body"><div class="ci-rail">${rail}</div><div class="ci-main">${main}</div></div>`;
+  return `${head}<div class="ci-body"><div class="ci-rail">${rail}</div><div class="ci-main">${main}</div></div>${footerHTML(board)}`;
 }
 
 // infoRect keeps the fixed popover inside the viewport: shrink to the 16px gutters on narrow
