@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { atRule, parseCSS, withoutRoot } from "./css";
 import { BOARD } from "../src/zoom";
+import { NAV_SIZE } from "../src/navigator";
 
 // The stylesheet contract: only the decisions the card fixed are asserted here, never every
 // declaration.
@@ -524,6 +525,57 @@ describe("board canvas and zoom control", () => {
     expect(px(decl(".column", "width"))).toBe(BOARD.column);
     expect(px(decl("#board-canvas", "gap"))).toBe(BOARD.gap);
     expect(px(decl(":root", "--space-4"))).toBe(BOARD.pad);
+  });
+});
+
+describe("board navigator", () => {
+  test("#navigator sits inside #board-shell in index.html", () => {
+    const shell = indexHTML.indexOf('<div id="board-shell">');
+    const navigator = indexHTML.indexOf('id="navigator"');
+    const zoom = indexHTML.indexOf('id="zoom"');
+    const panel = indexHTML.indexOf('<aside id="panel"');
+    expect(shell).toBeGreaterThanOrEqual(0);
+    expect(navigator).toBeGreaterThan(shell);
+    expect(navigator).toBeLessThan(panel);
+    expect(navigator).toBeLessThan(zoom);
+    expect(indexHTML).toContain(
+      '<div id="navigator" role="group" aria-label="Board navigator" tabindex="0" hidden></div>',
+    );
+  });
+
+  test("the navigator floats above the zoom control at the fixed NAV_SIZE", () => {
+    const px = (value: string | undefined) => Number((value || "").replace("px", ""));
+    expect(decl("#navigator", "position")).toBe("absolute");
+    expect(decl("#navigator", "right")).toBe("var(--space-3)");
+    expect(decl("#navigator", "bottom")).toBe("calc(var(--space-3) + 44px)");
+    expect(px(decl("#navigator", "width"))).toBe(NAV_SIZE.width);
+    expect(px(decl("#navigator", "height"))).toBe(NAV_SIZE.height);
+    expect(decl("#navigator", "z-index")).toBe("2");
+    expect(decl("#navigator", "opacity")).toBe(".9");
+    expect(decl("#navigator", "background")).toBe("var(--card)");
+    expect(decl("#navigator", "border")).toBe("1px solid var(--hairline)");
+    expect(decl("#navigator", "border-radius")).toBe("var(--r-ctl)");
+    expect(decl("#navigator", "box-shadow")).toBe("var(--shadow-raised)");
+    expect(decl("#navigator", "overflow")).toBe("hidden");
+    expect(decl("#navigator", "cursor")).toBe("pointer");
+    expect(decl("#navigator:hover", "opacity")).toBe("1");
+    expect(decl("#navigator:focus-visible", "opacity")).toBe("1");
+  });
+
+  test("minimap marks, holding columns and the viewport use state and structure tokens", () => {
+    expect(decl(".nav-col", "fill")).toBe("var(--well)");
+    expect(decl(".nav-col", "stroke")).toBe("var(--hairline)");
+    expect(decl(".nav-col.holding", "fill")).toBe("var(--canvas)");
+    expect(decl(".nav-col.holding", "stroke")).toBe("var(--hairline)");
+    expect(decl(".nav-col.holding", "stroke-dasharray")).toBe("2 2");
+    expect(decl(".nav-card", "fill")).toBe("var(--muted)");
+    expect(decl(".nav-card.failed", "fill")).toBe("var(--rust)");
+    expect(decl(".nav-card.awaiting", "fill")).toBe("var(--ochre)");
+    expect(decl(".nav-card.running", "fill")).toBe("var(--pine)");
+    expect(decl(".nav-viewport", "fill")).toBe("var(--pine-soft)");
+    expect(decl(".nav-viewport", "fill-opacity")).toBe(".35");
+    expect(decl(".nav-viewport", "stroke")).toBe("var(--pine)");
+    expect(decl(".nav-viewport", "stroke-width")).toBe("1.5");
   });
 });
 
