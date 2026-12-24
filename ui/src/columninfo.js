@@ -4,7 +4,7 @@ import { esc } from "./html";
 import { actionAttempts, attemptRungs, displayName, typeIcon, typeWord, wipText } from "./column";
 import { icon } from "./icons";
 import { renderMarkdown } from "./markdown";
-import { linkifyPaths, pathLinkHTML } from "./filelinks";
+import { linkifyPaths, linkifyProsePaths, pathLinkHTML } from "./filelinks";
 
 const REQUIRED_LISTS = ["fields", "sections", "checklists", "closed", "resolved"];
 
@@ -24,7 +24,7 @@ const kvHTML = (label, value) =>
   `<div class="ci-kv">${esc(label)} <span class="ci-mono">${esc(value)}</span></div>`;
 const kvRaw = (label, valueHTML) => `<div class="ci-kv">${esc(label)} ${valueHTML}</div>`;
 
-const proseHTML = (value) => renderMarkdown(String(value));
+const proseHTML = (value) => renderMarkdown(linkifyProsePaths(String(value)));
 const proseBlock = (cls, value) => `<div class="${cls} ci-prose">${proseHTML(value)}</div>`;
 const isPathRef = (value) => {
   const trimmed = String(value).trim();

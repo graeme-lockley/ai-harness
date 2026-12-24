@@ -350,7 +350,7 @@ describe("columnInfoHTML", () => {
       },
     });
     expect(prose).toContain(
-      '<div class="ci-prompt"><span class="ci-prompt-label">prompt</span><div class="ci-prose"><p>Read .ai-harness/prompts/release.md',
+      '<div class="ci-prompt"><span class="ci-prompt-label">prompt</span><div class="ci-prose"><p>Read <a href="#file/.ai-harness/prompts/release.md">.ai-harness/prompts/release.md</a> in the project',
     );
     expect(prose).toContain("Keep <code>Card:</code> in mind.");
     expect(prose).not.toContain("`Card:`");
@@ -383,6 +383,7 @@ describe("columnInfoHTML", () => {
         gates: [
           { id: "judge", type: "llm", model: "fast", prompt: "prompts/verify.md" },
           { id: "h", type: "human", prompt: "Looks good?" },
+          { id: "rel", type: "human", prompt: "Read .ai-harness/prompts/release.md in the project." },
         ],
         publish: { type: "keep", prompt: "Confirm." },
       },
@@ -394,6 +395,9 @@ describe("columnInfoHTML", () => {
       '<span class="ci-mono"><a class="ci-file-link" href="#file/prompts/verify.md" title="prompts/verify.md">prompts/verify.md</a></span>',
     );
     expect(html).toContain('<div class="ci-prompt"><span class="ci-prompt-label">prompt</span><div class="ci-prose"><p>Looks good?</p>');
+    expect(html).toContain(
+      '<div class="ci-prompt"><span class="ci-prompt-label">prompt</span><div class="ci-prose"><p>Read <a href="#file/.ai-harness/prompts/release.md">.ai-harness/prompts/release.md</a> in the project.</p>',
+    );
     expect(html).toContain('<div class="ci-prose"><p>Confirm.</p>');
   });
 
@@ -420,6 +424,35 @@ describe("columnInfoHTML", () => {
       definition: { gates: [{ id: "cmd", type: "command", run: 'echo "<x>" & go test ./...' }] },
     });
     expect(plain).toContain('run <span class="ci-mono">echo &quot;&lt;x&gt;&quot; &amp; go test ./...</span>');
+  });
+
+  test("prose descriptions link workspace paths inside the sanitised markdown", () => {
+    const html = columnInfoHTML({
+      id: "build",
+      definition: {
+        description: "See docs/ui-ux.md and internal/board/board.go.",
+        action: { type: "agent", description: "Read .ai-harness/prompts/plan.md." },
+        gates: [{ id: "g", type: "card", description: "Check docs/ui-ux.md before landing." }],
+        publish: { type: "keep", description: "Update docs/ui-ux.md." },
+      },
+    });
+    const docs = '<a href="#file/docs/ui-ux.md">docs/ui-ux.md</a>';
+    expect(html).toContain(`<div class="ci-desc ci-prose"><p>See ${docs} and <a href="#file/internal/board/board.go">internal/board/board.go</a>.</p>`);
+    expect(html).toContain(`<div class="ci-lead ci-prose"><p>Read <a href="#file/.ai-harness/prompts/plan.md">.ai-harness/prompts/plan.md</a>.</p>`);
+    expect(html).toContain(`<div class="ci-gate-desc ci-prose"><p>Check ${docs} before landing.</p>`);
+    expect(html).toContain(`<div class="ci-lead ci-prose"><p>Update ${docs}.</p>`);
+
+    const hostile = columnInfoHTML({
+      id: "build",
+      definition: {
+        description:
+          'See docs/ui-ux.md.\n\n<script>alert(1)</script>\n\n<img src=x onerror=alert(1)>\n\n[x](javascript:alert(1))',
+      },
+    });
+    expect(hostile).not.toContain("<script");
+    expect(hostile).not.toContain("onerror");
+    expect(hostile).not.toContain("javascript:");
+    expect(hostile).toContain('href="#file/docs/ui-ux.md"');
   });
 
   test("prose fields neutralise scripts, event handlers and javascript links", () => {
