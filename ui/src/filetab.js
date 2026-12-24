@@ -1,4 +1,5 @@
 import { esc } from "./html.js";
+import { renderMarkdown } from "./markdown.js";
 import { rawFileURL } from "./session.js";
 
 // RASTER_EXTS represents images that can be rendered inline safely via <img>.
@@ -336,7 +337,7 @@ export function fileTabHTML(state = defaultTabState(), project = "") {
     case "formatted":
     default: {
       if (MARKDOWN_EXTS.has(ext)) {
-        bodyHTML = `<div class="filetab-markdown-view prose markdown-body" data-markdown="true">${esc(f.content || "")}</div>`;
+        bodyHTML = `<div class="filetab-markdown-view prose markdown-body" data-markdown="true">${renderMarkdown(f.content || "")}</div>`;
       } else {
         bodyHTML = `<div class="filetab-code-view" data-lang="${esc(lang)}"><pre><code>${esc(f.content || "")}</code></pre></div>`;
       }

@@ -1,6 +1,7 @@
 // Card markdown rule: card bodies are agent-written and agents read steerable repo content,
 // so any HTML derived from markdown is sanitised with DOMPurify before it reaches the DOM.
-// `#tab-plan` and `#tab-body` are the markdown sinks; the raw edit textarea shows `c.file` untouched.
+// `#tab-plan`, `#tab-body`, transcript/thought markdown and the file tab markdown view are
+// the sanitised sinks; the raw edit textarea shows `c.file` untouched.
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 

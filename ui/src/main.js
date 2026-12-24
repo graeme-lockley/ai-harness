@@ -2,8 +2,9 @@
 //
 // Card markdown rule: card bodies are agent-written and agents read steerable repo content,
 // so any HTML derived from markdown is sanitised with DOMPurify (see src/markdown.js) before it reaches
-// the DOM, and the on-demand Mermaid chunk runs with securityLevel "strict". `#tab-plan` and
-// `#tab-body` are the only markdown sinks; the raw edit textarea shows `c.file` untouched.
+// the DOM, and the on-demand Mermaid chunk runs with securityLevel "strict". `#tab-plan`,
+// `#tab-body` and the file tab markdown view are the markdown sinks; the raw edit textarea
+// shows `c.file` untouched.
 import { renderMarkdown } from "./markdown";
 import { makeDiagrams } from "./diagrams";
 import { actionsHTML, blocksHTML, boardHTML, coverHTML, dependsHTML, depIndex, esc, seatsHTML, sessionSeatHTML, short, waitingHTML } from "./html";

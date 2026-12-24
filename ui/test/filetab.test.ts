@@ -233,7 +233,81 @@ describe("fileTabHTML", () => {
     };
     const html = fileTabHTML(s, "owner/repo");
     expect(html).toContain('data-markdown="true"');
-    expect(html).toContain("# Title");
+    expect(html).toContain('<div class="filetab-markdown-view prose markdown-body" data-markdown="true"><h1>Title</h1>');
+    expect(html).not.toContain("# Title");
+  });
+
+  test("markdown file tab renders gfm tables and fenced code", () => {
+    const s = {
+      ...defaultTabState("doc.md"),
+      file: {
+        path: "doc.md",
+        size: 100,
+        binary: false,
+        content: "| a | b |\n|---|---|\n| 1 | 2 |\n\n```js\nconst x = 1;\n```\n",
+      },
+    };
+    const html = fileTabHTML(s, "owner/repo");
+    expect(html).toContain("<table>");
+    expect(html).toContain("<th>a</th>");
+    expect(html).toContain('<pre><code class="language-js">');
+    expect(html).toContain("const x = 1;");
+  });
+
+  test("markdown file tab keeps mermaid fences for the diagram hook", () => {
+    const s = {
+      ...defaultTabState("doc.md"),
+      file: {
+        path: "doc.md",
+        size: 40,
+        binary: false,
+        content: "```mermaid\ngraph TD\n  A-->B\n```\n",
+      },
+    };
+    const html = fileTabHTML(s, "owner/repo");
+    expect(html).toContain('class="filetab-markdown-view prose markdown-body"');
+    expect(html).toContain('<pre class="mermaid">');
+    expect(html).toContain("graph TD");
+  });
+
+  test("markdown file tab sanitises scripts and iframes from file content", () => {
+    const s = {
+      ...defaultTabState("doc.md"),
+      file: {
+        path: "doc.md",
+        size: 120,
+        binary: false,
+        content: '<script>alert(1)</script>\n\n<iframe srcdoc="x"></iframe>\n\n<img src=x onerror="alert(1)">\n\n<p style="color:red">safe text</p>\n\n[x](javascript:alert(1))',
+      },
+    };
+    const html = fileTabHTML(s, "owner/repo");
+    for (const bad of ["<script", "<iframe", "onerror", "style=", "javascript:"]) {
+      expect(html).not.toContain(bad);
+    }
+    expect(html).toContain("safe text");
+  });
+
+  test("markdown file tab raw and edit modes keep untouched source", () => {
+    const content = "# Title\n\n```mermaid\ngraph TD\n  A-->B\n```\n";
+    const file = { path: "doc.md", size: content.length, binary: false, content };
+
+    const rawState = { ...defaultTabState("doc.md"), file, userMode: "raw" };
+    const rawHtml = fileTabHTML(rawState, "owner/repo");
+    expect(rawHtml).toContain('class="filetab-raw-view"');
+    expect(rawHtml).toContain("# Title");
+    expect(rawHtml).toContain("```mermaid");
+    expect(rawHtml).not.toContain("<h1>Title</h1>");
+
+    const editState = {
+      ...defaultTabState("doc.md"),
+      file,
+      userMode: "edit",
+      editText: content,
+    };
+    const editHtml = fileTabHTML(editState, "owner/repo");
+    expect(editHtml).toContain('class="filetab-fallback-editor"');
+    expect(editHtml).toContain("# Title");
+    expect(editHtml).toContain("```mermaid");
   });
 
   test("renders code view for code files in formatted mode", () => {
