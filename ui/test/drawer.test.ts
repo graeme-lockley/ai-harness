@@ -306,6 +306,11 @@ describe("index.html project panel", () => {
     expect(logTab.indexOf("run-head")).toBeLessThan(logTab.indexOf("run-picker"));
     expect(logTab.indexOf(`id="log-status"`)).toBeGreaterThan(logTab.indexOf("log-controls"));
     expect(logTab.indexOf("log-controls")).toBeLessThan(logTab.indexOf(`id="d-log"`));
+    expect(logTab).toContain(`<div id="log-view" class="log-view" role="group" aria-label="Log view" hidden></div>`);
+    expect(logTab.indexOf(`id="log-view"`)).toBeGreaterThan(logTab.indexOf("log-controls"));
+    expect(logTab.indexOf(`id="log-view"`)).toBeLessThan(logTab.indexOf("log-spacer"));
     expect(logTab).not.toContain("log-head");
+    const rawTab = indexHTML.slice(indexHTML.indexOf(`id="tab-raw"`), indexHTML.indexOf("</section>", indexHTML.indexOf(`id="tab-raw"`)));
+    expect(rawTab).not.toContain("log-view");
   });
 });

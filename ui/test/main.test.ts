@@ -55,6 +55,7 @@ const route = (path: string): unknown => {
       run: "log-run-1",
       step: "build",
       entries: [
+        { at: "2026-12-24T04:02:01Z", kind: "thinking", text: "**looking** around" },
         {
           at: "2026-12-24T04:02:03Z",
           kind: "tool",
@@ -66,8 +67,13 @@ const route = (path: string): unknown => {
           result: "no match\n\nCommand exited with code 1",
           error: true,
         },
+        { at: "2026-12-24T04:02:05Z", kind: "text", text: "Done." },
+        { at: "2026-12-24T04:02:06Z", kind: "settled" },
       ],
     };
+  }
+  if (path.startsWith("/api/logs?run=log-text-1")) {
+    return { format: "text", run: "log-text-1", step: "land", content: "landing card\n" };
   }
   if (path.startsWith("/api/session/tree"))
     return {
@@ -295,6 +301,191 @@ describe("project panel wiring", () => {
     await settle();
     expect(copied).toEqual(["no match\n\nCommand exited with code 1"]);
     expect($("notice").textContent).toBe("Copied.");
+    activeRuns = [];
+    await clickTab("chat");
+  });
+
+  test("the Log toggle switches between Timeline and Summary and persists the view", async () => {
+    activeRuns = [
+      {
+        id: "log-run-1",
+        column: "build",
+        step: "build",
+        attempt: 1,
+        model: "reasoning",
+        started_at: "2026-12-24T04:02:00Z",
+        ended_at: "2026-12-24T04:02:10Z",
+        outcome: "ok",
+      },
+    ];
+    await closeTabById(ACTIVE);
+    (document.querySelector(`#board .card[data-id="${ACTIVE}"]`) as HTMLElement).click();
+    await settle();
+    (document.querySelector('.tabs button[data-tab="log"]') as HTMLElement).click();
+    await settle();
+    const view = $("log-view");
+    const log = $("d-log");
+    expect(view.hidden).toBe(false);
+    expect(view.querySelector('[data-log-view="timeline"]')!.getAttribute("aria-pressed")).toBe("true");
+    expect(view.querySelector('[data-log-view="summary"]')!.getAttribute("aria-pressed")).toBe("false");
+    expect(log.querySelectorAll(".gutter").length).toBeGreaterThan(0);
+    expect(log.querySelector(".entry.turn")).toBeNull();
+
+    (view.querySelector('[data-log-view="summary"]') as HTMLButtonElement).click();
+    await settle();
+    expect(localStorage.getItem("harness:log-view")).toBe("summary");
+    expect($("log-view").querySelector('[data-log-view="summary"]')!.getAttribute("aria-pressed")).toBe("true");
+    const turn = $("d-log").querySelector(".entry.turn") as HTMLElement;
+    expect(turn).not.toBeNull();
+    expect(turn.querySelector(".chat-user")).toBeNull();
+    expect(turn.querySelector(".turn-model")!.textContent).toBe("reasoning");
+    expect(turn.querySelector(".turn-time")).not.toBeNull();
+    expect(turn.querySelector(".turn-duration")).not.toBeNull();
+    expect(turn.querySelector(".turn-outcome")!.textContent).toBe("ok");
+    expect(turn.querySelector(".turn-outcome")!.parentElement!.querySelector(".run-state.ok")).not.toBeNull();
+    const work = turn.querySelector("details[data-turn-work]") as HTMLDetailsElement;
+    expect(work.open).toBe(false);
+    expect(turn.querySelector(".turn-summary")!.textContent).toContain("Worked through");
+    expect(turn.querySelector(".gutter")).toBeNull();
+    expect(turn.querySelector(".turn-answer")!.textContent).toContain("Done.");
+    expect(turn.querySelector(".turn-reply")!.children[0].className).toBe("turn-head");
+    expect(turn.querySelector(".answer-copy")).toBeNull();
+    work.open = true;
+    expect(work.querySelector(".thought-body")!.textContent).toContain("looking");
+    expect(work.querySelector(".tool-name")!.textContent).toBe("Ran");
+    expect(work.querySelector(".entry.tool")!.textContent).toContain("grep nope");
+
+    const thinking = $("log-thinking") as HTMLInputElement;
+    thinking.checked = false;
+    thinking.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+    expect($("d-log").querySelector(".thought")).toBeNull();
+    expect(localStorage.getItem("harness:log-view")).toBe("summary");
+    expect(($("d-log").querySelector("details[data-turn-work]") as HTMLDetailsElement).open).toBe(true);
+    thinking.checked = true;
+    thinking.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+    expect($("d-log").querySelector(".thought-body")!.textContent).toContain("looking");
+
+    ($("log-view").querySelector('[data-log-view="timeline"]') as HTMLButtonElement).click();
+    await settle();
+    expect(localStorage.getItem("harness:log-view")).toBe("timeline");
+    expect($("log-view").querySelector('[data-log-view="timeline"]')!.getAttribute("aria-pressed")).toBe("true");
+    expect($("d-log").querySelector(".gutter")).not.toBeNull();
+    expect($("d-log").querySelector(".entry.turn")).toBeNull();
+    await clickTab("chat");
+  });
+
+  test("Summary follows a live run as entries stream and its elapsed ticks", async () => {
+    activeRuns = [
+      {
+        id: "log-live-1",
+        column: "build",
+        step: "build",
+        attempt: 1,
+        model: "reasoning",
+        started_at: "2026-12-24T04:00:00Z",
+      },
+    ];
+    await closeTabById(ACTIVE);
+    (document.querySelector(`#board .card[data-id="${ACTIVE}"]`) as HTMLElement).click();
+    await settle();
+    (document.querySelector('.tabs button[data-tab="log"]') as HTMLElement).click();
+    await settle();
+    const ws = live.filter((s) => s.path === "/ws/logs").at(-1)!;
+    const entry = (at: string, value: Record<string, unknown>) =>
+      ws.push({ type: "transcript", ts: at, data: { run: "log-live-1", entry: { at, ...value } } });
+
+    entry("2026-12-24T04:00:01Z", { kind: "thinking", text: "plan the stream" });
+    await settle();
+    expect($("d-log").querySelector(".entry.thinking")).not.toBeNull();
+    expect($("d-log").querySelector(".gutter")).not.toBeNull();
+
+    ($("log-view").querySelector('[data-log-view="summary"]') as HTMLButtonElement).click();
+    await settle();
+    let turn = $("d-log").querySelector(".entry.turn.live") as HTMLElement;
+    expect(turn).not.toBeNull();
+    expect(turn.querySelector(".turn-live-activity")!.textContent).toBe("Thinking");
+    const elapsed = turn.querySelector(".turn-live-elapsed") as HTMLElement;
+    expect(elapsed).not.toBeNull();
+    expect(turn.querySelector(".turn-live-steps")).not.toBeNull();
+    expect(turn.querySelector(".turn-answer")).toBeNull();
+    (turn.querySelector("details[data-turn-work]") as HTMLDetailsElement).open = true;
+
+    entry("2026-12-24T04:00:02Z", {
+      kind: "tool",
+      call_id: "live-log-1",
+      name: "bash",
+      args: { command: "go test ./..." },
+      started_at: "2026-12-24T04:00:02Z",
+    });
+    await settle();
+    turn = $("d-log").querySelector(".entry.turn.live") as HTMLElement;
+    expect(turn.querySelector(".turn-live-activity")!.textContent).toBe("Running go test ./...");
+    expect((turn.querySelector("details[data-turn-work]") as HTMLDetailsElement).open).toBe(true);
+
+    entry("2026-12-24T04:00:03Z", { kind: "text", text: "partial **answer**" });
+    await settle();
+    turn = $("d-log").querySelector(".entry.turn.live") as HTMLElement;
+    expect(turn.querySelector(".turn-answer.streaming")!.textContent).toContain("partial answer");
+    expect((turn.querySelector("details[data-turn-work]") as HTMLDetailsElement).open).toBe(true);
+    expect(turn.querySelector(".tool-name")!.textContent).toBe("Ran");
+
+    elapsed.textContent = "stale";
+    await new Promise((r) => setTimeout(r, 1100));
+    expect($("d-log").querySelector(".turn-live-elapsed")!.textContent).not.toBe("stale");
+    expect($("d-log").querySelectorAll(".entry.turn.live")).toHaveLength(1);
+
+    entry("2026-12-24T04:00:04Z", {
+      kind: "tool",
+      call_id: "live-log-1",
+      name: "bash",
+      args: { command: "go test ./..." },
+      started_at: "2026-12-24T04:00:02Z",
+      ended_at: "2026-12-24T04:00:04Z",
+      result: "ok",
+      error: false,
+    });
+    await settle();
+    turn = $("d-log").querySelector(".entry.turn.live") as HTMLElement;
+    expect(turn.querySelector(".tool-state.ok")).not.toBeNull();
+    expect(turn.querySelector(".turn-live-activity")!.textContent).toBe("Thinking");
+
+    ($("log-view").querySelector('[data-log-view="timeline"]') as HTMLButtonElement).click();
+    await settle();
+    expect($("d-log").querySelector(".gutter")).not.toBeNull();
+    expect($("d-log").querySelector(".tool-state.ok")).not.toBeNull();
+    expect($("d-log").querySelector(".entry.turn")).toBeNull();
+    entry("2026-12-24T04:00:05Z", { kind: "thinking", text: "after the tool" });
+    await settle();
+    expect($("d-log").querySelectorAll(".entry.thinking")).toHaveLength(2);
+    activeRuns = [];
+    await clickTab("chat");
+  });
+
+  test("terminal command and land runs hide the Log toggle", async () => {
+    activeRuns = [
+      {
+        id: "log-text-1",
+        column: "land",
+        step: "land",
+        attempt: 1,
+        started_at: "2026-12-24T04:02:00Z",
+        ended_at: "2026-12-24T04:02:10Z",
+        outcome: "ok",
+        exit_code: 0,
+      },
+    ];
+    await closeTabById(ACTIVE);
+    (document.querySelector(`#board .card[data-id="${ACTIVE}"]`) as HTMLElement).click();
+    await settle();
+    (document.querySelector('.tabs button[data-tab="log"]') as HTMLElement).click();
+    await settle();
+    expect($("d-log").className).toBe("log-body terminal");
+    expect($("d-log").textContent).toContain("landing card");
+    expect($("log-view").hidden).toBe(true);
+    expect($("log-view").innerHTML).toBe("");
+    expect((($("log-thinking") as HTMLElement).closest(".log-filter") as HTMLElement).hidden).toBe(true);
     activeRuns = [];
     await clickTab("chat");
   });

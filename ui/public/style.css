@@ -240,6 +240,12 @@ pre#d-raw { margin: 0; font: 12px/1.45 ui-monospace, Menlo, monospace; white-spa
 .log-filter { display: inline-flex; align-items: center; gap: var(--space-1); cursor: pointer; }
 .log-filter input { margin: 0; accent-color: var(--pine); }
 .log-filter[hidden] { display: none; }
+.log-view { display: inline-flex; align-items: center; border: 1px solid var(--hairline); border-radius: var(--r-ctl); overflow: hidden; }
+.log-view[hidden] { display: none; }
+.log-view-btn { border: none; border-radius: 0; background: transparent; color: var(--muted); font-size: 12px; padding: 2px 8px; }
+.log-view-btn + .log-view-btn { border-left: 1px solid var(--hairline); }
+.log-view-btn:hover { color: var(--ink); }
+.log-view-btn.active { background: var(--pine-soft); color: var(--pine); font-weight: 600; }
 .log-spacer { flex: 1; }
 #log-follow.active { background: var(--pine-soft); color: var(--pine); }
 #log-jump { color: var(--pine); }

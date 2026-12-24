@@ -198,6 +198,14 @@ describe("run timeline and terminal", () => {
     expect(decl(".log-controls", "display")).toBe("flex");
     expect(decl(".log-filter", "display")).toBe("inline-flex");
     expect(decl(".log-filter input", "accent-color")).toBe("var(--pine)");
+    expect(decl(".log-view", "display")).toBe("inline-flex");
+    expect(decl(".log-view[hidden]", "display")).toBe("none");
+    expect(decl(".log-view-btn", "background")).toBe("transparent");
+    expect(decl(".log-view-btn", "color")).toBe("var(--muted)");
+    expect(decl(".log-view-btn + .log-view-btn", "border-left")).toBe("1px solid var(--hairline)");
+    expect(decl(".log-view-btn:hover", "color")).toBe("var(--ink)");
+    expect(decl(".log-view-btn.active", "background")).toBe("var(--pine-soft)");
+    expect(decl(".log-view-btn.active", "color")).toBe("var(--pine)");
     expect(decl(".log-body.transcript", "display")).toBe("flex");
     expect(decl(".log-body.transcript", "flex-direction")).toBe("column");
     expect(decl(".entry", "display")).toBe("flex");

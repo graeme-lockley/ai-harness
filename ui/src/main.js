@@ -36,6 +36,7 @@ import { tree as apiTree, file as apiFile, diff as apiDiff, writeFile as apiWrit
 import { chatUserHTML, composerMode, historyPush, historyRecall, loadDraft, messageBody, parseSlash, saveDraft, slashCompletions, truncatedRow, unreadCue } from "./chat";
 import { liveElapsed, liveTurnHTML, turnHTML, turnsOf } from "./turns";
 import { linkifyCardIds } from "./links";
+import { loadLogView, logViewBodyHTML, logViewToggleHTML, saveLogView } from "./logview";
 import { sessionModels, sessionSeatState, sessionViewModel, streamEntry } from "./session";
 import { contextFromMentions, mentionCandidates, mentionChipHTML, mentionToken, parseMentions } from "./mentions";
 import { harnessTouch, pulseClass, resolveTouch, touchesWithin } from "./pulse";
@@ -51,6 +52,7 @@ const renderDiagrams = makeDiagrams(loadMermaid);
 const renderCoverDiagrams = makeDiagrams(loadMermaid, { quiet: true });
 
 const $ = (id) => document.getElementById(id);
+let logView = loadLogView(localStorage);
 
 const state = {
   boards: [], // [{project, board}]
@@ -1876,6 +1878,10 @@ function setLogFormat(t, format) {
   t.logFormat = format;
   $("d-log").className = logBodyClass(format);
   for (const f of document.querySelectorAll(".log-filter")) f.hidden = format !== "transcript";
+  const toggle = logViewToggleHTML(logView, format);
+  const view = $("log-view");
+  view.innerHTML = toggle;
+  view.hidden = !toggle;
 }
 
 function paintLogControls() {
@@ -1912,7 +1918,7 @@ function rebuildToolEls(t) {
 
 // appendEntry adds one transcript entry to the live DOM, merging a tool end onto its open start
 // row rather than re-rendering the whole transcript.
-function appendEntry(entry, run) {
+function appendEntry(entry, run, render = true) {
   const t = activeState();
   if (!entry || !t) return;
   const el = $("d-log");
@@ -1924,6 +1930,10 @@ function appendEntry(entry, run) {
       const start = t.logEntries[idx];
       const merged = { ...start, ...entry, at: start.at };
       t.logEntries[idx] = merged;
+      if (render && logView === "summary" && t.logFormat === "transcript") {
+        repaintTranscript();
+        return;
+      }
       const node = t.logToolEls.get(entry.call_id);
       const html = entryHTML(merged, transcriptOpts(run, t));
       if (node && html) {
@@ -1944,6 +1954,11 @@ function appendEntry(entry, run) {
     t.logText += (t.logText && !t.logText.endsWith("\n") ? "\n" : "") + entry.text;
     paintLogTail();
   }
+  if (!render) return;
+  if (logView === "summary" && t.logFormat === "transcript") {
+    repaintTranscript();
+    return;
+  }
   const html = entryHTML(entry, transcriptOpts(run, t));
   if (!html) return;
   el.insertAdjacentHTML("beforeend", html);
@@ -1958,7 +1973,15 @@ function repaintTranscript() {
   const t = activeState();
   if (!t || t.logFormat !== "transcript") return;
   const el = $("d-log");
-  el.innerHTML = t.logEntries.map((entry) => entryHTML(entry, transcriptOpts(selectedRun(), t))).join("");
+  const run = selectedRun();
+  const summary = logView === "summary";
+  const openStates = summary ? [...el.querySelectorAll("details")].map((d) => d.open) : [];
+  el.innerHTML = logViewBodyHTML(logView, t.logEntries, run, transcriptOpts(run, t));
+  if (summary) {
+    el.querySelectorAll("details").forEach((d, i) => {
+      if (openStates[i]) d.open = true;
+    });
+  }
   rebuildToolEls(t);
   afterAppend();
 }
@@ -2017,7 +2040,8 @@ async function loadRunLog(run) {
       t.logText = "";
       t.logEntries = [];
       t.logToolEls = new Map();
-      for (const entry of r.entries || []) appendEntry(entry, run);
+      for (const entry of r.entries || []) appendEntry(entry, run, false);
+      repaintTranscript();
       $("log-status").textContent = `run ${short(r.run)} (${r.step})`;
     } else {
       renderTerminalText(r.content || "");
@@ -2119,6 +2143,19 @@ $("log-tool-results").addEventListener("change", (e) => {
   const t = activeState();
   if (!t) return;
   t.showToolResults = e.target.checked;
+  repaintTranscript();
+});
+
+$("log-view").addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-log-view]");
+  if (!btn) return;
+  const t = activeState();
+  if (!t || t.logFormat !== "transcript") return;
+  const next = btn.dataset.logView === "summary" ? "summary" : "timeline";
+  if (next === logView) return;
+  logView = next;
+  saveLogView(logView, localStorage);
+  $("log-view").innerHTML = logViewToggleHTML(logView, t.logFormat);
   repaintTranscript();
 });
 
@@ -3191,6 +3228,17 @@ function paintChatElapsed() {
   if (text && el.textContent !== text) el.textContent = text;
 }
 
-state.tickTimer = setInterval(() => { paintAgents(); paintCardElapsed(); paintRunElapsed(); paintChatElapsed(); }, 1000);
+function paintLogElapsed() {
+  if (logView !== "summary") return;
+  const t = activeState();
+  const run = selectedRun();
+  if (!t || !run || t.logFormat !== "transcript" || runState(run) !== "live") return;
+  const el = document.querySelector("#d-log .turn-live-elapsed");
+  if (!el) return;
+  const text = liveElapsed({ startAt: run.started_at }, Date.now());
+  if (text && el.textContent !== text) el.textContent = text;
+}
+
+state.tickTimer = setInterval(() => { paintAgents(); paintCardElapsed(); paintRunElapsed(); paintLogElapsed(); paintChatElapsed(); }, 1000);
 loadBoards().catch((e) => { setConn(false, e.message); $("board-canvas").innerHTML = `<p class="message err">${esc(e.message)}</p>`; });
 connectAgents();
