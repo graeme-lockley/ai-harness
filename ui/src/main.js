@@ -2879,7 +2879,6 @@ function openNewCardDialog() {
   };
   dlg.showModal();
 }
-$("new-card").addEventListener("click", openNewCardDialog);
 
 $("board-select").addEventListener("change", async (e) => {
   if (!(await mayLeave())) {

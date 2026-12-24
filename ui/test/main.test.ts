@@ -1479,3 +1479,55 @@ describe("Closed tab wiring", () => {
     expect($("closed-tab").querySelector(`.card[data-id="${ID}"]`)).not.toBeNull();
   });
 });
+
+describe("new card entry points", () => {
+  const stubShowModal = () => {
+    const dlg = $("dlg-new") as any;
+    const hadOwn = Object.prototype.hasOwnProperty.call(dlg, "showModal");
+    const original = dlg.showModal;
+    let calls = 0;
+    dlg.showModal = () => {
+      calls++;
+    };
+    return {
+      calls: () => calls,
+      restore: () => {
+        if (hadOwn) dlg.showModal = original;
+        else delete dlg.showModal;
+      },
+    };
+  };
+
+  test("the header has no New card button but keeps the panel toggle", () => {
+    expect(document.querySelector("#new-card")).toBeNull();
+    expect($("panel-toggle")).not.toBeNull();
+    expect($("dlg-new")).not.toBeNull();
+  });
+
+  test("the palette New card row opens the modal", () => {
+    const stub = stubShowModal();
+    try {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true }));
+      const row = [...document.querySelectorAll("#palette-list .palette-item")].find((b) =>
+        b.textContent!.includes("New card"),
+      ) as HTMLElement;
+      expect(row).toBeDefined();
+      row.click();
+      expect(stub.calls()).toBe(1);
+      expect($("palette").hidden).toBe(true);
+    } finally {
+      stub.restore();
+    }
+  });
+
+  test("n opens the new-card modal", () => {
+    const stub = stubShowModal();
+    try {
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "n", bubbles: true }));
+      expect(stub.calls()).toBe(1);
+    } finally {
+      stub.restore();
+    }
+  });
+});
