@@ -460,6 +460,13 @@ func TestPlanPromptNamesTestsInApproach(t *testing.T) {
 	)
 }
 
+func TestPlanPromptForbidsEnvEchoAndWholeFileCat(t *testing.T) {
+	assertContains(t, ".ai-harness/prompts/plan.md",
+		"Never `echo` a `$HARNESS_*` variable, never `cat $HARNESS_CARD`, and never `cat` or `sed` a file over ~200 lines (`docs/*.md`, `docs/api/openapi.yaml`, `api/api.gen.go`); use `read` with offset/limit or `rg`.",
+		"The codebase map is one row, not the whole file: `rg` the owner row you need.",
+	)
+}
+
 func TestPlanningSkillScopesDependsOnToCardIds(t *testing.T) {
 	const rel = ".pi/skills/harness-planning/SKILL.md"
 	assertContains(t, rel,

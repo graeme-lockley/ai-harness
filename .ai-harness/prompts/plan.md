@@ -29,6 +29,9 @@ Do **not** tick Tasks or Quality — those gates run later.
    by running its `--help` or a throwaway invocation in a temp dir. The card's own text can be
    wrong — e.g. `git push` has no `--ff-only`, and `rev-parse --verify` / `check-ref-format`
    do not take `--`. Never copy a command from the card into Solution without checking it.
+   Never `echo` a `$HARNESS_*` variable, never `cat $HARNESS_CARD`, and never `cat` or `sed` a file over ~200 lines (`docs/*.md`, `docs/api/openapi.yaml`, `api/api.gen.go`); use `read` with offset/limit or `rg`.
+   The codebase map is one row, not the whole file: `rg` the owner row you need.
+   Nothing in the plan column needs an env dump: rework evidence and dependency Solutions are already in the appendix (`internal/cards/prompt.go` `appendix`).
 3. **Choose a design.** **Solution** is the plan another agent will execute:
    - What is true after this card (observable, not “make it safer”).
    - Files and types that own the behaviour.
