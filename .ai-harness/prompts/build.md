@@ -112,6 +112,10 @@ Card: <the card's id from frontmatter>
 No `Co-authored-by` unless you have one. Do not `git commit --amend` of a commit you already
 pushed (you should not have pushed).
 
+## Before you output
+
+Before you write `$HARNESS_OUTPUT`, walk the card's **Quality** checklist against your whole diff — the same six boxes review will tick: scope and Task graph, tests for the claim and error paths, spec spine, no credentials or card content in logs, small conventional commits with the `Card: <id>` footer, and the codebase map for any moved seam. If a box would fail, add a commit that fixes it and check again. Do not tick Quality yourself (review owns it), and do not hope review will waive a missed box; a dated human waiver under **Acceptance criteria** is the only override.
+
 ## Output
 
 `$HARNESS_OUTPUT`: write only `{"summary":"what landed"}` plus any facts other than `sha`; the harness owns `facts.sha` and stamps it from `git rev-parse HEAD` at the fixup gate, so do not write `facts.sha` yourself. If you cannot finish the graph, `{"outcome":"stuck","summary":"which node and why"}`.

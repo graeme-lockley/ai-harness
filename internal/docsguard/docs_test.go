@@ -560,6 +560,22 @@ func TestTechnicalDesignCardTextFieldsAndDependencies(t *testing.T) {
 	)
 }
 
+func TestBuildPromptRequiresQualityWalkBeforeOutput(t *testing.T) {
+	const build = ".ai-harness/prompts/build.md"
+	assertContains(t, build,
+		"Before you write `$HARNESS_OUTPUT`, walk the card's **Quality** checklist",
+		"the same six boxes review will tick",
+		"add a commit",
+		"human waiver",
+	)
+	text := read(t, build)
+	walk := strings.Index(text, "Before you write `$HARNESS_OUTPUT`, walk the card's **Quality** checklist")
+	output := strings.Index(text, "## Output")
+	if walk < 0 || output < 0 || walk >= output {
+		t.Errorf("Quality walk (index %d) must appear before ## Output (index %d)", walk, output)
+	}
+}
+
 func TestBuildPromptNamesForbiddenGateSuites(t *testing.T) {
 	const build = ".ai-harness/prompts/build.md"
 	assertContains(t, build,
