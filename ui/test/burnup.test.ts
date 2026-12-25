@@ -1,12 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import {
   addDays,
+  burnupForecast,
+  burnupSeries,
   dayOf,
   eachDay,
   loadSelection,
   matchRefs,
   normalizeSelection,
   parseRefs,
+  reportCards,
   saveSelection,
   selectCards,
   selectionKey,
@@ -163,5 +166,168 @@ describe("burn-up selection", () => {
       },
     };
     expect(() => saveSelection("p", { ids: "x", from: "", to: "", title: "" }, throwingSet as any)).not.toThrow();
+  });
+});
+
+describe("burn-up data and daily series", () => {
+  test("maps report cards to UTC burn-up cards and finds the last close transition", () => {
+    const report = {
+      cards: [
+        {
+          id: "c1",
+          title: "Closed card",
+          estimate: "m",
+          created_at: "2026-01-01T10:00:00Z",
+          events: [
+            { kind: "transition", at: "2026-01-02T10:00:00Z", to: "build" },
+            { kind: "transition", at: "2026-01-03T23:00:00Z", to: "closed" },
+          ],
+        },
+        {
+          id: "c2",
+          title: "Open card",
+          estimate: 7,
+          created_at: "bad",
+          events: [{ kind: "rework", at: "2026-01-04T00:00:00Z", to: "closed" }],
+        },
+        { id: 3, title: null, created_at: "2026-01-05T00:00:00Z", events: null },
+      ],
+    };
+    expect(reportCards(report)).toEqual([
+      { id: "c1", title: "Closed card", created_at: "2026-01-01", closed_at: "2026-01-03", estimate: "m" },
+      { id: "c2", title: "Open card", created_at: "", closed_at: "", estimate: "" },
+      { id: "", title: "", created_at: "2026-01-05", closed_at: "", estimate: "" },
+    ]);
+    const invalidClose = reportCards({
+      cards: [{ id: "c3", title: "", created_at: "", estimate: "", events: [{ kind: "transition", at: "bad", to: "closed" }] }],
+    });
+    expect(invalidClose[0].closed_at).toBe("");
+    expect(reportCards(undefined as any)).toEqual([]);
+  });
+
+  test("counts cards created before the range in scope on the first day and rises when a card is added mid-range", () => {
+    const cards = [
+      card("before", { created_at: "2025-12-20T00:00:00Z" }),
+      card("mid", { created_at: "2026-01-02T08:00:00Z" }),
+    ];
+    const selection = { ids: "before, mid", from: "", to: "", title: "" };
+    const series = burnupSeries(cards, selection, { from: "2026-01-01", to: "2026-01-04" });
+    expect(series.days.map((d) => [d.date, d.scope])).toEqual([
+      ["2026-01-01", 1],
+      ["2026-01-02", 2],
+      ["2026-01-03", 2],
+      ["2026-01-04", 2],
+    ]);
+  });
+
+  test("counts closed cards from their close day and computes remaining as scope minus closed", () => {
+    const cards = [
+      card("early", { created_at: "2025-12-20T00:00:00Z", closed_at: "2026-01-03T18:00:00Z" }),
+      card("open", { created_at: "2026-01-01T00:00:00Z", closed_at: "" }),
+      card("bad-close", { created_at: "2026-01-01T00:00:00Z", closed_at: "bad" }),
+    ];
+    const selection = { ids: "early, open, bad-close", from: "", to: "", title: "" };
+    const series = burnupSeries(cards, selection, { from: "2026-01-01", to: "2026-01-04" });
+    expect(series.days.map((d) => [d.date, d.scope, d.closed, d.remaining, d.closedToday])).toEqual([
+      ["2026-01-01", 3, 0, 3, 0],
+      ["2026-01-02", 3, 0, 3, 0],
+      ["2026-01-03", 3, 1, 2, 1],
+      ["2026-01-04", 3, 1, 2, 0],
+    ]);
+  });
+
+  test("returns no series for an empty or inverted date range", () => {
+    const cards = [card("a", { created_at: "2026-01-01T00:00:00Z" })];
+    const selection = { ids: "a", from: "", to: "", title: "" };
+    expect(burnupSeries(cards, selection, { from: "", to: "" })).toEqual({ days: [] });
+    expect(burnupSeries(cards, selection, { from: "2026-01-04", to: "2026-01-01" })).toEqual({ days: [] });
+    expect(burnupSeries(cards, selection, { from: "bad", to: "2026-01-01" })).toEqual({ days: [] });
+    expect(burnupSeries(cards, selection, "bad" as any)).toEqual({ days: [] });
+  });
+
+  test("falls back to the last 30 days ending at the latest report day or today", () => {
+    const cards = [card("a", { created_at: "2026-03-01T00:00:00Z" })];
+    const series = burnupSeries(cards, { ids: "a", from: "", to: "", title: "" }, null);
+    expect(series.days).toHaveLength(30);
+    expect(series.days[0].date).toBe("2026-01-31");
+    expect(series.days.at(-1)!.date).toBe("2026-03-01");
+
+    const today = dayOf(new Date().toISOString());
+    const empty = burnupSeries([], { ids: "", from: "", to: "", title: "" }, undefined);
+    expect(empty.days).toHaveLength(30);
+    expect(empty.days.at(-1)!.date).toBe(today);
+    expect(burnupSeries([null as any, card("empty", { created_at: "", closed_at: "" })], null, null).days).toHaveLength(30);
+  });
+});
+
+describe("burn-up throughput forecast", () => {
+  const daily = (from: string, count: number, closed = 0, remaining = 0, closedToday = 0) =>
+    eachDay(from, addDays(from, count - 1)).map((date) => ({
+      date,
+      scope: closed + remaining,
+      closed,
+      remaining,
+      closedToday,
+    }));
+
+  test("projects p50 and p85 dates from the last 14 days of throughput", () => {
+    const days = eachDay("2026-02-01", "2026-02-14").map((date, i) => ({
+      date,
+      scope: 18,
+      closed: i + 1,
+      remaining: 17 - i,
+      closedToday: 1,
+    }));
+    days[13].remaining = 4;
+    const forecast = burnupForecast(days);
+    expect(forecast).toEqual({
+      p50: "2026-02-18",
+      p85: "2026-02-21",
+      n: 14,
+      rate: 1,
+      remaining: 4,
+    });
+
+    const longer = [
+      ...eachDay("2026-01-01", "2026-01-20").map((date, i) => ({
+        date,
+        scope: 30,
+        closed: i + 1,
+        remaining: 29 - i,
+        closedToday: i < 6 ? 100 : 1,
+      })),
+    ];
+    const recent = burnupForecast(longer);
+    expect(recent!.rate).toBe(1);
+    expect(recent!.n).toBe(20);
+    expect(recent!.p50).toBe("2026-01-30");
+  });
+
+  test("hides the forecast below three closed cards, when finished, or with no recent throughput", () => {
+    expect(burnupForecast([])).toBeNull();
+    expect(burnupForecast(undefined as any)).toBeNull();
+    expect(
+      burnupForecast([
+        { date: "2026-01-01", scope: 5, closed: 2, remaining: 3, closedToday: 2 },
+      ]),
+    ).toBeNull();
+    expect(
+      burnupForecast([
+        { date: "2026-01-01", scope: 5, closed: 5, remaining: 0, closedToday: 1 },
+      ]),
+    ).toBeNull();
+    const noRecent = [
+      { date: "2026-01-01", scope: 10, closed: 4, remaining: 6, closedToday: 4 },
+      ...eachDay("2026-01-02", "2026-01-15").map((date) => ({
+        date,
+        scope: 10,
+        closed: 4,
+        remaining: 6,
+        closedToday: 0,
+      })),
+    ];
+    expect(burnupForecast(noRecent)).toBeNull();
+    const nullish = [{ date: "2026-01-01", scope: 10, closed: 3, remaining: 1, closedToday: null }];
+    expect(burnupForecast(nullish as any)).toBeNull();
   });
 });

@@ -21,6 +21,27 @@ export function dayOf(value) {
   return parseDay(value);
 }
 
+// reportCards adapts GET /report cards to the burn-up shape; closed_at is the last transition
+// into closed, reduced to its UTC day, and stays empty while the card is open.
+export function reportCards(report) {
+  const list = Array.isArray(report?.cards) ? report.cards : [];
+  return list.map((card) => {
+    let closedAt = "";
+    for (const event of Array.isArray(card?.events) ? card.events : []) {
+      if (event?.kind !== "transition" || event?.to !== "closed") continue;
+      const day = dayOf(event.at);
+      if (day) closedAt = day;
+    }
+    return {
+      id: typeof card?.id === "string" ? card.id : "",
+      title: typeof card?.title === "string" ? card.title : "",
+      created_at: dayOf(card?.created_at),
+      closed_at: closedAt,
+      estimate: typeof card?.estimate === "string" ? card.estimate : "",
+    };
+  });
+}
+
 // addDays walks the UTC calendar so DST never changes a day count or skips a date.
 export function addDays(day, n) {
   const base = parseDay(day);
@@ -133,6 +154,71 @@ export function selectCards(cards, selection) {
     unknown: refMatch.unknown,
     ambiguous: refMatch.ambiguous,
   };
+}
+
+function latestCardDay(cards) {
+  let latest = "";
+  for (const card of Array.isArray(cards) ? cards : []) {
+    for (const value of [card?.created_at, card?.closed_at]) {
+      const day = dayOf(value);
+      if (day && day > latest) latest = day;
+    }
+  }
+  return latest;
+}
+
+function seriesRange(cards, range) {
+  if (range === undefined || range === null) {
+    const end = latestCardDay(cards) || dayOf(new Date().toISOString());
+    return { from: addDays(end, -29), to: end };
+  }
+  if (typeof range !== "object") return { from: "", to: "" };
+  return { from: dayOf(range.from), to: dayOf(range.to) };
+}
+
+// burnupSeries counts selected cards in scope (created on or before each day), closed cards
+// from their close day and remaining as scope minus closed over an inclusive UTC day range.
+export function burnupSeries(cards, selection, range) {
+  const { from, to } = seriesRange(cards, range);
+  const days = eachDay(from, to);
+  if (!days.length) return { days: [] };
+  const selected = selectCards(cards, selection).cards;
+  const createdDays = selected.map((card) => dayOf(card.created_at));
+  const closedDays = selected.map((card) => dayOf(card.closed_at));
+  const out = [];
+  for (const date of days) {
+    let scope = 0;
+    let closed = 0;
+    let closedToday = 0;
+    for (let i = 0; i < selected.length; i++) {
+      if (createdDays[i] && createdDays[i] <= date) scope++;
+      if (!closedDays[i]) continue;
+      if (closedDays[i] <= date) closed++;
+      if (closedDays[i] === date) closedToday++;
+    }
+    out.push({ date, scope, closed, remaining: scope - closed, closedToday });
+  }
+  return { days: out };
+}
+
+const Z85 = 1.036;
+
+// burnupForecast projects p50 and p85 finish dates from the last 14 days of closure throughput.
+// It stays hidden until three cards have closed, while work remains and throughput is non-zero.
+export function burnupForecast(days) {
+  const list = Array.isArray(days) ? days : [];
+  if (!list.length) return null;
+  const last = list[list.length - 1];
+  const closed = Number(last?.closed) || 0;
+  const remaining = Number(last?.remaining) || 0;
+  if (closed < 3 || remaining <= 0) return null;
+  const window = list.slice(-Math.min(14, list.length));
+  const recent = window.reduce((sum, day) => sum + (Number(day?.closedToday) || 0), 0);
+  const rate = window.length ? recent / window.length : 0;
+  if (!(rate > 0)) return null;
+  const p50 = addDays(last.date, Math.ceil(remaining / rate));
+  const p85 = addDays(last.date, Math.ceil((remaining + Z85 * Math.sqrt(remaining)) / rate));
+  return { p50, p85, n: closed, rate, remaining };
 }
 
 // loadSelection reads and normalises a project's selection, returning the empty selection on
