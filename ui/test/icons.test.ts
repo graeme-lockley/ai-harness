@@ -8,6 +8,7 @@ describe("icons", () => {
       "arrow-right",
       "arrow-up",
       "bell",
+      "chart-column",
       "check",
       "chevron-down",
       "chevron-right",

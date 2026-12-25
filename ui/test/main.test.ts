@@ -364,7 +364,7 @@ describe("project panel wiring", () => {
   test("the strip shows Chat, Closed and Files pinned with no saved files id", () => {
     expect(requests.filter((r) => r.startsWith("/api/session/tree"))).toHaveLength(0);
     const items = [...document.querySelectorAll("#tabstrip .tab-item")] as HTMLElement[];
-    expect(items.map((t) => t.dataset.id)).toEqual(["chat", "closed", "files"]);
+    expect(items.map((t) => t.dataset.id)).toEqual(["chat", "closed", "files", "report"]);
     const files = items.find((t) => t.dataset.id === "files")!;
     expect(files.classList.contains("pinned")).toBe(true);
     expect(files.querySelector(".tab-close")).toBeNull();
@@ -1049,8 +1049,8 @@ describe("project panel wiring", () => {
     await clickTab("files");
     expect(shown()).toEqual(["files-tab"]);
     const ids = [...document.querySelectorAll("#tabstrip .tab-item")].map((t) => (t as HTMLElement).dataset.id);
-    expect(ids).toEqual(["chat", "closed", "files", ACTIVE]);
-    expect(JSON.parse(localStorage.getItem(`harness:panel:${PROJECT}`)!).tabIds).toEqual(["chat", "closed", "files", ACTIVE]);
+    expect(ids).toEqual(["chat", "closed", "files", "report", ACTIVE]);
+    expect(JSON.parse(localStorage.getItem(`harness:panel:${PROJECT}`)!).tabIds).toEqual(["chat", "closed", "files", "report", ACTIVE]);
   });
 
   test("opening Files fetches the session tree once and switching tabs does not refetch it", async () => {
@@ -1140,7 +1140,7 @@ describe("project panel wiring", () => {
   const tabIdsInStrip = () => [...document.querySelectorAll("#tabstrip .tab-item")].map((t) => (t as HTMLElement).dataset.id);
   const closeLeftoverTabs = async () => {
     for (const id of tabIdsInStrip()) {
-      if (["chat", "closed", "files"].includes(id)) continue;
+      if (["chat", "closed", "files", "report"].includes(id)) continue;
       await closeTabById(id);
     }
   };
