@@ -3,10 +3,12 @@
 package gatescript
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -276,6 +278,352 @@ func TestRunnerTestStopsWhenInstallFails(t *testing.T) {
 	want := []string{"runner: install --frozen-lockfile"}
 	if got := f.calls(t, "bun"); !equal(got, want) {
 		t.Fatalf("bun calls = %v, want %v (install failure must stop before test)", got, want)
+	}
+}
+
+// fixupFixture is a real temporary git repo with a card, a .harness/ directory excluded
+// from git, an origin/main ref, and stub gofmt and go binaries on PATH.
+type fixupFixture struct {
+	root string
+	bin  string
+	log  string
+	card string
+	out  string
+	path string
+}
+
+const fixupCardID = "11111111-2222-3333-4444-555555555555"
+
+const gofmtStub = `#!/usr/bin/env bash
+printf 'gofmt %s: %s\n' "$(basename "$PWD")" "$*" >> "$FAKE_LOG"
+case "${1:-}" in
+  -l) printf '%s' "${FAKE_GOFMT_LIST:-}" ;;
+  -w)
+    if [ -n "${2:-}" ]; then
+      printf '// gofmt fixed\n' > "$2"
+    fi
+    ;;
+esac
+exit 0
+`
+
+const fixupGoStub = `#!/usr/bin/env bash
+printf 'go %s: %s\n' "$(basename "$PWD")" "$*" >> "$FAKE_LOG"
+if [ "${1:-}" = "generate" ] && [ -n "${FAKE_GO_GENERATE_TARGET:-}" ]; then
+  printf '// generated\n' > "$FAKE_GO_GENERATE_TARGET"
+fi
+exit 0
+`
+
+func runGit(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", args...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v: %s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func newFixupFixture(t *testing.T, files map[string]string) fixupFixture {
+	t.Helper()
+	tmp := t.TempDir()
+	f := fixupFixture{
+		root: filepath.Join(tmp, "repo"),
+		bin:  filepath.Join(tmp, "bin"),
+		log:  filepath.Join(tmp, "calls.log"),
+	}
+	f.card = filepath.Join(f.root, ".harness", "card.md")
+	f.out = filepath.Join(f.root, ".harness", "output.json")
+	src, err := os.ReadFile(filepath.Join("..", "..", ".ai-harness", "gates", "fixup.sh"))
+	if err != nil {
+		t.Fatalf("read fixup.sh: %v", err)
+	}
+	write(t, filepath.Join(f.root, ".ai-harness", "gates", "fixup.sh"), string(src), 0o755)
+	write(t, f.log, "", 0o644)
+	write(t, filepath.Join(f.bin, "gofmt"), gofmtStub, 0o755)
+	write(t, filepath.Join(f.bin, "go"), fixupGoStub, 0o755)
+
+	runGit(t, f.root, "init", "-b", "main")
+	runGit(t, f.root, "config", "user.name", "test")
+	runGit(t, f.root, "config", "user.email", "test@example.com")
+	runGit(t, f.root, "config", "commit.gpgsign", "false")
+	for name, body := range files {
+		write(t, filepath.Join(f.root, filepath.FromSlash(name)), body, 0o644)
+	}
+	runGit(t, f.root, "add", "-A")
+	runGit(t, f.root, "commit", "-m", "base")
+	base := runGit(t, f.root, "rev-parse", "HEAD")
+	runGit(t, f.root, "update-ref", "refs/remotes/origin/main", base)
+	runGit(t, f.root, "checkout", "-b", "card/test")
+	write(t, filepath.Join(f.root, ".git", "info", "exclude"), ".harness/\n", 0o644)
+	write(t, f.card, "---\nid: "+fixupCardID+"\ntitle: Fixup test card\n---\n\n## Scope\n\nCARD-BODY-SECRET\n", 0o644)
+
+	gitPath, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatalf("lookpath git: %v", err)
+	}
+	pyPath, err := exec.LookPath("python3")
+	if err != nil {
+		t.Fatalf("lookpath python3: %v", err)
+	}
+	f.path = f.bin + ":" + filepath.Dir(gitPath) + ":" + filepath.Dir(pyPath) + ":/usr/bin:/bin:/usr/sbin:/sbin"
+	return f
+}
+
+func (f fixupFixture) run(t *testing.T, extraEnv ...string) (stdout, stderr string, exit int) {
+	t.Helper()
+	cmd := exec.Command("bash", filepath.Join(f.root, ".ai-harness", "gates", "fixup.sh"))
+	cmd.Dir = f.root
+	cmd.Env = append([]string{
+		"PATH=" + f.path,
+		"FAKE_LOG=" + f.log,
+		"HARNESS_CARD=" + f.card,
+		"HARNESS_OUTPUT=" + f.out,
+	}, extraEnv...)
+	var outBuf, errBuf strings.Builder
+	cmd.Stdout = &outBuf
+	cmd.Stderr = &errBuf
+	err := cmd.Run()
+	exit = 0
+	if err != nil {
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) {
+			t.Fatalf("run fixup.sh: %v", err)
+		}
+		exit = exitErr.ExitCode()
+	}
+	return outBuf.String(), errBuf.String(), exit
+}
+
+func (f fixupFixture) calls(t *testing.T, tool string) []string {
+	t.Helper()
+	data, err := os.ReadFile(f.log)
+	if err != nil {
+		t.Fatalf("read log: %v", err)
+	}
+	var out []string
+	prefix := tool + " "
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		if strings.HasPrefix(line, prefix) {
+			out = append(out, strings.TrimPrefix(line, prefix))
+		}
+	}
+	return out
+}
+
+func hasCall(calls []string, suffix string) bool {
+	for _, call := range calls {
+		if strings.HasSuffix(call, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+func (f fixupFixture) output(t *testing.T) (summary string, sha string) {
+	t.Helper()
+	data, err := os.ReadFile(f.out)
+	if err != nil {
+		t.Fatalf("read output: %v", err)
+	}
+	var parsed struct {
+		Summary string            `json:"summary"`
+		Facts   map[string]string `json:"facts"`
+	}
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		t.Fatalf("output JSON %q: %v", data, err)
+	}
+	return parsed.Summary, parsed.Facts["sha"]
+}
+
+func assertFullSHA(t *testing.T, label, sha, head string) {
+	t.Helper()
+	if sha != head {
+		t.Errorf("%s sha = %q, HEAD = %q", label, sha, head)
+	}
+	if !regexp.MustCompile(`^[0-9a-f]{40}$`).MatchString(sha) {
+		t.Errorf("%s sha = %q, want full 40-hex hash", label, sha)
+	}
+}
+
+func TestFixupGateFormatsCommitsAndStampsSHA(t *testing.T) {
+	f := newFixupFixture(t, map[string]string{
+		"main.go":               "package main\n",
+		"vendor/lib.go":         "package vendor\n",
+		"api/api.gen.go":        "// old gen\n",
+		"docs/api/openapi.yaml": "openapi: 3.0.3\n",
+	})
+	before := runGit(t, f.root, "rev-parse", "HEAD")
+	stdout, stderr, exit := f.run(t, "FAKE_GOFMT_LIST=./main.go\n./vendor/lib.go\n")
+	if exit != 0 {
+		t.Fatalf("exit = %d, want 0; stdout:\n%s\nstderr:\n%s", exit, stdout, stderr)
+	}
+	gofmtCalls := f.calls(t, "gofmt")
+	if !hasCall(gofmtCalls, ": -l .") || !hasCall(gofmtCalls, ": -w ./main.go") {
+		t.Errorf("gofmt calls = %v, want -l . and -w ./main.go", gofmtCalls)
+	}
+	if hasCall(gofmtCalls, ": -w ./vendor/lib.go") {
+		t.Errorf("gofmt formatted a vendor file: %v", gofmtCalls)
+	}
+	if got := f.calls(t, "go"); len(got) != 0 {
+		t.Errorf("go calls = %v, want none", got)
+	}
+	head := runGit(t, f.root, "rev-parse", "HEAD")
+	if head == before {
+		t.Fatal("fixup did not commit its mechanical edit")
+	}
+	if subject := runGit(t, f.root, "log", "-1", "--format=%s"); subject != "chore(build): apply mechanical fixup" {
+		t.Errorf("subject = %q", subject)
+	}
+	body := runGit(t, f.root, "log", "-1", "--format=%B")
+	if !strings.HasSuffix(body, "Card: "+fixupCardID) {
+		t.Errorf("commit body missing Card footer:\n%s", body)
+	}
+	if strings.Contains(body, "CARD-BODY-SECRET") {
+		t.Errorf("commit body leaked card content:\n%s", body)
+	}
+	if status := runGit(t, f.root, "status", "--porcelain"); status != "" {
+		t.Errorf("tree not clean after fixup: %q", status)
+	}
+	summary, sha := f.output(t)
+	if summary != "fixup: stamped facts.sha" {
+		t.Errorf("summary = %q", summary)
+	}
+	assertFullSHA(t, "output", sha, head)
+	if strings.Contains(stdout+stderr, "CARD-BODY-SECRET") {
+		t.Errorf("script output leaked card content:\nstdout:\n%s\nstderr:\n%s", stdout, stderr)
+	}
+}
+
+func TestFixupGateRegeneratesAPIGenAndCommits(t *testing.T) {
+	f := newFixupFixture(t, map[string]string{
+		"api/api.gen.go":        "// old gen\n",
+		"docs/api/openapi.yaml": "openapi: 3.0.3\n",
+	})
+	write(t, filepath.Join(f.root, "docs", "api", "openapi.yaml"), "openapi: 3.0.3\n# changed\n", 0o644)
+	runGit(t, f.root, "add", "docs/api/openapi.yaml")
+	runGit(t, f.root, "commit", "-m", "change spec")
+	before := runGit(t, f.root, "rev-parse", "HEAD")
+	stdout, stderr, exit := f.run(t, "FAKE_GO_GENERATE_TARGET=api/api.gen.go")
+	if exit != 0 {
+		t.Fatalf("exit = %d, want 0; stdout:\n%s\nstderr:\n%s", exit, stdout, stderr)
+	}
+	if !hasCall(f.calls(t, "go"), ": generate ./api") {
+		t.Errorf("go calls = %v, want generate ./api", f.calls(t, "go"))
+	}
+	head := runGit(t, f.root, "rev-parse", "HEAD")
+	if head == before {
+		t.Fatal("fixup did not commit regenerated api/api.gen.go")
+	}
+	if subject := runGit(t, f.root, "log", "-1", "--format=%s"); subject != "chore(build): apply mechanical fixup" {
+		t.Errorf("subject = %q", subject)
+	}
+	if body := runGit(t, f.root, "log", "-1", "--format=%B"); !strings.HasSuffix(body, "Card: "+fixupCardID) {
+		t.Errorf("commit body missing Card footer:\n%s", body)
+	}
+	if changed := runGit(t, f.root, "show", "--name-only", "--format=", "HEAD"); changed != "api/api.gen.go" {
+		t.Errorf("fixup commit changed %q, want only api/api.gen.go", changed)
+	}
+	if status := runGit(t, f.root, "status", "--porcelain"); status != "" {
+		t.Errorf("tree not clean after fixup: %q", status)
+	}
+	if count := runGit(t, f.root, "rev-list", "--count", "origin/main..HEAD"); count != "2" {
+		t.Errorf("commits ahead of origin/main = %s, want 2", count)
+	}
+	_, sha := f.output(t)
+	assertFullSHA(t, "output", sha, head)
+}
+
+func TestFixupGateCleanNoChangeStillStampsSHA(t *testing.T) {
+	f := newFixupFixture(t, map[string]string{
+		"main.go":               "package main\n",
+		"api/api.gen.go":        "// gen\n",
+		"docs/api/openapi.yaml": "openapi: 3.0.3\n",
+	})
+	before := runGit(t, f.root, "rev-parse", "HEAD")
+	stdout, stderr, exit := f.run(t)
+	if exit != 0 {
+		t.Fatalf("exit = %d, want 0; stdout:\n%s\nstderr:\n%s", exit, stdout, stderr)
+	}
+	if got := f.calls(t, "go"); len(got) != 0 {
+		t.Errorf("go calls = %v, want none", got)
+	}
+	if got := f.calls(t, "gofmt"); len(got) != 1 || !hasCall(got, ": -l .") {
+		t.Errorf("gofmt calls = %v, want only -l .", got)
+	}
+	head := runGit(t, f.root, "rev-parse", "HEAD")
+	if head != before {
+		t.Errorf("HEAD moved from %s to %s without changes", before, head)
+	}
+	summary, sha := f.output(t)
+	if summary != "fixup: stamped facts.sha" {
+		t.Errorf("summary = %q", summary)
+	}
+	assertFullSHA(t, "output", sha, head)
+}
+
+func TestFixupGateSkipsDirtyTreeWithoutMutating(t *testing.T) {
+	f := newFixupFixture(t, map[string]string{
+		"main.go":               "package main\n",
+		"api/api.gen.go":        "// old gen\n",
+		"docs/api/openapi.yaml": "openapi: 3.0.3\n",
+	})
+	write(t, filepath.Join(f.root, "docs", "api", "openapi.yaml"), "openapi: 3.0.3\n# changed\n", 0o644)
+	runGit(t, f.root, "add", "docs/api/openapi.yaml")
+	runGit(t, f.root, "commit", "-m", "change spec")
+	before := runGit(t, f.root, "rev-parse", "HEAD")
+	write(t, filepath.Join(f.root, "main.go"), "package main // dirty\n", 0o644)
+	write(t, filepath.Join(f.root, "extra.txt"), "untracked\n", 0o644)
+	dirtyStatus := runGit(t, f.root, "status", "--porcelain")
+	stdout, stderr, exit := f.run(t, "FAKE_GOFMT_LIST=./main.go\n", "FAKE_GO_GENERATE_TARGET=api/api.gen.go")
+	if exit != 0 {
+		t.Fatalf("exit = %d, want 0; stdout:\n%s\nstderr:\n%s", exit, stdout, stderr)
+	}
+	if got := f.calls(t, "gofmt"); len(got) != 0 {
+		t.Errorf("gofmt calls = %v, want none on a dirty tree", got)
+	}
+	if got := f.calls(t, "go"); len(got) != 0 {
+		t.Errorf("go calls = %v, want none on a dirty tree", got)
+	}
+	head := runGit(t, f.root, "rev-parse", "HEAD")
+	if head != before {
+		t.Errorf("HEAD moved from %s to %s on a dirty tree", before, head)
+	}
+	if got := runGit(t, f.root, "status", "--porcelain"); got != dirtyStatus {
+		t.Errorf("dirty tree changed:\nbefore:\n%s\nafter:\n%s", dirtyStatus, got)
+	}
+	if got, err := os.ReadFile(filepath.Join(f.root, "main.go")); err != nil || string(got) != "package main // dirty\n" {
+		t.Errorf("main.go content = %q (err %v), want untouched dirty content", got, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(f.root, "api", "api.gen.go")); err != nil || string(got) != "// old gen\n" {
+		t.Errorf("api/api.gen.go content = %q (err %v), want old gen", got, err)
+	}
+	_, sha := f.output(t)
+	assertFullSHA(t, "output", sha, head)
+}
+
+func TestFixupGateFailsWhenCommitFails(t *testing.T) {
+	f := newFixupFixture(t, map[string]string{
+		"main.go":               "package main\n",
+		"api/api.gen.go":        "// gen\n",
+		"docs/api/openapi.yaml": "openapi: 3.0.3\n",
+	})
+	write(t, filepath.Join(f.root, ".git", "hooks", "pre-commit"), "#!/usr/bin/env bash\nexit 1\n", 0o755)
+	before := runGit(t, f.root, "rev-parse", "HEAD")
+	stdout, stderr, exit := f.run(t, "FAKE_GOFMT_LIST=./main.go\n")
+	if exit == 0 {
+		t.Fatalf("exit = 0, want non-zero; stdout:\n%s\nstderr:\n%s", stdout, stderr)
+	}
+	if _, err := os.Stat(f.out); !os.IsNotExist(err) {
+		t.Errorf("output file exists after failed commit (err = %v)", err)
+	}
+	if head := runGit(t, f.root, "rev-parse", "HEAD"); head != before {
+		t.Errorf("HEAD moved from %s to %s after failed commit", before, head)
+	}
+	if !strings.Contains(stderr, "commit failed") {
+		t.Errorf("stderr missing commit failure note:\n%s", stderr)
 	}
 }
 
