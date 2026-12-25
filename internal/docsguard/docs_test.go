@@ -898,3 +898,43 @@ func TestCoverageGateDocsMatchScripts(t *testing.T) {
 	assertContains(t, ".ai-harness/prompts/build.md", "the harness owns `facts.sha`", "do not write `facts.sha` yourself")
 	assertContains(t, ".pi/skills/go-coverage/SKILL.md", skillSentence)
 }
+
+func TestReportMarkerDocs(t *testing.T) {
+	assertContains(t, "docs/api/openapi.yaml",
+		"ReportMarker:",
+		"markers:",
+		"markers_error:",
+		"required: [sha, at, subject, paths]",
+		"enum: [.ai-harness, .pi/skills, AGENTS.md]",
+	)
+	assertContains(t, "docs/api/README.md",
+		"`markers`",
+		"`markers_error`",
+		"`CommitsTouching`",
+		"`{sha, at, subject, paths}`",
+		"`.ai-harness`, `.pi/skills` and `AGENTS.md`",
+		"committer time",
+		"pull-only mirror",
+		"omitted on success",
+	)
+	assertContains(t, "docs/technical-design.md",
+		"`CommitsTouching`",
+		"`markers`",
+		"`markers_error`",
+		"committer date",
+		"mirror freshness",
+		"`Refresh`",
+		"half-open window `[from, to)`",
+		"degrades to",
+		"`WARN report markers unavailable`",
+		"redacted",
+	)
+	assertContains(t, "docs/codebase-map.md",
+		"`CommitsTouching`",
+		"`markers`",
+		"`markers_error`",
+		"`RedactText`",
+		"`stubMirror`",
+		"`stubMarkerGit`",
+	)
+}
