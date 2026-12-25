@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/graeme-lockley/ai-harness/internal/testgit"
 )
@@ -1440,4 +1441,214 @@ func TestReview_Errors(t *testing.T) {
 			}
 		})
 	}
+}
+
+// commitAt writes files in dir and commits them with a fixed committer and author date.
+func commitAt(t *testing.T, dir string, at time.Time, subject string, files map[string]string) string {
+	t.Helper()
+	for name, body := range files {
+		testgit.Write(t, filepath.Join(dir, name), body)
+	}
+	testgit.Run(t, dir, "add", "-A")
+	stamp := at.Format(time.RFC3339)
+	cmd := exec.Command("git", "-c", "commit.gpgsign=false", "commit", "-m", subject)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(),
+		"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.com",
+		"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.com",
+		"GIT_AUTHOR_DATE="+stamp, "GIT_COMMITTER_DATE="+stamp)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("commit %q: %v: %s", subject, err, out)
+	}
+	return strings.TrimSpace(testgit.Run(t, dir, "rev-parse", "HEAD"))
+}
+
+func TestCommitsTouching_ReturnsInWindowInScopeCommits(t *testing.T) {
+	ctx := context.Background()
+	for k, v := range map[string]string{"GIT_AUTHOR_NAME": "test", "GIT_AUTHOR_EMAIL": "test@example.com",
+		"GIT_COMMITTER_NAME": "test", "GIT_COMMITTER_EMAIL": "test@example.com"} {
+		t.Setenv(k, v)
+	}
+	bare := testgit.Bare(t, "main", map[string]string{"README.md": "base\n"})
+	dir := filepath.Join(t.TempDir(), "repos", "acme", "tools")
+	if _, err := (Exec{}).Clone(ctx, bare, dir); err != nil {
+		t.Fatal(err)
+	}
+	from := time.Date(2025, 3, 1, 12, 0, 0, 0, time.UTC)
+	to := from.Add(24 * time.Hour)
+	inside := from.Add(time.Hour)
+
+	commitAt(t, dir, from.Add(-time.Second), "before window", map[string]string{".ai-harness/old.yaml": "old\n"})
+	shaFrom := commitAt(t, dir, from, "at from", map[string]string{".ai-harness/board.yaml": "board\n"})
+	shaInside := commitAt(t, dir, inside, "inside all", map[string]string{
+		"AGENTS.md": "agents\n", ".pi/skills/demo/SKILL.md": "skill\n",
+		".ai-harness/a": "a\n", "sub/AGENTS.md": "sub\n",
+	})
+	commitAt(t, dir, from.Add(2*time.Hour), "unrelated", map[string]string{"docs/note.md": "note\n"})
+	commitAt(t, dir, to, "at to", map[string]string{"AGENTS.md": "agents2\n"})
+	commitAt(t, dir, to.Add(time.Second), "after to", map[string]string{".pi/skills/late/SKILL.md": "late\n"})
+
+	got, err := (Exec{}).CommitsTouching(ctx, dir, from, to,
+		":(top).ai-harness", ":(top).pi/skills", ":(top)AGENTS.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("commits = %+v, want only the at-from and inside commits", got)
+	}
+	if got[0].SHA != shaFrom || !got[0].At.Equal(from) || got[0].At.Location() != time.UTC ||
+		got[0].Subject != "at from" || !reflect.DeepEqual(got[0].Paths, []string{".ai-harness/board.yaml"}) {
+		t.Errorf("at-from commit = %+v", got[0])
+	}
+	if got[1].SHA != shaInside || !got[1].At.Equal(inside) || got[1].At.Location() != time.UTC ||
+		got[1].Subject != "inside all" {
+		t.Errorf("inside commit = %+v", got[1])
+	}
+	wantPaths := map[string]bool{".ai-harness/a": true, ".pi/skills/demo/SKILL.md": true, "AGENTS.md": true}
+	if len(got[1].Paths) != len(wantPaths) {
+		t.Errorf("inside paths = %v, want %v", got[1].Paths, wantPaths)
+	}
+	for _, p := range got[1].Paths {
+		if !wantPaths[p] {
+			t.Errorf("inside paths include %q: %v", p, got[1].Paths)
+		}
+	}
+}
+
+func TestCommitsTouching_EmptyInputs(t *testing.T) {
+	from := time.Unix(100, 0).UTC()
+	to := time.Unix(200, 0).UTC()
+	for name, tc := range map[string]struct {
+		from, to time.Time
+		paths    []string
+	}{
+		"no paths": {from: from, to: to},
+		"equal":    {from: from, to: from, paths: []string{"AGENTS.md"}},
+		"reversed": {from: to, to: from, paths: []string{"AGENTS.md"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := (Exec{}).CommitsTouching(context.Background(), t.TempDir(), tc.from, tc.to, tc.paths...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got == nil || len(got) != 0 {
+				t.Errorf("got = %#v, want non-nil empty", got)
+			}
+		})
+	}
+}
+
+func TestCommitsTouching_GitFailure(t *testing.T) {
+	var gotArgs []string
+	stubGit(t, func(args []string) (bool, string, error) {
+		if args[0] == "log" {
+			gotArgs = append([]string{}, args...)
+			return true, "git error with secret", errors.New("boom")
+		}
+		return false, "", nil
+	})
+	from := time.Unix(100, 0).UTC()
+	to := time.Unix(200, 0).UTC()
+	got, err := (Exec{}).CommitsTouching(context.Background(), t.TempDir(), from, to, "AGENTS.md")
+	if err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("err = %v, want boom", err)
+	}
+	if got != nil {
+		t.Errorf("commits = %+v, want nil on error", got)
+	}
+	wantArgs := []string{
+		"log", "-z", "--no-renames", "--name-only", "--format=%x1e%H%x1f%ct%x1f%s",
+		"--since=@100", "--until=@200", "refs/heads/main", "--", "AGENTS.md",
+	}
+	if !reflect.DeepEqual(gotArgs, wantArgs) {
+		t.Errorf("git args = %q, want %q", gotArgs, wantArgs)
+	}
+}
+
+func TestCommitsTouching_ParseFailure(t *testing.T) {
+	stubGit(t, func(args []string) (bool, string, error) {
+		if args[0] == "log" {
+			return true, "\x1emissing-fields\x00", nil
+		}
+		return false, "", nil
+	})
+	if _, err := (Exec{}).CommitsTouching(context.Background(), t.TempDir(),
+		time.Unix(100, 0), time.Unix(200, 0), "AGENTS.md"); err == nil || !strings.Contains(err.Error(), "header") {
+		t.Errorf("err = %v, want parse header error", err)
+	}
+}
+
+func TestCommitsTouching_SortsTies(t *testing.T) {
+	out := "\x1e" + strings.Repeat("b", 40) + "\x1f100\x1fsecond\x00\nAGENTS.md\x00" +
+		"\x1e" + strings.Repeat("a", 40) + "\x1f100\x1ffirst\x00\nAGENTS.md\x00" +
+		"\x1e" + strings.Repeat("c", 40) + "\x1f99\x1fearlier\x00\nAGENTS.md\x00"
+	stubGit(t, func(args []string) (bool, string, error) {
+		if args[0] == "log" {
+			return true, out, nil
+		}
+		return false, "", nil
+	})
+	got, err := (Exec{}).CommitsTouching(context.Background(), t.TempDir(),
+		time.Unix(50, 0), time.Unix(200, 0), "AGENTS.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shas []string
+	for _, c := range got {
+		shas = append(shas, c.SHA)
+	}
+	want := []string{strings.Repeat("c", 40), strings.Repeat("a", 40), strings.Repeat("b", 40)}
+	if !reflect.DeepEqual(shas, want) {
+		t.Errorf("shas = %v, want %v", shas, want)
+	}
+}
+
+func TestParsePathCommits(t *testing.T) {
+	t.Run("valid records", func(t *testing.T) {
+		out := "\x1e" + strings.Repeat("a", 40) + "\x1f60\x1ffirst subject\x00\n.ai-harness/a\x00AGENTS.md\x00" +
+			"\x1e" + strings.Repeat("b", 40) + "\x1f30\x1fsecond\x1fwith separator\x00\n.pi/skills/s/SKILL.md\x00"
+		got, err := parsePathCommits(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []PathCommit{
+			{SHA: strings.Repeat("a", 40), At: time.Unix(60, 0).UTC(), Subject: "first subject",
+				Paths: []string{".ai-harness/a", "AGENTS.md"}},
+			{SHA: strings.Repeat("b", 40), At: time.Unix(30, 0).UTC(), Subject: "second\x1fwith separator",
+				Paths: []string{".pi/skills/s/SKILL.md"}},
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("parse = %+v, want %+v", got, want)
+		}
+	})
+	t.Run("empty output", func(t *testing.T) {
+		got, err := parsePathCommits("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got == nil || len(got) != 0 {
+			t.Errorf("parse = %#v, want non-nil empty", got)
+		}
+	})
+	t.Run("path before header is ignored", func(t *testing.T) {
+		out := "stray\x00\x1e" + strings.Repeat("a", 40) + "\x1f60\x1fsubject\x00\nAGENTS.md\x00"
+		got, err := parsePathCommits(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 1 || !reflect.DeepEqual(got[0].Paths, []string{"AGENTS.md"}) {
+			t.Errorf("parse = %+v, want the path after the header only", got)
+		}
+	})
+	t.Run("malformed header", func(t *testing.T) {
+		if _, err := parsePathCommits("\x1esha\x1f60\x00"); err == nil || !strings.Contains(err.Error(), "header") {
+			t.Errorf("err = %v, want header error", err)
+		}
+	})
+	t.Run("bad timestamp", func(t *testing.T) {
+		if _, err := parsePathCommits("\x1esha\x1fnot-a-time\x1fsubject\x00"); err == nil || !strings.Contains(err.Error(), "time") {
+			t.Errorf("err = %v, want timestamp error", err)
+		}
+	})
 }

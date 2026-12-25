@@ -647,6 +647,10 @@ func (g *stubGit) Pull(ctx context.Context, dir string) (string, string, error) 
 	return (gitclient.Exec{}).Pull(ctx, dir)
 }
 
+func (g *stubGit) CommitsTouching(ctx context.Context, dir string, from, to time.Time, paths ...string) ([]gitclient.PathCommit, error) {
+	return (gitclient.Exec{}).CommitsTouching(ctx, dir, from, to, paths...)
+}
+
 // within fails the test if fn does not return within d.
 func within(t *testing.T, d time.Duration, what string, fn func()) {
 	t.Helper()

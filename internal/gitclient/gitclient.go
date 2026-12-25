@@ -10,17 +10,29 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
 
-// Git is the subset of git the project registry uses.
+// Git is the subset of git the project registry and report service use.
 type Git interface {
 	// Clone clones remote's main branch into dir and returns the commit checked out.
 	// It fails if the remote has no main.
 	Clone(ctx context.Context, remote, dir string) (commit string, err error)
 	// Pull fast-forwards dir's main from origin and returns HEAD before and after.
 	Pull(ctx context.Context, dir string) (from, to string, err error)
+	// CommitsTouching lists commits on refs/heads/main in [from, to) touching paths.
+	CommitsTouching(ctx context.Context, dir string, from, to time.Time, paths ...string) ([]PathCommit, error)
+}
+
+// PathCommit is one commit on main and the changed paths a history query selected.
+type PathCommit struct {
+	SHA     string
+	At      time.Time
+	Subject string
+	Paths   []string
 }
 
 // Exec runs the git binary on the host, using the host's credentials.
@@ -51,6 +63,91 @@ func (e Exec) Pull(ctx context.Context, dir string) (string, string, error) {
 		return "", "", err
 	}
 	return from, to, nil
+}
+
+// CommitsTouching lists commits on refs/heads/main in the half-open window [from, to) that
+// touch any of paths. It only reads: the clone is never fetched or written.
+func (e Exec) CommitsTouching(ctx context.Context, dir string, from, to time.Time, paths ...string) ([]PathCommit, error) {
+	if len(paths) == 0 || !from.Before(to) {
+		return []PathCommit{}, nil
+	}
+	args := []string{
+		"log", "-z", "--no-renames", "--name-only",
+		"--format=%x1e%H%x1f%ct%x1f%s",
+		"--since=@" + strconv.FormatInt(from.Unix(), 10),
+		"--until=@" + strconv.FormatInt(to.Unix(), 10),
+		"refs/heads/main", "--",
+	}
+	args = append(args, paths...)
+	out, err := runGit(ctx, e.Log, dir, args...)
+	if err != nil {
+		return nil, err
+	}
+	commits, err := parsePathCommits(out)
+	if err != nil {
+		return nil, err
+	}
+	// Git's --since and --until are inclusive at both edges, so re-filter to [from, to).
+	filtered := make([]PathCommit, 0, len(commits))
+	for _, c := range commits {
+		if c.At.Before(from) || !c.At.Before(to) {
+			continue
+		}
+		filtered = append(filtered, c)
+	}
+	slices.SortFunc(filtered, func(a, b PathCommit) int {
+		if c := a.At.Compare(b.At); c != 0 {
+			return c
+		}
+		return strings.Compare(a.SHA, b.SHA)
+	})
+	return filtered, nil
+}
+
+// parsePathCommits reads the NUL-delimited records of CommitsTouching's git log: each commit
+// starts with an \x1e-prefixed header carrying sha, committer epoch and subject separated by
+// \x1f, followed by its changed paths until the next header.
+func parsePathCommits(out string) ([]PathCommit, error) {
+	if out == "" {
+		return []PathCommit{}, nil
+	}
+	var commits []PathCommit
+	var cur *PathCommit
+	firstPath := false
+	for _, field := range strings.Split(out, "\x00") {
+		if field == "" {
+			continue
+		}
+		if strings.HasPrefix(field, "\x1e") {
+			header := strings.TrimPrefix(field, "\x1e")
+			parts := strings.SplitN(header, "\x1f", 3)
+			if len(parts) != 3 {
+				return nil, fmt.Errorf("parse git log header %q", header)
+			}
+			sec, err := strconv.ParseInt(parts[1], 10, 64)
+			if err != nil {
+				return nil, fmt.Errorf("parse commit time %q: %w", parts[1], err)
+			}
+			if cur != nil {
+				commits = append(commits, *cur)
+			}
+			cur = &PathCommit{SHA: parts[0], At: time.Unix(sec, 0).UTC(), Subject: parts[2], Paths: []string{}}
+			firstPath = true
+			continue
+		}
+		if cur == nil {
+			continue
+		}
+		if firstPath {
+			field = strings.TrimPrefix(field, "\n")
+			firstPath = false
+		}
+		cur.Paths = append(cur.Paths, field)
+	}
+	if cur != nil {
+		commits = append(commits, *cur)
+	}
+	return commits, nil
 }
 
 // Freshen discards everything local in the clone at dir — changes, untracked and ignored
