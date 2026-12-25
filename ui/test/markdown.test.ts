@@ -57,6 +57,13 @@ describe("renderMarkdown", () => {
     expect(out).toContain('<a href="../README.md">up</a>');
   });
 
+  test("default renderMarkdown does not promote data-heading-id from raw HTML", () => {
+    const raw = '<h1 data-heading-id="body">hi</h1><div data-heading-id="title">x</div>';
+    const out = renderMarkdown(raw);
+    expect(out).not.toContain(' id="');
+    expect(out).toContain('data-heading-id="body"');
+  });
+
   test("file render rewrites relative file and directory links and carries the anchor", () => {
     const out = renderMarkdown(
       "[adr](adr/0009-project-sessions.md) [api](api/README.md \"API readme\") " +
@@ -97,6 +104,22 @@ describe("renderMarkdown", () => {
     expect(withIds).toContain('<h1 id="title">Title</h1>');
     expect(withIds).toContain('<h2 id="title-1">Title</h2>');
     expect(withIds).toContain('<h2 id="title-2">Title</h2>');
+    expect(withIds).not.toContain("data-heading-id");
+  });
+
+  test("heading id restore is scoped to the headingIds render", () => {
+    // Clobbering names like `body` are restored for headings we emitted.
+    expect(renderMarkdown("# Body", { headingIds: true })).toContain('<h1 id="body">Body</h1>');
+    // Raw HTML carrying the marker is never promoted, inside the render or after it.
+    const spoof = renderMarkdown(
+      '<div data-heading-id="body">d</div><h2 data-heading-id="cookie">x</h2><h2>raw</h2>',
+      { headingIds: true },
+    );
+    expect(spoof).not.toContain(' id="body"');
+    expect(spoof).not.toContain(' id="cookie"');
+    expect(spoof).toContain("<h2>raw</h2>");
+    const after = renderMarkdown('<h1 data-heading-id="body">hi</h1>');
+    expect(after).not.toContain(' id="');
   });
 
   test("sanitises data-anchor and javascript links in file render", () => {

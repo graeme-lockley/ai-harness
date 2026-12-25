@@ -22,14 +22,17 @@ export const PURIFY = {
 };
 
 // DOMPurify's clobbering guard drops `id` values that collide with document properties
-// (`title`, `body`, ...). Heading ids are our own slugs, so carry them through a data
-// attribute and restore the id after attribute sanitisation; everything else keeps the guard.
-DOMPurify.addHook("afterSanitizeAttributes", (node) => {
+// (`title`, `body`, ...). Heading ids are our own slugs, so the headingIds render carries
+// them through a `data-heading-id` attribute and restores the id for the headings it
+// emitted. The hook is installed only for that sanitize call, so the default sink (card
+// bodies, transcripts) never promotes a `data-heading-id` attribute from raw HTML.
+const headingIdRestorer = (ids) => (node) => {
+  if (!/^H[1-6]$/.test(node.tagName || "")) return;
   const id = node.getAttribute?.("data-heading-id");
-  if (!id) return;
+  if (!id || !ids.has(id)) return;
   node.setAttribute("id", id);
   node.removeAttribute("data-heading-id");
-});
+};
 
 export function renderMarkdown(md, { basePath = "", headingIds = false } = {}) {
   const renderer = new marked.Renderer();
@@ -54,13 +57,23 @@ export function renderMarkdown(md, { basePath = "", headingIds = false } = {}) {
     };
   }
 
+  const headingIdsEmitted = new Set();
   if (headingIds) {
     const seen = new Map();
     renderer.heading = (text, level, raw) => {
       const id = uniqueHeadingId(raw, seen);
+      headingIdsEmitted.add(id);
       return `<h${level} id="${esc(id)}" data-heading-id="${esc(id)}">${text}</h${level}>\n`;
     };
   }
 
-  return DOMPurify.sanitize(marked.parse(md || "", { renderer, gfm: true }), PURIFY);
+  const html = marked.parse(md || "", { renderer, gfm: true });
+  if (!headingIds) return DOMPurify.sanitize(html, PURIFY);
+  const hook = headingIdRestorer(headingIdsEmitted);
+  DOMPurify.addHook("afterSanitizeAttributes", hook);
+  try {
+    return DOMPurify.sanitize(html, PURIFY);
+  } finally {
+    DOMPurify.removeHook("afterSanitizeAttributes", hook);
+  }
 }
