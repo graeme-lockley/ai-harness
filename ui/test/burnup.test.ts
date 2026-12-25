@@ -111,7 +111,7 @@ describe("burn-up selection", () => {
       card("cccc4444", { title: "Other", created_at: "2026-01-09T12:00:00Z" }),
     ];
     const none = selectCards(cards, { ids: "", from: "", to: "", title: "" });
-    expect(none).toEqual({ cards: [], ids: [], matchedRefs: [], unknown: [], ambiguous: [] });
+    expect(none).toEqual({ cards: [], matched: [], ids: [], matchedRefs: [], unknown: [], ambiguous: [] });
     expect(selectCards(undefined as any, undefined as any).ids).toEqual([]);
     expect(selectCards([null, cards[0]] as any, { ids: "aaaa1111", from: "", to: "", title: "" }).ids).toEqual(["aaaa1111"]);
 
@@ -350,6 +350,7 @@ describe("burn-up chart markup", () => {
   ];
   const forecast = burnupForecast(days);
   const selection = { ids: "abcdef01, abc, zzz", from: "2026-02-01", to: "2026-02-04", title: "Chart" };
+  const matched = selectCards([card("abcdef01", { title: "First card" })], { ids: "abcdef01", from: "", to: "", title: "" });
 
   test("reports unknown and ambiguous ids inline in rust text and lists matched mono ids with titles", () => {
     const cards = [
@@ -375,7 +376,7 @@ describe("burn-up chart markup", () => {
   });
 
   test("builds burn-up markup from charts.js primitives with Charts tokens and no hex literals", () => {
-    const html = burnupHTML({ days, forecast, selection, match: selectCards([], selection), view: "burnup" });
+    const html = burnupHTML({ days, forecast, selection, match: matched, view: "burnup" });
     expect(html).not.toMatch(/#[0-9a-fA-F]{3,8}/);
     expect(html).not.toContain("<rect");
     expect(html).not.toContain("rx=");
@@ -390,7 +391,7 @@ describe("burn-up chart markup", () => {
     expect(html).toContain("p50 2026-02-08");
     expect(html).toContain("p85 2026-02-09");
 
-    const down = burnupHTML({ days, forecast, selection, match: null, view: "burndown" });
+    const down = burnupHTML({ days, forecast, selection, match: matched, view: "burndown" });
     expect(down).not.toMatch(/#[0-9a-fA-F]{3,8}/);
     expect(down).toContain('stroke="var(--rust)"');
     expect(down).not.toContain('fill="var(--moss)"');
@@ -407,7 +408,7 @@ describe("burn-up chart markup", () => {
       expect(model.left + model.plotWidth + model.right).toBe(width);
       expect(model.xScale.at(model.xScale.ticks(4)[0])).toBeGreaterThanOrEqual(0);
       expect(model.xScale.at(model.xScale.ticks(4)[3])).toBeLessThanOrEqual(model.plotWidth);
-      const html = burnupHTML({ days, forecast, selection, match: null, view: "burnup", width });
+      const html = burnupHTML({ days, forecast, selection, match: matched, view: "burnup", width });
       expect(html).toContain('data-chart-measure="burnup"');
       expect(html).toContain(`viewBox="0 0 ${width} 210"`);
       expect(html).toContain(`width="${width}" height="210"`);
@@ -419,7 +420,7 @@ describe("burn-up chart markup", () => {
         expect(right - labelWidth(text)).toBeGreaterThanOrEqual(0);
       }
     }
-    const base = { days, forecast, selection, match: null, view: "burnup" };
+    const base = { days, forecast, selection, match: matched, view: "burnup" };
     expect(burnupHTML(base, 480)).toContain('viewBox="0 0 480 210"');
     expect(burnupHTML(base, { width: 960 })).toContain('viewBox="0 0 960 210"');
     expect(burnupHTML(base, { burnup: 1280 })).toContain('viewBox="0 0 1280 210"');
@@ -430,6 +431,32 @@ describe("burn-up chart markup", () => {
     expect(plainModel.right).toBe(12);
     expect(plainModel.width).toBe(480);
     expect(plainModel.xScale.at(plainModel.xScale.ticks(4)[0])).toBeGreaterThanOrEqual(0);
+  });
+
+  test("burn-up waits for a matching selection before drawing", () => {
+    const empty = burnupHTML({ days, forecast, selection: { ids: "", from: "", to: "", title: "" }, match: { matched: [] }, view: "burnup" });
+    expect(empty).toContain('class="burnup-editor"');
+    expect(empty).toContain('class="burnup-hint"');
+    expect(empty).toContain("Select cards to draw a burn-up.");
+    expect(empty).not.toContain("<svg");
+    expect(empty).not.toContain('class="chart-title"');
+    expect(empty).not.toContain("burnup-toggle");
+    expect(empty).not.toContain("View as table");
+    const unknown = burnupHTML({ days, forecast, selection, match: selectCards([], { ids: "zzz", from: "", to: "", title: "" }), view: "burnup" });
+    expect(unknown).toContain('class="burnup-warn"');
+    expect(unknown).toContain("unknown: zzz");
+    expect(unknown).toContain("Select cards to draw a burn-up.");
+    expect(unknown).not.toContain("<svg");
+    const noMatch = burnupHTML({ days, forecast, selection, match: null, view: "burnup" });
+    expect(noMatch).toContain("Select cards to draw a burn-up.");
+    expect(noMatch).not.toContain("<svg");
+    const badMatch = burnupHTML({ days, forecast, selection, match: { matched: "bad" }, view: "burnup" });
+    expect(badMatch).toContain("Select cards to draw a burn-up.");
+    const shown = burnupHTML({ days, forecast, selection, match: matched, view: "burnup" });
+    expect(shown).toContain("<svg");
+    expect(shown).toContain("burnup-toggle");
+    expect(shown).toContain('class="burnup-table"');
+    expect(shown).not.toContain('class="burnup-hint"');
   });
 
   test("swaps burn-up and burn-down series without changing scales", () => {
@@ -459,7 +486,7 @@ describe("burn-up chart markup", () => {
   });
 
   test("labels the chart finding, includes a data table and hides forecast below three closed", () => {
-    const html = burnupHTML({ days, forecast, selection, match: selectCards([], selection), view: "burnup" });
+    const html = burnupHTML({ days, forecast, selection, match: matched, view: "burnup" });
     expect(html).toContain('role="img" aria-label="Burn-up: 10 total, 6 closed; forecast p50 2026-02-08, p85 2026-02-09 (estimate, n=6)"');
     expect(html).toContain('class="burnup-table"');
     expect(html).toContain("<th>Date</th><th>Scope</th><th>Closed</th><th>Remaining</th>");
@@ -472,17 +499,17 @@ describe("burn-up chart markup", () => {
     expect(chartLabel(null as any, null, "burndown")).toBe("Burn-down: 0 remaining");
 
     const lowDays = days.map((day, i) => (i === days.length - 1 ? { ...day, closed: 2, remaining: 8 } : day));
-    const lowHtml = burnupHTML({ days: lowDays, forecast: burnupForecast(lowDays), selection, match: null, view: "burnup" });
+    const lowHtml = burnupHTML({ days: lowDays, forecast: burnupForecast(lowDays), selection, match: matched, view: "burnup" });
     expect(lowHtml).not.toContain("forecast");
     expect(lowHtml).not.toContain("estimate");
     expect(lowHtml).not.toContain("var(--pine-soft)");
     expect(lowHtml).toContain('aria-label="Burn-up: 10 total, 2 closed"');
 
-    const empty = burnupHTML({ days: [], forecast: null, selection, match: null, view: "burnup" });
+    const empty = burnupHTML({ days: [], forecast: null, selection, match: matched, view: "burnup" });
     expect(empty).toContain('class="chart chart-empty"');
     expect(empty).toContain("No cards selected for this range");
     expect(burnupTableHTML(undefined as any)).toContain('class="burnup-table"');
-    expect(burnupHTML(undefined as any)).toContain("Burn-up: 0 total, 0 closed");
+    expect(burnupHTML(undefined as any)).toContain("Select cards to draw a burn-up.");
   });
 });
 

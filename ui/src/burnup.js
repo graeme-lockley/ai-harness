@@ -186,6 +186,7 @@ export function selectCards(cards, selection) {
   }
   return {
     cards: picked,
+    matched: picked,
     ids: picked.map((card) => String(card.id ?? "")),
     matchedRefs: refMatch.matched,
     unknown: refMatch.unknown,
@@ -466,6 +467,10 @@ export function burnupTableHTML(days) {
 export function burnupHTML(input = {}, widthArg = null) {
   const data = input && typeof input === "object" ? input : {};
   const { days, forecast, selection, match, view } = data;
+  const editor = burnupEditorHTML(selection, match);
+  if (!match || !Array.isArray(match.matched) || match.matched.length === 0) {
+    return `<div class="burnup"><div class="burnup-controls">${editor}</div><p class="burnup-hint">Select cards to draw a burn-up.</p></div>`;
+  }
   const list = Array.isArray(days) ? days : [];
   const selectedView = normalizeView(view);
   const width = burnupWidth(widthArg) ?? burnupWidth(data.width) ?? burnupWidth(data.widths);
@@ -498,7 +503,6 @@ export function burnupHTML(input = {}, widthArg = null) {
       body,
     });
   }
-  const editor = burnupEditorHTML(selection, match);
   const toggle = burnupToggleHTML(selectedView);
   const table = burnupTableHTML(list);
   return `<div class="burnup"><div class="burnup-controls">${editor}${toggle}</div><div class="report-chart burnup-chart" data-chart="burnup" data-chart-measure="burnup" data-burnup-view="${selectedView}" role="group" aria-label="${esc(label)}">${chart}${table}</div></div>`;
