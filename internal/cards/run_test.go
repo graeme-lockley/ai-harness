@@ -11,6 +11,7 @@ import (
 
 	"github.com/graeme-lockley/ai-harness/api"
 	"github.com/graeme-lockley/ai-harness/internal/board"
+	"github.com/graeme-lockley/ai-harness/internal/cardfile"
 	"github.com/graeme-lockley/ai-harness/internal/execute"
 	"github.com/graeme-lockley/ai-harness/internal/template"
 )
@@ -702,6 +703,35 @@ func TestComplete_HarvestKeepsDeclaredTextFieldsAsWritten(t *testing.T) {
 	}
 	if !strings.Contains(c.File, `"18360400"`) {
 		t.Errorf("file = %q", c.File)
+	}
+}
+
+func TestComplete_HarvestRecoversUnquotedPRTitle(t *testing.T) {
+	ctx := context.Background()
+	f := runFixture(t, 1)
+	tp, errs := template.Parse("story", []byte("---\nid: story\nversion: 1\nfields:\n  - { name: pr_title, type: string }\nsections:\n  - { heading: Scope }\n---\n"))
+	if len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	f.defs.d.Templates = map[string]template.Loaded{"story": {Template: tp}}
+	id := f.at(t, "check")
+	must(t, f.svc.Start(ctx, id))
+	job := f.dispatch(t, id)
+	const title = "feat(ui): open cards as tabs"
+	f.complete(t, execute.Result{RunID: job.RunID, Outcome: execute.OK, Content: "---\npr_title: " + title + "\n---\nbody\n"})
+	c := f.position(t, id)
+	if !reflect.DeepEqual(c.Fields, map[string]any{"pr_title": title}) {
+		t.Errorf("harvested fields = %#v", c.Fields)
+	}
+	if r := f.records(t, "card harvest refused"); len(r) != 0 {
+		t.Errorf("harvest refused = %v", r)
+	}
+	parsed, body, err := cardfile.Parse([]byte(c.File))
+	if err != nil {
+		t.Fatalf("rendered card does not parse: %v\n%s", err, c.File)
+	}
+	if got := parsed.FieldsAs(map[string]bool{"pr_title": true})["pr_title"]; got != title || body != "body\n" {
+		t.Errorf("rendered card = %#v body %q\n%s", got, body, c.File)
 	}
 }
 
