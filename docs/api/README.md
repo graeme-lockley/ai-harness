@@ -94,10 +94,17 @@ Pi events on first read and caching it on the run, and falls back to the text lo
 `format: "text"` on a command, gate or land run), **`GET /report?project=&board=&from=&to=`**
 (a read-only board card history for `[from, to)`: `project` and `board` are required, `from` and
 `to` are RFC 3339 and default to the 30 days ending now, and `from` must be before `to`; the
-reply carries the echoed UTC window, the board's column ids, and each included card's reportable
-events (`transition`, `rework`, `failed`, `restart`, `answer`) and runs started in the window,
-never card bodies, summaries, logs or transcripts; 400 `invalid_request`, 404 `unknown_project` or
-`unknown_board`, 409 `ambiguous_board` or `invalid_board`, 503 `store_unavailable`),
+reply carries the echoed UTC window, the board's column ids, `markers` and each included card's
+reportable events (`transition`, `rework`, `failed`, `restart`, `answer`) and runs started in the
+window, never card bodies, summaries, logs or transcripts; `markers` is always an array of
+`{sha, at, subject, paths}` for commits on `main` inside `[from, to)` touching the fixed
+instruction areas `.ai-harness`, `.pi/skills` and `AGENTS.md`, with `at` the RFC 3339 UTC
+committer time, `sha` the full hash, and `paths` in that fixed order and deduplicated; markers
+come from the project's pull-only mirror after a per-request refresh, read without writing by
+the read-only `CommitsTouching` git verb; a refresh or git failure keeps the cards, returns
+`markers: []` and a redacted `markers_error` string that is omitted on success; 400
+`invalid_request`, 404 `unknown_project` or `unknown_board`, 409 `ambiguous_board` or
+`invalid_board`, 503 `store_unavailable`),
 **`GET /session?project=`** (a served project's
 session: `live`, `busy`, model, branch, commit, ahead/behind, porcelain `files`, optional
 `context` and timestamps; `live: false` and no git fields for a never-used project),
