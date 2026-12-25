@@ -697,7 +697,10 @@ kbd { padding: 1px 6px; font: 12px ui-monospace, SFMono-Regular, Menlo, monospac
 .chart-tooltip-name { font-weight: 500; }
 .chart-tooltip-value { color: var(--ink); }
 .chart-crosshair { stroke: var(--ink); stroke-opacity: .25; stroke-width: 1; }
+.chart-marker-track { stroke: var(--hairline); stroke-width: 1; }
 .chart-marker { stroke: var(--pine); stroke-opacity: .5; stroke-width: 1; }
+.chart-marker-rule { stroke: var(--pine); stroke-opacity: .5; stroke-width: 1; }
+.chart-marker-count { font-size: 9px; font-weight: 600; fill: var(--pine); font-variant-numeric: tabular-nums; }
 .chart-marker .chart-marker-label { display: none; }
 .chart-marker.shown .chart-marker-label, .chart-marker:hover .chart-marker-label, .chart-marker:focus-visible .chart-marker-label { display: block; }
 .chart-legend { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-size: 11px; color: var(--muted); }

@@ -23,6 +23,7 @@ import {
   legendHTML,
   linearScale,
   lineSeries,
+  markerLabelFits,
   markers,
   monotonePath,
   niceTicks,
@@ -436,45 +437,174 @@ describe("marks and annotation", () => {
     expect(referenceLine({ y: 8, label: "x", scale: { at: () => NaN }, width: 300 })).toBe("");
   });
 
-  test("markers draw pine rules diamonds and default the nearest annotation label", () => {
+  test("markers draw one track count badges and collision-safe latest labels", () => {
     const ts = timeScale([Date.UTC(2025, 0, 1), Date.UTC(2025, 0, 11)], [0, 500]);
     const annotations = [
-      { x: Date.UTC(2025, 0, 2), label: "A <label>", detail: "touched ui/" },
-      { x: Date.UTC(2025, 0, 8), label: "B", detail: "touched go/" },
-      { x: Date.UTC(2025, 0, 5), label: "C", detail: "detail C" },
+      {
+        x: Date.UTC(2025, 0, 2),
+        day: "2 Jan",
+        count: 2,
+        details: [
+          { subject: "A <label>", areas: ["ui/", ""] },
+          { subject: "No areas", areas: [] },
+        ],
+        label: "B",
+      },
+      { x: Date.UTC(2025, 0, 5), day: "5 Jan", count: 1, details: [{ subject: "C", areas: ["go/"] }] },
+      {
+        x: Date.UTC(2025, 0, 8),
+        day: "8 Jan",
+        count: 12,
+        details: [
+          { subject: "D", areas: ["AGENTS.md"] },
+          { subject: "E", areas: [".pi/skills/"] },
+        ],
+        label: "Latest",
+      },
     ];
-    const html = markers(annotations, { xScale: ts, height: 200 });
-    const groups = html.match(/<g class="chart-marker[^"]*" tabindex="0">.*?<\/g>/g) || [];
+    const html = markers(annotations, { xScale: ts, height: 200, width: 500, trackY: -12 });
+    expect(html).toContain(
+      '<line class="chart-marker-track" x1="0" y1="-12" x2="500" y2="-12" stroke="var(--hairline)" stroke-width="1"/>',
+    );
+    const groups = html.match(/<g class="chart-marker[^"]*" tabindex="0">[\s\S]*?<\/g>/g) || [];
     expect(groups.length).toBe(3);
-    expect(groups[0]).not.toContain(" shown");
-    expect(groups[1]).toContain('class="chart-marker shown"');
-    expect(groups[1]).toContain(">B</text>");
-    expect((html.match(/class="chart-marker shown"/g) || []).length).toBe(1);
-    expect(html).toContain('stroke="var(--pine)"');
-    expect(html).toContain('stroke-opacity="0.5"');
-    expect(html).toContain("M 50 1 L 53 4 L 50 7 L 47 4 Z");
-    expect(html).toContain("A &lt;label&gt;");
+    expect((html.match(/class="chart-marker-rule"/g) || []).length).toBe(3);
+    expect(html).toContain('<line x1="50" y1="-12" x2="50" y2="200" stroke="var(--pine)" stroke-opacity="0.5" stroke-width="1" class="chart-marker-rule"/>');
+    expect(html).toContain('class="chart-marker-diamond" d="M 50 -15 L 53 -12 L 50 -9 L 47 -12 Z"');
+    expect(html).not.toContain("chart-marker-detail");
 
-    const near = markers(annotations, { xScale: ts, height: 200, latestX: Date.UTC(2025, 0, 3) });
-    const nearGroups = near.match(/<g class="chart-marker[^"]*" tabindex="0">.*?<\/g>/g) || [];
+    // Count badges appear only for merged days with more than one commit.
+    expect((html.match(/class="chart-marker-count"/g) || []).length).toBe(2);
+    expect(groups[0]).toContain('<text class="chart-marker-count" x="56" y="-9" fill="var(--pine)">2</text>');
+    expect(groups[1]).not.toContain("chart-marker-count");
+    expect(groups[2]).toContain('<text class="chart-marker-count" x="356" y="-9" fill="var(--pine)">12</text>');
+
+    // Labels stay in the group for hover/focus; only the latest shown marker carries shown.
+    expect(groups[0]).not.toContain(" shown");
+    expect(groups[0]).toContain('class="chart-marker-label"');
+    expect(groups[0]).toContain(">B</text>");
+    expect(groups[1]).not.toContain("chart-marker-label");
+    expect(groups[2]).toContain('class="chart-marker shown"');
+    expect(groups[2]).toContain(
+      '<text class="chart-marker-label" x="344" y="-9" text-anchor="end" fill="var(--ink)">Latest</text>',
+    );
+    expect((html.match(/class="chart-marker shown"/g) || []).length).toBe(1);
+    expect(groups[0]).toContain("<title>2 Jan · 2 changes\nA &lt;label&gt; · ui/\nNo areas</title>");
+    expect(groups[2]).toContain("<title>8 Jan · 12 changes\nD · AGENTS.md\nE · .pi/skills/</title>");
+
+    const near = markers(annotations, { xScale: ts, height: 200, width: 500, latestX: Date.UTC(2025, 0, 3) });
+    const nearGroups = near.match(/<g class="chart-marker[^"]*" tabindex="0">[\s\S]*?<\/g>/g) || [];
     expect(nearGroups[0]).toContain('class="chart-marker shown"');
 
     const tie = markers(
-      [{ x: 0, label: "zero", detail: "" }, { x: 20, label: "twenty", detail: "" }],
-      { xScale: linearScale([0, 20], [0, 200]), height: 100, latestX: 10 },
+      [
+        { x: 60, day: "1 Jan", label: "zero" },
+        { x: 160, day: "2 Jan", label: "twenty" },
+      ],
+      { xScale: linearScale([0, 200], [0, 200]), height: 100, width: 300, latestX: 110 },
     );
-    const tieGroups = tie.match(/<g class="chart-marker[^"]*" tabindex="0">.*?<\/g>/g) || [];
+    const tieGroups = tie.match(/<g class="chart-marker[^"]*" tabindex="0">[\s\S]*?<\/g>/g) || [];
     expect(tieGroups[1]).toContain('class="chart-marker shown"');
 
-    expect(markers([{ x: "2025-01-02", label: "iso", detail: "d" }], { xScale: { at: () => 10 }, height: 100 })).toContain("iso");
-    expect(markers([{ x: new Date(Date.UTC(2025, 0, 2)), label: "date", detail: "" }], { xScale: ts, height: 100 })).toContain("date");
-    expect(markers([{ x: null, label: "x", detail: "" }], { xScale: ts, height: 100 })).toBe("");
+    // A crowded previous marker or a label that overflows the plot suppresses shown.
+    const crowded = markers(
+      [
+        { x: 80, day: "1 Jan", count: 12, details: [], label: "Old" },
+        { x: 100, day: "2 Jan", label: "Latest" },
+      ],
+      { xScale: linearScale([0, 200], [0, 200]), height: 100, width: 200, latestX: 100 },
+    );
+    expect(crowded).not.toContain("chart-marker shown");
+    const overflowing = markers([{ x: 20, day: "1 Jan", label: "A very very long label" }], {
+      xScale: linearScale([0, 200], [0, 200]),
+      height: 100,
+      width: 200,
+      latestX: 20,
+    });
+    expect(overflowing).not.toContain("chart-marker shown");
+
+    expect(markerLabelFits("Latest", { x: 100, width: 200, previousX: 20, previousCount: 1 })).toBe(true);
+    expect(markerLabelFits("Latest", { x: 100, width: 200, previousX: 90, previousCount: 12 })).toBe(false);
+    expect(markerLabelFits("A very long label", { x: 20, width: 200 })).toBe(false);
+    expect(markerLabelFits("Latest", { x: 250, width: 200 })).toBe(false);
+    expect(markerLabelFits("Latest", { x: 100, width: 200, previousX: 150 })).toBe(true);
+    expect(markerLabelFits("", { x: 100, width: 200 })).toBe(false);
+    expect(markerLabelFits("Latest", { x: NaN, width: 200 })).toBe(false);
+    expect(markerLabelFits("Latest", { x: 100, width: 0 })).toBe(false);
+    expect(markerLabelFits("Latest")).toBe(false);
+
+    // Fallbacks for direct annotations without day/count/details and missing width/track args.
+    const bare = markers([{ x: "2025-01-02", label: "iso" }], { xScale: { at: () => 10 }, height: 100, width: 200 });
+    expect(bare).toContain("iso");
+    expect(bare).toContain("<title>2 Jan · 1 changes</title>");
+    expect(bare).not.toContain("chart-marker-count");
+    expect(
+      markers([{ x: new Date(Date.UTC(2025, 0, 2)), label: "date" }], { xScale: ts, height: 100 }),
+    ).toContain("date");
+    expect(markers([{ x: 1, details: [{ subject: "Solo" }] }], { xScale: { at: () => 10 }, height: 100 })).toContain(
+      "<title>1 Jan · 1 changes\nSolo</title>",
+    );
+    expect(markers([{ x: null, label: "x" }], { xScale: ts, height: 100 })).toBe("");
     expect(markers([null, { x: "bad", label: "bad" }], { xScale: ts, height: 100 })).toBe("");
     expect(markers(annotations, { xScale: { at: () => NaN }, height: 100 })).toBe("");
     expect(markers(null, { xScale: ts, height: 100 })).toBe("");
     expect(markers([], { xScale: ts, height: 100 })).toBe("");
     expect(markers(annotations, { height: 100 })).toBe("");
     expect(markers(annotations, { xScale: ts, height: 0 })).toBe("");
+  });
+
+  test("marker tooltips list at most 8 commits plus a remainder", () => {
+    const details = Array.from({ length: 10 }, (_, i) => ({
+      subject: `Commit ${i + 1}`,
+      areas: i === 0 ? [".ai-harness/"] : [],
+    }));
+    const html = markers([{ x: 100, day: "20 Dec", count: 10, details, label: "Latest" }], {
+      xScale: { at: () => 100 },
+      height: 100,
+      width: 300,
+    });
+    const expected = [
+      "20 Dec · 10 changes",
+      "Commit 1 · .ai-harness/",
+      "Commit 2",
+      "Commit 3",
+      "Commit 4",
+      "Commit 5",
+      "Commit 6",
+      "Commit 7",
+      "Commit 8",
+      "+2 more",
+    ].join("\n");
+    expect(html).toContain(`<title>${expected}</title>`);
+    expect(html).not.toContain("Commit 9");
+    expect(html).not.toContain("Commit 10");
+
+    const eight = markers(
+      [
+        {
+          x: 100,
+          day: "21 Dec",
+          count: 8,
+          details: Array.from({ length: 8 }, (_, i) => ({ subject: `Eight ${i + 1}`, areas: [] })),
+        },
+      ],
+      { xScale: { at: () => 100 }, height: 100, width: 300 },
+    );
+    expect(eight).toContain("Eight 8");
+    expect(eight).not.toContain("more</title>");
+
+    const quirky = markers(
+      [
+        {
+          x: 100,
+          day: "22 Dec",
+          count: 2,
+          details: [null, { subject: "  ", areas: "paths" }],
+        },
+      ],
+      { xScale: { at: () => 100 }, height: 100, width: 300 },
+    );
+    expect(quirky).toContain("<title>22 Dec · 2 changes\nChange\nChange</title>");
   });
 
   test("directLabels avoid collisions for converging series", () => {
@@ -770,7 +900,13 @@ test("no string returned by charts contains a hex colour", () => {
     bars([{ label: "a", value: 5, colour: "var(--chart-pine-1)" }], { band: bandScale(["a"], [0, 100]), yScale }),
     scatter([{ id: "c1", x: 1, y: 2, size: 2, colour: "#00ff00" }], { xScale, yScale }),
     referenceLine({ y: 8, label: "p85 · 3.2 d", scale: yScale, width: 300 }),
-    markers([{ x: 1, label: "A", detail: "d" }, { x: 2, label: "B", detail: "e" }], { xScale, height: 100 }),
+    markers(
+      [
+        { x: 1, day: "1 Jan", count: 1, details: [{ subject: "A", areas: ["d"] }], label: "A" },
+        { x: 2, day: "2 Jan", count: 1, details: [{ subject: "B", areas: ["e"] }], label: "B" },
+      ],
+      { xScale, height: 100, width: 200 },
+    ),
     directLabels([{ name: "A", colour: "var(--chart-pine-1)", y: 10 }], { height: 100, right: 100 }),
     chartFrame({ title: "T", subtitle: "S", width: 100, height: 100, body: "" }),
     gridHTML([0, 5], yScale, { width: 100 }),
@@ -983,9 +1119,10 @@ describe("retry chart primitives", () => {
       yTicks: [0, 5, 10],
       yScale,
       marks: '<rect class="mark"/>',
-      annotations: [{ x: 5, label: "M", detail: "d" }],
+      annotations: [{ x: 5, day: "5 Jan", count: 1, details: [{ subject: "M", areas: ["d"] }], label: "M" }],
       xScale,
       latestX: 5,
+      markerTrackY: -8,
       xLabels: [
         { x: 20, label: "Start", anchor: "start" },
         { x: 100, label: "Mid" },
@@ -998,6 +1135,7 @@ describe("retry chart primitives", () => {
     expect(html).toContain(">10</text>");
     expect(html).toContain('<rect class="mark"/>');
     expect(html).toContain('class="chart-marker shown"');
+    expect(html).toContain('class="chart-marker-track" x1="0" y1="-8" x2="180" y2="-8"');
     expect(html).toContain('text-anchor="start"');
     expect(html).toContain('text-anchor="middle"');
     expect(html).toContain('text-anchor="end"');

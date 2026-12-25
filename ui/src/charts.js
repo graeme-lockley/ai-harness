@@ -615,7 +615,25 @@ function xKey(value) {
   return NaN;
 }
 
-export function markers(annotations, { xScale, height, latestX } = {}) {
+const MARKER_LABEL_GAP = 6;
+const MARKER_DETAIL_LIMIT = 8;
+
+// markerLabelFits proves a latest-marker label fits inside the plot width and clears the
+// previous marker's diamond and count badge when the label sits to the left of its diamond.
+export function markerLabelFits(label, { x, width, previousX = null, previousCount = 1 } = {}) {
+  const text = typeof label === "string" ? label : "";
+  if (!text || !finiteNumber(x) || !finiteNumber(width) || width <= 0) return false;
+  const right = x - MARKER_LABEL_GAP;
+  const left = right - labelWidth(text);
+  if (left < 0 || right > width) return false;
+  if (finiteNumber(previousX) && previousX < x) {
+    const reach = previousCount > 1 ? MARKER_LABEL_GAP + labelWidth(String(previousCount)) + 3 : 3;
+    if (left < previousX + reach + 4) return false;
+  }
+  return true;
+}
+
+export function markers(annotations, { xScale, height, width, latestX, trackY } = {}) {
   if (!Array.isArray(annotations) || !annotations.length || !xScale || !finiteNumber(height) || height <= 0) return "";
   const entries = [];
   for (const ann of annotations) {
@@ -623,7 +641,12 @@ export function markers(annotations, { xScale, height, latestX } = {}) {
     const key = xKey(ann.x);
     const x = xScale.at(ann.x);
     if (!Number.isFinite(key) || !Number.isFinite(x)) continue;
-    entries.push({ ann, x, key });
+    const details = Array.isArray(ann.details) ? ann.details : [];
+    const rawCount = Number(ann.count);
+    const count = Number.isFinite(rawCount) && rawCount > 0 ? Math.round(rawCount) : Math.max(1, details.length);
+    const day = typeof ann.day === "string" && ann.day ? ann.day : formatDate(ann.x);
+    const label = typeof ann.label === "string" ? ann.label : "";
+    entries.push({ x, key, details, count, day, label });
   }
   if (!entries.length) return "";
   const target = latestX === undefined ? Math.max(...entries.map((entry) => entry.key)) : xKey(latestX);
@@ -636,12 +659,40 @@ export function markers(annotations, { xScale, height, latestX } = {}) {
       shown = i;
     }
   }
-  let out = "";
+  const plotWidth = finiteNumber(width) && width > 0 ? width : 0;
+  const track = finiteNumber(trackY) ? trackY : 0;
+  const latest = entries[shown];
+  let previous = null;
   for (let i = 0; i < entries.length; i++) {
-    const { ann, x } = entries[i];
-    const cls = i === shown ? "chart-marker shown" : "chart-marker";
-    const hover = `${esc(ann.label)}${ann.detail ? ` · ${esc(ann.detail)}` : ""}`;
-    out += `<g class="${cls}" tabindex="0"><title>${hover}</title><line x1="${coord(x)}" y1="0" x2="${coord(x)}" y2="${coord(height)}" stroke="var(--pine)" stroke-opacity="0.5" stroke-width="1"/><path class="chart-marker-diamond" d="M ${coord(x)} 1 L ${coord(x + 3)} 4 L ${coord(x)} 7 L ${coord(x - 3)} 4 Z" fill="var(--pine)"/><text class="chart-marker-label" x="${coord(x + 6)}" y="12" fill="var(--ink)">${esc(ann.label)}</text><text class="chart-marker-detail" x="${coord(x + 6)}" y="24" fill="var(--muted)">${esc(ann.detail)}</text></g>`;
+    if (i === shown || entries[i].x >= latest.x) continue;
+    if (!previous || entries[i].x > previous.x) previous = entries[i];
+  }
+  const showLabel = markerLabelFits(latest.label, {
+    x: latest.x,
+    width: plotWidth,
+    previousX: previous ? previous.x : null,
+    previousCount: previous ? previous.count : 1,
+  });
+  let out = `<line class="chart-marker-track" x1="0" y1="${coord(track)}" x2="${coord(plotWidth)}" y2="${coord(track)}" stroke="var(--hairline)" stroke-width="1"/>`;
+  for (let i = 0; i < entries.length; i++) {
+    const { x, count, day, details, label } = entries[i];
+    const lines = [`${day} · ${count} changes`];
+    for (const item of details.slice(0, MARKER_DETAIL_LIMIT)) {
+      const subject = item && typeof item.subject === "string" && item.subject.trim() ? item.subject.trim() : "Change";
+      const areas = item && Array.isArray(item.areas) ? item.areas.filter(Boolean).join(", ") : "";
+      lines.push(areas ? `${subject} · ${areas}` : subject);
+    }
+    if (details.length > MARKER_DETAIL_LIMIT) lines.push(`+${details.length - MARKER_DETAIL_LIMIT} more`);
+    const title = lines.map(esc).join("\n");
+    const shownClass = i === shown && showLabel ? " shown" : "";
+    const badge =
+      count > 1
+        ? `<text class="chart-marker-count" x="${coord(x + 6)}" y="${coord(track + 3)}" fill="var(--pine)">${count}</text>`
+        : "";
+    const labelText = label
+      ? `<text class="chart-marker-label" x="${coord(x - MARKER_LABEL_GAP)}" y="${coord(track + 3)}" text-anchor="end" fill="var(--ink)">${esc(label)}</text>`
+      : "";
+    out += `<g class="chart-marker${shownClass}" tabindex="0"><title>${title}</title><line x1="${coord(x)}" y1="${coord(track)}" x2="${coord(x)}" y2="${coord(height)}" stroke="var(--pine)" stroke-opacity="0.5" stroke-width="1" class="chart-marker-rule"/><path class="chart-marker-diamond" d="M ${coord(x)} ${coord(track - 3)} L ${coord(x + 3)} ${coord(track)} L ${coord(x)} ${coord(track + 3)} L ${coord(x - 3)} ${coord(track)} Z" fill="var(--pine)"/>${badge}${labelText}</g>`;
   }
   return out;
 }
@@ -659,6 +710,7 @@ export function plotHTML({
   annotations = null,
   xScale = null,
   latestX,
+  markerTrackY,
   xLabels = null,
   formatTick = null,
 } = {}) {
@@ -677,7 +729,10 @@ export function plotHTML({
     placed.push([start, end]);
     labels += `<text class="chart-label" x="${coord(item.x)}" y="${coord(height + 20)}" text-anchor="${anchor}" fill="var(--muted)">${esc(item.label)}</text>`;
   }
-  const overlay = Array.isArray(annotations) && xScale ? markers(annotations, { xScale, height, latestX }) : "";
+  const overlay =
+    Array.isArray(annotations) && xScale
+      ? markers(annotations, { xScale, height, width, latestX, trackY: markerTrackY })
+      : "";
   const body = `${grid}${axis}${marks ?? ""}${overlay}${labels}`;
   return `<g transform="translate(${coord(left)} ${coord(top)})">${body}</g>`;
 }
