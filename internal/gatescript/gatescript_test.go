@@ -59,6 +59,16 @@ if [ "${1:-}" = "rev-parse" ] && [ "${2:-}" = "HEAD" ]; then
   printf '%s\n' "${FAKE_GIT_HEAD:-}"
   exit 0
 fi
+if [ "${1:-}" = "rev-parse" ] && [ "${2:-}" = "--verify" ] && [ "${3:-}" = "origin/main" ]; then
+  if [ "${FAKE_GIT_NO_ORIGIN_MAIN:-}" = "1" ]; then
+    exit 1
+  fi
+  exit 0
+fi
+if [ "${1:-}" = "rev-list" ] && [ "${2:-}" = "--count" ] && [ "${3:-}" = "origin/main..HEAD" ]; then
+  printf '%s\n' "${FAKE_GIT_AHEAD:-1}"
+  exit 0
+fi
 if [ "${1:-}" = "diff" ]; then
   case "${2:-}" in
     --name-only)
@@ -100,6 +110,7 @@ func newFixture(t *testing.T) fixture {
 	for _, rel := range []string{
 		".ai-harness/gates/coverage.sh",
 		".ai-harness/gates/task-graph.sh",
+		".ai-harness/gates/has-commits.sh",
 		".ai-harness/gates/named-tests.sh",
 		".ai-harness/gates/runner-test.sh",
 		".ai-harness/gates/ui-test.sh",
@@ -335,6 +346,58 @@ func TestTaskGraphGateStillRejectsUnquotedLabelsAndMismatchedTasks(t *testing.T)
 			t.Errorf("stderr missing Tasks mismatch:\n%s", stderr)
 		}
 	})
+}
+
+func TestHasCommitsGateSkipsFetchWhenOriginMainPresent(t *testing.T) {
+	f := newFixture(t)
+	stdout, stderr, exit := f.run(t, ".ai-harness/gates/has-commits.sh")
+	if exit != 0 {
+		t.Fatalf("exit = %d, want 0; stdout:\n%s\nstderr:\n%s", exit, stdout, stderr)
+	}
+	if !strings.Contains(stdout, "1 commit(s) ahead of origin/main") {
+		t.Errorf("stdout missing ahead line:\n%s", stdout)
+	}
+	for _, call := range f.calls(t, "git") {
+		if strings.HasPrefix(call, "repo: fetch ") {
+			t.Errorf("present origin/main should skip fetch, git calls: %v", f.calls(t, "git"))
+		}
+	}
+}
+
+func TestHasCommitsGateFetchesWhenOriginMainMissing(t *testing.T) {
+	f := newFixture(t)
+	stdout, stderr, exit := f.run(t, ".ai-harness/gates/has-commits.sh", "FAKE_GIT_NO_ORIGIN_MAIN=1")
+	if exit != 0 {
+		t.Fatalf("exit = %d, want 0; stdout:\n%s\nstderr:\n%s", exit, stdout, stderr)
+	}
+	if !strings.Contains(stdout, "1 commit(s) ahead of origin/main") {
+		t.Errorf("stdout missing ahead line:\n%s", stdout)
+	}
+	foundFetch := false
+	for _, call := range f.calls(t, "git") {
+		if call == "repo: fetch -q origin main" {
+			foundFetch = true
+		}
+	}
+	if !foundFetch {
+		t.Errorf("missing origin/main should fetch, git calls: %v", f.calls(t, "git"))
+	}
+}
+
+func TestHasCommitsGateFailsWhenNotAhead(t *testing.T) {
+	f := newFixture(t)
+	stdout, stderr, exit := f.run(t, ".ai-harness/gates/has-commits.sh", "FAKE_GIT_AHEAD=0")
+	if exit != 1 {
+		t.Fatalf("exit = %d, want 1; stdout:\n%s\nstderr:\n%s", exit, stdout, stderr)
+	}
+	if !strings.Contains(stderr, "HEAD has no commits ahead of origin/main") {
+		t.Errorf("stderr missing not-ahead message:\n%s", stderr)
+	}
+	for _, call := range f.calls(t, "git") {
+		if strings.HasPrefix(call, "repo: fetch ") {
+			t.Errorf("present origin/main should skip fetch, git calls: %v", f.calls(t, "git"))
+		}
+	}
 }
 
 func TestCoverageGateRunsGoOnly(t *testing.T) {
