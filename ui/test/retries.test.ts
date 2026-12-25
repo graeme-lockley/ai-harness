@@ -592,6 +592,29 @@ describe("retries markup", () => {
     });
   });
 
+  test("retry small multiples use measured widths at 480, 960 and 1280", () => {
+    const input = viewInput();
+    for (const width of [480, 960, 1280]) {
+      const widths = { "retries:build": width, "retries:review": width };
+      const html = retriesSmallMultiplesHTML(input, widths);
+      expect(html.match(new RegExp(`viewBox="0 0 ${width} 220"`, "g"))?.length).toBe(2);
+      expect(html).toContain('data-chart-measure="retries:build"');
+      expect(html).toContain('data-chart-measure="retries:review"');
+      const chunks = html.split('<div class="report-retries-chart"').slice(1);
+      for (const chunk of chunks) {
+        const xs = [...chunk.matchAll(/<text class="chart-label" x="([^"]+)" y="180"/g)].map((match) => Number(match[1]));
+        expect(xs.length).toBeGreaterThan(0);
+        expect(xs.every((x) => x >= 0 && x <= width)).toBe(true);
+      }
+    }
+    expect(retriesSmallMultiplesHTML(input, 480).match(/viewBox="0 0 480 220"/g)?.length).toBe(2);
+    expect(retriesSmallMultiplesHTML(input, { retries: 960 }).match(/viewBox="0 0 960 220"/g)?.length).toBe(2);
+    expect(retriesSmallMultiplesHTML(input, { width: 1280 }).match(/viewBox="0 0 1280 220"/g)?.length).toBe(2);
+    expect(retriesSmallMultiplesHTML(input, { "retries:build": 0 }).match(/viewBox="0 0 360 220"/g)?.length).toBe(2);
+    expect(retriesSectionHTML(input, { "retries:build": 480, "retries:review": 960 })).toContain('viewBox="0 0 480 220"');
+    expect(retriesSmallMultiplesHTML(input, 0).match(/viewBox="0 0 360 220"/g)?.length).toBe(2);
+  });
+
   test("causes use charts outcome colours and hatching with no hex literals", () => {
     const html = retriesSectionHTML(viewInput());
     expect(html).toContain('fill="var(--rust)"');

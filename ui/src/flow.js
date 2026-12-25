@@ -6,6 +6,8 @@ import {
   formatDuration,
   formatPercent,
   formatCount,
+  labelWidth,
+  wrapLabel,
   seriesColour,
   emptyHTML,
 } from "./charts";
@@ -223,6 +225,9 @@ const FLOW_MARGIN_X = 18;
 const FLOW_TOP = 16;
 const FLOW_BOTTOM = 16;
 const NODE_HEIGHT = 84;
+const NODE_LINE_HEIGHT = 13;
+const NODE_TEXT_LEFT = 30;
+const NODE_TEXT_PAD = 6;
 const NODE_WIDTH_RATIO = 0.68;
 const MIN_NODE_WIDTH = 48;
 const MAX_NODE_WIDTH = 132;
@@ -235,12 +240,25 @@ const round2 = (value) => Math.round(value * 100) / 100;
 
 // flowLayout places nodes evenly on one baseline and returns explicit-forward-first document
 // order: closed cubic ribbons between node edges followed by rework arcs arcing above the line.
+function flowWidth(width) {
+  if (typeof width === "number") return Number.isFinite(width) && width > 0 ? width : FLOW_WIDTH;
+  if (width && typeof width === "object") {
+    const nested = width.width;
+    if (typeof nested === "number" && Number.isFinite(nested) && nested > 0) return nested;
+  }
+  return FLOW_WIDTH;
+}
+
 export function flowLayout(model, width = FLOW_WIDTH) {
-  const canvasWidth = Number.isFinite(width) && width > 0 ? width : FLOW_WIDTH;
+  const canvasWidth = flowWidth(width);
   const count = model.nodes.length;
   const usable = Math.max(0, canvasWidth - 2 * FLOW_MARGIN_X);
   const cell = count > 0 ? usable / count : usable;
   const nodeWidth = count > 0 ? round2(Math.min(MAX_NODE_WIDTH, Math.max(MIN_NODE_WIDTH, cell * NODE_WIDTH_RATIO))) : 0;
+  const textWidth = Math.max(labelWidth("M"), nodeWidth - NODE_TEXT_LEFT - NODE_TEXT_PAD);
+  const wrapped = model.nodes.map((node) => wrapLabel(node.label, textWidth));
+  const maxLines = Math.max(1, ...wrapped.map((lines) => lines.length));
+  const nodeHeight = NODE_HEIGHT + (maxLines - 1) * NODE_LINE_HEIGHT;
   const pairs = [...model.rework].sort(
     (a, b) => model.nodes.findIndex((node) => node.id === a.from) - model.nodes.findIndex((node) => node.id === b.from) ||
       model.nodes.findIndex((node) => node.id === a.to) - model.nodes.findIndex((node) => node.id === b.to),
@@ -249,14 +267,17 @@ export function flowLayout(model, width = FLOW_WIDTH) {
   const baseline = FLOW_TOP + maxRise;
   const nodes = model.nodes.map((node, index) => {
     const cx = FLOW_MARGIN_X + cell * (index + 0.5);
+    const lines = wrapped[index] && wrapped[index].length ? wrapped[index] : [node.label];
     return {
       ...node,
       x: round2(cx - nodeWidth / 2),
       y: baseline,
       width: nodeWidth,
-      height: NODE_HEIGHT,
+      height: nodeHeight,
+      labelLines: lines,
+      lines,
       cx: round2(cx),
-      cy: baseline + NODE_HEIGHT / 2,
+      cy: baseline + nodeHeight / 2,
     };
   });
   const byId = new Map(nodes.map((node) => [node.id, node]));
@@ -293,10 +314,10 @@ export function flowLayout(model, width = FLOW_WIDTH) {
   });
   return {
     width: canvasWidth,
-    height: baseline + NODE_HEIGHT + FLOW_BOTTOM,
+    height: baseline + nodeHeight + FLOW_BOTTOM,
     baseline,
     nodeWidth,
-    nodeHeight: NODE_HEIGHT,
+    nodeHeight,
     nodes,
     ribbons,
     arcs,
@@ -329,11 +350,12 @@ function deltaMark(info, format, x, y) {
 
 // flowSVG renders the board-flow figure: ribbons, rework arcs above them, quiet nodes with
 // metrics and compare marks, the finding aria-label and a details table of every edge.
-export function flowSVG(model) {
+export function flowSVG(model, width = FLOW_WIDTH) {
+  const canvasWidth = flowWidth(width);
   if (model.forward.length === 0 && model.rework.length === 0) {
-    return `<figure class="flow flow-empty"><figcaption class="chart-title">Board flow</figcaption><svg class="flow-plot" role="img" aria-label="${esc(model.finding)}" viewBox="0 0 ${FLOW_WIDTH} 16"></svg>${emptyHTML(model.finding)}</figure>`;
+    return `<figure class="flow flow-empty" data-chart-measure="flow"><figcaption class="chart-title">Board flow</figcaption><svg class="flow-plot" role="img" aria-label="${esc(model.finding)}" viewBox="0 0 ${canvasWidth} 16"></svg>${emptyHTML(model.finding)}</figure>`;
   }
-  const layout = flowLayout(model);
+  const layout = flowLayout(model, canvasWidth);
   const byId = new Map(model.nodes.map((node) => [node.id, node]));
   const colours = flowColours(model.nodes);
   const ribbons = layout.ribbons
@@ -354,9 +376,14 @@ export function flowSVG(model) {
       const badge = iconName ? `<g class="flow-node-icon" transform="translate(10 10)">${icon(iconName, { size: 14, cls: "flow-icon" })}</g>` : "";
       const compare = node.compare;
       const label = `${node.label} · ${typeWord(node.type)} · ${formatCount(node.entered)} entered · median ${medianText(node.medianMs)} · retry rate ${formatRate(node.retryRate)} per card`;
-      const enteredDelta = deltaMark(compare && compare.entered, formatCount, node.width - 8, 42);
-      const medianDelta = deltaMark(compare && compare.medianMs, (value) => formatDuration(value / 1000), node.width - 8, 58);
-      return `<g id="${esc(flowAnchor(node.id))}" class="flow-node${node.removed ? " flow-node-removed" : ""}" data-flow-col="${esc(node.id)}" tabindex="0" role="button" aria-label="${esc(label)}" transform="translate(${node.x} ${node.y})"><title>${esc(label)}</title><rect class="flow-node-well" x="0" y="0" width="${node.width}" height="${node.height}" rx="10" fill="var(--well)"/>${badge}<text class="flow-node-name" x="30" y="20">${esc(node.label)}</text><text class="flow-node-figure" x="10" y="42">${esc(formatCount(node.entered))} entered</text><text class="flow-node-figure" x="10" y="58">med ${esc(medianText(node.medianMs))}</text>${enteredDelta}${medianDelta}</g>`;
+      const enteredY = node.height - 42;
+      const medianY = node.height - 26;
+      const enteredDelta = deltaMark(compare && compare.entered, formatCount, node.width - 8, enteredY);
+      const medianDelta = deltaMark(compare && compare.medianMs, (value) => formatDuration(value / 1000), node.width - 8, medianY);
+      const name = node.labelLines.length > 1
+        ? node.labelLines.map((line, i) => `<tspan x="${NODE_TEXT_LEFT}" y="${20 + i * NODE_LINE_HEIGHT}">${esc(line)}</tspan>`).join("")
+        : esc(node.label);
+      return `<g id="${esc(flowAnchor(node.id))}" class="flow-node${node.removed ? " flow-node-removed" : ""}" data-flow-col="${esc(node.id)}" tabindex="0" role="button" aria-label="${esc(label)}" transform="translate(${node.x} ${node.y})"><title>${esc(label)}</title><rect class="flow-node-well" x="0" y="0" width="${node.width}" height="${node.height}" rx="10" fill="var(--well)"/>${badge}<text class="flow-node-name" x="${NODE_TEXT_LEFT}" y="20">${name}</text><text class="flow-node-figure" x="10" y="${enteredY}">${esc(formatCount(node.entered))} entered</text><text class="flow-node-figure" x="10" y="${medianY}">med ${esc(medianText(node.medianMs))}</text>${enteredDelta}${medianDelta}</g>`;
     })
     .join("");
   const total = model.forward.reduce((sum, edge) => sum + edge.count, 0) + model.rework.reduce((sum, edge) => sum + edge.count, 0);
@@ -372,5 +399,5 @@ export function flowSVG(model) {
     rows: [...edgeRows, ["total", "", "", formatCount(total), ""]],
     caption: "Board flow edges",
   });
-  return `<figure class="flow"><figcaption class="chart-title">Board flow</figcaption><p class="chart-subtitle">Forward moves and rework by board column</p><svg class="flow-plot" role="img" aria-label="${esc(model.finding)}" viewBox="0 0 ${layout.width} ${layout.height}">${ribbons}${arcs}${nodes}</svg><details class="flow-table"><summary>Edge table</summary>${table}</details></figure>`;
+  return `<figure class="flow" data-chart-measure="flow"><figcaption class="chart-title">Board flow</figcaption><p class="chart-subtitle">Forward moves and rework by board column</p><svg class="flow-plot" role="img" aria-label="${esc(model.finding)}" viewBox="0 0 ${layout.width} ${layout.height}">${ribbons}${arcs}${nodes}</svg><details class="flow-table"><summary>Edge table</summary>${table}</details></figure>`;
 }

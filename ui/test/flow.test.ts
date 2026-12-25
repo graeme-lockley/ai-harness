@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { labelWidth } from "../src/charts";
 import { cycleInputs } from "../src/cycletime";
 import { flowAnchor, flowLayout, flowModel, flowSVG } from "../src/flow";
 import { reportInputs } from "../src/retries";
@@ -268,6 +269,48 @@ describe("flow model", () => {
     expect(empty.nodeWidth).toBe(0);
     expect(empty.nodes).toEqual([]);
     expect(empty.order).toEqual([]);
+  });
+
+  test("flow layout wraps long node names inside the well at 480, 960 and 1280", () => {
+    const columns = ["build", "review", "release", "deploy", "observe"].map((id) => ({
+      id,
+      label: "Waiting for human review",
+      action: { type: "agent" },
+    }));
+    const model = flowModel({
+      columns,
+      events: [{ kind: "transition", card: "c1", at: iso(T0 + HOUR), from: "build", to: "review" }],
+    });
+    const layouts = [480, 960, 1280].map((width) => ({ width, layout: flowLayout(model, width) }));
+    for (const { width, layout } of layouts) {
+      expect(layout.width).toBe(width);
+      expect(layout.nodeHeight).toBeGreaterThan(84);
+      expect(layout.height).toBe(layout.baseline + layout.nodeHeight + 16);
+      for (const node of layout.nodes) {
+        expect(node.labelLines.length).toBeGreaterThan(1);
+        expect(node.lines).toBe(node.labelLines);
+        expect(node.labelLines.join("").replace(/\s/g, "")).toBe("Waitingforhumanreview");
+        const maxWidth = Math.max(labelWidth("M"), node.width - 36);
+        for (const line of node.labelLines) {
+          expect(labelWidth(line)).toBeLessThanOrEqual(maxWidth);
+        }
+        expect(node.height).toBe(layout.nodeHeight);
+      }
+      const svg = flowSVG(model, width);
+      expect(svg).toContain(`viewBox="0 0 ${width} `);
+      expect(svg).toContain('data-chart-measure="flow"');
+      expect(svg).toContain("<tspan x=");
+    }
+    const narrow = layouts[0].layout;
+    const wide = layouts[2].layout;
+    expect(narrow.nodes[0].labelLines.length).toBeGreaterThan(wide.nodes[0].labelLines.length);
+    expect(narrow.nodes[0].width).toBeLessThan(wide.nodes[0].width);
+    expect(flowSVG(model)).toContain('viewBox="0 0 640 ');
+    expect(flowSVG(model, { width: 960 })).toContain('viewBox="0 0 960 ');
+    expect(flowSVG(model, { width: 0 })).toContain('viewBox="0 0 640 ');
+    expect(flowSVG(model, null)).toContain('viewBox="0 0 640 ');
+    expect(flowSVG(model, 0)).toContain('viewBox="0 0 640 ');
+    expect(flowSVG({ nodes: [], forward: [], rework: [], finding: "no moves in this range", maxCount: 0 }, 480)).toContain('viewBox="0 0 480 16"');
   });
 
   test("ribbon width is proportional to count with a minimum visible width", () => {

@@ -9,6 +9,7 @@ import {
   formatCount,
   formatDate,
   formatPercent,
+  labelWidth,
   legendHTML,
   outcomeColour,
   plotHTML,
@@ -527,6 +528,19 @@ function sampleIndices(count, max) {
   return [...new Set(out)];
 }
 
+function finiteWidth(value) {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
+}
+
+function widthForColumn(widths, column) {
+  const direct = finiteWidth(widths);
+  if (direct !== null) return direct;
+  if (widths && typeof widths === "object") {
+    return finiteWidth(widths[`retries:${column}`]) ?? finiteWidth(widths.retries) ?? finiteWidth(widths.width);
+  }
+  return null;
+}
+
 function formatRatio(value) {
   return String(Number(value.toFixed(2)));
 }
@@ -569,14 +583,25 @@ function markerOverlay(markers, buckets, band) {
   return { annotations, xScale };
 }
 
-function retriesMiniHTML(col, input, shared, compareRow, markers) {
+function retriesMiniHTML(col, input, shared, compareRow, markers, width = null) {
   const title = col.title || displayName(col.column);
   const finding = retryFinding(col, compareRow);
   const parts = ["Retries per card", input.range.days > 90 ? "weekly, trailing 7 days" : "daily, trailing 7 days", `n = ${col.totals.entries}`];
   if (compareRow && input.before) parts.push(`prev n = ${compareRow.before.n}`);
   const subtitle = parts.join(" · ");
+  const measured = finiteWidth(width);
+  const totalWidth = measured ?? MINI_WIDTH;
+  let left = MINI_LEFT;
+  let right = MINI_WIDTH - MINI_LEFT - MINI_PLOT_WIDTH;
+  let plotWidth = MINI_PLOT_WIDTH;
+  if (measured !== null) {
+    const axisWidth = shared.ticks.reduce((max, tick) => Math.max(max, labelWidth(String(Number(tick.toPrecision(6))))), 0);
+    left = Math.max(24, Math.ceil(axisWidth) + 16);
+    right = 12;
+    plotWidth = Math.max(40, totalWidth - left - right);
+  }
   const labels = col.buckets.map((bucket) => bucket.label);
-  const band = bandScale(labels, [0, MINI_PLOT_WIDTH], 0.3);
+  const band = bandScale(labels, [0, plotWidth], 0.3);
   // Stack each cause's share of entries so the segments sum to the bucket's retry rate and
   // share the rate scale across columns; buckets with no entries contribute an empty stack.
   const bars = col.buckets.map((bucket) => {
@@ -597,15 +622,17 @@ function retriesMiniHTML(col, input, shared, compareRow, markers) {
     series: CAUSE_SERIES,
     idPrefix: `retries-${col.column}`,
   });
-  const xLabels = sampleIndices(col.buckets.length, 3).map((index) => {
+  const bucketWidth = labels.reduce((max, label) => Math.max(max, labelWidth(label)), labelWidth("M"));
+  const maxTicks = measured === null ? 3 : Math.max(2, Math.floor(plotWidth / Math.max(24, bucketWidth + 18)));
+  const xLabels = sampleIndices(col.buckets.length, maxTicks).map((index) => {
     const tick = band.ticks[index];
     return { x: band.at(tick.label) + band.band / 2, label: tick.label, anchor: "middle" };
   });
   const overlay = markerOverlay(markers, col.buckets, band);
   const body = plotHTML({
-    left: MINI_LEFT,
+    left,
     top: MINI_TOP,
-    width: MINI_PLOT_WIDTH,
+    width: plotWidth,
     height: MINI_PLOT_HEIGHT,
     yTicks: shared.ticks,
     yScale: shared.scale,
@@ -618,7 +645,7 @@ function retriesMiniHTML(col, input, shared, compareRow, markers) {
     title: finding,
     subtitle,
     ariaLabel: finding,
-    width: MINI_WIDTH,
+    width: totalWidth,
     height: MINI_HEIGHT,
     body,
   });
@@ -632,12 +659,12 @@ function retriesMiniHTML(col, input, shared, compareRow, markers) {
     String(bucket.causes.unavailable),
   ]);
   const table = chartTableHTML(["Bucket", "Entries", "Retries", "Stuck", "Gate", "Rework", "Unavailable"], rows, title);
-  return `<div class="report-retries-chart" id="${esc(flowAnchor(col.column))}-retries" data-report-col="${esc(col.column)}" data-flow-anchor="${esc(flowAnchor(col.column))}" data-retry-column="${esc(col.column)}" data-y-max="${shared.max}">${frame}${table}</div>`;
+  return `<div class="report-retries-chart" id="${esc(flowAnchor(col.column))}-retries" data-report-col="${esc(col.column)}" data-flow-anchor="${esc(flowAnchor(col.column))}" data-retry-column="${esc(col.column)}" data-y-max="${shared.max}" data-chart-measure="retries:${esc(col.column)}">${frame}${table}</div>`;
 }
 
 // retriesSmallMultiplesHTML renders one mini chart per column on a shared y scale, with
 // change markers passed through the chart annotation primitive and a table view each.
-export function retriesSmallMultiplesHTML(input) {
+export function retriesSmallMultiplesHTML(input, widths = null) {
   const data = input && typeof input === "object" ? input : {};
   const range = normaliseRange(data.range);
   const columns = retriesByColumn(data);
@@ -651,7 +678,7 @@ export function retriesSmallMultiplesHTML(input) {
   for (const col of columns) for (const bucket of col.buckets) rates.push(bucket.rate);
   const shared = sharedScale(rates, [MINI_PLOT_HEIGHT, 0]);
   const charts = columns
-    .map((col) => retriesMiniHTML(col, { range, before: data.before }, shared, compareRows.get(col.column), markers))
+    .map((col) => retriesMiniHTML(col, { range, before: data.before }, shared, compareRows.get(col.column), markers, widthForColumn(widths, col.column)))
     .join("");
   return `${notice}<div class="report-retries-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:var(--space-4)">${charts}</div>`;
 }
@@ -686,11 +713,11 @@ function retriesFooterHTML(input) {
 
 // retriesSectionHTML composes the Report retries section: optional migration footnote, cause
 // key, small multiples with markers, compare strip and separate restart/strand footer counts.
-export function retriesSectionHTML(input) {
+export function retriesSectionHTML(input, widths = null) {
   const data = input && typeof input === "object" ? input : {};
   const footnote = data.approximateBefore
     ? `<p class="report-retries-footnote">Before ${esc(data.approximateBefore)} gateway failures were recorded as agent stuck.</p>`
     : "";
   const legend = legendHTML(CAUSE_SERIES, { stacked: true, always: true });
-  return `<section class="report-section" data-report-section="retries"><div class="report-section-head"><h3 class="report-section-title">Retries by column</h3><span class="report-section-meta">Retries per card entering a column</span></div>${footnote}${legend}${retriesSmallMultiplesHTML(data)}${retriesCompareHTML(data)}${retriesFooterHTML(data)}</section>`;
+  return `<section class="report-section" data-report-section="retries"><div class="report-section-head"><h3 class="report-section-title">Retries by column</h3><span class="report-section-meta">Retries per card entering a column</span></div>${footnote}${legend}${retriesSmallMultiplesHTML(data, widths)}${retriesCompareHTML(data)}${retriesFooterHTML(data)}</section>`;
 }
