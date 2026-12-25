@@ -81,6 +81,42 @@ func TestBoardReadmeListsEveryGateAndRework(t *testing.T) {
 	}
 }
 
+func TestBuildBoardRunsFixupBeforeCheckGates(t *testing.T) {
+	var build board.Column
+	found := false
+	for _, c := range boardDef(t).Columns {
+		if c.ID == "build" {
+			build = c
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("build column missing")
+	}
+	index := map[string]int{}
+	for i, g := range build.Gates {
+		index[g.ID] = i
+	}
+	at := func(id string) int {
+		t.Helper()
+		i, ok := index[id]
+		if !ok {
+			t.Fatalf("build gate %q missing", id)
+		}
+		return i
+	}
+	fixup := at("fixup")
+	if at("has-commits") >= fixup {
+		t.Errorf("fixup (%d) must follow has-commits (%d)", fixup, at("has-commits"))
+	}
+	for _, id := range []string{"clean-tree", "gofmt", "generated", "facts-sha"} {
+		if fixup >= at(id) {
+			t.Errorf("fixup (%d) must precede %s (%d)", fixup, id, at(id))
+		}
+	}
+}
+
 func TestBuildBoardDescribesEveryRule(t *testing.T) {
 	b := boardDef(t)
 	for _, c := range b.Columns {

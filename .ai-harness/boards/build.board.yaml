@@ -101,6 +101,11 @@ columns:
         description: "The branch has at least one commit beyond `main`, so an empty build cannot pass."
         run: bash .ai-harness/gates/has-commits.sh
         timeout: 30s
+      - id: fixup
+        type: command
+        description: "Before the checks, mechanically formats Go files, regenerates API code when the spec changed, commits only those edits and stamps facts.sha."
+        run: bash .ai-harness/gates/fixup.sh
+        timeout: 2m
       - id: clean-tree
         type: command
         description: "No tracked change is left uncommitted; untracked harness files are ignored."
