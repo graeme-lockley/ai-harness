@@ -81,3 +81,16 @@ func TestOwnerReposAreDistinct(t *testing.T) {
 		t.Fatal("acme/tools and other/tools must be different names")
 	}
 }
+
+func TestRedactText(t *testing.T) {
+	for in, want := range map[string]string{
+		"git failed: https://x-token:ghp_abc@github.com/acme/a: offline": "git failed: https://github.com/acme/a: offline",
+		"git failed: user@host:22":                                       "git failed: host:22",
+		"git failed: acme/a: offline":                                    "git failed: acme/a: offline",
+		"":                                                               "",
+	} {
+		if got := RedactText(in); got != want {
+			t.Errorf("RedactText(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

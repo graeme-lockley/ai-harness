@@ -62,3 +62,15 @@ func Redact(raw string) string {
 	}
 	return raw
 }
+
+// RedactText renders text with credentials stripped from every whitespace-separated token
+// that looks like a URL or contains an @. Git errors echo remote URLs from combined output.
+func RedactText(text string) string {
+	fields := strings.Fields(text)
+	for i, f := range fields {
+		if strings.Contains(f, "://") || strings.Contains(f, "@") {
+			fields[i] = Redact(f)
+		}
+	}
+	return strings.Join(fields, " ")
+}

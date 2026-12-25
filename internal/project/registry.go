@@ -296,13 +296,7 @@ func redactErr(err error) string {
 	if err == nil {
 		return ""
 	}
-	fields := strings.Fields(err.Error())
-	for i, f := range fields {
-		if strings.Contains(f, "://") || strings.Contains(f, "@") {
-			fields[i] = githubrepo.Redact(f)
-		}
-	}
-	return strings.Join(fields, " ")
+	return githubrepo.RedactText(err.Error())
 }
 
 // Boards returns registered projects in serving order, each with its boards in priority order
