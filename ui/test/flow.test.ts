@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { cycleInputs } from "../src/cycletime";
-import { flowAnchor, flowLayout, flowModel } from "../src/flow";
+import { flowAnchor, flowLayout, flowModel, flowSVG } from "../src/flow";
 import { reportInputs } from "../src/retries";
 
 const HOUR = 3600000;
@@ -289,7 +289,7 @@ describe("flow model", () => {
     expect(layout.order.slice(0, 2)).toEqual(layout.ribbons);
   });
 
-  test("orders rework arcs after ribbons with distinct rise above the baseline", () => {
+  test("rework arcs sit above forward ribbons in rust with distinct curvature per pair", () => {
     const events = [
       { kind: "transition", card: "c1", seq: 1, at: iso(T0), from: "build", to: "review" },
       { kind: "rework", card: "c2", seq: 2, at: iso(T0 + HOUR), from: "review", to: "build" },
@@ -306,5 +306,105 @@ describe("flow model", () => {
       expect(arc.curvature).toBe(arc.rise);
       expect(arc.d.startsWith("M ")).toBe(true);
     }
+    const svg = flowSVG(model);
+    expect(svg.lastIndexOf('class="flow-ribbon"')).toBeLessThan(svg.indexOf('class="flow-rework"'));
+    expect(svg.match(/class="flow-rework"[^>]*stroke="var\(--rust\)"/g)).toHaveLength(3);
   });
+
+  test("node marks reuse column.js icons and display names", () => {
+    const model = flowModel({
+      columns: [
+        { id: "build", action: { type: "agent" } },
+        { id: "review", action: "human" },
+        { id: "release", action: { type: "command" } },
+        { id: "triage" },
+      ],
+      events: [{ kind: "transition", card: "c1", at: iso(T0), from: "build", to: "review" }],
+    });
+    const svg = flowSVG(model);
+    expect(svg).toContain("lucide-sparkles");
+    expect(svg).toContain("lucide-hand");
+    expect(svg).toContain("lucide-terminal");
+    expect(svg).toContain("lucide-circle-dot");
+    for (const label of ["Build", "Review", "Release", "Triage"]) expect(svg).toContain(`>${label}</text>`);
+    expect(svg).toContain('id="flow-col-build"');
+    expect(svg).toContain('data-flow-col="build"');
+  });
+
+  test("ribbon tooltip names count and share", () => {
+    const model = flowModel({
+      columns: ["build", "review", "release"],
+      events: [
+        { kind: "transition", card: "c1", seq: 1, at: iso(T0), from: "build", to: "review" },
+        { kind: "transition", card: "c2", seq: 2, at: iso(T0 + 1), from: "build", to: "review" },
+        { kind: "transition", card: "c3", seq: 3, at: iso(T0 + 2), from: "review", to: "release" },
+      ],
+    });
+    const svg = flowSVG(model);
+    expect(svg).toContain("<title>build → review: 2 (67%)</title>");
+    expect(svg).toContain("<title>review → release: 1 (33%)</title>");
+  });
+
+  test("emits a finding aria-label and a table view of every edge", () => {
+    const model = flowModel({
+      columns: ["build", "review", "release"],
+      events: [
+        { kind: "transition", card: "c1", seq: 1, at: iso(T0), from: "build", to: "review" },
+        { kind: "transition", card: "c2", seq: 2, at: iso(T0 + 1), from: "build", to: "review" },
+        { kind: "transition", card: "c3", seq: 3, at: iso(T0 + 2), from: "review", to: "release" },
+        { kind: "rework", card: "c4", seq: 4, at: iso(T0 + 3), from: "review", to: "build" },
+      ],
+    });
+    const svg = flowSVG(model);
+    expect(svg).toContain(`aria-label="${model.finding}"`);
+    expect(svg).toContain('<details class="flow-table">');
+    expect(svg).toContain('<caption>Board flow edges</caption>');
+    expect(svg).toContain("<td>forward</td><td>Build</td><td>Review</td><td>2</td><td>67%</td>");
+    expect(svg).toContain("<td>rework</td><td>Review</td><td>Build</td><td>1</td><td>100%</td>");
+    expect(svg).toContain("<td>total</td><td></td><td></td><td>4</td><td></td>");
+  });
+
+  test("no #hex appears in the flow SVG", () => {
+    const model = flowModel({
+      columns: [{ id: "build", action: { type: "agent" } }, { id: "review", action: "human" }],
+      events: [
+        { kind: "transition", card: "c1", seq: 1, at: iso(T0), from: "build", to: "review" },
+        { kind: "rework", card: "c2", seq: 2, at: iso(T0 + 1), from: "review", to: "build" },
+      ],
+    });
+    const svg = flowSVG(model);
+    expect(svg).not.toMatch(/#[0-9a-f]{3,8}\b/i);
+    expect(svg).toContain("var(--chart-pine-1)");
+  });
+
+  test("draws compare deltas with moss and rust marks and fades removed nodes", () => {
+    const current = flowModel({
+      columns: [
+        { id: "build", action: { type: "agent" } },
+        { id: "review", action: { type: "agent" } },
+        { id: "legacy", label: "Legacy", removed: true },
+      ],
+      events: [
+        { kind: "transition", card: "c1", seq: 1, at: iso(T0), from: "build", to: "review" },
+        { kind: "transition", card: "c2", seq: 2, at: iso(T0 + 1), from: "build", to: "legacy" },
+      ],
+      metrics,
+      compare: previousMetrics,
+    });
+    const svg = flowSVG(current);
+    expect(svg).toContain('class="flow-delta moss"');
+    expect(svg).toContain('class="flow-delta rust"');
+    expect(svg).toContain("flow-node-removed");
+    expect(svg).toContain("med —");
+  });
+
+  test("renders a quiet empty state with a finding label for a range with no moves", () => {
+    const model = flowModel({ columns: ["build", "review"], events: [] });
+    const svg = flowSVG(model);
+    expect(svg).toContain('class="flow flow-empty"');
+    expect(svg).toContain('role="img" aria-label="no moves in this range"');
+    expect(svg).toContain('class="chart-empty"');
+    expect(svg).not.toContain("flow-table");
+  });
+
 })

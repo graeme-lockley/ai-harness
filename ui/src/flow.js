@@ -303,3 +303,74 @@ export function flowLayout(model, width = FLOW_WIDTH) {
     order: [...ribbons, ...arcs],
   };
 }
+
+function flowColours(nodes) {
+  const groups = new Map();
+  for (const node of nodes) {
+    if (!groups.has(node.type)) groups.set(node.type, []);
+    groups.get(node.type).push(node);
+  }
+  const colours = new Map();
+  for (const group of groups.values()) {
+    group.forEach((node, index) => colours.set(node.id, seriesColour(node.type, index, group.length)));
+  }
+  return colours;
+}
+
+function medianText(ms) {
+  return ms === null ? "—" : formatDuration(ms / 1000);
+}
+
+function deltaMark(info, format, x, y) {
+  if (!info || info.delta === null || info.delta === 0) return "";
+  const arrow = info.delta > 0 ? "↑" : "↓";
+  return `<text class="flow-delta ${info.tone}" x="${round2(x)}" y="${round2(y)}" text-anchor="end">${arrow} ${esc(format(Math.abs(info.delta)))}</text>`;
+}
+
+// flowSVG renders the board-flow figure: ribbons, rework arcs above them, quiet nodes with
+// metrics and compare marks, the finding aria-label and a details table of every edge.
+export function flowSVG(model) {
+  if (model.forward.length === 0 && model.rework.length === 0) {
+    return `<figure class="flow flow-empty"><figcaption class="chart-title">Board flow</figcaption><svg class="flow-plot" role="img" aria-label="${esc(model.finding)}" viewBox="0 0 ${FLOW_WIDTH} 16"></svg>${emptyHTML(model.finding)}</figure>`;
+  }
+  const layout = flowLayout(model);
+  const byId = new Map(model.nodes.map((node) => [node.id, node]));
+  const colours = flowColours(model.nodes);
+  const ribbons = layout.ribbons
+    .map((edge) => {
+      const title = `${edge.from} → ${edge.to}: ${formatCount(edge.count)} (${formatPercent(edge.share)})`;
+      return `<path class="flow-ribbon" d="${edge.d}" fill="${esc(colours.get(edge.from))}" fill-opacity="0.6"><title>${esc(title)}</title></path>`;
+    })
+    .join("");
+  const arcs = layout.arcs
+    .map((edge) => {
+      const title = `rework ${edge.from} → ${edge.to}: ${formatCount(edge.count)} (${formatPercent(edge.share)})`;
+      return `<path class="flow-rework" d="${edge.d}" fill="none" stroke="var(--rust)" stroke-width="2" stroke-linecap="round"><title>${esc(title)}</title></path>`;
+    })
+    .join("");
+  const nodes = layout.nodes
+    .map((node) => {
+      const iconName = typeIcon(node.type);
+      const badge = iconName ? `<g class="flow-node-icon" transform="translate(10 10)">${icon(iconName, { size: 14, cls: "flow-icon" })}</g>` : "";
+      const compare = node.compare;
+      const label = `${node.label} · ${typeWord(node.type)} · ${formatCount(node.entered)} entered · median ${medianText(node.medianMs)} · retry rate ${formatRate(node.retryRate)} per card`;
+      const enteredDelta = deltaMark(compare && compare.entered, formatCount, node.width - 8, 42);
+      const medianDelta = deltaMark(compare && compare.medianMs, (value) => formatDuration(value / 1000), node.width - 8, 58);
+      return `<g id="${esc(flowAnchor(node.id))}" class="flow-node${node.removed ? " flow-node-removed" : ""}" data-flow-col="${esc(node.id)}" tabindex="0" role="button" aria-label="${esc(label)}" transform="translate(${node.x} ${node.y})"><title>${esc(label)}</title><rect class="flow-node-well" x="0" y="0" width="${node.width}" height="${node.height}" rx="10" fill="var(--well)"/>${badge}<text class="flow-node-name" x="30" y="20">${esc(node.label)}</text><text class="flow-node-figure" x="10" y="42">${esc(formatCount(node.entered))} entered</text><text class="flow-node-figure" x="10" y="58">med ${esc(medianText(node.medianMs))}</text>${enteredDelta}${medianDelta}</g>`;
+    })
+    .join("");
+  const total = model.forward.reduce((sum, edge) => sum + edge.count, 0) + model.rework.reduce((sum, edge) => sum + edge.count, 0);
+  const edgeRows = [...model.forward, ...model.rework].map((edge) => [
+    edge.kind || (model.forward.includes(edge) ? "forward" : "rework"),
+    byId.get(edge.from).label,
+    byId.get(edge.to).label,
+    formatCount(edge.count),
+    formatPercent(edge.share),
+  ]);
+  const table = tableHTML({
+    columns: ["kind", "from", "to", "count", "share"],
+    rows: [...edgeRows, ["total", "", "", formatCount(total), ""]],
+    caption: "Board flow edges",
+  });
+  return `<figure class="flow"><figcaption class="chart-title">Board flow</figcaption><p class="chart-subtitle">Forward moves and rework by board column</p><svg class="flow-plot" role="img" aria-label="${esc(model.finding)}" viewBox="0 0 ${layout.width} ${layout.height}">${ribbons}${arcs}${nodes}</svg><details class="flow-table"><summary>Edge table</summary>${table}</details></figure>`;
+}
