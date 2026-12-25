@@ -84,13 +84,92 @@ describe("cfdSeries", () => {
     const empty = cfdSeries({ columns: [{ id: "plan", label: "Plan" }], opening: {}, events: [] }, range);
     expect(empty.columns[0].values).toEqual([0, 0, 0]);
     expect(empty.maxY).toBe(0);
-    expect(empty.finding).toBe("WIP held steady over this range.");
+    expect(empty.finding).toBe("Work in progress by column");
     expect(cfdSeries({ columns: [{ id: "a" }, { id: "a" }] }, range, null as any).columns).toHaveLength(1);
     expect(cfdSeries(null as any, range).columns).toEqual([]);
     // A card whose column is not in the occupancy set (falsy) is skipped safely.
     expect(
       cfdSeries({ columns: [{ id: "plan" }], opening: { x: "" }, events: [{ at: iso(2026, 12, 10), card: "x", to: "" }] }, range).maxY,
     ).toBe(0);
+  });
+
+  test("cfdSeries excludes closed stranded and draft from bands and finding", () => {
+    const range = rangeFor({ range: "custom", custom: { from: "2026-12-10", to: "2026-12-12" } }, local(2026, 12, 12, 12));
+    const history = {
+      columns: [
+        { id: "plan", label: "Plan", action: "human" },
+        { id: "build", label: "Build", action: "agent" },
+        { id: "closed", label: "Closed", action: null },
+        { id: "stranded", label: "Stranded", action: null },
+        { id: "draft", label: "Draft", action: null },
+      ],
+      opening: { c1: "plan", c2: "closed", c3: "stranded", c4: "draft", c5: "build", c6: "triage" },
+      events: [
+        { at: iso(2026, 12, 12, 9), card: "c5", from: "build", to: "closed" },
+        // Holding-only cards never enter a flow band.
+        { at: iso(2026, 12, 11, 9), card: "c2", from: "closed", to: "stranded" },
+      ],
+    };
+    const series = cfdSeries(history, range);
+    expect(series.columns.map((c) => c.id)).toEqual(["plan", "build", "triage"]);
+    expect(series.columns.map((c) => c.label)).toEqual(["Plan", "Build", "Triage (removed)"]);
+    expect(series.columns.map((c) => c.removed)).toEqual([false, false, true]);
+    expect(series.columns[0].values).toEqual([1, 1, 1]);
+    expect(series.columns[1].values).toEqual([1, 1, 0]);
+    expect(series.columns[2].values).toEqual([1, 1, 1]);
+    expect(series.maxY).toBe(3);
+    expect(series.n).toBe(3);
+    expect(series.finding).toBe("build WIP fell by 1 over this range.");
+    for (const holding of ["closed", "stranded", "draft"]) {
+      expect(series.columns.some((c) => c.id === holding)).toBe(false);
+      expect(series.columns.some((c) => c.label.toLowerCase().includes(holding))).toBe(false);
+      expect(series.finding.toLowerCase()).not.toContain(holding);
+    }
+
+    const holdingOnly = cfdSeries(
+      {
+        columns: [{ id: "closed", label: "Closed" }, { id: "draft", label: "Draft" }],
+        opening: { a: "closed", b: "draft" },
+        events: [{ at: iso(2026, 12, 11, 9), card: "a", from: "closed", to: "draft" }],
+      },
+      range,
+    );
+    expect(holdingOnly.columns).toEqual([]);
+    expect(holdingOnly.maxY).toBe(0);
+    expect(holdingOnly.n).toBe(0);
+    expect(holdingOnly.finding).toBe("Work in progress by column");
+  });
+
+  test("cfdFinding falls back to Work in progress by column without a flow move", () => {
+    expect(cfdFinding({}, "this month")).toBe("Work in progress by column");
+    expect(cfdFinding({ columns: [{ id: "build", label: "Build", values: [2, 2] }] }, "this month")).toBe("Work in progress by column");
+    expect(
+      cfdFinding(
+        {
+          columns: [
+            { id: "closed", label: "Closed", values: [1, 9] },
+            { id: "stranded", label: "Stranded", values: [1, 5] },
+            { id: "draft", label: "Draft", values: [1, 4] },
+            { id: "build", label: "Build", values: [2, 2] },
+          ],
+        },
+        "this month",
+      ),
+    ).toBe("Work in progress by column");
+    expect(
+      cfdFinding(
+        {
+          columns: [
+            { id: "closed", label: "Closed", values: [1, 9] },
+            { id: "build", label: "Build", values: [2, 5] },
+          ],
+        },
+        "this month",
+      ),
+    ).toBe("WIP in build doubled this month.");
+    expect(cfdFinding({ columns: [{ id: "closed", label: "Closed", values: [1, 9] }] }, "this month")).toBe(
+      "Work in progress by column",
+    );
   });
 
   test("cfdSeries computes findings for doubled, risen, fallen and steady WIP", () => {
@@ -103,8 +182,8 @@ describe("cfdSeries", () => {
     expect(cfdFinding(make([1, 3], "QA"), "this month")).toBe("WIP in QA doubled this month.");
     expect(cfdFinding(make([2, 5], "Build"), "this week")).toBe("WIP in build doubled this week.");
     expect(cfdFinding(make([4, 1], "In Progress"), "this quarter")).toBe("in progress WIP fell by 3 this quarter.");
-    expect(cfdFinding(make([2, 2]), "over this range")).toBe("WIP held steady over this range.");
-    expect(cfdFinding(make([0, 0]), "over this range")).toBe("WIP held steady over this range.");
+    expect(cfdFinding(make([2, 2]), "over this range")).toBe("Work in progress by column");
+    expect(cfdFinding(make([0, 0]), "over this range")).toBe("Work in progress by column");
     // An at-least-doubled band wins over a larger absolute move.
     expect(
       cfdFinding(
@@ -126,8 +205,8 @@ describe("cfdSeries", () => {
         "this week",
       ),
     ).toBe("WIP in x doubled this week.");
-    expect(cfdFinding({ columns: [{ id: "empty", values: [] }] }, "this week")).toBe("WIP held steady this week.");
-    expect(cfdFinding({}, "this week")).toBe("WIP held steady this week.");
+    expect(cfdFinding({ columns: [{ id: "empty", values: [] }] }, "this week")).toBe("Work in progress by column");
+    expect(cfdFinding({}, "this week")).toBe("Work in progress by column");
     expect(sentenceLabel("API Review Team")).toBe("API review team");
     expect(sentenceLabel("")).toBe("");
     expect(cfdFinding({ columns: [{ id: "", label: "", values: [1, 3] }] }, "over this range")).toBe("WIP doubled over this range.");
@@ -145,7 +224,7 @@ describe("cfdSeries", () => {
     const series7 = cfdSeries({ columns: [{ id: "build", label: "Build" }], opening: { a: "build" }, events: [] }, range);
     expect(series7.period).toBe("this week");
     expect(series7.days).toHaveLength(7);
-    expect(series7.finding).toBe("WIP held steady this week.");
+    expect(series7.finding).toBe("Work in progress by column");
     expect(localCalendar.dayEnd(local(2026, 12, 10))).toBe(local(2026, 12, 11));
   });
 });

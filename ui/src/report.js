@@ -22,7 +22,7 @@ import {
   tableHTML,
 } from "./charts";
 import { displayName } from "./column";
-import { cfdSeries } from "./cfd";
+import { HOLDING_COLUMNS, cfdSeries } from "./cfd";
 import { esc } from "./html";
 import { burnupHTML } from "./burnup";
 import { cycleHeadline, cycleSectionHTML, cycleSpark } from "./cycletime";
@@ -442,7 +442,7 @@ function chartTableHTML(columns, rows, caption) {
 // areas, grid, axis, direct right-edge band labels and an optional ghost of the previous range.
 export function cfdChartHTML(series, { compare = false, previous = null, label = "", width = CHART_WIDTH } = {}) {
   const days = Array.isArray(series?.days) ? series.days : [];
-  const cols = Array.isArray(series?.columns) ? series.columns : [];
+  const cols = (Array.isArray(series?.columns) ? series.columns : []).filter((col) => !HOLDING_COLUMNS.has(col.id));
   const prev = compare && previous ? previous : null;
   const n = series?.n ?? 0;
   const prevN = previous?.n ?? 0;

@@ -676,7 +676,13 @@ describe("report markup", () => {
     expect(html).not.toContain("chart-legend");
     expect(html).toContain(`role="img" aria-label="${cfd.finding}"`);
     expect(html).toContain(`<figcaption class="chart-title">${cfd.finding}</figcaption>`);
-    expect(cfd.finding).toBe("WIP held steady this week.");
+    expect(cfd.finding).toBe("Work in progress by column");
+    const withHolding = cfdChartHTML({
+      ...cfd,
+      columns: [...cfd.columns, { id: "closed", label: "Closed", action: null, values: [9, 9, 9, 9, 9, 9, 9] }],
+    });
+    expect((withHolding.match(/class="chart-label chart-direct-label"/g) || []).length).toBe(5);
+    expect(withHolding).not.toContain("Closed");
 
     const six = {
       columns: [...five.columns, { id: "f", label: "Band F", action: "agent" }],

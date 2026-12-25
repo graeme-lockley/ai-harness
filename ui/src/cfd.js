@@ -2,6 +2,9 @@
 // derived only from the opening columns and column-changing events in the report history.
 import { localCalendar } from "./report";
 
+// Holding columns are not WIP: closed cards have finished and stranded/draft are parked.
+export const HOLDING_COLUMNS = new Set(["closed", "stranded", "draft"]);
+
 const dayLabel = (id) => {
   const words = String(id ?? "")
     .split(/[-_\s]+/)
@@ -39,14 +42,16 @@ function periodFor(range) {
   }
 }
 
-// cfdFinding states one WIP finding: an at-least-doubled band wins, otherwise the
-// largest absolute opening-to-closing move, with ties broken by board order.
+// cfdFinding states one WIP finding: an at-least-doubled flow band wins, otherwise the
+// largest absolute opening-to-closing move, with ties broken by board order. Without a flow
+// move it names the chart instead of inventing a finding about holding columns.
 export function cfdFinding(series, period) {
   const cols = Array.isArray(series?.columns) ? series.columns : [];
   let doubled = null;
   let chosen = null;
   let best = 0;
   for (const col of cols) {
+    if (HOLDING_COLUMNS.has(col.id)) continue;
     const values = Array.isArray(col.values) ? col.values : [];
     if (!values.length) continue;
     const start = values[0];
@@ -60,7 +65,7 @@ export function cfdFinding(series, period) {
     }
   }
   const pick = doubled || chosen;
-  if (!pick || pick.delta === 0) return `WIP held steady ${period}.`;
+  if (!pick || pick.delta === 0) return "Work in progress by column";
   const label = sentenceLabel(pick.col.label || pick.col.id);
   if (pick === doubled) {
     return label ? `WIP in ${label} doubled ${period}.` : `WIP doubled ${period}.`;
@@ -89,7 +94,7 @@ export function cfdSeries(history, range, calendar = localCalendar) {
   const columns = [];
   const byId = new Map();
   const addColumn = (col) => {
-    if (!col?.id || byId.has(col.id)) return;
+    if (!col?.id || HOLDING_COLUMNS.has(col.id) || byId.has(col.id)) return;
     const built = {
       id: col.id,
       label: col.label || col.id,
@@ -131,6 +136,7 @@ export function cfdSeries(history, range, calendar = localCalendar) {
   const occupiedColumns = new Set(columns.map((c) => c.id));
 
   let maxY = 0;
+  const occupiedCards = new Set();
   for (const day of days) {
     const limit = cal.dayEnd(day);
     const counts = new Map(columns.map((c) => [c.id, 0]));
@@ -141,7 +147,9 @@ export function cfdSeries(history, range, calendar = localCalendar) {
       for (const event of cardEvents) {
         if (event.at < limit) column = event.to;
       }
-      if (column && occupiedColumns.has(column)) counts.set(column, counts.get(column) + 1);
+      if (!column || HOLDING_COLUMNS.has(column) || !occupiedColumns.has(column)) continue;
+      counts.set(column, counts.get(column) + 1);
+      occupiedCards.add(card);
     }
     let total = 0;
     for (const col of columns) {
@@ -159,7 +167,7 @@ export function cfdSeries(history, range, calendar = localCalendar) {
     days: days.map((day) => cal.dayKey(day)),
     columns,
     maxY,
-    n: cards.size,
+    n: occupiedCards.size,
     period,
     finding: "",
   };
