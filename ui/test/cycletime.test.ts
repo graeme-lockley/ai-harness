@@ -7,11 +7,13 @@ import {
   cyclePercentilesHTML,
   cycleScatterHTML,
   cycleSectionHTML,
+  cycleSpark,
   percentiles,
   scatterPoints,
   timeByColumn,
   timeByColumnHTML,
 } from "../src/cycletime";
+import { flowAnchor } from "../src/flow";
 
 const HOUR = 3600000;
 const DAY = 24 * HOUR;
@@ -616,19 +618,22 @@ describe("cycle-time scatter and headline", () => {
 
     const noCompare = cycleHeadline(cycleInputs(current, range));
     expect(noCompare.suppressed).toBe(true);
-    expect(noCompare.deltaText).toBe("n = 5");
+    expect(noCompare.deltaText).toBe("");
+    expect(noCompare.n).toBe(5);
     expect(noCompare.beforeValue).toBe(null);
 
     const small = cycleHeadline(cycleInputs(monthCards([10, 20, 30, 40]), range, beforeOpt));
     expect(small.suppressed).toBe(true);
-    expect(small.deltaText).toBe("n = 4");
+    expect(small.deltaText).toBe("");
+    expect(small.n).toBe(4);
 
     const emptyBefore = cycleHeadline(
       cycleInputs(current, range, { range: { from: T0 - 7 * DAY, to: T0 }, report: { columns: ["build", "release"], cards: [] } }),
     );
     expect(emptyBefore.suppressed).toBe(true);
     expect(emptyBefore.beforeN).toBe(0);
-    expect(emptyBefore.deltaText).toBe("n = 5");
+    expect(emptyBefore.deltaText).toBe("");
+    expect(emptyBefore.n).toBe(5);
 
     const noDelivery = cycleHeadline(
       cycleInputs(
@@ -642,12 +647,41 @@ describe("cycle-time scatter and headline", () => {
     expect(noDelivery.value).toBe(null);
     expect(noDelivery.display).toBe("—");
     expect(noDelivery.suppressed).toBe(true);
-    expect(noDelivery.deltaText).toBe("n = 0");
+    expect(noDelivery.deltaText).toBe("");
+    expect(noDelivery.n).toBe(0);
 
     const nullInput = cycleHeadline(null as any);
     expect(nullInput.display).toBe("—");
-    expect(nullInput.deltaText).toBe("n = 0");
+    expect(nullInput.deltaText).toBe("");
+    expect(nullInput.n).toBe(0);
   });
+
+describe("cycle-time spark", () => {
+  test("cycleSpark returns p50 delivery per bucket and skips empty buckets", () => {
+    const current = monthCards([10, 20, 30, 40, 50]);
+    const input = cycleInputs(current, { from: T0, to: T0 + 30 * DAY });
+    const spark = cycleSpark(input, "delivery", 5);
+    expect(spark.n).toBe(5);
+    expect(spark.values).toEqual([20 * HOUR, 50 * HOUR]);
+    const leadSpark = cycleSpark(input, "lead", 5);
+    expect(leadSpark.n).toBe(5);
+    expect(leadSpark.values.length).toBe(2);
+    expect(cycleSpark(input, "nonsense", 5).values.length).toBeGreaterThan(0);
+    expect(cycleSpark(input, "delivery", 0)).toEqual({ values: [30 * HOUR], n: 5 });
+    expect(cycleSpark(input, "delivery", 99).values.length).toBeGreaterThan(0);
+    expect(cycleSpark(input, "delivery", "bad" as any).values.length).toBeGreaterThan(0);
+    expect(cycleSpark(null as any)).toEqual({ values: [], n: 0 });
+    expect(cycleSpark(cycleInputs({ columns: ["build"], cards: [] }, { from: T0, to: T0 + DAY }))).toEqual({ values: [], n: 0 });
+    const noDelivery = cycleInputs(
+      {
+        columns: ["build"],
+        cards: [{ id: "openless", events: [trans(T0 + HOUR, "build", "doing", "closed", "")] }],
+      },
+      { from: T0, to: T0 + DAY },
+    );
+    expect(cycleSpark(noDelivery, "delivery", 4)).toEqual({ values: [], n: 0 });
+  });
+});
 
 describe("cycle-time acceptance definitions", () => {
   test("lead time starts at draft to entry ready and delivery time starts at the release pass with the release to deps fallback", () => {
@@ -815,8 +849,10 @@ describe("cycle-time rendering", () => {
     expect(cycleScatterHTML(empty, "delivery")).toContain("no closed cards");
     expect(timeByColumnHTML(empty)).toContain("no closed cards");
     expect(timeByColumnHTML(null)).toContain("no closed cards");
-    expect(timeByColumnHTML(columnOnly)).toContain(">—</text>");
-    expect(timeByColumnHTML(columnOnly)).toContain("no closed cards");
+    const columnHtml = timeByColumnHTML(columnOnly);
+    expect(columnHtml).toContain("<td>—</td>");
+    expect(columnHtml).toContain("no closed cards");
+    expect(columnHtml).not.toContain("<svg");
   });
 
   test("scatter clock toggle switches between lead and delivery times and reference lines are labelled p50 and p85", () => {
@@ -867,17 +903,15 @@ describe("cycle-time rendering", () => {
     expect(worseHtml).toContain("prev n = 5");
     expect(worseHtml).toContain("vs previous");
     expect(worseHtml).toContain("headline-delta better");
-    expect(worseHtml).toContain("down from");
+    expect(worseHtml).toContain("Build · previous");
 
     const better = monthInput([20, 40, 60, 80, 100], [10, 20, 30, 40, 50]);
     const betterHtml = cycleSectionHTML(better, { clock: "delivery" });
     expect(betterHtml).toContain("headline-delta worse");
-    expect(betterHtml).toContain("up from");
 
     const same = monthInput([20, 40, 60, 80, 100], [20, 40, 60, 80, 100]);
     const sameHtml = cycleSectionHTML(same, { clock: "delivery" });
     expect(sameHtml).toContain("no change");
-    expect(sameHtml).toContain("same as");
     expect(sameHtml).toContain("headline-delta neutral");
 
     const unsuppressed = monthInput([10, 20, 30, 40, 50], null);
@@ -924,31 +958,130 @@ describe("cycle-time rendering", () => {
     expect(html).toContain('role="group" aria-label="Lead time · p50');
     expect(html).toContain('role="group" aria-label="Where the time went"');
     expect(html).toContain('role="group" aria-label="2 cards closed · p50');
-    expect(html).toContain('role="img" aria-label="Build · median');
-    expect(html).toContain('role="img" aria-label="Review · median');
-    expect(html).toContain('role="img" aria-label="Release · median');
-    expect(html).toContain('role="img" aria-label="Deps · median');
+    expect(html).toContain('role="img" aria-label="Where the time went"');
+    expect(html).not.toContain('role="img" aria-label="Build · median');
+    expect(html).not.toContain('role="img" aria-label="Review · median');
+    expect((html.match(/role="img" aria-label="Where the time went"/g) || []).length).toBe(1);
     expect((html.match(/<details class="chart-table-details"><summary>View as table<\/summary><table class="chart-table">/g) || []).length).toBe(3);
+    expect((html.match(/class="chart-title"/g) || []).length).toBe(3);
     expect(html).toContain("<th>Percentile</th>");
     expect(html).toContain("<th>Queueing</th>");
     expect(html).toContain("<th>Close date</th>");
     expect(html).toContain("<td>p50</td>");
     expect(html).toContain("UTC close date");
-    expect(html).toContain("Lead and delivery time · UTC dates");
+    expect(html).toContain("Median time per card · queueing, working, gates, publish and human wait");
+    expect(html).not.toContain("Lead and delivery time · UTC dates");
+  });
+
+  test("Where the time went draws one labelled row per column on a shared time scale", () => {
+    const report = {
+      columns: ["build", "release"],
+      cards: [
+        {
+          id: "fast",
+          title: "Fast",
+          events: [trans(T0, "draft", "ready", "build", "ready"), trans(T0 + 10 * HOUR, "build", "ready", "closed", "")],
+        },
+        {
+          id: "slow",
+          title: "Slow",
+          events: [
+            trans(T0, "draft", "ready", "build", "ready"),
+            trans(T0 + 10 * HOUR, "build", "ready", "release", "ready"),
+            trans(T0 + 30 * HOUR, "release", "ready", "closed", ""),
+          ],
+        },
+      ],
+    };
+    const input = cycleInputs(report, { from: T0, to: T0 + 2 * DAY });
+    const html = timeByColumnHTML(input);
+    expect((html.match(/class="chart-title"/g) || []).length).toBe(1);
+    expect(html).toContain(">Where the time went</figcaption>");
+    expect(html).toContain(">Build</text>");
+    expect(html).toContain(">Release</text>");
+    expect(html).not.toContain('class="report-cycle-column"');
+    const span = (key: string) => {
+      const row = html.match(new RegExp(`data-row="${key}"[\\s\\S]*?<path[^>]*d="([^"]+)"`));
+      expect(row).not.toBeNull();
+      const numbers = row![1].match(/-?\d+(?:\.\d+)?/g)!.map(Number);
+      return numbers[4] - numbers[0];
+    };
+    const build = span("build");
+    const release = span("release");
+    expect(build).toBeGreaterThan(0);
+    expect(Math.abs(release - build * 2)).toBeLessThan(0.1);
+    expect((html.match(/<svg class="chart-plot"/g) || []).length).toBe(1);
+  });
+
+  test("Where the time went adds compare ghost rows without double column anchors", () => {
+    const { raw, before, range: current } = reportFixture();
+    const input = cycleInputs(raw, current, before);
+    const html = timeByColumnHTML(input);
+    const rows = timeByColumn(input);
+    for (const row of rows) {
+      expect((html.match(new RegExp(`id="${flowAnchor(row.id)}-time"`, "g")) || []).length).toBe(1);
+      expect((html.match(new RegExp(`data-report-col="${row.id}"`, "g")) || []).length).toBe(1);
+      expect((html.match(new RegExp(`data-flow-anchor="${flowAnchor(row.id)}"`, "g")) || []).length).toBe(1);
+    }
+    expect((html.match(/data-compare-row=/g) || []).length).toBe(rows.length);
+    expect(html).toContain("Build · previous");
+    expect(html).toContain('fill-opacity="0.35"');
+    expect(html).toContain("prev n = 1");
+    expect(html).toContain("<th>Prev Queueing</th>");
+  });
+
+  test("Where the time went exposes one table and keeps the empty state without axes", () => {
+    const { raw, before, range: current } = reportFixture();
+    const input = cycleInputs(raw, current, before);
+    const html = timeByColumnHTML(input);
+    expect((html.match(/<details class="chart-table-details"><summary>View as table<\/summary>/g) || []).length).toBe(1);
+    expect(html).toContain("<caption>Where the time went</caption>");
+    expect(html).toContain("<th>Column</th>");
+    const empty = cycleInputs({ columns: raw.columns, cards: [] }, current, before);
+    const emptyHtml = timeByColumnHTML(empty);
+    expect(emptyHtml).not.toContain("<svg");
+    expect(emptyHtml).not.toContain("NaN");
+    expect(emptyHtml).not.toContain("undefined");
+    expect(emptyHtml).not.toContain("null");
+    expect(emptyHtml).toContain("no closed cards");
+    expect(emptyHtml).toContain("<td>—</td>");
+    expect((emptyHtml.match(/class="chart-title"/g) || []).length).toBe(1);
+    const noColumns = timeByColumnHTML(cycleInputs({ columns: [], cards: [] }, current));
+    expect(noColumns).not.toContain("<svg");
+    expect(noColumns).toContain("no closed cards");
+    expect(noColumns).not.toContain("<details");
+  });
+
+  test("cycle-time section puts percentiles beside scatter and where-time-went below", () => {
+    const { raw, before, range: current } = reportFixture();
+    const input = cycleInputs(raw, current, before);
+    const html = cycleSectionHTML(input, { clock: "lead" });
+    expect(html).toContain('<div class="report-section-label-row"><span class="report-section-label">Cycle time</span>');
+    expect(html).not.toContain("report-section-head");
+    expect(html).not.toContain("report-section-title");
+    expect(html).not.toContain("report-section-meta");
+    const top = html.indexOf('class="report-grid-2 report-cycle-top"');
+    const percentiles = html.indexOf('data-chart="cycle-percentiles"');
+    const scatter = html.indexOf('data-chart="cycle-scatter"');
+    const columns = html.indexOf('data-chart="cycle-columns"');
+    expect(top).toBeGreaterThan(-1);
+    expect(percentiles).toBeGreaterThan(top);
+    expect(scatter).toBeGreaterThan(percentiles);
+    expect(columns).toBeGreaterThan(scatter);
+    const beforeColumns = html.slice(0, columns);
+    expect(beforeColumns).toContain("data-chart=\"cycle-percentiles\"");
+    expect(beforeColumns).toContain("data-chart=\"cycle-scatter\"");
+    expect((html.match(/class="report-section-label"/g) || []).length).toBe(1);
   });
 
   test("cycle-time bars and scatter fit 480, 960 and 1280 without clipped labels", () => {
     const { raw, before, range: current } = reportFixture();
     const input = cycleInputs(raw, current, before);
-    const rows = timeByColumn(input);
     for (const width of [480, 960, 1280]) {
-      const widths: any = { "cycle-scatter": width };
-      for (const row of rows) widths[`cycle-column:${row.id}`] = width;
+      const widths: any = { "cycle-scatter": width, "cycle-columns": width };
       const bars = timeByColumnHTML(input, widths);
-      for (const row of rows) {
-        expect(bars).toContain(`data-chart-measure="cycle-column:${row.id}"`);
-      }
-      expect(bars.match(new RegExp(`viewBox="0 0 ${width} `, "g"))?.length).toBe(rows.length);
+      expect(bars).toContain('data-chart-measure="cycle-columns"');
+      expect((bars.match(new RegExp(`viewBox="0 0 ${width} `, "g")) || []).length).toBe(1);
       for (const match of bars.matchAll(/<text class="chart-label chart-direct-label" x="([^"]+)"[^>]*>([^<]+)<\/text>/g)) {
         const centre = Number(match[1]);
         const half = labelWidth(match[2]) / 2;
@@ -965,11 +1098,11 @@ describe("cycle-time rendering", () => {
     const direct = timeByColumnHTML(input, 480);
     expect(direct).toContain('viewBox="0 0 480 ');
     expect(direct).not.toContain('viewBox="0 0 600 ');
-    const columns = { "cycle-column:build": 480, cycleColumns: 960, "cycle-columns": 1280 };
-    expect(timeByColumnHTML(input, columns)).toContain('viewBox="0 0 480 ');
     expect(timeByColumnHTML(input, { cycleColumns: 960 })).toContain('viewBox="0 0 960 ');
     expect(timeByColumnHTML(input, { "cycle-columns": 1280 })).toContain('viewBox="0 0 1280 ');
     expect(timeByColumnHTML(input, { width: 800 })).toContain('viewBox="0 0 800 ');
+    expect(timeByColumnHTML(input, { widths: { "cycle-columns": 720 } })).toContain('viewBox="0 0 720 ');
+    expect(timeByColumnHTML(input, { clock: "lead" })).toContain('viewBox="0 0 600 ');
     expect(cycleScatterHTML(input, 480)).toContain('viewBox="0 0 480 210"');
     expect(cycleScatterHTML(input, { clock: "lead", width: 960 })).toContain('viewBox="0 0 960 210"');
     expect(cycleScatterHTML(input, { clock: "lead", widths: { cycleScatter: 1280 } })).toContain('viewBox="0 0 1280 210"');

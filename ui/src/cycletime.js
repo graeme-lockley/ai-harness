@@ -55,15 +55,6 @@ function finiteWidth(value) {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
 }
 
-function columnWidthFor(widths, id) {
-  const direct = finiteWidth(widths);
-  if (direct !== null) return direct;
-  if (widths && typeof widths === "object") {
-    return finiteWidth(widths[`cycle-column:${id}`]) ?? finiteWidth(widths.cycleColumns) ?? finiteWidth(widths["cycle-columns"]) ?? finiteWidth(widths.width);
-  }
-  return null;
-}
-
 function scatterWidth(widths) {
   const direct = finiteWidth(widths);
   if (direct !== null) return direct;
@@ -591,7 +582,8 @@ export function scatterPoints(input, clock = "lead") {
 }
 
 // cycleHeadline fills the p50 delivery headline with its value, n and a delta against the
-// before range, suppressed to "n = <count>" when either side has fewer than five cards.
+// before range, suppressing the delta to empty text while keeping n when either side has
+// fewer than five cards.
 export function cycleHeadline(input) {
   const stats = cyclePercentiles(input, "delivery");
   const value = stats.current.p50;
@@ -600,7 +592,7 @@ export function cycleHeadline(input) {
   const beforeN = stats.before ? stats.before.n : 0;
   const suppressed = !stats.compare || n < MIN_COMPARE_N || beforeN < MIN_COMPARE_N || value === null || beforeValue === null;
   let delta = null;
-  let deltaText = `n = ${n}`;
+  let deltaText = "";
   let better = null;
   if (!suppressed) {
     delta = value - beforeValue;
@@ -623,6 +615,38 @@ export function cycleHeadline(input) {
   };
 }
 
+
+// cycleSpark splits the current range into equal sub-windows and returns the nearest-rank p50
+// of the selected clock per non-empty window, skipping empty windows; n is the card count.
+export function cycleSpark(input, clock = "delivery", buckets = 12) {
+  const data = input && typeof input === "object" ? input : {};
+  const selected = clock === "delivery" ? "delivery" : "lead";
+  const columns = Array.isArray(data.columns) ? data.columns : [];
+  const bounds = rangeBounds(data.range);
+  const cards = closedInRange(data.cards, data.range);
+  if (!cards.length || !Number.isFinite(bounds.fromMs) || !Number.isFinite(bounds.toMs) || bounds.toMs < bounds.fromMs) {
+    return { values: [], n: 0 };
+  }
+  const rawCount = Number(buckets);
+  const count = Number.isFinite(rawCount) ? Math.max(1, Math.min(12, Math.trunc(rawCount))) : 12;
+  const slots = Array.from({ length: count }, () => []);
+  const span = bounds.toMs - bounds.fromMs + 1;
+  for (const card of cards) {
+    const duration = cardDuration(card, selected, columns);
+    if (duration === null || !Number.isFinite(duration)) continue;
+    const index = Math.min(count - 1, Math.max(0, Math.floor(((card.closedAt - bounds.fromMs) / span) * count)));
+    slots[index].push(duration);
+  }
+  const values = [];
+  let n = 0;
+  for (const list of slots) {
+    if (!list.length) continue;
+    values.push(percentiles(list).p50);
+    n += list.length;
+  }
+  if (!n) return { values: [], n: 0 };
+  return { values, n };
+}
 
 function normaliseClock(clock, fallback) {
   const candidate = clock === undefined || clock === null ? fallback : clock;
@@ -712,33 +736,14 @@ function segmentValues(segment) {
   return out;
 }
 
-function segmentTotal(segment) {
-  if (!segment || typeof segment !== "object" || !segment.n) return null;
-  let total = 0;
-  let any = false;
-  for (const key of SEGMENT_KEYS) {
-    const value = segment[key];
-    if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
-      total += value;
-      any = true;
-    }
+function timeColumnsWidth(widths) {
+  const direct = finiteWidth(widths);
+  if (direct !== null) return direct;
+  const source = widths && typeof widths === "object" && widths.widths && typeof widths.widths === "object" ? widths.widths : widths;
+  if (source && typeof source === "object") {
+    return finiteWidth(source["cycle-columns"]) ?? finiteWidth(source.cycleColumns) ?? finiteWidth(source.width);
   }
-  return any ? total : null;
-}
-
-function columnFinding(row, compare) {
-  const total = segmentTotal(row.current);
-  if (row.current.n === 0 || total === null) return `${row.title} · no closed cards · n = 0`;
-  const parts = [`${row.title} · median ${durationText(total)}`, `n = ${row.current.n}`];
-  if (compare) {
-    const beforeTotal = segmentTotal(row.before);
-    if (row.before.n > 0 && beforeTotal !== null) {
-      if (total < beforeTotal) parts.push(`down from ${durationText(beforeTotal)}`);
-      else if (total > beforeTotal) parts.push(`up from ${durationText(beforeTotal)}`);
-      else parts.push(`same as ${durationText(beforeTotal)}`);
-    }
-  }
-  return parts.join(", ");
+  return null;
 }
 
 function columnSeries(row) {
@@ -757,58 +762,7 @@ function columnSegmentText(segment, key) {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? durationText(value) : DASH;
 }
 
-function timeColumnChartHTML(row, compare, width = null) {
-  const finding = columnFinding(row, compare);
-  const dataRows = [
-    { label: "Current", values: segmentValues(row.current), note: row.current.n === 0 ? DASH : null },
-  ];
-  if (compare) {
-    dataRows.push({
-      label: "Before",
-      values: segmentValues(row.before),
-      compare: true,
-      note: row.before.n === 0 ? DASH : null,
-    });
-  }
-  const measured = finiteWidth(width);
-  const totalWidth = measured ?? TIME_WIDTH;
-  let left = TIME_LEFT;
-  let labelMargin = TIME_LABEL_WIDTH;
-  let plotWidth = TIME_PLOT_WIDTH;
-  if (measured !== null) {
-    left = TIME_LEFT;
-    const textWidth = dataRows.reduce((max, item) => Math.max(max, labelWidth(item.label)), 0);
-    labelMargin = Math.max(24, Math.ceil(textWidth) + 12);
-    plotWidth = Math.max(40, totalWidth - left - labelMargin);
-  }
-  const body = horizontalStackedBars(dataRows, {
-    width: plotWidth,
-    rowHeight: TIME_ROW_HEIGHT,
-    rowGap: TIME_ROW_GAP,
-    left,
-    top: TIME_TOP,
-    labelWidth: labelMargin,
-    series: columnSeries(row),
-    format: (value) => durationText(value),
-    idPrefix: `cycle-${row.id}`,
-  });
-  const height = TIME_TOP + dataRows.length * TIME_ROW_HEIGHT + (dataRows.length - 1) * TIME_ROW_GAP + TIME_TOP;
-  const subtitle = `Median time per card${compare ? ` · prev n = ${row.before.n}` : ""} · queueing, working, gates, publish and human wait`;
-  return chartFrame({ title: finding, subtitle, ariaLabel: finding, width: totalWidth, height, body });
-}
-
-// timeByColumnHTML renders one horizontal stacked bar per column in board order with direct
-// segment duration labels, a compare ghost row and an equivalent table disclosure.
-export function timeByColumnHTML(input, widths = null) {
-  const rows = timeByColumn(input);
-  const compare = !!(input && input.before);
-  if (!rows.length) {
-    const finding = "Where the time went · no closed cards · n = 0";
-    return `<div class="report-chart" data-chart="cycle-columns" role="group" aria-label="${esc(finding)}">${emptyHTML("no closed cards")}</div>`;
-  }
-  const charts = rows
-    .map((row) => `<div class="report-cycle-column" id="${esc(flowAnchor(row.id))}-time" data-report-col="${esc(row.id)}" data-flow-anchor="${esc(flowAnchor(row.id))}" data-chart-measure="cycle-column:${esc(row.id)}">${timeColumnChartHTML(row, compare, columnWidthFor(widths, row.id))}</div>`)
-    .join("");
+function timeTableHTML(rows, compare) {
   const columns = ["Column", ...SEGMENT_KEYS.map((key) => SEGMENT_LABELS[key]), "n"];
   const beforeColumns = compare
     ? [`Prev ${SEGMENT_LABELS.queue}`, `Prev ${SEGMENT_LABELS.working}`, `Prev ${SEGMENT_LABELS.gate}`, `Prev ${SEGMENT_LABELS.publish}`, `Prev ${SEGMENT_LABELS.human}`]
@@ -821,8 +775,74 @@ export function timeByColumnHTML(input, widths = null) {
       : [];
     return [...currentCells, ...beforeCells];
   });
-  const table = chartTableDetails(tableColumns, tableRows, "Where the time went");
-  return `<div class="report-chart" data-chart="cycle-columns" role="group" aria-label="${esc("Where the time went")}"><div class="report-cycle-columns">${charts}</div>${table}</div>`;
+  return chartTableDetails(tableColumns, tableRows, "Where the time went");
+}
+
+function timeRows(rows, compare) {
+  const out = [];
+  for (const row of rows) {
+    out.push({
+      label: row.title,
+      key: row.id,
+      attrs: {
+        id: `${flowAnchor(row.id)}-time`,
+        "data-report-col": row.id,
+        "data-flow-anchor": flowAnchor(row.id),
+      },
+      values: segmentValues(row.current),
+      note: row.current.n === 0 ? DASH : null,
+    });
+    if (!compare) continue;
+    out.push({
+      label: `${row.title} · previous`,
+      key: `${row.id}-before`,
+      compare: true,
+      attrs: { "data-compare-row": row.id },
+      values: segmentValues(row.before),
+      note: row.before.n === 0 ? DASH : null,
+    });
+  }
+  return out;
+}
+
+// timeByColumnHTML renders Where the time went as one horizontal stacked-bar chart with one
+// labelled row per column in board order on one shared time scale, compare ghost rows and one
+// table disclosure; empty data renders the honest empty state without axes.
+export function timeByColumnHTML(input, widths = null) {
+  const rows = timeByColumn(input);
+  const compare = !!(input && input.before);
+  const currentN = rows.length ? Math.max(...rows.map((row) => row.current.n)) : 0;
+  const beforeN = compare && rows.length ? Math.max(...rows.map((row) => row.before.n)) : 0;
+  const finding = currentN === 0 ? "Where the time went · no closed cards · n = 0" : "Where the time went";
+  if (!rows.length) {
+    return `<div class="report-chart" data-chart="cycle-columns" data-chart-measure="cycle-columns" role="group" aria-label="${esc(finding)}">${emptyHTML("no closed cards")}</div>`;
+  }
+  const table = timeTableHTML(rows, compare);
+  const subtitle = `Median time per card · queueing, working, gates, publish and human wait · n = ${currentN}${compare ? ` · prev n = ${beforeN}` : ""}`;
+  if (currentN === 0) {
+    return `<div class="report-chart" data-chart="cycle-columns" data-chart-measure="cycle-columns" role="group" aria-label="${esc(finding)}"><figure class="chart chart-empty"><figcaption class="chart-title">${esc(finding)}</figcaption><p class="chart-subtitle">${esc(subtitle)}</p>${emptyHTML("no closed cards")}</figure>${table}</div>`;
+  }
+  const dataRows = timeRows(rows, compare);
+  const measured = timeColumnsWidth(widths);
+  const totalWidth = measured ?? TIME_WIDTH;
+  const maxLabel = dataRows.reduce((max, row) => Math.max(max, labelWidth(row.label)), 0);
+  const labelMargin = Math.max(TIME_LABEL_WIDTH, Math.ceil(maxLabel) + 12);
+  const plotWidth = Math.max(40, totalWidth - TIME_LEFT - labelMargin);
+  const rowSeries = columnSeries(rows[0]);
+  const body = horizontalStackedBars(dataRows, {
+    width: plotWidth,
+    rowHeight: TIME_ROW_HEIGHT,
+    rowGap: TIME_ROW_GAP,
+    left: TIME_LEFT,
+    top: TIME_TOP,
+    labelWidth: labelMargin,
+    series: rowSeries,
+    format: (value) => durationText(value),
+    idPrefix: "cycle-columns",
+  });
+  const height = TIME_TOP + dataRows.length * TIME_ROW_HEIGHT + (dataRows.length - 1) * TIME_ROW_GAP + TIME_TOP;
+  const frame = chartFrame({ title: finding, subtitle, ariaLabel: finding, width: totalWidth, height, body });
+  return `<div class="report-chart" data-chart="cycle-columns" data-chart-measure="cycle-columns" role="group" aria-label="${esc(finding)}">${frame}${table}</div>`;
 }
 
 function scatterFinding(points, clock) {
@@ -927,5 +947,5 @@ function clockToggleHTML(selected) {
 export function cycleSectionHTML(input, opts = {}, widths = null) {
   const clock = normaliseClock(opts && opts.clock, input && input.clock);
   const widthSource = widths ?? (opts && typeof opts === "object" ? opts.widths ?? opts.width ?? null : null);
-  return `<section class="report-section" data-report-section="cycle-time"><div class="report-section-head"><h3 class="report-section-title">Cycle time</h3><span class="report-section-meta">Lead and delivery time · UTC dates</span></div>${clockToggleHTML(clock)}${cyclePercentilesHTML(input, clock)}${timeByColumnHTML(input, widthSource)}${cycleScatterHTML(input, clock, widthSource)}</section>`;
+  return `<section class="report-section" data-report-section="cycle-time"><div class="report-section-label-row"><span class="report-section-label">Cycle time</span>${clockToggleHTML(clock)}</div><div class="report-grid-2 report-cycle-top">${cyclePercentilesHTML(input, clock)}${cycleScatterHTML(input, clock, widthSource)}</div>${timeByColumnHTML(input, widthSource)}</section>`;
 }
