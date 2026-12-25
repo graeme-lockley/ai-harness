@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import {
   addDays,
   burnupEditorHTML,
@@ -447,5 +448,27 @@ describe("burn-up chart markup", () => {
     expect(empty).toContain("No cards selected for this range");
     expect(burnupTableHTML(undefined as any)).toContain('class="burnup-table"');
     expect(burnupHTML(undefined as any)).toContain("Burn-up: 0 total, 0 closed");
+  });
+});
+
+describe("burn-up docs", () => {
+  test("ui-ux.md documents burn-up, burn-down, forecast estimate label and selection storage", () => {
+    const doc = readFileSync(new URL("../../docs/ui-ux.md", import.meta.url), "utf8");
+    const chartsStart = doc.indexOf("### Charts");
+    const charts = doc.slice(chartsStart, doc.indexOf("### Card anatomy", chartsStart));
+    const reportStart = doc.indexOf("### Report");
+    const report = doc.slice(reportStart, doc.indexOf("### Pi's output", reportStart));
+    expect(charts).toContain("burn-up");
+    expect(charts).toContain("burn-down");
+    expect(charts).toContain("estimate");
+    expect(charts).toContain("p50 and p85");
+    expect(charts).toContain("dotted line");
+    expect(report).toContain("**Burn-up**");
+    expect(report).toContain("Burn-down");
+    expect(report).toContain("UTC days");
+    expect(report).toContain("estimate with `n`");
+    expect(report).toContain("harness:burnup:<project>");
+    expect(report).toContain("swallowing storage errors");
+    expect(report).toContain("unknown ids and ambiguous");
   });
 });

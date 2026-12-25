@@ -626,7 +626,12 @@ light theme only and every colour names a token from **Colour** above.
   separator. Bars have 2px top radius and a gap of 30% of band width, never outlined.
   Scatter marks are 5px circles at 70% opacity with a 1px `--card` ring, size capped at three
   discrete values. Reference lines are 1px dashed `--muted` with an inline right-end label
-  ("p85 · 3.2 d").
+  ("p85 · 3.2 d"). A burn-up draws cumulative scope in muted steps with no area and closed
+  cards in moss steps with a soft moss area; its burn-down toggle keeps the same scales and
+  draws only remaining as a thin rust line. A forecast continues the closed series as a
+  dotted line with a `--pine-soft` band between p50 and p85, labels both dates as an estimate
+  with `n`, and is hidden below three closed cards, when nothing remains or with no recent
+  throughput.
 - **Annotation** — change markers are hairline vertical rules in `--pine` at 50% with a 6px
   pine diamond at the top. Labels (commit subject, areas touched) appear on hover/focus, and
   the one nearest the latest data point is labelled by default. Annotations are first-class
@@ -1030,6 +1035,18 @@ point per card closed in the range — x is its UTC close date, y its cycle time
 selected clock, colour its `estimate` (s, m, l or unknown) and size its retries — with
 labelled p50 and p85 dashed reference lines; clicking a point opens that card's tab. Each
 chart carries its finding `aria-label` and a "View as table" disclosure.
+
+**Burn-up** follows Cycle time and tracks a selected set of cards over the Report's active
+range, in UTC days. Its editor takes card ids or unique id prefixes, a date range and a title
+substring; matched cards list their mono short id and title, while unknown ids and ambiguous
+prefixes stay inline in rust warnings. The chart draws cumulative scope as muted steps and
+closed cards as moss steps with a soft moss area, plus the p50 and p85 forecast dates from
+the last 14 days of throughput labelled as an estimate with `n` (hidden below three closed
+cards, when finished, or with no recent throughput). A **Burn-down** toggle swaps to a
+single thin rust remaining line without rescaling or refetching. The selection — ids, from,
+to and title — is stored per project at `harness:burnup:<project>`, normalising malformed
+values and swallowing storage errors; the table disclosure lists date, scope, closed and
+remaining.
 
 Every visual rule for this page — palette, marks, ghost compare, direct labels, gridlines,
 small-n and empty states, formatters, interaction, motion and accessibility — is the
