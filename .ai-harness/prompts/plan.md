@@ -36,6 +36,8 @@ Do **not** tick Tasks or Quality — those gates run later.
    - Logging: `INFO` fields for new state changes; never credentials or card bodies.
    **Approach** holds rejected alternatives (one line each on why not), the test names that
    lock the behaviour, and how you will keep 100% coverage (which error paths).
+   For every Acceptance bullet, name the exact `Test…` or `test(…)` that locks it, never "add tests" or a manual check.
+   Example: `TestPlanPromptCarriesItsSkillRules` or `test("resolves relative file links against the containing file directory")`.
    **Every claim must be provable by an automated test.** Review cannot tick "Tests prove the
    claim" for a manual script, and it cannot add tests, so a card that scopes tests out fails
    at review. If the area has no test setup (e.g. `ui/`), the **first** Task graph node adds

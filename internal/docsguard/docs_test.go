@@ -450,6 +450,16 @@ func TestPlanPromptCarriesItsSkillRules(t *testing.T) {
 	}
 }
 
+func TestPlanPromptNamesTestsInApproach(t *testing.T) {
+	assertContains(t, ".ai-harness/prompts/plan.md",
+		"For every Acceptance bullet, name the exact `Test…` or `test(…)` that locks it, never \"add tests\" or a manual check.",
+		"Example: `TestPlanPromptCarriesItsSkillRules` or `test(\"resolves relative file links against the containing file directory\")`.",
+	)
+	assertContains(t, "ui/test/mdlinks.test.ts",
+		`test("resolves relative file links against the containing file directory",`,
+	)
+}
+
 func TestPlanningSkillScopesDependsOnToCardIds(t *testing.T) {
 	const rel = ".pi/skills/harness-planning/SKILL.md"
 	assertContains(t, rel,
