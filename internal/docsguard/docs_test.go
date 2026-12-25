@@ -475,6 +475,12 @@ func TestPlanPromptScopesSpineAndSeamsToBehaviourChange(t *testing.T) {
 	)
 }
 
+func TestPlanPromptDoesNotRunTheTestSuite(t *testing.T) {
+	assertContains(t, ".ai-harness/prompts/plan.md",
+		"Plan does not run the test suite: no `./scripts/check-coverage.sh`, `go test ./...`, `go test -race` or `bun test`.",
+	)
+}
+
 func TestPlanningSkillScopesDependsOnToCardIds(t *testing.T) {
 	const rel = ".pi/skills/harness-planning/SKILL.md"
 	assertContains(t, rel,

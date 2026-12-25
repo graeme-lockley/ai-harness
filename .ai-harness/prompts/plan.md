@@ -129,6 +129,8 @@ Tests go through the interface. A force-push bug is a test on `Land` with a `+` 
 A `card` gate will check that the required sections and fields exist and are non-empty. It
 will **not** judge whether the plan is good — a human will. Do not run `go test`, coverage,
 or land. Do not tick Tasks to “look finished”.
+Plan does not run the test suite: no `./scripts/check-coverage.sh`, `go test ./...`, `go test -race` or `bun test`.
+Read the tests you name; the build gates run them after the plan.
 
 If you cannot plan without implementing, write `{"outcome":"stuck","summary":"…"}` to
 `$HARNESS_OUTPUT` instead of a fake plan.
