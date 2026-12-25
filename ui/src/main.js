@@ -27,7 +27,7 @@ import { entryHTML, exitCodeText, logBodyClass, nearBottom } from "./transcript"
 import { icon } from "./icons";
 import { clampWidth, defaultPanel, loadPanel, savePanel } from "./panel";
 import { anchoredScroll, clampZoom, fitZoom, loadZoom, saveZoom, stepZoom, wheelZoom, zoomHTML } from "./zoom";
-import { NAV_SIZE, clickScroll, contentBounds, defaultNavigator, dragScroll, loadNavigator, navigatorSVG, navigatorToggleHTML, panBy, saveNavigator, viewportRect, wholeBoardVisible } from "./navigator";
+import { NAV_SIZE, clickScroll, contentBounds, defaultNavigator, dragScroll, loadNavigator, navigatorSVG, navigatorShown, navigatorToggleHTML, panBy, saveNavigator, toggledNavigator, viewportRect, wholeBoardVisible } from "./navigator";
 import { CLOSED_ID, closeTab as closeTabModel, openTab, panelTabs, reorderTabs, restoreTabs, tabKind, tabModel, tabStripHTML, tabsToIds, touchMru } from "./tabs";
 import { closedBodyHTML, closedCount, closedShellHTML } from "./closed";
 import { defaultTreeState, expandDir, toggleExpand, setChildren, setLoading, defaultChangesState, filesBodyHTML, filesShellHTML } from "./files";
@@ -68,7 +68,8 @@ const state = {
   boardWS: null,
   panel: defaultPanel(), // { open, width, tabIds, active }
   zoom: 1,
-  navigator: defaultNavigator(), // { visible }
+  navigator: defaultNavigator(), // { visible, pinned }
+  navigatorShown: false, // last painted toggle state
   tabs: new Map(), // card id -> per-tab state
   activeTab: null, // card id
   mru: [], // recently activated tab ids, newest first
@@ -822,8 +823,9 @@ function boardCentre() {
   return { x: rect.left + board.clientWidth / 2, y: rect.top + board.clientHeight / 2 };
 }
 
-function paintZoom() {
-  $("zoom").innerHTML = zoomHTML(state.zoom) + navigatorToggleHTML(state.navigator.visible);
+function paintZoom(shown = navigatorView().shown) {
+  state.navigatorShown = shown;
+  $("zoom").innerHTML = zoomHTML(state.zoom) + navigatorToggleHTML(shown);
 }
 
 function applyZoom(next, point = null, persist = true) {
@@ -902,8 +904,17 @@ function navigatorBox() {
   return { left: 0, top: 0, ...NAV_SIZE };
 }
 
+function navigatorView() {
+  const board = $("board");
+  const content = contentBounds({ width: board.scrollWidth, height: board.scrollHeight });
+  const viewport = { left: board.scrollLeft, top: board.scrollTop, width: board.clientWidth, height: board.clientHeight };
+  const context = { hasData: Boolean(state.data), wholeVisible: wholeBoardVisible(content, viewport) };
+  return { content, viewport, context, shown: navigatorShown(state.navigator, context) };
+}
+
 function toggleNavigator() {
-  state.navigator = { ...state.navigator, visible: !state.navigator.visible };
+  const view = navigatorView();
+  state.navigator = toggledNavigator(state.navigator, view.context);
   if (state.project) saveNavigator(localStorage, state.project, state.navigator);
   paintZoom();
   rebuildNavigator();
@@ -911,18 +922,14 @@ function toggleNavigator() {
 
 function rebuildNavigator() {
   const nav = $("navigator");
-  if (!state.navigator.visible) {
+  const view = navigatorView();
+  if (state.navigatorShown !== view.shown) paintZoom(view.shown);
+  if (!view.shown) {
     nav.hidden = true;
     nav.innerHTML = "";
     return;
   }
   const board = $("board");
-  const content = contentBounds({ width: board.scrollWidth, height: board.scrollHeight });
-  const viewport = { left: board.scrollLeft, top: board.scrollTop, width: board.clientWidth, height: board.clientHeight };
-  if (!state.data || wholeBoardVisible(content, viewport)) {
-    nav.hidden = true;
-    return;
-  }
   const mainRect = board.getBoundingClientRect();
   const scroll = { left: board.scrollLeft, top: board.scrollTop };
   const toOverlay = (r) => overlayRect(r, mainRect, scroll);
@@ -939,7 +946,7 @@ function rebuildNavigator() {
     classes: el.className,
     rect: toOverlay(el.getBoundingClientRect()),
   }));
-  nav.innerHTML = navigatorSVG({ columns, cards, content, box: navigatorBox(), viewport });
+  nav.innerHTML = navigatorSVG({ columns, cards, content: view.content, box: navigatorBox(), viewport: view.viewport });
   nav.hidden = false;
 }
 

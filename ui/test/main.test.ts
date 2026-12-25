@@ -2294,7 +2294,7 @@ describe("board navigator wiring", () => {
     await settle();
     expect($("navigator").hidden).toBe(false);
     expect(toggle().getAttribute("aria-pressed")).toBe("true");
-    expect(record()).toEqual({ zoom: 1.25, navigator: { visible: true } });
+    expect(record()).toEqual({ zoom: 1.25, navigator: { visible: true, pinned: true } });
   });
 
   test("the palette toggles the navigator and persists both fields", async () => {
@@ -2325,8 +2325,89 @@ describe("board navigator wiring", () => {
 
     await toggleNav();
     expect($("navigator").hidden).toBe(false);
-    expect(record()).toEqual({ zoom: 1.25, navigator: { visible: true } });
+    expect(record()).toEqual({ zoom: 1.25, navigator: { visible: true, pinned: true } });
     expect($("zoom").querySelector("button[data-nav='toggle']")?.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  test("an auto-hidden default navigator reads Show navigator and the first click shows it", async () => {
+    measure(200, 100, 300, 200);
+    localStorage.setItem(`harness:zoom:${PROJECT}`, JSON.stringify({ zoom: 1.25 }));
+    await reselect();
+    const record = () => JSON.parse(localStorage.getItem(`harness:zoom:${PROJECT}`)!);
+    const toggle = () => $("zoom").querySelector("button[data-nav='toggle']")!;
+    expect($("navigator").hidden).toBe(true);
+    expect(toggle().getAttribute("aria-pressed")).toBe("false");
+    expect(toggle().getAttribute("aria-label")).toBe("Show navigator");
+
+    toggle().click();
+    await settle();
+    expect($("navigator").hidden).toBe(false);
+    expect($("navigator").querySelector(".nav-map")).not.toBeNull();
+    expect(toggle().getAttribute("aria-pressed")).toBe("true");
+    expect(toggle().getAttribute("aria-label")).toBe("Hide navigator");
+    expect(record()).toEqual({ zoom: 1.25, navigator: { visible: true, pinned: true } });
+
+    toggle().click();
+    await settle();
+    expect($("navigator").hidden).toBe(true);
+    expect($("navigator").innerHTML).toBe("");
+    expect(toggle().getAttribute("aria-pressed")).toBe("false");
+    expect(toggle().getAttribute("aria-label")).toBe("Show navigator");
+    expect(record()).toEqual({ zoom: 1.25, navigator: { visible: false } });
+  });
+
+  test("an explicit show survives resize, panel toggle and reselect while the board fits", async () => {
+    measure(200, 100, 300, 200);
+    localStorage.setItem(`harness:zoom:${PROJECT}`, JSON.stringify({ zoom: 1.25 }));
+    await reselect();
+    const toggle = () => $("zoom").querySelector("button[data-nav='toggle']")!;
+    toggle().click();
+    await settle();
+    expect($("navigator").hidden).toBe(false);
+    expect(toggle().getAttribute("aria-label")).toBe("Hide navigator");
+
+    measure(150, 90, 300, 200);
+    window.dispatchEvent(new Event("resize"));
+    await settle();
+    expect($("navigator").hidden).toBe(false);
+    expect(toggle().getAttribute("aria-label")).toBe("Hide navigator");
+
+    $("panel-toggle").click();
+    await settle();
+    expect($("navigator").hidden).toBe(false);
+    expect(toggle().getAttribute("aria-label")).toBe("Hide navigator");
+
+    await reselect();
+    expect($("navigator").hidden).toBe(false);
+    expect(toggle().getAttribute("aria-label")).toBe("Hide navigator");
+    expect(JSON.parse(localStorage.getItem(`harness:zoom:${PROJECT}`)!)).toEqual({
+      zoom: 1.25,
+      navigator: { visible: true, pinned: true },
+    });
+  });
+
+  test("resize between overflowing and fitting boards updates the toggle label both ways", async () => {
+    measure(200, 100, 300, 200);
+    localStorage.setItem(`harness:zoom:${PROJECT}`, JSON.stringify({ zoom: 1.25 }));
+    await reselect();
+    const toggle = () => $("zoom").querySelector("button[data-nav='toggle']")!;
+    expect($("navigator").hidden).toBe(true);
+    expect(toggle().getAttribute("aria-pressed")).toBe("false");
+    expect(toggle().getAttribute("aria-label")).toBe("Show navigator");
+
+    measure(1000, 500, 300, 200);
+    window.dispatchEvent(new Event("resize"));
+    await settle();
+    expect($("navigator").hidden).toBe(false);
+    expect(toggle().getAttribute("aria-pressed")).toBe("true");
+    expect(toggle().getAttribute("aria-label")).toBe("Hide navigator");
+
+    measure(200, 100, 300, 200);
+    window.dispatchEvent(new Event("resize"));
+    await settle();
+    expect($("navigator").hidden).toBe(true);
+    expect(toggle().getAttribute("aria-pressed")).toBe("false");
+    expect(toggle().getAttribute("aria-label")).toBe("Show navigator");
   });
 
 });
