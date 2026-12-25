@@ -362,6 +362,21 @@ function bucketWindows(range) {
   return frames;
 }
 
+// cardRetries counts in-range retries per card id using the same run/event classification as
+// the column retry chart so scatter point sizes cannot drift from the retry definition.
+export function cardRetries(input) {
+  const data = input && typeof input === "object" ? input : {};
+  const range = normaliseRange(data.range);
+  const cards = normaliseCards(data.cards);
+  const counts = {};
+  for (const card of cards) counts[card.id] = 0;
+  for (const retry of scanCards(cards).retries) {
+    if (!inRange(retry.at, range)) continue;
+    counts[retry.card] = (counts[retry.card] || 0) + 1;
+  }
+  return counts;
+}
+
 // retriesByColumn returns one model per column with trailing 7-day bucket rates and cause
 // counts, plus range totals; restarts and strands stay outside retries as separate counts.
 export function retriesByColumn(input) {

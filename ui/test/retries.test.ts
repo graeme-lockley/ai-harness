@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   CAUSE_KEYS,
+  cardRetries,
   markersInRange,
   reportInputs,
   retriesByColumn,
@@ -192,6 +193,55 @@ describe("retry model", () => {
     expect(build.causes).toEqual({ stuck: 1, gate: 2, rework: 1, unavailable: 1 });
     expect(review.totals).toMatchObject({ entries: 1, retries: 1, rate: 1 });
     expect(review.causes).toEqual({ stuck: 1, gate: 0, rework: 0, unavailable: 0 });
+  });
+
+  test("per-card retries match the column retry definition across causes", () => {
+    const r = range(T0);
+    const c1 = card(
+      "c1",
+      [
+        transition(T0 + HOUR, "draft", "build", "ready"),
+        ev("rework", T0 + 2 * DAY + 2 * HOUR, { column: "review", to: "build", count: 1 }),
+      ],
+      [
+        retryRun("build", T0 + 2 * HOUR, "agent", "stuck", 2),
+        retryRun("build", T0 + 3 * HOUR, "command", "failed", 2),
+        retryRun("build", T0 + 4 * HOUR, "agent", "unavailable", 2),
+      ],
+    );
+    const c2 = card("c2", [transition(T0 + HOUR, "draft", "build", "ready")], [
+      retryRun("build", T0 + 5 * HOUR, "gate", "failed", 2),
+    ]);
+    const c3 = card("c3", [transition(T0 + HOUR, "draft", "build", "ready")]);
+    const input = reportInputs(rawReport(r, [c1, c2, c3]), r);
+    const [build] = retriesByColumn(input);
+    const counts = cardRetries(input);
+    expect(counts).toEqual({ c1: 4, c2: 1, c3: 0 });
+    expect(counts.c1 + counts.c2 + counts.c3).toBe(build.totals.retries);
+    expect(cardRetries(null)).toEqual({});
+  });
+
+  test("per-card retries ignore restarts, lands and first-attempt unavailable runs", () => {
+    const r = range(T0);
+    const c1 = card(
+      "c1",
+      [
+        transition(T0 + HOUR, "draft", "build", "ready"),
+        ev("restart", T0 + 2 * DAY, { column: "build", from_sub_column: "done", to: "publish" }),
+        ev("transition", T0 + 3 * DAY, { from: "build", from_sub_column: "ready", to: "stranded", sub_column: "" }),
+      ],
+      [
+        retryRun("build", T0 + 2 * HOUR, "land", "failed", 2, "publish"),
+        retryRun("build", T0 + 3 * HOUR, "command", "failed", 2, "publish"),
+        retryRun("build", T0 + 4 * HOUR, "agent", "unavailable", 1),
+        retryRun("build", T0 + 5 * HOUR, "agent", "ok", 2),
+        retryRun("build", T0 + 6 * HOUR, "agent", "stuck", 2),
+        retryRun("build", T0 + 7 * HOUR, "agent", "unavailable", 2),
+        retryRun("build", T0 + 8 * HOUR + 7 * DAY, "agent", "stuck", 2),
+      ],
+    );
+    const input = reportInputs(rawReport(r, [c1]), r);
+    expect(cardRetries(input)).toEqual({ c1: 2 });
   });
 
   test("ignores human restarts and strands in retries while exposing them as separate counts", () => {
