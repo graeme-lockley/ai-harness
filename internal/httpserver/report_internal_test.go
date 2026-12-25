@@ -7,7 +7,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -150,7 +153,7 @@ func TestReportHandler_WireMapping(t *testing.T) {
 		Cards: []report.Card{
 			{
 				ID: "c1", Title: "Title", Kind: "gap", Estimate: "m", Priority: "high",
-				Column: "build", SubColumn: "doing", CreatedAt: "2026-12-02T00:00:00Z",
+				Column: "build", OpeningColumn: "plan", SubColumn: "doing", CreatedAt: "2026-12-02T00:00:00Z",
 				Events: []report.Event{
 					{Kind: "transition", At: "2026-12-03T00:00:00Z", From: "plan",
 						FromSubColumn: "ready", To: "build", SubColumn: "doing"},
@@ -193,7 +196,7 @@ func TestReportHandler_WireMapping(t *testing.T) {
 	}
 	c1 := got.Cards[0]
 	if c1.Id != "c1" || c1.Title != "Title" || c1.Kind != "gap" || c1.Estimate != "m" ||
-		c1.Priority != "high" || c1.Column != "build" || c1.SubColumn == nil || *c1.SubColumn != "doing" ||
+		c1.Priority != "high" || c1.Column != "build" || c1.OpeningColumn != "plan" || c1.SubColumn == nil || *c1.SubColumn != "doing" ||
 		c1.CreatedAt != "2026-12-02T00:00:00Z" {
 		t.Errorf("c1 = %+v", c1)
 	}
@@ -230,13 +233,20 @@ func TestReportHandler_WireMapping(t *testing.T) {
 	}
 	body := rec.Body.String()
 	for _, want := range []string{`"sub_column": null`, `"pass": true`, `"pass": false`, `"events": []`, `"runs": []`,
-		`"markers_error": "mirror offline"`, `"sha": "abc123"`} {
+		`"opening_column": "plan"`, `"markers_error": "mirror offline"`, `"sha": "abc123"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("body missing %s: %s", want, body)
 		}
 	}
 	if strings.Contains(body, `"pass": null`) {
 		t.Errorf("body carries an absent pass field: %s", body)
+	}
+	spec, err := os.ReadFile(filepath.Join("..", "..", "docs", "api", "openapi.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !regexp.MustCompile(`(?s)ReportCard:.*?required: \[[^\]]*opening_column`).Match(spec) {
+		t.Errorf("OpenAPI ReportCard does not require opening_column")
 	}
 	for _, key := range []string{"body", "summary", "log", "transcript", "exit_code", "has_log"} {
 		if strings.Contains(body, fmt.Sprintf("%q:", key)) {
@@ -275,7 +285,7 @@ func TestToReport_EmptySlicesAndPassPointer(t *testing.T) {
 		ID: "c1", SubColumn: "", Events: []report.Event{{Kind: "answer", Pass: &pass}},
 	}}}
 	got := toReport(rep)
-	if got.Cards[0].SubColumn != nil || got.Cards[0].Runs == nil || len(got.Cards[0].Runs) != 0 {
+	if got.Cards[0].OpeningColumn != "" || got.Cards[0].SubColumn != nil || got.Cards[0].Runs == nil || len(got.Cards[0].Runs) != 0 {
 		t.Errorf("card = %+v", got.Cards[0])
 	}
 	if got.Cards[0].Events[0].Pass != &pass {

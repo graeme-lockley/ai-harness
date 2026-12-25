@@ -1440,6 +1440,9 @@ type ReportCard struct {
 	// Kind Template field `kind` from the card's fields; empty when absent or not a string
 	Kind string `json:"kind"`
 
+	// OpeningColumn The card's column immediately before any event in the window; an event at exactly `from` is in the window and applies on top of it
+	OpeningColumn string `json:"opening_column"`
+
 	// Priority Card priority
 	Priority string `json:"priority"`
 

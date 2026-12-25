@@ -96,7 +96,7 @@ func toReport(rep report.Report) api.Report {
 	for _, c := range rep.Cards {
 		card := api.ReportCard{
 			Id: c.ID, Title: c.Title, Kind: c.Kind, Estimate: c.Estimate, Priority: c.Priority,
-			Column: c.Column, CreatedAt: c.CreatedAt,
+			Column: c.Column, OpeningColumn: c.OpeningColumn, CreatedAt: c.CreatedAt,
 			Events: []api.ReportEvent{}, Runs: []api.ReportRun{},
 		}
 		if c.SubColumn != "" {

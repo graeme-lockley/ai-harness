@@ -348,7 +348,7 @@ func TestReport_FieldDecoding(t *testing.T) {
 		t.Fatalf("cards = %+v", got.Cards)
 	}
 	if c := got.Cards[0]; c.Kind != "gap" || c.Estimate != "m" || c.Priority != "normal" ||
-		c.Column != "removed" || c.SubColumn != "done" || c.CreatedAt != "2026-12-01T00:00:00Z" ||
+		c.Column != "removed" || c.OpeningColumn != "removed" || c.SubColumn != "done" || c.CreatedAt != "2026-12-01T00:00:00Z" ||
 		c.Title != "Title c1" || c.Events == nil || c.Runs == nil {
 		t.Errorf("c1 = %+v", c)
 	}
@@ -491,4 +491,53 @@ func TestReport_QueryErrors(t *testing.T) {
 			t.Errorf("runs = %+v", got.Cards[0].Runs)
 		}
 	})
+}
+
+func TestReport_OpeningColumnAtFrom(t *testing.T) {
+	f := newReportFixture(t)
+	from := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+	to := time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
+
+	// Stored current column is closed after a transition past to; opening is the source.
+	f.addCard(t, "moved-after-to", "2026-12-01T00:00:00Z", `{}`, "closed", nil)
+	f.addEvent(t, "moved-after-to", "transition", "2026-12-13T00:00:00Z", `{"from":"build","to":"closed"}`)
+	// Transition exactly at from stays in events and its source is the opening column.
+	f.addCard(t, "at-from", "2026-12-01T00:00:00Z", `{}`, "build", "doing")
+	f.addEvent(t, "at-from", "transition", "2026-12-10T00:00:00Z", `{"from":"plan","to":"build"}`)
+	// Rework reverses to its source column; later moves reverse further back.
+	f.addCard(t, "reworked", "2026-12-01T00:00:00Z", `{}`, "closed", nil)
+	f.addEvent(t, "reworked", "transition", "2026-12-11T00:00:00Z", `{"from":"review","to":"closed"}`)
+	f.addEvent(t, "reworked", "rework", "2026-12-11T06:00:00Z", `{"column":"build","to":"plan"}`)
+	f.addCard(t, "rework-only", "2026-12-01T00:00:00Z", `{}`, "plan", "ready")
+	f.addEvent(t, "rework-only", "rework", "2026-12-11T06:00:00Z", `{"column":"review","to":"plan"}`)
+	// A transition without a source and non-moving events do not change the opening column.
+	f.addCard(t, "no-events", "2026-12-01T00:00:00Z", `{}`, "plan", "ready")
+	f.addCard(t, "ignored", "2026-12-01T00:00:00Z", `{}`, "build", "doing")
+	f.addEvent(t, "ignored", "transition", "2026-12-11T00:00:00Z", `{"to":"build"}`)
+	f.addEvent(t, "ignored", "failed", "2026-12-11T01:00:00Z", `{"column":"plan"}`)
+
+	got, err := f.svc.Report(context.Background(), Request{Project: "acme/tools", Board: "build", From: from, To: to})
+	if err != nil {
+		t.Fatal(err)
+	}
+	openings := map[string]string{}
+	for _, c := range got.Cards {
+		openings[c.ID] = c.OpeningColumn
+	}
+	want := map[string]string{
+		"moved-after-to": "build",
+		"at-from":        "plan",
+		"reworked":       "review",
+		"rework-only":    "review",
+		"no-events":      "plan",
+		"ignored":        "build",
+	}
+	if !reflect.DeepEqual(openings, want) {
+		t.Errorf("opening columns = %v, want %v", openings, want)
+	}
+	for _, c := range got.Cards {
+		if c.ID == "at-from" && (len(c.Events) != 1 || c.Events[0].From != "plan") {
+			t.Errorf("at-from events = %+v", c.Events)
+		}
+	}
 }

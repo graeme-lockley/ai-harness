@@ -55,16 +55,17 @@ type Marker struct {
 
 // Card is one card on the board with the events and runs that fall inside the window.
 type Card struct {
-	ID        string
-	Title     string
-	Kind      string
-	Estimate  string
-	Priority  string
-	Column    string
-	SubColumn string
-	CreatedAt string
-	Events    []Event
-	Runs      []Run
+	ID            string
+	Title         string
+	Kind          string
+	Estimate      string
+	Priority      string
+	Column        string
+	OpeningColumn string
+	SubColumn     string
+	CreatedAt     string
+	Events        []Event
+	Runs          []Run
 }
 
 // Event is one reportable card event with only the fields its kind carries.
@@ -210,6 +211,7 @@ func (s *Service) Report(ctx context.Context, req Request) (Report, error) {
 			continue
 		}
 		card := c.card
+		card.OpeningColumn = openingColumn(c.card.Column, cardEvents, from)
 		card.Events = []Event{}
 		for _, e := range cardEvents {
 			if !e.at.Before(from) && e.at.Before(to) {
@@ -226,6 +228,27 @@ func (s *Service) Report(ctx context.Context, req Request) (Report, error) {
 	}
 	s.attachMarkers(ctx, req, &out)
 	return out, nil
+}
+
+// openingColumn finds the column a card held just before the window's events by walking its
+// loaded events in reverse from the stored current column.
+func openingColumn(current string, events []eventRow, from time.Time) string {
+	opening := current
+	for i := len(events) - 1; i >= 0; i-- {
+		e := events[i]
+		if e.at.Before(from) {
+			continue
+		}
+		switch e.event.Kind {
+		case "transition":
+			if e.event.From != "" {
+				opening = e.event.From
+			}
+		case "rework":
+			opening = e.event.Column
+		}
+	}
+	return opening
 }
 
 func readCards(ctx context.Context, db *sql.DB, projectID, boardID string) ([]cardRow, error) {

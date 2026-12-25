@@ -2179,7 +2179,7 @@ components:
 
     ReportCard:
       type: object
-      required: [id, title, kind, estimate, priority, column, sub_column, created_at, events, runs]
+      required: [id, title, kind, estimate, priority, column, opening_column, sub_column, created_at, events, runs]
       properties:
         id:
           type: string
@@ -2197,6 +2197,9 @@ components:
         column:
           type: string
           description: The card's stored column id, even when that column is no longer defined
+        opening_column:
+          type: string
+          description: The card's column immediately before any event in the window; an event at exactly `from` is in the window and applies on top of it
         sub_column:
           type: string
           nullable: true
