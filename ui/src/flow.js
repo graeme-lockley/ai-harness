@@ -217,3 +217,89 @@ export function flowModel({ columns = [], events = [], metrics = null, compare =
 
   return { nodes, forward, rework, finding, maxCount };
 }
+
+const FLOW_WIDTH = 640;
+const FLOW_MARGIN_X = 18;
+const FLOW_TOP = 16;
+const FLOW_BOTTOM = 16;
+const NODE_HEIGHT = 84;
+const NODE_WIDTH_RATIO = 0.68;
+const MIN_NODE_WIDTH = 48;
+const MAX_NODE_WIDTH = 132;
+const MIN_RIBBON = 2;
+const MAX_RIBBON = 16;
+const ARC_RISE = 26;
+const ARC_STEP = 14;
+
+const round2 = (value) => Math.round(value * 100) / 100;
+
+// flowLayout places nodes evenly on one baseline and returns explicit-forward-first document
+// order: closed cubic ribbons between node edges followed by rework arcs arcing above the line.
+export function flowLayout(model, width = FLOW_WIDTH) {
+  const canvasWidth = Number.isFinite(width) && width > 0 ? width : FLOW_WIDTH;
+  const count = model.nodes.length;
+  const usable = Math.max(0, canvasWidth - 2 * FLOW_MARGIN_X);
+  const cell = count > 0 ? usable / count : usable;
+  const nodeWidth = count > 0 ? round2(Math.min(MAX_NODE_WIDTH, Math.max(MIN_NODE_WIDTH, cell * NODE_WIDTH_RATIO))) : 0;
+  const pairs = [...model.rework].sort(
+    (a, b) => model.nodes.findIndex((node) => node.id === a.from) - model.nodes.findIndex((node) => node.id === b.from) ||
+      model.nodes.findIndex((node) => node.id === a.to) - model.nodes.findIndex((node) => node.id === b.to),
+  );
+  const maxRise = pairs.length > 0 ? ARC_RISE + (pairs.length - 1) * ARC_STEP : 0;
+  const baseline = FLOW_TOP + maxRise;
+  const nodes = model.nodes.map((node, index) => {
+    const cx = FLOW_MARGIN_X + cell * (index + 0.5);
+    return {
+      ...node,
+      x: round2(cx - nodeWidth / 2),
+      y: baseline,
+      width: nodeWidth,
+      height: NODE_HEIGHT,
+      cx: round2(cx),
+      cy: baseline + NODE_HEIGHT / 2,
+    };
+  });
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const ribbons = model.forward.map((edge) => {
+    const from = byId.get(edge.from);
+    const to = byId.get(edge.to);
+    const thickness = model.maxCount > 0 ? Math.max(MIN_RIBBON, (edge.count * MAX_RIBBON) / model.maxCount) : MIN_RIBBON;
+    const half = thickness / 2;
+    const x0 = from.x + from.width;
+    const x1 = to.x;
+    const y0 = from.y + from.height / 2;
+    const y1 = to.y + to.height / 2;
+    const mid = (x0 + x1) / 2;
+    const d = [
+      `M ${round2(x0)} ${round2(y0 - half)}`,
+      `C ${round2(mid)} ${round2(y0 - half)} ${round2(mid)} ${round2(y1 - half)} ${round2(x1)} ${round2(y1 - half)}`,
+      `L ${round2(x1)} ${round2(y1 + half)}`,
+      `C ${round2(mid)} ${round2(y1 + half)} ${round2(mid)} ${round2(y0 + half)} ${round2(x0)} ${round2(y0 + half)}`,
+      "Z",
+    ].join(" ");
+    return { ...edge, kind: "forward", width: round2(thickness), d };
+  });
+  const arcs = pairs.map((edge, index) => {
+    const from = byId.get(edge.from);
+    const to = byId.get(edge.to);
+    const rise = ARC_RISE + index * ARC_STEP;
+    const controlY = round2(baseline - rise);
+    const x0 = from.cx;
+    const x1 = to.cx;
+    const c1 = round2(x0 + (x1 - x0) * 0.25);
+    const c2 = round2(x0 + (x1 - x0) * 0.75);
+    const d = `M ${round2(x0)} ${round2(from.y)} C ${c1} ${controlY} ${c2} ${controlY} ${round2(x1)} ${round2(to.y)}`;
+    return { ...edge, kind: "rework", rise, curvature: rise, controlY, d };
+  });
+  return {
+    width: canvasWidth,
+    height: baseline + NODE_HEIGHT + FLOW_BOTTOM,
+    baseline,
+    nodeWidth,
+    nodeHeight: NODE_HEIGHT,
+    nodes,
+    ribbons,
+    arcs,
+    order: [...ribbons, ...arcs],
+  };
+}

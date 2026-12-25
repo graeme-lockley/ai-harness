@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { cycleInputs } from "../src/cycletime";
-import { flowAnchor, flowModel } from "../src/flow";
+import { flowAnchor, flowLayout, flowModel } from "../src/flow";
 import { reportInputs } from "../src/retries";
 
 const HOUR = 3600000;
@@ -250,4 +250,61 @@ describe("flow model", () => {
       retryRate: { before: 0, delta: 1, tone: "rust" },
     });
   });
-});
+
+  test("lays nodes out evenly on one baseline", () => {
+    const model = flowModel({ columns: ["build", "review", "release"], events: [] });
+    const layout = flowLayout(model, 600);
+    expect(layout.width).toBe(600);
+    expect(layout.nodes).toHaveLength(3);
+    expect(new Set(layout.nodes.map((node) => node.y)).size).toBe(1);
+    expect(new Set(layout.nodes.map((node) => node.height))).toEqual(new Set([84]));
+    expect(new Set(layout.nodes.map((node) => node.width)).size).toBe(1);
+    expect(layout.nodes[0].x).toBeLessThan(layout.nodes[1].x);
+    expect(layout.nodes[1].x).toBeLessThan(layout.nodes[2].x);
+    expect(layout.nodes[0].x).toBeGreaterThanOrEqual(18);
+
+    const empty = flowLayout(flowModel(), 0);
+    expect(empty.width).toBe(640);
+    expect(empty.nodeWidth).toBe(0);
+    expect(empty.nodes).toEqual([]);
+    expect(empty.order).toEqual([]);
+  });
+
+  test("ribbon width is proportional to count with a minimum visible width", () => {
+    const events: any[] = [];
+    for (let i = 0; i < 10; i++) {
+      events.push({ kind: "transition", card: `c${i}`, seq: i, at: iso(T0 + i), from: "build", to: "review" });
+    }
+    events.push({ kind: "transition", card: "small", seq: 99, at: iso(T0 + 99), from: "review", to: "release" });
+    const model = flowModel({ columns: ["build", "review", "release"], events });
+    const layout = flowLayout(model);
+    expect(layout.ribbons).toHaveLength(2);
+    const big = layout.ribbons.find((ribbon) => ribbon.from === "build")!;
+    const small = layout.ribbons.find((ribbon) => ribbon.from === "review")!;
+    expect(big.width).toBe(16);
+    expect(small.width).toBe(2);
+    expect(big.width).toBeGreaterThan(small.width);
+    expect(big.d.startsWith("M ")).toBe(true);
+    expect(big.d.endsWith("Z")).toBe(true);
+    expect(layout.order.slice(0, 2)).toEqual(layout.ribbons);
+  });
+
+  test("orders rework arcs after ribbons with distinct rise above the baseline", () => {
+    const events = [
+      { kind: "transition", card: "c1", seq: 1, at: iso(T0), from: "build", to: "review" },
+      { kind: "rework", card: "c2", seq: 2, at: iso(T0 + HOUR), from: "review", to: "build" },
+      { kind: "rework", card: "c3", seq: 3, at: iso(T0 + 2 * HOUR), from: "build", to: "review" },
+      { kind: "rework", card: "c4", seq: 4, at: iso(T0 + 3 * HOUR), from: "build", to: "release" },
+    ];
+    const model = flowModel({ columns: ["build", "review", "release"], events });
+    const layout = flowLayout(model, 500);
+    expect(layout.arcs.map((arc) => `${arc.from}->${arc.to}`)).toEqual(["build->review", "build->release", "review->build"]);
+    expect(layout.order).toEqual([...layout.ribbons, ...layout.arcs]);
+    expect(new Set(layout.arcs.map((arc) => arc.controlY)).size).toBe(3);
+    for (const arc of layout.arcs) {
+      expect(arc.controlY).toBeLessThan(layout.baseline);
+      expect(arc.curvature).toBe(arc.rise);
+      expect(arc.d.startsWith("M ")).toBe(true);
+    }
+  });
+})
