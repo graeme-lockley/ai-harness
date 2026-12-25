@@ -144,18 +144,47 @@ describe("runSession", () => {
     expect(JSON.parse(readFileSync(join(dir, "args.json"), "utf8")).args).toEqual(["--mode", "rpc", "--no-session", "--approve", "--no-skills"]);
   });
 
-  test("board Pi loads only the workspace .pi/skills directory", async () => {
+  test("board Pi loads each workspace skill except harness-session", async () => {
     const { h, dir, exit, run } = setup("ok");
-    mkdirSync(join(dir, ".pi", "skills", "demo"), { recursive: true });
-    writeFileSync(join(dir, ".pi", "skills", "demo", "SKILL.md"), "---\nname: demo\ndescription: demo\n---\n");
+    for (const name of ["zeta", "harness-session", "alpha"]) {
+      mkdirSync(join(dir, ".pi", "skills", name), { recursive: true });
+      writeFileSync(join(dir, ".pi", "skills", name, "SKILL.md"), `---\nname: ${name}\ndescription: ${name}\n---\n`);
+    }
+    writeFileSync(join(dir, ".pi", "skills", "plain-file"), "not a skill directory\n");
     await run({ prompt: "Do it", cwd: dir });
     expect(await exit).toBe(0);
     const args = JSON.parse(readFileSync(join(dir, "args.json"), "utf8"));
-    expect(args.args).toEqual(["--mode", "rpc", "--no-session", "--approve", "--no-skills", "--skill", ".pi/skills"]);
+    expect(args.args).toEqual([
+      "--mode",
+      "rpc",
+      "--no-session",
+      "--approve",
+      "--no-skills",
+      "--skill",
+      ".pi/skills/alpha",
+      "--skill",
+      ".pi/skills/zeta",
+    ]);
     expect(args.env).toEqual({
       HOME: process.env.HOME ?? null,
       PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR ?? null,
     });
+    expect(resultOf(h)).toEqual({ outcome: "ok", summary: "" });
+  });
+
+  test("board Pi with an unreadable skills path passes no --skill", async () => {
+    const { h, dir, exit, run } = setup("ok");
+    mkdirSync(join(dir, ".pi"), { recursive: true });
+    writeFileSync(join(dir, ".pi", "skills"), "not a directory\n");
+    await run({ prompt: "Do it", cwd: dir });
+    expect(await exit).toBe(0);
+    expect(JSON.parse(readFileSync(join(dir, "args.json"), "utf8")).args).toEqual([
+      "--mode",
+      "rpc",
+      "--no-session",
+      "--approve",
+      "--no-skills",
+    ]);
     expect(resultOf(h)).toEqual({ outcome: "ok", summary: "" });
   });
 

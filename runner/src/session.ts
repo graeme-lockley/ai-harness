@@ -1,7 +1,7 @@
 // One run: dial the server, start Pi on `run`, forward its output, report the result; or a
 // long-lived project session: start Pi on `session`, keep it alive until `end`.
 
-import { existsSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { startPi, type Pi, type SpawnPi } from "./pi";
 import { classifyOutcome } from "./outcome";
@@ -30,6 +30,22 @@ export interface Options {
 }
 
 export const DefaultGraceMs = 10_000;
+
+// workspaceSkillArgs lists the workspace skill directories a board run loads explicitly, except
+// harness-session, which belongs to the project session agent.
+function workspaceSkillArgs(cwd: string): string[] {
+  let entries;
+  try {
+    entries = readdirSync(join(cwd, ".pi", "skills"), { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const names = entries
+    .filter((entry) => entry.isDirectory() && entry.name !== "harness-session")
+    .map((entry) => entry.name)
+    .sort();
+  return names.flatMap((name) => ["--skill", `.pi/skills/${name}`]);
+}
 
 // optionsFromEnv reads the runner's environment, as the server sets it.
 export function optionsFromEnv(env: Record<string, string | undefined>): Options {
@@ -82,9 +98,9 @@ export function runSession(opts: Options): Promise<number> {
     const start = (p: RunPayload) => {
       // --approve trusts project AGENTS.md/settings in the card workspace (the registered
       // project's clone); RPC cannot prompt for project trust. --no-skills disables Pi's skill
-      // discovery, so the workspace's .pi/skills is loaded explicitly when present.
-      const args = [...opts.pi, "--mode", "rpc", "--no-session", "--approve", "--no-skills"];
-      if (existsSync(join(p.cwd, ".pi", "skills"))) args.push("--skill", ".pi/skills");
+      // discovery, so the workspace's skill directories except harness-session are passed
+      // explicitly.
+      const args = [...opts.pi, "--mode", "rpc", "--no-session", "--approve", "--no-skills", ...workspaceSkillArgs(p.cwd)];
       if (p.model) args.push("--model", p.model);
       try {
         pi = spawnPi(args, p.cwd, {
