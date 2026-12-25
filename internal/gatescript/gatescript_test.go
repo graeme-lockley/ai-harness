@@ -5,6 +5,7 @@ package gatescript
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -98,6 +99,7 @@ func newFixture(t *testing.T) fixture {
 	}
 	for _, rel := range []string{
 		".ai-harness/gates/coverage.sh",
+		".ai-harness/gates/task-graph.sh",
 		".ai-harness/gates/named-tests.sh",
 		".ai-harness/gates/runner-test.sh",
 		".ai-harness/gates/ui-test.sh",
@@ -254,6 +256,85 @@ func TestNamedTestsGateRejectsNoTestLock(t *testing.T) {
 			}
 		})
 	}
+}
+
+func taskGraphCard(labels []string) string {
+	var graph, tasks strings.Builder
+	graph.WriteString("## Task graph\n\n```mermaid\nflowchart TD\n")
+	tasks.WriteString("## Tasks\n\n")
+	for i, label := range labels {
+		node := string(rune('A' + i))
+		graph.WriteString("  " + node + `["` + label + `"]` + "\n")
+		tasks.WriteString("- [ ] " + label + "\n")
+	}
+	graph.WriteString("```\n\n")
+	return graph.String() + tasks.String()
+}
+
+func TestTaskGraphGateCapsNodesAtEight(t *testing.T) {
+	t.Run("eight nodes pass", func(t *testing.T) {
+		f := newFixture(t)
+		labels := make([]string, 8)
+		for i := range labels {
+			labels[i] = fmt.Sprintf("feat(gates): node %d", i+1)
+		}
+		card := filepath.Join(f.root, "card.md")
+		write(t, card, taskGraphCard(labels), 0o644)
+		stdout, stderr, exit := f.run(t, ".ai-harness/gates/task-graph.sh", "HARNESS_CARD="+card)
+		if exit != 0 {
+			t.Fatalf("exit = %d, want 0; stdout:\n%s\nstderr:\n%s", exit, stdout, stderr)
+		}
+		if !strings.Contains(stdout, "task graph ok: 8 quoted nodes match Tasks") {
+			t.Errorf("stdout missing success line:\n%s", stdout)
+		}
+	})
+	t.Run("nine nodes fail with the cap", func(t *testing.T) {
+		f := newFixture(t)
+		labels := make([]string, 9)
+		for i := range labels {
+			labels[i] = fmt.Sprintf("feat(gates): node %d", i+1)
+		}
+		card := filepath.Join(f.root, "card.md")
+		write(t, card, taskGraphCard(labels), 0o644)
+		_, stderr, exit := f.run(t, ".ai-harness/gates/task-graph.sh", "HARNESS_CARD="+card)
+		if exit != 1 {
+			t.Fatalf("exit = %d, want 1; stderr:\n%s", exit, stderr)
+		}
+		if !strings.Contains(stderr, "Task graph has 9 nodes; the cap is 8 (split into two cards)") {
+			t.Errorf("stderr missing cap message:\n%s", stderr)
+		}
+		if lines := strings.Split(strings.TrimSpace(stderr), "\n"); len(lines) != 1 {
+			t.Errorf("stderr should be one line, got %d:\n%s", len(lines), stderr)
+		}
+	})
+}
+
+func TestTaskGraphGateStillRejectsUnquotedLabelsAndMismatchedTasks(t *testing.T) {
+	t.Run("unquoted label", func(t *testing.T) {
+		f := newFixture(t)
+		card := filepath.Join(f.root, "card.md")
+		write(t, card, "## Task graph\n\n```mermaid\nflowchart TD\n  A[feat(a): x]\n```\n\n## Tasks\n\n- [ ] feat(a): x\n", 0o644)
+		_, stderr, exit := f.run(t, ".ai-harness/gates/task-graph.sh", "HARNESS_CARD="+card)
+		if exit != 1 {
+			t.Fatalf("exit = %d, want 1; stderr:\n%s", exit, stderr)
+		}
+		if !strings.Contains(stderr, `unquoted or non-["…"] node labels`) {
+			t.Errorf("stderr missing quoted-label failure:\n%s", stderr)
+		}
+	})
+	t.Run("mismatched tasks", func(t *testing.T) {
+		f := newFixture(t)
+		card := filepath.Join(f.root, "card.md")
+		write(t, card, "## Task graph\n\n```mermaid\nflowchart TD\n  A[\"feat(a): x\"]\n```\n\n## Tasks\n\n- [ ] feat(a): y\n", 0o644)
+		_, stderr, exit := f.run(t, ".ai-harness/gates/task-graph.sh", "HARNESS_CARD="+card)
+		if exit != 1 {
+			t.Fatalf("exit = %d, want 1; stderr:\n%s", exit, stderr)
+		}
+		if !strings.Contains(stderr, "in Task graph, not in Tasks: feat(a): x") ||
+			!strings.Contains(stderr, "in Tasks, not in Task graph: feat(a): y") {
+			t.Errorf("stderr missing Tasks mismatch:\n%s", stderr)
+		}
+	})
 }
 
 func TestCoverageGateRunsGoOnly(t *testing.T) {

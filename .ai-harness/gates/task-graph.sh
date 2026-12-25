@@ -44,6 +44,8 @@ if bad:
     sys.exit(1)
 if not labels:
     sys.exit('Task graph has no nodes; write A["type(scope): summary"] --> B["…"]')
+if len(labels) > 8:
+    sys.exit(f"Task graph has {len(labels)} nodes; the cap is 8 (split into two cards)")
 
 tasks_sec = section("Tasks") or ""
 tasks = [" ".join(t.strip().strip("`").split()) for t in re.findall(r"(?m)^\s*- \[[ xX]\] (.+)$", tasks_sec)]
