@@ -3,24 +3,34 @@ import {
   COMPARE_DASH,
   COMPARE_OPACITY,
   THIN_SPACE,
+  axisHTML,
   bandScale,
   bars,
+  chartFrame,
   crossesYear,
+  crosshairHTML,
   directLabels,
+  emptyHTML,
   formatCount,
   formatDate,
   formatDuration,
   formatPercent,
+  gridHTML,
+  headlineHTML,
+  legendHTML,
   linearScale,
   lineSeries,
   markers,
   monotonePath,
   niceTicks,
   outcomeColour,
+  rangeControlHTML,
   referenceLine,
   scatter,
   stackedArea,
   stepPath,
+  tableHTML,
+  tooltipHTML,
   seriesColour,
   timeScale,
 } from "../src/charts";
@@ -158,7 +168,7 @@ describe("scales", () => {
   test("linearScale timeScale and bandScale map values and gaps", () => {
     const lin = linearScale([0, 10], [0, 100]);
     expect(lin.at(5)).toBe(50);
-    expect(lin.ticks()).toEqual([0, 50, 100]);
+    expect(lin.ticks()).toEqual([0, 5, 10]);
     const reverse = linearScale([10, 0], [0, 100]);
     expect(reverse.at(5)).toBe(50);
     expect(reverse.ticks()).toEqual([]);
@@ -199,7 +209,7 @@ describe("scales", () => {
     const zero = linearScale([5, 5], [10, 20]);
     expect(zero.at(5)).toBe(10);
     expect(zero.at(99)).toBe(10);
-    expect(zero.ticks()).toEqual([10]);
+    expect(zero.ticks()).toEqual([5]);
     const badLin = linearScale([NaN, 1], [0, 100]);
     expect(badLin.at(0)).toBe(0);
     expect(badLin.ticks()).toEqual([]);
@@ -474,6 +484,211 @@ describe("marks and annotation", () => {
   });
 });
 
+describe("composition and interaction", () => {
+  test("gridlines are horizontal only and at most four", () => {
+    const yScale = linearScale([0, 10], [100, 0]);
+    const html = gridHTML([0, 2, 4, 6, 8, 10], yScale, { width: 300 });
+    const gridlines = html.match(/<line class="chart-grid"[^>]*\/>/g) || [];
+    expect(gridlines.length).toBe(4);
+    for (const line of gridlines) {
+      const y1 = Number(line.match(/ y1="([^"]+)"/)[1]);
+      const y2 = Number(line.match(/ y2="([^"]+)"/)[1]);
+      expect(y1).toBe(y2);
+      expect(line).not.toContain('class="chart-crosshair"');
+    }
+    for (const line of gridlines) {
+      expect(line).toContain('x1="0"');
+      expect(line).toContain('x2="300"');
+    }
+    expect((html.match(/class="chart-baseline"/g) || []).length).toBe(1);
+    expect(html).toContain('x2="300"');
+    expect(html).toContain('stroke="var(--hairline)"');
+    expect(html).toContain('stroke="var(--ink)"');
+    expect(html).toContain('stroke-opacity="0.4"');
+    const noBaseline = gridHTML([0, 5, 10], yScale, { width: 300, baseline: false });
+    expect(noBaseline).not.toContain("chart-baseline");
+    expect(gridHTML([0, NaN, 5], yScale, { width: 300, baseline: false }).match(/<line/g).length).toBe(2);
+    expect(gridHTML(null, yScale, { width: 300, baseline: false })).toBe("");
+    expect(gridHTML([0], { at: () => NaN }, { width: 300 })).toBe("");
+    expect(gridHTML([0], { at: (v) => (v === 0 ? NaN : 10) }, { width: 300 })).toBe("");
+    expect(gridHTML([0], null, { width: 300 })).toBe("");
+  });
+
+  test("axis emits outside tick labels and no tick marks", () => {
+    const yScale = linearScale([0, 2500], [100, 0]);
+    const html = axisHTML([0, 1250, 2500, 0.5], yScale, { width: 300 });
+    expect(html).not.toContain("<line");
+    expect(html).not.toContain("<path");
+    expect(html).not.toContain("stroke");
+    const labels = html.match(/<text class="chart-label"[^>]*>.*?<\/text>/g) || [];
+    expect(labels.length).toBe(4);
+    expect(labels[0]).toContain('x="-8"');
+    expect(labels[0]).toContain('text-anchor="end"');
+    expect(labels[0]).toContain('fill="var(--muted)"');
+    expect(labels[0]).toContain(">0</text>");
+    expect(labels[1]).toContain(">1\u2009250</text>");
+    expect(labels[3]).toContain(">0.5</text>");
+    expect(axisHTML([0, NaN, 1250], yScale, { width: 300 }).match(/<text/g).length).toBe(2);
+    expect(axisHTML(null, yScale, { width: 300 })).toBe("");
+    expect(axisHTML([0], { at: () => NaN }, { width: 300 })).toBe("");
+    expect(axisHTML([0], null, { width: 300 })).toBe("");
+  });
+
+  test("every chart frame carries role img and a non-empty aria-label", () => {
+    const framed = chartFrame({
+      title: "Build retries fell 62%",
+      subtitle: "Retries by column, n = 42",
+      ariaLabel: "Retries fell 62 percent",
+      width: 600,
+      height: 200,
+      body: '<line class="chart-grid"/>',
+    });
+    expect(framed).toContain('<figure class="chart">');
+    expect(framed).toContain('<figcaption class="chart-title">Build retries fell 62%</figcaption>');
+    expect(framed).toContain('<p class="chart-subtitle">Retries by column, n = 42</p>');
+    expect(framed).toContain('class="chart-plot"');
+    expect(framed).toContain('role="img"');
+    expect(framed).toContain('aria-label="Retries fell 62 percent"');
+    expect(framed).toContain('viewBox="0 0 600 200"');
+    expect(framed).toContain('tabindex="0"');
+    expect(framed).toContain('<line class="chart-grid"/>');
+
+    const fallback = chartFrame({ title: "", subtitle: "", width: 300, height: 100, body: "" });
+    expect(fallback).toContain('role="img"');
+    expect(fallback).toContain('aria-label="Chart"');
+    const titleFallback = chartFrame({ title: "Plain <title>", width: 300, height: 100 });
+    expect(titleFallback).toContain('aria-label="Plain &lt;title&gt;"');
+  });
+
+  test("legend is absent unless a stacked composition has more than five bands", () => {
+    const band = (i) => ({ key: `k${i}`, label: `Band ${i}`, colour: "var(--chart-pine-1)" });
+    const five = [0, 1, 2, 3, 4].map(band);
+    const six = [0, 1, 2, 3, 4, 5].map(band);
+    expect(legendHTML(five, { stacked: true })).toBe("");
+    expect(legendHTML(six)).toBe("");
+    expect(legendHTML(six, { stacked: false })).toBe("");
+    expect(legendHTML(null, { stacked: true })).toBe("");
+    const html = legendHTML(six, { stacked: true });
+    expect(html).toContain('<div class="chart-legend">');
+    expect((html.match(/class="chart-swatch"/g) || []).length).toBe(6);
+    expect(html).toContain('style="background:var(--chart-pine-1)"');
+    expect(html).toContain("Band 0");
+    expect(legendHTML([{ key: "only" }], { stacked: true })).toBe("");
+  });
+
+  test("tooltip names series in their colour on the overlay plane", () => {
+    const html = tooltipHTML({
+      x: 42.3,
+      y: 12,
+      title: "18 Dec",
+      rows: [
+        { name: "Agent A", colour: "var(--chart-pine-1)", value: "12" },
+        { name: "Command <x>", colour: "#ff0000", value: "5" },
+      ],
+    });
+    expect(html).toContain('<div class="chart-tooltip" role="tooltip"');
+    expect(html).toContain("left:42.3px;top:12px");
+    expect(html).toContain('<div class="chart-tooltip-title">18 Dec</div>');
+    expect(html).toContain('style="color:var(--chart-pine-1)">Agent A</span>');
+    expect(html).toContain('style="color:var(--muted)">Command &lt;x&gt;</span>');
+    expect(html).toContain('<span class="chart-tooltip-value">12</span>');
+    expect(html).not.toContain("#ff0000");
+    const emptyRows = tooltipHTML({ x: NaN, y: undefined, title: "Empty", rows: [] });
+    expect(emptyRows).toContain("left:0px;top:0px");
+    expect(emptyRows).not.toContain("chart-tooltip-row");
+    expect(tooltipHTML({ title: "No rows", rows: [null] })).toContain("No rows");
+    expect(tooltipHTML()).toContain('class="chart-tooltip"');
+  });
+
+  test("empty state hides the plot and emits no zero line", () => {
+    const defaultHtml = emptyHTML();
+    expect(defaultHtml).toBe('<p class="chart-empty">No cards closed in this range</p>');
+    expect(defaultHtml).not.toContain("<svg");
+    expect(defaultHtml).not.toContain("<line");
+    expect(defaultHtml).not.toContain("baseline");
+    const custom = emptyHTML("Nothing <here>");
+    expect(custom).toBe('<p class="chart-empty">Nothing &lt;here&gt;</p>');
+  });
+
+  test("headline shows the value label sparkline and arrow delta", () => {
+    const html = headlineHTML({
+      label: "p50 delivery",
+      value: "3.2 d",
+      spark: [1, 2, 1.5, 3],
+      delta: "-8%",
+      deltaBetter: true,
+    });
+    expect(html).toContain('<div class="headline">');
+    expect(html).toContain('<div class="headline-label">p50 delivery</div>');
+    expect(html).toContain('<div class="headline-value">3.2 d</div>');
+    expect(html).toContain('<svg class="headline-spark"');
+    expect(html).toContain('height="24"');
+    expect(html).toContain('<path d="M ');
+    expect(html).toContain('stroke="var(--chart-pine-1)"');
+    expect(html).toContain('<div class="headline-delta better">↓ 8%</div>');
+    expect(html).not.toContain("background");
+    expect(html).not.toContain("border-radius");
+
+    const positive = headlineHTML({ label: "Rework", value: "5%", spark: [2, 2], delta: "+12%", deltaBetter: false });
+    expect(positive).toContain('<div class="headline-delta worse">↑ 12%</div>');
+    expect(positive).toContain('<svg class="headline-spark"');
+    const single = headlineHTML({ label: "One", value: "1", spark: [1], delta: 3, deltaBetter: false });
+    expect(single).toContain('<path d=""');
+    expect(single).toContain("↑ 3");
+    expect(headlineHTML({ label: "None", value: "0" })).toContain('class="headline"');
+    expect(headlineHTML({ label: "Array", value: "0", spark: [1, 2], delta: 0 })).toContain("↑ 0");
+  });
+
+  test("range control is a segmented text row with a pine underline on the active option", () => {
+    const html = rangeControlHTML({
+      options: ["7d", "30d", "90d", "All", "Custom"],
+      active: "30d",
+    });
+    expect(html).not.toContain("<select");
+    expect(html).toContain('<div class="chart-range" role="group" aria-label="Range">');
+    expect((html.match(/class="chart-range-option/g) || []).length).toBe(5);
+    expect((html.match(/class="chart-range-option active"/g) || []).length).toBe(1);
+    expect(html).toContain('class="chart-range-option active" data-range="30d" aria-pressed="true">30d</button>');
+    expect(html).toContain('class="chart-range-compare"');
+    expect(html).toContain('aria-pressed="false">Compare with previous period</button>');
+
+    const compared = rangeControlHTML({ options: ["7d", "<30d>"], active: "7d", compare: true });
+    expect(compared).toContain('class="chart-range-compare active" aria-pressed="true"');
+    expect(compared).toContain("&lt;30d&gt;");
+    expect(rangeControlHTML({})).toContain('class="chart-range"');
+    expect(rangeControlHTML()).toContain('class="chart-range"');
+  });
+
+  test("table view renders the same rows as plain table cells", () => {
+    const html = tableHTML({
+      caption: "Runs <n>",
+      columns: ["Day", "Count"],
+      rows: [
+        ["18 Dec", 12],
+        ["<19 Dec>", 9],
+      ],
+    });
+    expect(html).toContain('<table class="chart-table">');
+    expect(html).toContain("<caption>Runs &lt;n&gt;</caption>");
+    expect(html).toContain("<thead><tr><th>Day</th><th>Count</th></tr></thead>");
+    expect(html).toContain("<tbody><tr><td>18 Dec</td><td>12</td></tr><tr><td>&lt;19 Dec&gt;</td><td>9</td></tr></tbody>");
+    const empty = tableHTML({ columns: ["Only"], rows: [] });
+    expect(empty).not.toContain("<caption>");
+    expect(empty).toContain("<tbody></tbody>");
+    expect(tableHTML({ columns: ["A"], rows: [null, ["x"]] })).toContain("<tbody><tr><td>x</td></tr></tbody>");
+    expect(tableHTML()).toContain('<table class="chart-table">');
+  });
+
+  test("crosshair is a quarter-opacity ink rule", () => {
+    expect(crosshairHTML(120, { height: 200 })).toBe(
+      '<line class="chart-crosshair" x1="120" y1="0" x2="120" y2="200" stroke="var(--ink)" stroke-opacity="0.25" stroke-width="1"/>',
+    );
+    expect(crosshairHTML(NaN, { height: 200 })).toBe("");
+    expect(crosshairHTML(10, { height: 0 })).toBe("");
+    expect(crosshairHTML(10, {})).toBe("");
+  });
+});
+
 test("no string returned by charts contains a hex colour", () => {
   const xScale = linearScale([0, 2], [0, 200]);
   const yScale = linearScale([0, 10], [100, 0]);
@@ -504,6 +719,16 @@ test("no string returned by charts contains a hex colour", () => {
     referenceLine({ y: 8, label: "p85 · 3.2 d", scale: yScale, width: 300 }),
     markers([{ x: 1, label: "A", detail: "d" }, { x: 2, label: "B", detail: "e" }], { xScale, height: 100 }),
     directLabels([{ name: "A", colour: "var(--chart-pine-1)", y: 10 }], { height: 100, right: 100 }),
+    chartFrame({ title: "T", subtitle: "S", width: 100, height: 100, body: "" }),
+    gridHTML([0, 5], yScale, { width: 100 }),
+    axisHTML([0, 5], yScale, { width: 100 }),
+    crosshairHTML(10, { height: 100 }),
+    tooltipHTML({ x: 1, y: 2, title: "T", rows: [{ name: "S", colour: "var(--chart-pine-1)", value: "1" }] }),
+    legendHTML([0, 1, 2, 3, 4, 5].map((i) => ({ key: `k${i}`, label: `L${i}`, colour: "var(--chart-pine-1)" })), { stacked: true }),
+    headlineHTML({ label: "L", value: "V", spark: [1, 2, 3], delta: "-8%", deltaBetter: true }),
+    emptyHTML(),
+    tableHTML({ columns: ["A"], rows: [["1"]] }),
+    rangeControlHTML({ options: ["7d", "30d"], active: "7d", compare: true }),
   ];
   for (const out of outputs) expect(String(out)).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
 });

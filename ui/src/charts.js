@@ -150,7 +150,7 @@ export function linearScale([d0, d1], [r0, r1]) {
   };
   return {
     at,
-    ticks: (cap = 4) => niceTicks(d0, d1, cap).map(at),
+    ticks: (cap = 4) => niceTicks(d0, d1, cap),
   };
 }
 
@@ -447,4 +447,123 @@ export function directLabels(labels, { height, minGap = 14, right } = {}) {
   return valid
     .map((label, i) => `<text class="chart-label chart-direct-label" x="${coord(right ?? 0)}" y="${coord(Math.min(height, Math.max(0, ys[i])))}" fill="${label.colour}" text-anchor="end">${esc(label.name)}</text>`)
     .join("");
+}
+
+const safeCoord = (n) => (finiteNumber(n) ? coord(n) : 0);
+
+export function chartFrame({ title, subtitle, ariaLabel, width, height, body } = {}) {
+  const label = esc(ariaLabel || title || "Chart");
+  return `<figure class="chart"><figcaption class="chart-title">${esc(title)}</figcaption><p class="chart-subtitle">${esc(subtitle)}</p><svg class="chart-plot" role="img" aria-label="${label}" viewBox="0 0 ${width} ${height}" tabindex="0">${body ?? ""}</svg></figure>`;
+}
+
+export function gridHTML(ticks, yScale, { width, baseline = true } = {}) {
+  if (!yScale) return "";
+  let out = "";
+  const list = Array.isArray(ticks) ? ticks.slice(0, 4) : [];
+  for (const tick of list) {
+    const y = yScale.at(tick);
+    if (!Number.isFinite(y)) continue;
+    out += `<line class="chart-grid" x1="0" y1="${coord(y)}" x2="${coord(width)}" y2="${coord(y)}" stroke="var(--hairline)" stroke-width="1"/>`;
+  }
+  if (baseline) {
+    const y = yScale.at(0);
+    if (Number.isFinite(y)) {
+      out += `<line class="chart-baseline" x1="0" y1="${coord(y)}" x2="${coord(width)}" y2="${coord(y)}" stroke="var(--ink)" stroke-opacity="0.4" stroke-width="1"/>`;
+    }
+  }
+  return out;
+}
+
+function axisLabel(value) {
+  return Number.isInteger(value) ? formatCount(value) : String(Number(value.toPrecision(6)));
+}
+
+export function axisHTML(ticks, yScale, { width } = {}) {
+  if (!yScale) return "";
+  const list = Array.isArray(ticks) ? ticks.slice(0, 4) : [];
+  let out = "";
+  for (const tick of list) {
+    if (!finiteNumber(tick)) continue;
+    const y = yScale.at(tick);
+    if (!Number.isFinite(y)) continue;
+    out += `<text class="chart-label" x="-8" y="${coord(y)}" text-anchor="end" dominant-baseline="middle" fill="var(--muted)">${esc(axisLabel(tick))}</text>`;
+  }
+  return out;
+}
+
+export function crosshairHTML(x, { height } = {}) {
+  if (!finiteNumber(x) || !finiteNumber(height) || height <= 0) return "";
+  return `<line class="chart-crosshair" x1="${coord(x)}" y1="0" x2="${coord(x)}" y2="${coord(height)}" stroke="var(--ink)" stroke-opacity="0.25" stroke-width="1"/>`;
+}
+
+export function tooltipHTML({ x, y, title, rows } = {}) {
+  const list = Array.isArray(rows) ? rows : [];
+  const rowHtml = list
+    .filter((row) => row && typeof row === "object")
+    .map((row) => `<div class="chart-tooltip-row"><span class="chart-tooltip-name" style="color:${colourToken(row.colour)}">${esc(row.name)}</span><span class="chart-tooltip-value">${esc(row.value)}</span></div>`)
+    .join("");
+  return `<div class="chart-tooltip" role="tooltip" style="left:${safeCoord(x)}px;top:${safeCoord(y)}px"><div class="chart-tooltip-title">${esc(title)}</div>${rowHtml}</div>`;
+}
+
+export function legendHTML(series, { stacked = false } = {}) {
+  const list = Array.isArray(series) ? series : [];
+  if (!stacked || list.length <= 5) return "";
+  const items = list
+    .map((item) => {
+      const colour = colourToken(item && item.colour);
+      return `<span class="chart-legend-item"><span class="chart-swatch" style="background:${colour}"></span>${esc(item && (item.label ?? item.key))}</span>`;
+    })
+    .join("");
+  return `<div class="chart-legend">${items}</div>`;
+}
+
+function sparklineSVG(spark) {
+  const values = Array.isArray(spark) ? spark.filter(finiteNumber) : [];
+  let d = "";
+  if (values.length > 1) {
+    const min = Math.min(...values);
+    const max = Math.max(...values);
+    const span = max - min;
+    const points = values.map((value, i) => ({
+      x: (i / (values.length - 1)) * 60 + 2,
+      y: span === 0 ? 12 : 20 - ((value - min) / span) * 16,
+    }));
+    d = monotonePath(points);
+  }
+  return `<svg class="headline-spark" viewBox="0 0 64 24" width="64" height="24" aria-hidden="true"><path d="${d}" fill="none" stroke="var(--chart-pine-1)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+}
+
+export function headlineHTML({ label, value, spark, delta, deltaBetter } = {}) {
+  const text = String(delta ?? "").trim();
+  const arrow = text.startsWith("-") ? "↓" : "↑";
+  const deltaText = text.replace(/^[+-]\s*/, "");
+  const deltaClass = deltaBetter ? "better" : "worse";
+  return `<div class="headline"><div class="headline-label">${esc(label)}</div><div class="headline-value">${esc(value)}</div>${sparklineSVG(spark)}<div class="headline-delta ${deltaClass}">${arrow} ${esc(deltaText)}</div></div>`;
+}
+
+export function emptyHTML(message = "No cards closed in this range") {
+  return `<p class="chart-empty">${esc(message)}</p>`;
+}
+
+export function tableHTML({ columns, rows, caption } = {}) {
+  const cols = Array.isArray(columns) ? columns : [];
+  const head = `<thead><tr>${cols.map((column) => `<th>${esc(column)}</th>`).join("")}</tr></thead>`;
+  const body = (Array.isArray(rows) ? rows : [])
+    .filter((row) => Array.isArray(row))
+    .map((row) => `<tr>${row.map((cell) => `<td>${esc(cell)}</td>`).join("")}</tr>`)
+    .join("");
+  const cap = caption ? `<caption>${esc(caption)}</caption>` : "";
+  return `<table class="chart-table">${cap}${head}<tbody>${body}</tbody></table>`;
+}
+
+export function rangeControlHTML({ options, active, compare = false } = {}) {
+  const list = Array.isArray(options) ? options : [];
+  const items = list
+    .map((option) => {
+      const isActive = String(option) === String(active);
+      return `<button type="button" class="chart-range-option${isActive ? " active" : ""}" data-range="${esc(option)}" aria-pressed="${isActive}">${esc(option)}</button>`;
+    })
+    .join("");
+  const toggleClass = `chart-range-compare${compare ? " active" : ""}`;
+  return `<div class="chart-range" role="group" aria-label="Range">${items}<button type="button" class="${toggleClass}" aria-pressed="${compare}">Compare with previous period</button></div>`;
 }
