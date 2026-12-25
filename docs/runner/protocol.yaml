@@ -138,9 +138,9 @@ sync:
       description: |
         How the run ended; sent once. `ok` when Pi settled normally; `unavailable` when Pi's
         last assistant message stopped with an error and the error names a model-gateway
-        transport failure; `stuck` when Pi was aborted, its last assistant message stopped with
-        any other error, it refused the prompt, could not start, exited before settling, or
-        the run was cancelled. After the ack the runner shuts Pi down and closes the connection.
+        transport or billing/quota gateway failure; `stuck` when Pi was aborted, its last
+        assistant message stopped with any other error, it refused the prompt, could not start,
+        exited before settling, or the run was cancelled. After the ack the runner shuts Pi down and closes the connection.
       payload:
         type: object
         required: [outcome, summary]

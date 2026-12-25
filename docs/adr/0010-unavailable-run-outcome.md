@@ -11,7 +11,9 @@ backoff.
 When the model gateway refused connections, Pi's last assistant message stopped with an error
 naming the transport failure. The runner reported `stuck`, so `cards.Complete` counted an
 attempt, moved the card against its escalation ladder and could fail it. Nothing was wrong with
-the card or its workspace.
+the card or its workspace. The same holds when the gateway refuses to serve the attempt for
+billing or quota reasons (HTTP 402/429, `insufficient_balance`, exceeded monthly quota): the
+gateway "would not answer", which is not a card defect.
 
 The run outcome crosses the runner protocol, the store's `runs` table and the API/UI, so adding a
 fourth value is hard to reverse once clients and stored rows depend on it. Retrying also needs a
@@ -20,9 +22,10 @@ pace that does not let several cards in one project hammer the same gateway.
 ## Decision
 
 - The runner classifies a model-gateway failure in one pure function: the last assistant message
-  with `stopReason: "error"` and an `errorMessage` naming a transport token or HTTP
-  502/503/504/529 is `unavailable` with the same summary; every other error and the agent's own
-  `{"outcome":"stuck"}` stay `stuck`.
+  with `stopReason: "error"` and an `errorMessage` naming a transport token, HTTP
+  402/429/502/503/504/529, or a billing/quota phrase (`insufficient_balance`,
+  `insufficient balance`, `exceeded your monthly quota`) is `unavailable` with the same summary;
+  every other error and the agent's own `{"outcome":"stuck"}` stay `stuck`.
 - `unavailable` is a first-class run outcome in the runner protocol, `runs.outcome` (migration
   10), OpenAPI run descriptions and the UI run mark.
 - An `unavailable` run counts no attempt, does not fail the card, does not climb the escalation

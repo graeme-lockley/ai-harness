@@ -350,7 +350,7 @@ allows):
 | `failed` | card marked failed |
 | `restart` | failed card restarted |
 | `answer` | human step answered (outcome and note; facts changes are a `facts` event) |
-| `run` | action/gate/publish/land attempt dispatched, finished or interrupted, with outcome (`ok`, `stuck`, `interrupted` or `unavailable`; `unavailable` is a model-gateway failure that is retried without counting an attempt) |
+| `run` | action/gate/publish/land attempt dispatched, finished or interrupted, with outcome (`ok`, `stuck`, `interrupted` or `unavailable`; `unavailable` is a model-gateway transport failure, HTTP 402/429/502/503/504/529, or provider billing/quota refusal that is retried without counting an attempt) |
 | `facts` | facts map changed, with the source (`run`, `answer` or `restart`) and the keys written, never values |
 | `content` | harvest or `card edit` changed stored content (hash or revision id, not necessarily full body) |
 | `reorder` | card reordered within its sub-column |
