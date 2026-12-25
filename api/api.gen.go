@@ -433,6 +433,33 @@ func (e ProjectState) Valid() bool {
 	}
 }
 
+// Defines values for ReportEventKind.
+const (
+	ReportEventKindAnswer     ReportEventKind = "answer"
+	ReportEventKindFailed     ReportEventKind = "failed"
+	ReportEventKindRestart    ReportEventKind = "restart"
+	ReportEventKindRework     ReportEventKind = "rework"
+	ReportEventKindTransition ReportEventKind = "transition"
+)
+
+// Valid indicates whether the value is a known member of the ReportEventKind enum.
+func (e ReportEventKind) Valid() bool {
+	switch e {
+	case ReportEventKindAnswer:
+		return true
+	case ReportEventKindFailed:
+		return true
+	case ReportEventKindRestart:
+		return true
+	case ReportEventKindRework:
+		return true
+	case ReportEventKindTransition:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RunLogReadFormat.
 const (
 	RunLogReadFormatText       RunLogReadFormat = "text"
@@ -1353,6 +1380,100 @@ type ProjectSessionStatus struct {
 	StartedAt string `json:"started_at,omitempty"`
 }
 
+// Report A board's card history for a half-open date window.
+type Report struct {
+	// Cards Cards included by the window; always an array
+	Cards []ReportCard `json:"cards"`
+
+	// Columns The board's currently defined column ids in declared order; always an array
+	Columns []string `json:"columns"`
+
+	// From RFC 3339 inclusive start of the window, echoed in UTC
+	From string `json:"from"`
+
+	// To RFC 3339 exclusive end of the window, echoed in UTC
+	To string `json:"to"`
+}
+
+// ReportCard defines model for ReportCard.
+type ReportCard struct {
+	// Column The card's stored column id, even when that column is no longer defined
+	Column string `json:"column"`
+
+	// CreatedAt RFC 3339
+	CreatedAt string `json:"created_at"`
+
+	// Estimate Template field `estimate` from the card's fields; empty when absent or not a string
+	Estimate string `json:"estimate"`
+
+	// Events Reportable events inside the window in time order; always an array
+	Events []ReportEvent `json:"events"`
+	Id     string        `json:"id"`
+
+	// Kind Template field `kind` from the card's fields; empty when absent or not a string
+	Kind string `json:"kind"`
+
+	// Priority Card priority
+	Priority string `json:"priority"`
+
+	// Runs Runs started inside the window in time order; always an array
+	Runs []ReportRun `json:"runs"`
+
+	// SubColumn The card's stored sub-column, or null in a holding column
+	SubColumn *string `json:"sub_column"`
+	Title     string  `json:"title"`
+}
+
+// ReportEvent One reportable card event, projected from its stored detail without unknown keys.
+type ReportEvent struct {
+	// At RFC 3339
+	At string `json:"at"`
+
+	// Column Column named by a rework, failed, restart or answer event
+	Column string `json:"column,omitempty"`
+
+	// From Transition origin column
+	From string `json:"from,omitempty"`
+
+	// FromSubColumn Transition or restart origin sub-column
+	FromSubColumn string          `json:"from_sub_column,omitempty"`
+	Kind          ReportEventKind `json:"kind"`
+
+	// Pass Answer outcome as a boolean; absent unless the answer outcome was `pass` or `fail`
+	Pass *bool `json:"pass,omitempty"`
+
+	// SubColumn Transition destination sub-column
+	SubColumn string `json:"sub_column,omitempty"`
+
+	// To Transition, rework or restart destination column
+	To string `json:"to,omitempty"`
+}
+
+// ReportEventKind defines model for ReportEvent.Kind.
+type ReportEventKind string
+
+// ReportRun One run of a card started inside the window, without summary, log, transcript or exit code.
+type ReportRun struct {
+	Attempt int    `json:"attempt"`
+	Column  string `json:"column"`
+
+	// EndedAt RFC 3339; empty while the run is in flight
+	EndedAt string `json:"ended_at"`
+
+	// Kind Run kind
+	Kind string `json:"kind"`
+
+	// Model Agent model (`provider/id`); empty for command runs and gates
+	Model string `json:"model"`
+
+	// Outcome `ok`, `stuck`, `interrupted` or `unavailable`; empty while the run is in flight
+	Outcome string `json:"outcome"`
+
+	// StartedAt RFC 3339
+	StartedAt string `json:"started_at"`
+	Step      string `json:"step"`
+}
+
 // RunLogRead defines model for RunLogRead.
 type RunLogRead struct {
 	// Card Card GUID
@@ -1625,6 +1746,21 @@ type ReadRunLogParams struct {
 
 // ReadRunLogParamsFormat defines parameters for ReadRunLog.
 type ReadRunLogParamsFormat string
+
+// GetReportParams defines parameters for GetReport.
+type GetReportParams struct {
+	// Project The served project (`owner/repo`)
+	Project string `form:"project" json:"project"`
+
+	// Board Board id on that project
+	Board string `form:"board" json:"board"`
+
+	// From RFC 3339 inclusive start of the window; default 30 days before `to`
+	From string `form:"from,omitempty" json:"from,omitempty"`
+
+	// To RFC 3339 exclusive end of the window; default now
+	To string `form:"to,omitempty" json:"to,omitempty"`
+}
 
 // GetSessionParams defines parameters for GetSession.
 type GetSessionParams struct {
@@ -2106,6 +2242,18 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /projects (the `AddProject` operationId).
 	AddProject(ctx context.Context, body AddProjectJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetReport Board card history for a date window
+	//
+	// Read-only report of the cards on a board that had a reportable event inside
+	// `[from, to)` or were not closed at `from`. Each card carries only its reportable
+	// events (`transition`, `rework`, `failed`, `restart`, `answer`) and runs whose
+	// `started_at` is inside the window; card bodies, run summaries, logs, transcripts
+	// and exit codes are never returned. `from` and `to` are RFC 3339 timestamps echoed
+	// in UTC; defaults are the last 30 days ending now. `from` must be before `to`.
+	//
+	// Corresponds with GET /report (the `GetReport` operationId).
+	GetReport(ctx context.Context, params *GetReportParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetSession One project's session status
 	//
@@ -2795,6 +2943,28 @@ func (c *Client) AddProjectWithBody(ctx context.Context, contentType string, bod
 // Corresponds with POST /projects (the `AddProject` operationId).
 func (c *Client) AddProject(ctx context.Context, body AddProjectJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewAddProjectRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetReport Board card history for a date window
+//
+// Read-only report of the cards on a board that had a reportable event inside
+// `[from, to)` or were not closed at `from`. Each card carries only its reportable
+// events (`transition`, `rework`, `failed`, `restart`, `answer`) and runs whose
+// `started_at` is inside the window; card bodies, run summaries, logs, transcripts
+// and exit codes are never returned. `from` and `to` are RFC 3339 timestamps echoed
+// in UTC; defaults are the last 30 days ending now. `from` must be before `to`.
+//
+// Corresponds with GET /report (the `GetReport` operationId).
+func (c *Client) GetReport(ctx context.Context, params *GetReportParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetReportRequest(c.Server, params)
 	if err != nil {
 		return nil, err
 	}
@@ -3839,6 +4009,80 @@ func NewAddProjectRequestWithBody(server string, contentType string, body io.Rea
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewGetReportRequest constructs an http.Request for the GetReport method
+func NewGetReportRequest(server string, params *GetReportParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/report"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "project", params.Project, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "board", params.Board, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "from", params.From, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "to", params.To, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
 
 	return req, nil
 }
@@ -4890,6 +5134,20 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /projects (the `AddProject` operationId).
 	AddProjectWithResponse(ctx context.Context, body AddProjectJSONRequestBody, reqEditors ...RequestEditorFn) (*AddProjectResponse, error)
+
+	// GetReportWithResponse Board card history for a date window
+	//
+	// Read-only report of the cards on a board that had a reportable event inside
+	// `[from, to)` or were not closed at `from`. Each card carries only its reportable
+	// events (`transition`, `rework`, `failed`, `restart`, `answer`) and runs whose
+	// `started_at` is inside the window; card bodies, run summaries, logs, transcripts
+	// and exit codes are never returned. `from` and `to` are RFC 3339 timestamps echoed
+	// in UTC; defaults are the last 30 days ending now. `from` must be before `to`.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /report (the `GetReport` operationId).
+	GetReportWithResponse(ctx context.Context, params *GetReportParams, reqEditors ...RequestEditorFn) (*GetReportResponse, error)
 
 	// GetSessionWithResponse One project's session status
 	//
@@ -6332,6 +6590,96 @@ func (r AddProjectResponse) ContentType() string {
 	return ""
 }
 
+type GetReportResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Report
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetReportResponse) GetJSON200() *Report {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r GetReportResponse) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetReportResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetReportResponse) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r GetReportResponse) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r GetReportResponse) GetJSON500() *Error {
+	return r.JSON500
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r GetReportResponse) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r GetReportResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetReportResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetReportResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetReportResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetReportResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetSessionResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -7709,6 +8057,26 @@ func (c *ClientWithResponses) AddProjectWithResponse(ctx context.Context, body A
 	return ParseAddProjectResponse(rsp)
 }
 
+// GetReportWithResponse Board card history for a date window
+//
+// Read-only report of the cards on a board that had a reportable event inside
+// `[from, to)` or were not closed at `from`. Each card carries only its reportable
+// events (`transition`, `rework`, `failed`, `restart`, `answer`) and runs whose
+// `started_at` is inside the window; card bodies, run summaries, logs, transcripts
+// and exit codes are never returned. `from` and `to` are RFC 3339 timestamps echoed
+// in UTC; defaults are the last 30 days ending now. `from` must be before `to`.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /report (the `GetReport` operationId).
+func (c *ClientWithResponses) GetReportWithResponse(ctx context.Context, params *GetReportParams, reqEditors ...RequestEditorFn) (*GetReportResponse, error) {
+	rsp, err := c.GetReport(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetReportResponse(rsp)
+}
+
 // GetSessionWithResponse One project's session status
 //
 // The status of the served project's session: whether Pi is live and busy, the model
@@ -8988,6 +9356,81 @@ func ParseAddProjectResponse(rsp *http.Response) (*AddProjectResponse, error) {
 			return nil, err
 		}
 		response.JSON502 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetReportResponse parses an HTTP response from a GetReportWithResponse call
+func ParseGetReportResponse(rsp *http.Response) (*GetReportResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetReportResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Report
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
 		var dest Error

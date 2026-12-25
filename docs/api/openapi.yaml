@@ -22,6 +22,8 @@ tags:
     description: Project registration
   - name: boards
     description: Board snapshots
+  - name: reports
+    description: Board card history reports
   - name: cards
     description: Creating, reading and submitting cards
   - name: agents
@@ -163,6 +165,89 @@ paths:
                 $ref: "#/components/schemas/BoardsSnapshot"
         "404":
           description: "`unknown_project` or `unknown_board` — a filter names nothing served"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "`store_unavailable`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /report:
+    get:
+      tags: [reports]
+      operationId: getReport
+      summary: Board card history for a date window
+      description: |
+        Read-only report of the cards on a board that had a reportable event inside
+        `[from, to)` or were not closed at `from`. Each card carries only its reportable
+        events (`transition`, `rework`, `failed`, `restart`, `answer`) and runs whose
+        `started_at` is inside the window; card bodies, run summaries, logs, transcripts
+        and exit codes are never returned. `from` and `to` are RFC 3339 timestamps echoed
+        in UTC; defaults are the last 30 days ending now. `from` must be before `to`.
+      parameters:
+        - name: project
+          in: query
+          required: true
+          description: The served project (`owner/repo`)
+          schema:
+            type: string
+        - name: board
+          in: query
+          required: true
+          description: Board id on that project
+          schema:
+            type: string
+        - name: from
+          in: query
+          required: false
+          description: RFC 3339 inclusive start of the window; default 30 days before `to`
+          schema:
+            type: string
+        - name: to
+          in: query
+          required: false
+          description: RFC 3339 exclusive end of the window; default now
+          schema:
+            type: string
+      responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Report"
+        "400":
+          description: "`invalid_request` — missing or blank `project`/`board`, bad `from`/`to`, or `from` is not before `to`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "`unknown_project` or `unknown_board` — not served"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "`ambiguous_board` (name the project) or `invalid_board` (the board has errors)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: "`internal`"
           content:
             application/json:
               schema:
@@ -2039,6 +2124,127 @@ components:
           additionalProperties:
             type: string
           description: Facts to merge into the card
+
+    Report:
+      type: object
+      description: A board's card history for a half-open date window.
+      required: [from, to, columns, cards]
+      properties:
+        from:
+          type: string
+          description: RFC 3339 inclusive start of the window, echoed in UTC
+        to:
+          type: string
+          description: RFC 3339 exclusive end of the window, echoed in UTC
+        columns:
+          type: array
+          items:
+            type: string
+          description: The board's currently defined column ids in declared order; always an array
+        cards:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReportCard"
+          description: Cards included by the window; always an array
+
+    ReportCard:
+      type: object
+      required: [id, title, kind, estimate, priority, column, sub_column, created_at, events, runs]
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        kind:
+          type: string
+          description: Template field `kind` from the card's fields; empty when absent or not a string
+        estimate:
+          type: string
+          description: Template field `estimate` from the card's fields; empty when absent or not a string
+        priority:
+          type: string
+          description: Card priority
+        column:
+          type: string
+          description: The card's stored column id, even when that column is no longer defined
+        sub_column:
+          type: string
+          nullable: true
+          x-go-type-skip-optional-pointer: false
+          description: The card's stored sub-column, or null in a holding column
+        created_at:
+          type: string
+          description: RFC 3339
+        events:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReportEvent"
+          description: Reportable events inside the window in time order; always an array
+        runs:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReportRun"
+          description: Runs started inside the window in time order; always an array
+
+    ReportEvent:
+      type: object
+      description: One reportable card event, projected from its stored detail without unknown keys.
+      required: [kind, at]
+      properties:
+        kind:
+          type: string
+          enum: [transition, rework, failed, restart, answer]
+        at:
+          type: string
+          description: RFC 3339
+        from:
+          type: string
+          description: Transition origin column
+        from_sub_column:
+          type: string
+          description: Transition or restart origin sub-column
+        to:
+          type: string
+          description: Transition, rework or restart destination column
+        sub_column:
+          type: string
+          description: Transition destination sub-column
+        column:
+          type: string
+          description: Column named by a rework, failed, restart or answer event
+        pass:
+          type: boolean
+          nullable: true
+          x-go-type-skip-optional-pointer: false
+          x-omitempty: true
+          description: Answer outcome as a boolean; absent unless the answer outcome was `pass` or `fail`
+
+    ReportRun:
+      type: object
+      description: One run of a card started inside the window, without summary, log, transcript or exit code.
+      required: [column, step, kind, attempt, outcome, model, started_at, ended_at]
+      properties:
+        column:
+          type: string
+        step:
+          type: string
+        kind:
+          type: string
+          description: Run kind
+        attempt:
+          type: integer
+        outcome:
+          type: string
+          description: "`ok`, `stuck`, `interrupted` or `unavailable`; empty while the run is in flight"
+        model:
+          type: string
+          description: Agent model (`provider/id`); empty for command runs and gates
+        started_at:
+          type: string
+          description: RFC 3339
+        ended_at:
+          type: string
+          description: RFC 3339; empty while the run is in flight
 
     Card:
       type: object
