@@ -30,7 +30,7 @@ import { anchoredScroll, clampZoom, fitZoom, loadZoom, saveZoom, stepZoom, wheel
 import { NAV_SIZE, clickScroll, contentBounds, defaultNavigator, dragScroll, loadNavigator, navigatorSVG, navigatorToggleHTML, panBy, saveNavigator, viewportRect, wholeBoardVisible } from "./navigator";
 import { CLOSED_ID, closeTab as closeTabModel, openTab, panelTabs, reorderTabs, restoreTabs, tabKind, tabModel, tabStripHTML, tabsToIds, touchMru } from "./tabs";
 import { closedBodyHTML, closedCount, closedShellHTML } from "./closed";
-import { defaultTreeState, toggleExpand, setChildren, setLoading, defaultChangesState, filesBodyHTML, filesShellHTML } from "./files";
+import { defaultTreeState, expandDir, toggleExpand, setChildren, setLoading, defaultChangesState, filesBodyHTML, filesShellHTML } from "./files";
 import { defaultTabState, extOf, fileTabHTML, isRasterImage, languageFor, modeFor, tabReduce } from "./filetab";
 import { matchAndSort, quickopenHTML, rank, walk } from "./quickopen";
 import { makeEditor, editorKind } from "./editor";
@@ -39,7 +39,8 @@ import { chatUserHTML, composerMode, historyPush, historyRecall, loadDraft, mess
 import { chatModelOptionsHTML, chatModelState } from "./chatmodel";
 import { liveElapsed, liveTurnHTML, turnHTML, turnsOf } from "./turns";
 import { linkifyCardIds } from "./links";
-import { filePathFromHref } from "./filelinks";
+import { dirPathFromHref, filePathFromHref } from "./filelinks";
+import { dirAncestors } from "./mdlinks";
 import { loadLogView, logViewBodyHTML, logViewToggleHTML, saveLogView } from "./logview";
 import { sessionModels, sessionSeatState, sessionViewModel, streamEntry } from "./session";
 import { contextFromMentions, mentionCandidates, mentionChipHTML, mentionToken, parseMentions } from "./mentions";
@@ -1233,6 +1234,41 @@ async function openFilesTab() {
   activateTab("files");
   if (!state.treeState.children[""]) await loadInitialTree();
   if (state.changesState.active) loadDiffs();
+}
+
+// openDirTab shows the Files tree, clears a hidden filter or Changes view, loads and expands
+// every ancestor down to dirPath, and reveals its row. A failed ancestor fetch records the
+// tree error, clears loading and stops without throwing.
+async function openDirTab(dirPath) {
+  state.treeState = { ...state.treeState, filter: "" };
+  state.changesState = { ...state.changesState, active: false };
+  const filter = $("files-tab").querySelector(".files-filter-input");
+  if (filter) filter.value = "";
+  await openFilesTab();
+  for (const dir of dirAncestors(dirPath)) {
+    if (!state.treeState.children[dir]) {
+      state.treeState = setLoading(state.treeState, dir, true);
+      renderFilesTab();
+      try {
+        const res = await apiTree(state.project, dir);
+        state.treeState = setChildren(state.treeState, dir, res?.entries || []);
+      } catch (err) {
+        state.treeState = { ...state.treeState, error: err.message };
+        state.treeState = setLoading(state.treeState, dir, false);
+        renderFilesTab();
+        return;
+      }
+    }
+    state.treeState = expandDir(state.treeState, dir);
+  }
+  renderFilesTab();
+  if (!dirPath) return;
+  for (const row of $("files-tab").querySelectorAll(".tree-node")) {
+    if (row.dataset.path === dirPath) {
+      row.scrollIntoView({ block: "nearest" });
+      break;
+    }
+  }
 }
 
 async function openFileTab(filePath) {
@@ -3357,6 +3393,17 @@ $("panel-toggle").innerHTML = icon("panel-left");
 
 // Delegated click handler for links and chips opening cards and files
 document.addEventListener("click", async (e) => {
+  const dirLink = e.target.closest('a[href^="#dir/"]');
+  if (dirLink) {
+    e.preventDefault();
+    const dir = dirPathFromHref(dirLink.getAttribute("href") || "");
+    if (dir !== null) {
+      closeColumnInfo();
+      await openDirTab(dir);
+    }
+    return;
+  }
+
   const fileLink = e.target.closest('a[href^="#file/"]');
   if (fileLink) {
     e.preventDefault();

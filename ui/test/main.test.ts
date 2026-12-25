@@ -26,6 +26,7 @@ const ACTIVE_CARD = cardFixture(ACTIVE, "Build the Closed tab", "build", "ready"
 let activeCard = ACTIVE_CARD;
 let cardGate: Promise<void> | null = null;
 let cardFailure: string | null = null;
+let treeFailureDir: string | null = null;
 let saveReply: { status: number; error: { code: string; message: string } } | null = null;
 const saveRequests: { content: string; revision?: number }[] = [];
 const ACTIVE_REF = { id: ACTIVE, title: ACTIVE_CARD.title, priority: "normal" };
@@ -161,7 +162,7 @@ const route = (path: string): unknown => {
         version: "v1",
         binary: false,
         truncated: false,
-        content: "# Title\n\n```mermaid\ngraph TD\n  A-->B\n```\n",
+        content: "# Title\n\n[docs](docs/README.md)\n\n```mermaid\ngraph TD\n  A-->B\n```\n",
       };
     }
     if (filePath === "docs/README.md") {
@@ -294,6 +295,12 @@ beforeAll(async () => {
     requests.push(path);
     if (abortFailure && path.startsWith("/api/session/abort")) {
       return Response.json({ error: { code: "abort_failed", message: abortFailure } }, { status: 500 });
+    }
+    if (treeFailureDir !== null && path.startsWith("/api/session/tree")) {
+      const dir = new URLSearchParams(path.split("?")[1] || "").get("path") || "";
+      if (dir === treeFailureDir) {
+        return Response.json({ error: { code: "tree_failed", message: "tree offline" } }, { status: 500 });
+      }
     }
     if (path === `/api/cards/${ACTIVE}`) {
       if (cardGate) await cardGate;
@@ -1742,6 +1749,111 @@ describe("project panel wiring", () => {
       await closeLeftoverTabs();
       await clickTab("chat");
     }
+  });
+
+  test("a relative directory link opens Files, explores ancestors and reveals the directory row", async () => {
+    const scrolled: { path?: string; block?: string }[] = [];
+    const proto = Element.prototype as any;
+    const original = proto.scrollIntoView;
+    proto.scrollIntoView = function (this: HTMLElement, opts?: { block?: string }) {
+      scrolled.push({ path: this.dataset.path, block: opts?.block });
+    };
+    try {
+      await closeLeftoverTabs();
+      await clickTab("chat");
+      const select = $("board-select") as HTMLSelectElement;
+      select.value = "0";
+      select.dispatchEvent(new Event("change"));
+      await settle();
+      await clickTab("files");
+      (document.querySelector('#files-tab .tree-node[data-path="README.md"]') as HTMLElement).click();
+      await settle();
+      expect(selected()).toEqual(["README.md"]);
+      await clickLink('a[href="#file/docs/README.md"]');
+      expect(selected()).toEqual(["docs/README.md"]);
+
+      await clickTab("files");
+      const filter = $("files-tab").querySelector(".files-filter-input") as HTMLInputElement;
+      filter.value = "zzz";
+      filter.dispatchEvent(new Event("input"));
+      await settle();
+      ($("files-tab").querySelector('.files-toggle-btn[data-view="changes"]') as HTMLElement).click();
+      await settle();
+      expect($("files-tab").querySelector(".changes-view")).not.toBeNull();
+      await clickTab("docs/README.md");
+
+      const treeCalls = (dir: string) =>
+        requests.filter(
+          (r) =>
+            r.startsWith("/api/session/tree") &&
+            (new URLSearchParams(r.split("?")[1] || "").get("path") || "") === dir,
+        ).length;
+      const docsBefore = treeCalls("docs");
+      const apiBefore = treeCalls("docs/api");
+      await clickLink('a[href="#dir/docs/api"]');
+      expect(selected()).toEqual(["files"]);
+      expect(shown()).toEqual(["files-tab"]);
+      expect(tabIdsInStrip().filter((id) => id === "files")).toHaveLength(1);
+      expect(treeCalls("docs")).toBe(docsBefore + 1);
+      expect(treeCalls("docs/api")).toBe(apiBefore + 1);
+      expect(($("files-tab").querySelector(".files-filter-input") as HTMLInputElement).value).toBe("");
+      expect($("files-tab").querySelector(".changes-view")).toBeNull();
+      expect($("files-tab").querySelector('.tree-node[data-path="docs/README.md"]')).not.toBeNull();
+      expect($("files-tab").querySelector('.tree-node[data-path="docs/api"]')).not.toBeNull();
+      expect(scrolled.at(-1)).toEqual({ path: "docs/api", block: "nearest" });
+
+      await clickTab("docs/README.md");
+      const beforeRetry = requests.filter((r) => r.startsWith("/api/session/tree")).length;
+      await clickLink('a[href="#dir/docs/api"]');
+      expect(requests.filter((r) => r.startsWith("/api/session/tree")).length).toBe(beforeRetry);
+      expect(selected()).toEqual(["files"]);
+      expect(scrolled.at(-1)).toEqual({ path: "docs/api", block: "nearest" });
+    } finally {
+      if (original === undefined) delete proto.scrollIntoView;
+      else proto.scrollIntoView = original;
+      await closeLeftoverTabs();
+      await clickTab("chat");
+    }
+  });
+
+  test("directory link failure leaves no spinner and shows the tree error", async () => {
+    await closeLeftoverTabs();
+    await clickTab("chat");
+    const select = $("board-select") as HTMLSelectElement;
+    select.value = "0";
+    select.dispatchEvent(new Event("change"));
+    await settle();
+    await openDocReadme();
+    treeFailureDir = "docs/api";
+    try {
+      await clickLink('a[href="#dir/docs/api"]');
+      expect(selected()).toEqual(["files"]);
+      expect(shown()).toEqual(["files-tab"]);
+      expect($("files-tab").querySelector(".spinner")).toBeNull();
+      expect($("files-tab").querySelector('.tree-node[data-path="docs/api"]')).not.toBeNull();
+      expect(!!$("files-tab").querySelector('.tree-node[data-path="docs/api/README.md"]')).toBe(false);
+    } finally {
+      treeFailureDir = null;
+      await closeLeftoverTabs();
+      await clickTab("chat");
+    }
+  });
+
+  test("a #dir/ traversal href opens nothing", async () => {
+    await closeLeftoverTabs();
+    await clickTab("chat");
+    await openDocReadme();
+    const before = requests.filter((r) => r.startsWith("/api/session/tree") || r.startsWith("/api/session/file")).length;
+    const bad = document.createElement("a");
+    bad.setAttribute("href", "#dir/..%2Fsecrets");
+    $("file-tab").appendChild(bad);
+    bad.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    await settle();
+    expect(requests.filter((r) => r.startsWith("/api/session/tree") || r.startsWith("/api/session/file")).length).toBe(before);
+    expect(shown()).toEqual(["file-tab"]);
+    expect(selected()).toEqual(["docs/README.md"]);
+    await closeLeftoverTabs();
+    await clickTab("chat");
   });
 });
 

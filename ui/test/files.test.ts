@@ -3,6 +3,7 @@ import {
   changesHTML,
   defaultChangesState,
   defaultTreeState,
+  expandDir,
   filesBodyHTML,
   filesShellHTML,
   filtered,
@@ -170,5 +171,19 @@ describe("Files tab frame", () => {
     expect(shown).not.toContain("main.go");
     expect(filesBodyHTML()).toContain("No files");
     expect(filesBodyHTML({ view: "changes" })).toBe(`<div class="changes-view">${changesHTML(defaultChangesState())}</div>`);
+  });
+});
+
+describe("expandDir", () => {
+  test("marks a directory expanded without toggling or touching children", () => {
+    const children = { docs: [{ name: "a.md", path: "docs/a.md", kind: "file" }] };
+    const base = { ...defaultTreeState(), children };
+    const expanded = expandDir(base, "docs");
+    expect(expanded.expanded.docs).toBe(true);
+    expect(expanded.children).toBe(children);
+    expect(expanded.loading).toBe(base.loading);
+    expect(expandDir(expanded, "docs").expanded.docs).toBe(true);
+    expect(base.expanded.docs).toBeUndefined();
+    expect(expandDir(undefined, "docs").expanded.docs).toBe(true);
   });
 });

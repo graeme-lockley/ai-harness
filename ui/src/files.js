@@ -74,6 +74,18 @@ export function toggleExpand(state = defaultTreeState(), path) {
   };
 }
 
+// expandDir returns a new treeState with path expanded without toggling, loading or touching
+// children, so opening a directory link never closes an already-expanded directory.
+export function expandDir(state = defaultTreeState(), path) {
+  return {
+    ...state,
+    expanded: {
+      ...state.expanded,
+      [path]: true,
+    },
+  };
+}
+
 // setChildren updates children and clears loading for path.
 export function setChildren(state = defaultTreeState(), path, entries = []) {
   return {
