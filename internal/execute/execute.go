@@ -445,6 +445,9 @@ func ChildEnv(env []string) []string {
 	return append(kept, env...)
 }
 
+// summaryLines is how many trailing log lines a failed command reports as its summary.
+const summaryLines = 15
+
 // runCommand runs a command job with `sh -c`, reporting false when ctx ended first.
 func (e *Executor) runCommand(ctx context.Context, job Job, logf io.Writer, env []string, res *Result) bool {
 	tctx, cancel := context.WithTimeout(ctx, job.Timeout)
@@ -472,11 +475,31 @@ func (e *Executor) runCommand(ctx context.Context, job Job, logf io.Writer, env 
 		fmt.Fprintf(logf, "harness: %s\n", res.Summary)
 	case errors.As(err, &exit):
 		res.ExitCode = exit.ExitCode()
+		res.Summary = lastLines(job.Log, summaryLines)
 	default:
 		res.Summary = err.Error()
 		fmt.Fprintf(logf, "harness: %v\n", err)
 	}
 	return true
+}
+
+// lastLines returns the last n trimmed non-empty lines of the file at path, joined with newlines,
+// or "" when the file has none or cannot be read.
+func lastLines(path string, n int) string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	var lines []string
+	for _, line := range strings.Split(string(data), "\n") {
+		if t := strings.TrimSpace(line); t != "" {
+			lines = append(lines, t)
+		}
+	}
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.Join(lines, "\n")
 }
 
 // prepare makes the workspace ready for a run: cloned, `.harness/` excluded from git and

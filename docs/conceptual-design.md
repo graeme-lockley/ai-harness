@@ -738,7 +738,9 @@ A column whose work is deterministic does not need an agent:
 
 The command runs in the card's workspace with the **Environment** contract. It may write
 `{ "summary": "...", "facts": { ... } }` to `$HARNESS_OUTPUT`. Exit `0` is `ok`; anything else is
-`stuck`. Gates and publish then run exactly as they do after an agent action. The coordinator
+`stuck`, and a stuck command that supplies no summary of its own reports the last 15 trimmed
+non-empty lines of its run log. Gates and publish then run exactly as they do after an agent
+action. The coordinator
 harvests `$HARNESS_CARD` at the end of the action, the gates, and publish.
 
 Two differences from an agent action: there is no model, so no escalation ladder — attempts

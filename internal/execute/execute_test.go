@@ -153,6 +153,33 @@ git status --porcelain`)
 	}
 }
 
+func TestRun_FailedCommandHarvestsLogTail(t *testing.T) {
+	log, _ := logger()
+	e := New(&fakeGit{}, "/h", log)
+	j := job(t, `i=1; while [ $i -le 20 ]; do echo "  line $i  "; i=$((i+1)); done; echo; echo "   "; exit 2`)
+	res, ok := e.run(context.Background(), j)
+	if !ok || res.Outcome != Stuck || res.ExitCode != 2 {
+		t.Fatalf("result = %+v", res)
+	}
+	var want []string
+	for i := 6; i <= 20; i++ {
+		want = append(want, fmt.Sprintf("line %d", i))
+	}
+	if got := strings.Join(want, "\n"); res.Summary != got {
+		t.Errorf("summary = %q, want %q", res.Summary, got)
+	}
+
+	j.RunID, j.Run = "r2", `echo boom; echo '{"summary":"own summary"}' > "$HARNESS_OUTPUT"; exit 4`
+	res, ok = e.run(context.Background(), j)
+	if !ok || res.Outcome != Stuck || res.ExitCode != 4 || res.Summary != "own summary" {
+		t.Errorf("output summary must win: %+v", res)
+	}
+
+	if got := lastLines(filepath.Join(t.TempDir(), "missing.log"), summaryLines); got != "" {
+		t.Errorf("missing log lastLines = %q", got)
+	}
+}
+
 func TestRun_BadOutputAndNoFacts(t *testing.T) {
 	log, _ := logger()
 	e := New(&fakeGit{}, "/h", log)
