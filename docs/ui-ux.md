@@ -972,7 +972,8 @@ and **Compare with previous period** controls (the 7d, 30d, 90d, All and Custom 
 range is persisted per project), the headline strip with four fixed figures (Throughput
 computed, p50 delivery time, retries per card and rework rate — p50 delivery time, retries
 per card and rework rate filled with their current value and a delta against the previous
-period, or `n = N` when the comparison is suppressed), **Cumulative flow** with its finding
+period, or `n = N` when the comparison is suppressed), **Board flow** with its forwarding
+ribbons and rework arcs, **Cumulative flow** with its finding
 title, direct band labels and per-column occupancy, **Throughput** as day or week bars with
 its own `n` and, when comparing, the previous period's `n`, **Retries by column**, and
 **Cycle time**. A failed fetch renders inline with Retry keeping the last range.
@@ -991,6 +992,25 @@ charts still render. When compare is on, the compare strip lists each column's c
 previous rates with both `n` and shows a ratio only when both sides have at least five
 cards. When the selected range starts before 2026-12-23 the section shows the quiet
 approximation footnote "Before 2026-12-23 gateway failures were recorded as agent stuck."
+
+**Board flow** is the Report's hero figure: the board's columns left to right as quiet
+nodes in board order, then any columns already removed from the board faded at the end when
+the range contains their events. Each node carries the column type mark from the column
+vocabulary (`typeIcon` / `typeWord`: agent, human, command or coordinator), its display
+name, the cards entered, the median time in the column, and the retry rate from the retries
+module, with the compare range as a small moss-or-rust delta. Forward moves are smooth
+Sankey-like ribbons in the source column's hue at 60%, width proportional to count and
+tapered into the nodes; rework arcs leave the top of a node, land on the earlier column and
+arc above the line in rust with per-pair curvature, so loss is visible at a glance.
+`draft` and `stranded` appear only when entered, `closed` is not a node, and paired
+transition events are not double-counted as forward moves. Hovering a ribbon highlights it
+and dims the rest to 25%, with a tooltip naming the count and share. The figure's
+`aria-label` is its finding sentence (heaviest forward edge, busiest rework pair, highest
+retry rate), and an **Edge table** disclosure lists kind, from, to, count and share.
+Clicking a node — or pressing Enter on it — scrolls the **Retries by column** and **Cycle
+time** where-the-time-went views to that column and highlights both matching charts. It
+draws only through `ui/src/charts.js` primitives and tokens; `ui/src/flow.js` owns the
+model, layout and SVG.
 
 **Cycle time** follows the retries section and has two clocks, Lead and Delivery,
 switched by the section's toggle; it measures wall-clock time only (no business days or
