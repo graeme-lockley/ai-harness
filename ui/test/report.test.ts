@@ -20,6 +20,7 @@ import {
   headlineStripHTML,
   reportPageModel,
   reportPageHTML,
+  changedChartWidths,
 } from "../src/report";
 import { cfdSeries } from "../src/cfd";
 
@@ -449,6 +450,63 @@ describe("report markup", () => {
     expect(headline).toContain('class="headline"');
     expect(headline).toContain('class="headline headline-pending"');
     expect(headline).toContain("—");
+  });
+
+  test("changedChartWidths reports only widths that changed", () => {
+    expect(changedChartWidths({ cfd: 480, throughput: 480 }, { cfd: 960, throughput: 480 })).toEqual({ cfd: 960 });
+    expect(changedChartWidths({}, { cfd: 480, throughput: 960 })).toEqual({ cfd: 480, throughput: 960 });
+    expect(changedChartWidths({ cfd: 480 }, { cfd: 480.4 })).toEqual({});
+    expect(changedChartWidths({ cfd: 480 }, { cfd: 481 })).toEqual({ cfd: 481 });
+  });
+
+  test("changedChartWidths ignores unchanged and invalid widths", () => {
+    expect(changedChartWidths({ cfd: 480 }, { cfd: 480 })).toEqual({});
+    expect(changedChartWidths(null, { cfd: 0, throughput: -1, burnup: NaN, flow: Infinity, retries: "900", cycle: null })).toEqual({});
+    expect(changedChartWidths([], [])).toEqual({});
+    expect(changedChartWidths({ cfd: "bad", throughput: 0, burnup: NaN }, { cfd: 480, throughput: 900, burnup: 500 })).toEqual({ cfd: 480, throughput: 900, burnup: 500 });
+    expect(changedChartWidths({ cfd: 480 }, { cfd: 480, flow: 0 })).toEqual({});
+  });
+
+  test("CFD and throughput charts fit 480, 960 and 1280 without clipped labels", () => {
+    const days = Array.from({ length: 30 }, (_, i) => `2026-11-${String(i + 1).padStart(2, "0")}`);
+    const columns = [
+      { label: "Plan", values: new Array(30).fill(4) },
+      { label: "Build", values: new Array(30).fill(3) },
+      { label: "Review", values: new Array(30).fill(2) },
+      { label: "Closed", values: new Array(30).fill(1) },
+    ];
+    const cfd = { days, columns, finding: "Stable flow", n: 10, maxY: 10 };
+    const counts = [];
+    for (const width of [480, 960, 1280]) {
+      const cfdHtml = cfdChartHTML(cfd, { width });
+      expect(cfdHtml).toContain('data-chart-measure="cfd"');
+      expect(cfdHtml).toContain(`viewBox="0 0 ${width} 220"`);
+      expect(cfdHtml).toContain(`width="${width}"`);
+      expect((cfdHtml.match(/class="chart-label chart-direct-label"/g) || []).length).toBe(4);
+      for (const match of cfdHtml.matchAll(/class="chart-label chart-direct-label" x="([^"]+)"/g)) {
+        expect(Number(match[1])).toBeLessThan(width);
+      }
+      counts.push((cfdHtml.match(/y="188"/g) || []).length);
+
+      const buckets = Array.from({ length: 30 }, (_, i) => ({ label: `${i + 1} Nov`, count: (i % 4) + 1 }));
+      const barsHtml = throughputChartHTML({ buckets, n: 75, bucket: "day" }, { width });
+      expect(barsHtml).toContain('data-chart-measure="throughput"');
+      expect(barsHtml).toContain(`viewBox="0 0 ${width} 220"`);
+      expect(barsHtml).toContain(`width="${width}"`);
+      const barTicks = barsHtml.match(/y="188"/g) || [];
+      expect(barTicks.length).toBeGreaterThanOrEqual(2);
+      for (const match of barsHtml.matchAll(/x="(-?[0-9.]+)" y="188"/g)) {
+        expect(Number(match[1])).toBeGreaterThan(0);
+        expect(Number(match[1])).toBeLessThan(width);
+      }
+    }
+    expect(counts[0]).toBeLessThan(counts[2]);
+    expect(cfdChartHTML(cfd, { width: 0 })).toContain('viewBox="0 0 640 220"');
+    expect(throughputChartHTML({ buckets: [], n: 0 }, { width: 480 })).toContain('data-chart-measure="throughput"');
+    const page = reportPageHTML(reportPageModel({ history: historyFor(), range, prefs: { range: "7d", custom: null, compare: false } }), { cfd: 960, throughput: 960 });
+    expect(page).toContain('viewBox="0 0 960 220"');
+    const modelWithWidths = { ...reportPageModel({ history: historyFor(), range, prefs: { range: "7d", custom: null, compare: false } }), widths: { cfd: 480 } };
+    expect(reportPageHTML(modelWithWidths)).toContain('viewBox="0 0 480 220"');
   });
 
   test("cfd HTML labels bands directly, omits a legend at five bands and carries role=img with the finding aria-label", () => {

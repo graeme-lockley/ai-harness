@@ -12,6 +12,7 @@ import {
   formatDate,
   gridHTML,
   headlineHTML,
+  labelWidth,
   legendHTML,
   linearScale,
   outcomeColour,
@@ -344,11 +345,10 @@ export function headlineModel({ throughput, previous = null, compare = false, sm
 
 const CHART_WIDTH = 640;
 const CHART_HEIGHT = 220;
-const CHART_LEFT = 44;
 const CHART_TOP = 16;
-const PLOT_WIDTH = 500;
-const LABEL_MARGIN = 96;
 const PLOT_HEIGHT = 168;
+
+const chartWidth = (width) => (typeof width === "number" && Number.isFinite(width) && width > 0 ? width : CHART_WIDTH);
 
 function tickIndices(count, max) {
   if (count <= 0) return [];
@@ -356,6 +356,26 @@ function tickIndices(count, max) {
   const out = [];
   for (let i = 0; i < max; i++) out.push(Math.round((i * (count - 1)) / (max - 1)));
   return [...new Set(out)];
+}
+
+function axisTickWidth(max) {
+  const text = Number.isInteger(max) ? formatCount(max) : String(Number(max.toPrecision(6)));
+  return labelWidth(text);
+}
+
+// changedChartWidths compares measured chart container widths and returns only valid widths
+// that moved since the previous paint, so resize observers repaint on real changes only.
+export function changedChartWidths(previous, measured) {
+  const prev = previous && typeof previous === "object" && !Array.isArray(previous) ? previous : {};
+  const next = measured && typeof measured === "object" && !Array.isArray(measured) ? measured : {};
+  const changed = {};
+  for (const [key, raw] of Object.entries(next)) {
+    if (typeof raw !== "number" || !Number.isFinite(raw) || raw <= 0) continue;
+    const old = prev[key];
+    if (typeof old === "number" && Number.isFinite(old) && old > 0 && Math.abs(old - raw) < 0.5) continue;
+    changed[key] = raw;
+  }
+  return changed;
 }
 
 function seriesColours(columns) {
@@ -378,14 +398,20 @@ function chartTableHTML(columns, rows, caption) {
 
 // cfdChartHTML draws the cumulative flow stack through the shared chart primitives: stacked
 // areas, grid, axis, direct right-edge band labels and an optional ghost of the previous range.
-export function cfdChartHTML(series, { compare = false, previous = null, label = "" } = {}) {
+export function cfdChartHTML(series, { compare = false, previous = null, label = "", width = CHART_WIDTH } = {}) {
   const days = Array.isArray(series?.days) ? series.days : [];
   const cols = Array.isArray(series?.columns) ? series.columns : [];
   const prev = compare && previous ? previous : null;
   const n = series?.n ?? 0;
   const prevN = previous?.n ?? 0;
   const maxY = Math.max(1, series?.maxY ?? 0, prev?.maxY ?? 0);
-  const xScale = linearScale([0, Math.max(1, days.length - 1)], [0, PLOT_WIDTH]);
+  const totalWidth = chartWidth(width);
+  const ticks = linearScale([0, maxY], [PLOT_HEIGHT, 0]).ticks(4);
+  const left = Math.max(24, Math.ceil(Math.max(0, ...ticks.map(axisTickWidth)) + 16));
+  const labelW = Math.max(0, ...cols.map((col) => labelWidth(col.label)));
+  const right = Math.max(16, Math.min(Math.ceil(labelW + 16), Math.max(16, totalWidth - left - 40)));
+  const plotWidth = Math.max(40, totalWidth - left - right);
+  const xScale = linearScale([0, Math.max(1, days.length - 1)], [0, plotWidth]);
   const yScale = linearScale([0, maxY], [PLOT_HEIGHT, 0]);
   const colours = seriesColours(cols);
   const pointsFor = (values) => days.map((_, i) => ({ x: i, y: (values || [])[i] ?? 0 }));
@@ -402,9 +428,8 @@ export function cfdChartHTML(series, { compare = false, previous = null, label =
     ghost = stackedArea(ghostBands, { xScale, yScale });
   }
   const area = stackedArea(currentBands, { xScale, yScale });
-  const ticks = yScale.ticks(4);
-  const grid = gridHTML(ticks, yScale, { width: PLOT_WIDTH });
-  const axis = axisHTML(ticks, yScale, { width: PLOT_WIDTH });
+  const grid = gridHTML(ticks, yScale, { width: plotWidth });
+  const axis = axisHTML(ticks, yScale, { width: plotWidth });
   let running = 0;
   const labelItems = [];
   for (const col of cols) {
@@ -417,10 +442,12 @@ export function cfdChartHTML(series, { compare = false, previous = null, label =
   const labels = directLabels(labelItems, {
     height: PLOT_HEIGHT,
     minGap: 12,
-    right: PLOT_WIDTH + LABEL_MARGIN - 8,
+    right: plotWidth + right - 8,
   });
   const year = crossesYear(`${days[0] ?? ""}T00:00:00Z`, `${days[days.length - 1] ?? ""}T00:00:00Z`);
-  const xLabels = tickIndices(days.length, 3)
+  const dateW = labelWidth(formatDate(`${days[0] ?? ""}T00:00:00Z`, { year }));
+  const maxTicks = Math.max(2, Math.floor(plotWidth / Math.max(24, dateW + 18)));
+  const xLabels = tickIndices(days.length, maxTicks)
     .map((i) => {
       const day = days[i];
       const anchor = i === 0 ? "start" : i === days.length - 1 ? "end" : "middle";
@@ -428,7 +455,7 @@ export function cfdChartHTML(series, { compare = false, previous = null, label =
       return `<text class="chart-label" x="${x}" y="${PLOT_HEIGHT + 20}" text-anchor="${anchor}" fill="var(--muted)">${esc(formatDate(`${day}T00:00:00Z`, { year }))}</text>`;
     })
     .join("");
-  const body = `<g transform="translate(${CHART_LEFT} ${CHART_TOP})">${grid}${axis}${ghost}${area}${labels}${xLabels}</g>`;
+  const body = `<g transform="translate(${left} ${CHART_TOP})">${grid}${axis}${ghost}${area}${labels}${xLabels}</g>`;
   const title = series?.finding || "Cumulative flow";
   const parts = [];
   if (label) parts.push(label);
@@ -445,16 +472,16 @@ export function cfdChartHTML(series, { compare = false, previous = null, label =
     title,
     subtitle,
     ariaLabel: title,
-    width: CHART_WIDTH,
+    width: totalWidth,
     height: CHART_HEIGHT,
     body,
   });
-  return `<div class="report-chart" data-chart="cfd">${legend}${frame}${chartTableHTML(["Day", ...cols.map((col) => col.label)], rows, title)}</div>`;
+  return `<div class="report-chart" data-chart="cfd" data-chart-measure="cfd">${legend}${frame}${chartTableHTML(["Day", ...cols.map((col) => col.label)], rows, title)}</div>`;
 }
 
 // throughputChartHTML draws closed-card counts as bars, with the previous range ghosted behind
 // when compare is on. Empty and small-n states follow the Charts section of docs/ui-ux.md.
-export function throughputChartHTML(series, { compare = false, previous = null, label = "", smallN = 5 } = {}) {
+export function throughputChartHTML(series, { compare = false, previous = null, label = "", smallN = 5, width = CHART_WIDTH } = {}) {
   const buckets = Array.isArray(series?.buckets) ? series.buckets : [];
   const prevBuckets = Array.isArray(previous?.buckets) ? previous.buckets : [];
   const n = series?.n ?? series?.total ?? 0;
@@ -467,12 +494,12 @@ export function throughputChartHTML(series, { compare = false, previous = null, 
   parts.push(`n = ${n}`);
   if (compare) parts.push(`prev n = ${prevN}`);
   const subtitle = parts.join(" · ");
+  const totalWidth = chartWidth(width);
   if (n === 0) {
     const empty = `<figure class="chart chart-empty"><figcaption class="chart-title">${esc(title)}</figcaption><p class="chart-subtitle">${esc(subtitle)}</p>${emptyHTML("No cards closed in this range")}</figure>`;
-    return `<div class="report-chart" data-chart="throughput">${empty}</div>`;
+    return `<div class="report-chart" data-chart="throughput" data-chart-measure="throughput">${empty}</div>`;
   }
   const labels = buckets.map((bucket) => bucket.label);
-  const band = bandScale(labels, [0, PLOT_WIDTH], 0.3);
   let maxValue = 1;
   for (const bucket of buckets) {
     const count = Number(bucket.count) || 0;
@@ -484,10 +511,14 @@ export function throughputChartHTML(series, { compare = false, previous = null, 
       if (count > maxValue) maxValue = count;
     }
   }
+  const left = Math.max(24, Math.ceil(axisTickWidth(maxValue) + 16));
+  const right = 12;
+  const plotWidth = Math.max(40, totalWidth - left - right);
+  const band = bandScale(labels, [0, plotWidth], 0.3);
   const yScale = linearScale([0, maxValue], [PLOT_HEIGHT, 0]);
   const ticks = yScale.ticks(4);
-  const grid = gridHTML(ticks, yScale, { width: PLOT_WIDTH });
-  const axis = axisHTML(ticks, yScale, { width: PLOT_WIDTH });
+  const grid = gridHTML(ticks, yScale, { width: plotWidth });
+  const axis = axisHTML(ticks, yScale, { width: plotWidth });
   let ghost = "";
   if (compare) {
     ghost = bars(
@@ -508,25 +539,27 @@ export function throughputChartHTML(series, { compare = false, previous = null, 
     })),
     { band, yScale },
   );
-  const xLabels = tickIndices(buckets.length, 4)
+  const bucketW = Math.max(0, ...labels.map((value) => labelWidth(value)));
+  const maxTicks = Math.max(2, Math.floor(plotWidth / Math.max(24, bucketW + 18)));
+  const xLabels = tickIndices(buckets.length, maxTicks)
     .map((i) => {
       const tick = band.ticks[i];
       const x = (band.at(tick.label) + band.band / 2).toFixed(2);
       return `<text class="chart-label" x="${x}" y="${PLOT_HEIGHT + 20}" text-anchor="middle" fill="var(--muted)">${esc(tick.label)}</text>`;
     })
     .join("");
-  const body = `<g transform="translate(${CHART_LEFT} ${CHART_TOP})">${grid}${axis}${ghost}${current}${xLabels}</g>`;
+  const body = `<g transform="translate(${left} ${CHART_TOP})">${grid}${axis}${ghost}${current}${xLabels}</g>`;
   const ariaLabel = `${small ? "Throughput" : `${formatCount(n)} cards closed`}, n = ${n}${compare ? `, prev n = ${prevN}` : ""}`;
   const frame = chartFrame({
     title,
     subtitle,
     ariaLabel,
-    width: CHART_WIDTH,
+    width: totalWidth,
     height: CHART_HEIGHT,
     body,
   });
   const rows = buckets.map((bucket) => [bucket.label, String(Number(bucket.count) || 0)]);
-  return `<div class="report-chart" data-chart="throughput">${frame}${chartTableHTML(["Date", "Cards closed"], rows, title)}</div>`;
+  return `<div class="report-chart" data-chart="throughput" data-chart-measure="throughput">${frame}${chartTableHTML(["Date", "Cards closed"], rows, title)}</div>`;
 }
 
 export function reportControlsHTML(prefs, range) {
@@ -610,8 +643,9 @@ export function reportPageModel({
   };
 }
 
-export function reportPageHTML(model) {
+export function reportPageHTML(model, widths = null) {
   const m = model || {};
+  const map = widths && typeof widths === "object" ? widths : m.widths && typeof m.widths === "object" ? m.widths : {};
   const prefs = m.prefs || normalizeReportPrefs(null);
   const range = m.range || rangeFor(prefs, Date.now(), localCalendar);
   const controls = reportControlsHTML(prefs, range);
@@ -628,7 +662,7 @@ export function reportPageHTML(model) {
     const previousThroughput = m.previousThroughput || null;
     const cfdMeta = `n = ${cfd?.n ?? 0}${compare ? ` · prev n = ${previousCfd?.n ?? 0}` : ""}`;
     const throughputMeta = `n = ${throughput?.n ?? 0}${compare ? ` · prev n = ${previousThroughput?.n ?? 0}` : ""}`;
-    content = `${headlineStripHTML(m.headline)}<section class="report-section" data-report-section="cfd"><div class="report-section-head"><h3 class="report-section-title">Cumulative flow</h3><span class="report-section-meta">${esc(cfdMeta)}</span></div>${cfdChartHTML(cfd, { compare, previous: previousCfd, label: range.label })}</section><section class="report-section" data-report-section="throughput"><div class="report-section-head"><h3 class="report-section-title">Throughput</h3><span class="report-section-meta">${esc(throughputMeta)}</span></div>${throughputChartHTML(throughput, { compare, previous: previousThroughput, label: range.label, smallN: m.smallN })}</section>`;
+    content = `${headlineStripHTML(m.headline)}<section class="report-section" data-report-section="cfd"><div class="report-section-head"><h3 class="report-section-title">Cumulative flow</h3><span class="report-section-meta">${esc(cfdMeta)}</span></div>${cfdChartHTML(cfd, { compare, previous: previousCfd, label: range.label, width: map.cfd })}</section><section class="report-section" data-report-section="throughput"><div class="report-section-head"><h3 class="report-section-title">Throughput</h3><span class="report-section-meta">${esc(throughputMeta)}</span></div>${throughputChartHTML(throughput, { compare, previous: previousThroughput, label: range.label, smallN: m.smallN, width: map.throughput })}</section>`;
   }
   return `<div class="report-body">${controls}${content}</div>`;
 }
