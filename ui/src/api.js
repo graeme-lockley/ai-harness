@@ -26,6 +26,16 @@ export async function saveCard(ref, content, revision, opts) {
   return api("PUT", `/cards/${ref}/content`, body, opts);
 }
 
+export async function report(project, board, range, opts) {
+  const q = new URLSearchParams({
+    project,
+    board,
+    from: new Date(range.from).toISOString(),
+    to: new Date(range.to).toISOString(),
+  });
+  return api("GET", `/report?${q.toString()}`, undefined, opts);
+}
+
 export async function health(opts) {
   return api("GET", "/health", undefined, opts);
 }

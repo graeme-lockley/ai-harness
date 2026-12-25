@@ -3,6 +3,7 @@ import {
   api,
   health,
   isStale,
+  report,
   saveCard,
   sessionAbort,
   sessionCompact,
@@ -88,6 +89,14 @@ beforeAll(() => {
           status: 200,
           headers: { "content-type": "application/json" },
         });
+      }
+      if (url.pathname === "/api/report" && req.method === "GET") {
+        return new Response(JSON.stringify({
+          project: url.searchParams.get("project"),
+          board: url.searchParams.get("board"),
+          from: url.searchParams.get("from"),
+          to: url.searchParams.get("to"),
+        }), { headers: { "content-type": "application/json" } });
       }
       if (url.pathname === "/api/missing") {
         return new Response(JSON.stringify({ error: { code: "not_found", message: "no such card" } }), { status: 404 });
@@ -176,6 +185,18 @@ describe("session api wrappers", () => {
   test("health() fetches /health", async () => {
     const res = await health({ origin });
     expect(res).toEqual({ status: "ok", models: ["fast"] });
+  });
+
+  test("report() fetches /report with project, board and RFC 3339 window", async () => {
+    const from = new Date(2026, 2, 1).getTime();
+    const to = new Date(2026, 2, 8).getTime();
+    const res = await report("acme/tools", "build", { from, to }, { origin });
+    expect(res).toEqual({
+      project: "acme/tools",
+      board: "build",
+      from: new Date(from).toISOString(),
+      to: new Date(to).toISOString(),
+    });
   });
 
   test("sessionStatus() fetches /session?project=", async () => {

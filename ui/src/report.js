@@ -1,6 +1,7 @@
 // The Report tab's pure model: local-day range selection, per-project preferences and, in later
 // commits, report history adaptation, throughput buckets, headline cells and page markup.
-import { crossesYear, formatDate } from "./charts";
+import { crossesYear, formatCount, formatDate } from "./charts";
+import { displayName } from "./column";
 
 export const RANGES = Object.freeze([
   Object.freeze({ id: "7d", days: 7, label: "7d" }),
@@ -157,4 +158,165 @@ export function saveReportPrefs(storage, project, prefs) {
   const normal = normalizeReportPrefs(prefs);
   storage?.setItem(reportKey(project), JSON.stringify(normal));
   return normal;
+}
+
+// reportQuery builds the GET /report path for a half-open local-day window, sending the
+// boundaries as UTC RFC 3339 instants.
+export function reportQuery(project, board, range) {
+  const q = new URLSearchParams();
+  q.set("project", project);
+  q.set("board", board);
+  q.set("from", new Date(range.from).toISOString());
+  q.set("to", new Date(range.to).toISOString());
+  return `/report?${q.toString()}`;
+}
+
+// adaptReport turns the wire payload into the report history the CFD and throughput models
+// consume. Cards carry opening_column explicitly; a card without it is an error.
+export function adaptReport(payload, board = null) {
+  if (!payload || typeof payload !== "object" || !Array.isArray(payload.cards)) {
+    throw new Error("malformed report response");
+  }
+  const boardColumns = Array.isArray(board?.columns) ? board.columns : null;
+  const columns = [];
+  const seen = new Set();
+  const addColumn = (col) => {
+    if (!col?.id || seen.has(col.id)) return;
+    seen.add(col.id);
+    columns.push({ id: col.id, label: col.label || displayName(col.id), action: col.action ?? null });
+  };
+  if (boardColumns) {
+    for (const col of boardColumns) addColumn({ id: col.id, label: displayName(col.id), action: col.action ?? null });
+  } else {
+    for (const id of Array.isArray(payload.columns) ? payload.columns : []) addColumn({ id, label: displayName(id), action: null });
+  }
+  const opening = {};
+  const events = [];
+  for (const card of payload.cards) {
+    if (typeof card?.opening_column !== "string" || !card.opening_column) {
+      throw new Error(`report is missing opening_column for ${card?.id ?? "a card"}`);
+    }
+    opening[card.id] = card.opening_column;
+    for (const event of Array.isArray(card.events) ? card.events : []) {
+      if (event?.kind !== "transition" && event?.kind !== "rework") continue;
+      if (!event.to) continue;
+      events.push({
+        at: event.at,
+        card: card.id,
+        from: event.kind === "rework" ? event.column || "" : event.from || "",
+        to: event.to,
+        kind: event.kind,
+      });
+    }
+  }
+  // Closed is a pipeline destination, not a removed board column; add it when history uses it.
+  if ([...Object.values(opening), ...events.map((e) => e.to)].includes("closed") && !seen.has("closed")) {
+    addColumn({ id: "closed", label: "Closed", action: null });
+  }
+  events.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  return {
+    from: payload.from || "",
+    to: payload.to || "",
+    columns,
+    opening,
+    events,
+    markers: Array.isArray(payload.markers) ? payload.markers : [],
+  };
+}
+
+// fetchReport fetches one range's wire report and adapts it against the board snapshot.
+export async function fetchReport(project, board, range, { api: requestApi, snapshot = null, ...opts } = {}) {
+  if (typeof requestApi !== "function") throw new Error("report fetcher is not configured");
+  const payload = await requestApi(project, board, range, opts);
+  return adaptReport(payload, snapshot);
+}
+
+function localDayLabel(cal, ms, year) {
+  return formatDate(`${cal.dayKey(ms)}T00:00:00Z`, { year });
+}
+
+// throughputSeries counts transitions to closed in local-day buckets up to 31 days and in
+// range-relative 7-day buckets beyond that. Week boundaries follow the range start, not ISO weeks.
+export function throughputSeries(history, range, calendar = localCalendar, { bucket } = {}) {
+  const cal = calendar || localCalendar;
+  const mode = bucket || (range.days <= 31 ? "day" : "week");
+  const from = cal.startOfDay(range.from);
+  const end = cal.startOfDay(range.to);
+  const year = crossesYear(`${cal.dayKey(from)}T00:00:00Z`, `${cal.dayKey(cal.addDays(end, -1))}T00:00:00Z`);
+  const buckets = [];
+  if (mode === "day") {
+    for (let at = from; at < end; at = cal.dayEnd(at)) {
+      const next = cal.dayEnd(at);
+      buckets.push({ from: at, to: next, label: localDayLabel(cal, at, year), count: 0 });
+    }
+  } else {
+    for (let at = from; at < end; at = cal.addDays(at, 7)) {
+      const candidate = cal.addDays(at, 7);
+      const next = candidate < end ? candidate : end;
+      buckets.push({ from: at, to: next, label: localDayLabel(cal, at, year), count: 0 });
+    }
+  }
+  const events = Array.isArray(history?.events) ? history.events : [];
+  for (const event of events) {
+    if (event?.to !== "closed") continue;
+    if (event.kind && event.kind !== "transition") continue;
+    const at = typeof event.at === "number" ? event.at : Date.parse(event.at);
+    if (!Number.isFinite(at)) continue;
+    for (const bucket of buckets) {
+      if (at >= bucket.from && at < bucket.to) {
+        bucket.count += 1;
+        break;
+      }
+    }
+  }
+  const total = buckets.reduce((sum, b) => sum + b.count, 0);
+  return { bucket: mode, buckets, total, n: total };
+}
+
+const PENDING_CELLS = Object.freeze([
+  Object.freeze({ key: "p50", label: "p50 delivery time", value: "—", pending: true }),
+  Object.freeze({ key: "retries", label: "Retries per card", value: "—", pending: true }),
+  Object.freeze({ key: "rework", label: "Rework rate", value: "—", pending: true }),
+]);
+
+function deltaCell(n, prevN, compare) {
+  if (!compare) return { delta: null, text: "", better: null };
+  const delta = n - prevN;
+  if (delta === 0) return { delta: 0, text: "no change", better: null };
+  return {
+    delta,
+    text: `${delta > 0 ? "↑" : "↓"} ${formatCount(Math.abs(delta))} vs previous`,
+    better: delta > 0,
+  };
+}
+
+// headlineModel lays out the four fixed headline cells. Throughput is computed from the
+// current range and, when compare is on, carries the previous range's own count.
+export function headlineModel({ throughput, previous = null, compare = false, smallN = 5 } = {}) {
+  const series = throughput || { buckets: [], total: 0, n: 0 };
+  const n = series.n ?? series.total ?? 0;
+  const prevN = previous?.n ?? previous?.total ?? 0;
+  const delta = deltaCell(n, prevN, !!compare);
+  const empty = n === 0;
+  const small = n < smallN;
+  return {
+    n,
+    prevN,
+    compare: !!compare,
+    empty,
+    small,
+    note: empty ? "No cards closed in this range" : `n = ${n}`,
+    trend: small ? null : `${formatCount(Math.round(n))} cards closed`,
+    cells: [
+      {
+        key: "throughput",
+        label: "Throughput",
+        value: formatCount(n),
+        pending: false,
+        spark: (series.buckets || []).map((b) => b.count),
+        ...delta,
+      },
+      ...PENDING_CELLS.map((cell) => ({ ...cell })),
+    ],
+  };
 }

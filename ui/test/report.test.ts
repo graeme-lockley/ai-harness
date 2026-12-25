@@ -7,7 +7,12 @@ import {
   previousRange,
   rangeFor,
   reportKey,
+  reportQuery,
   saveReportPrefs,
+  adaptReport,
+  fetchReport,
+  headlineModel,
+  throughputSeries,
 } from "../src/report";
 
 const memory = () => {
@@ -29,6 +34,7 @@ afterAll(() => {
 });
 
 const local = (y: number, m: number, d: number, h = 0) => new Date(y, m - 1, d, h).getTime();
+const isoLocal = (y: number, m: number, d: number, h = 0) => new Date(local(y, m, d, h)).toISOString();
 
 describe("range model", () => {
   test("rangeFor resolves presets and custom ranges in local days across a DST change", () => {
@@ -151,5 +157,229 @@ describe("report preferences", () => {
     expect(loadReportPrefs(broken, "acme/tools")).toEqual({ range: "30d", custom: null, compare: false });
     expect(normalizeReportPrefs(null)).toEqual({ range: "30d", custom: null, compare: false });
     expect(saveReportPrefs(null, "acme/tools", null)).toEqual({ range: "30d", custom: null, compare: false });
+  });
+});
+
+describe("report query and history adaptation", () => {
+  test("reportQuery sends project, board and RFC 3339 range boundaries", () => {
+    const range = rangeFor({ range: "7d" }, local(2026, 3, 10, 15));
+    const q = reportQuery("acme/tools", "build", range);
+    expect(q).toBe(
+      `/report?project=acme%2Ftools&board=build&from=${encodeURIComponent(new Date(range.from).toISOString())}&to=${encodeURIComponent(new Date(range.to).toISOString())}`,
+    );
+  });
+
+  test("adaptReport maps opening columns, columns, transitions and closed", () => {
+    const board = {
+      columns: [
+        { id: "plan", action: "human" },
+        { id: "build", action: "agent" },
+      ],
+    };
+    const payload = {
+      from: "2026-03-01T00:00:00Z",
+      to: "2026-03-08T00:00:00Z",
+      columns: ["plan", "build"],
+      markers: [{ sha: "abc", at: "2026-03-02T00:00:00Z", subject: "s", paths: [] }],
+      cards: [
+        {
+          id: "c1",
+          opening_column: "plan",
+          events: [
+            { kind: "transition", at: "2026-03-02T00:00:00Z", from: "plan", to: "build" },
+            { kind: "rework", at: "2026-03-03T00:00:00Z", column: "build", to: "plan" },
+            { kind: "failed", at: "2026-03-02T01:00:00Z", column: "build" },
+            { kind: "transition", at: "2026-03-04T00:00:00Z", to: "closed" },
+            { kind: "restart", at: "2026-03-04T01:00:00Z", column: "plan", to: "build" },
+          ],
+        },
+        { id: "c2", opening_column: "build", events: [] },
+      ],
+    };
+    const history = adaptReport(payload, board);
+    expect(history.columns).toEqual([
+      { id: "plan", label: "Plan", action: "human" },
+      { id: "build", label: "Build", action: "agent" },
+      { id: "closed", label: "Closed", action: null },
+    ]);
+    expect(history.opening).toEqual({ c1: "plan", c2: "build" });
+    expect(history.events).toEqual([
+      { at: "2026-03-02T00:00:00Z", card: "c1", from: "plan", to: "build", kind: "transition" },
+      { at: "2026-03-03T00:00:00Z", card: "c1", from: "build", to: "plan", kind: "rework" },
+      { at: "2026-03-04T00:00:00Z", card: "c1", from: "", to: "closed", kind: "transition" },
+    ]);
+    expect(history.markers).toHaveLength(1);
+    expect(history.from).toBe("2026-03-01T00:00:00Z");
+
+    const fallback = adaptReport(
+      { columns: ["plan"], cards: [{ id: "a", opening_column: "plan", events: null }] },
+      null,
+    );
+    expect(fallback.columns).toEqual([{ id: "plan", label: "Plan", action: null }]);
+    expect(fallback.events).toEqual([]);
+    expect(fallback.markers).toEqual([]);
+    expect(fallback.from).toBe("");
+    const reworkFirst = adaptReport(
+      { cards: [{ id: "a", opening_column: "build", events: [{ kind: "rework", at: "x", to: "plan" }, { kind: "transition", at: "y" }] }] },
+      { columns: [] },
+    );
+    expect(reworkFirst.events).toEqual([{ at: "x", card: "a", from: "", to: "plan", kind: "rework" }]);
+  });
+
+  test("adaptReport rejects malformed payloads and missing opening_column", () => {
+    expect(() => adaptReport(null)).toThrow(/malformed report/);
+    expect(() => adaptReport({})).toThrow(/malformed report/);
+    expect(() => adaptReport({ cards: [{}] })).toThrow(/missing opening_column/);
+    expect(() => adaptReport({ cards: [{ id: "c1" }] })).toThrow(/missing opening_column for c1/);
+    expect(() => adaptReport({ cards: [{ id: "c1", opening_column: "" }] })).toThrow(/missing opening_column for c1/);
+  });
+
+  test("fetchReport fetches once and adapts against the snapshot", async () => {
+    let calls = 0;
+    let seen = null;
+    const history = await fetchReport(
+      "acme/tools",
+      "build",
+      { from: local(2026, 3, 1), to: local(2026, 3, 8) },
+      {
+        snapshot: { columns: [{ id: "plan", action: "human" }] },
+        origin: "http://example.test",
+        api: async (project, board, range, opts) => {
+          calls++;
+          seen = { project, board, range, opts };
+          return { from: "a", to: "b", cards: [{ id: "c1", opening_column: "plan", events: [] }] };
+        },
+      },
+    );
+    expect(calls).toBe(1);
+    expect(seen!.project).toBe("acme/tools");
+    expect(seen!.board).toBe("build");
+    expect(seen!.opts).toEqual({ origin: "http://example.test" });
+    expect(history.opening).toEqual({ c1: "plan" });
+    expect(history.columns[0]).toEqual({ id: "plan", label: "Plan", action: "human" });
+    await expect(fetchReport("p", "b", { from: 0, to: 1 })).rejects.toThrow(/not configured/);
+  });
+});
+
+describe("throughput", () => {
+  test("throughputSeries buckets by day for ranges up to 31 days and by week beyond", () => {
+    const now = local(2026, 12, 31, 12);
+    const month = rangeFor({ range: "30d" }, now);
+    const history = {
+      events: [
+        { at: isoLocal(2026, 12, 2, 9), card: "a", to: "closed", kind: "transition" },
+        { at: isoLocal(2026, 12, 2, 10), card: "b", to: "closed", kind: "transition" },
+        { at: isoLocal(2026, 12, 20, 10), card: "c", to: "closed" },
+        { at: isoLocal(2026, 12, 21, 10), card: "d", to: "canceled", kind: "transition" },
+        { at: isoLocal(2026, 12, 21, 11), card: "e", to: "closed", kind: "rework" },
+        { at: "bad", card: "f", to: "closed" },
+        { at: isoLocal(2027, 1, 5, 10), card: "g", to: "closed" },
+      ],
+    };
+    const daily = throughputSeries(history, month);
+    expect(daily.bucket).toBe("day");
+    expect(daily.buckets).toHaveLength(30);
+    expect(daily.total).toBe(3);
+    expect(daily.n).toBe(3);
+    expect(daily.buckets[0]).toEqual({
+      from: local(2026, 12, 2),
+      to: local(2026, 12, 3),
+      label: "2 Dec",
+      count: 2,
+    });
+    expect(daily.buckets[18].count).toBe(1);
+    expect(daily.buckets.filter((b) => b.count > 0).map((b) => b.label)).toEqual(["2 Dec", "20 Dec"]);
+
+    const quarter = rangeFor({ range: "90d" }, now);
+    const weekly = throughputSeries(history, quarter);
+    expect(weekly.bucket).toBe("week");
+    expect(weekly.buckets.length).toBe(Math.ceil(quarter.days / 7));
+    expect(weekly.buckets[0].from).toBe(quarter.from);
+    expect(weekly.buckets[0].to).toBe(localCalendar.addDays(quarter.from, 7));
+    expect(weekly.buckets.reduce((n, b) => n + b.count, 0)).toBe(3);
+    expect(weekly.n).toBe(3);
+    const last = weekly.buckets[weekly.buckets.length - 1];
+    expect(last.to).toBe(quarter.to);
+    expect(weekly.buckets[0].label).toBe("3 Oct");
+
+    const allHistory = {
+      events: [...history.events, { at: isoLocal(2026, 10, 1, 9), card: "z", to: "closed", kind: "transition" }],
+    };
+    const all = throughputSeries(allHistory, rangeFor({ range: "all" }, now, localCalendar, allHistory));
+    expect(all.bucket).toBe("week");
+    expect(all.n).toBe(4);
+    expect(throughputSeries(history, month, localCalendar, { bucket: "week" }).bucket).toBe("week");
+    expect(throughputSeries(history, month, null as any, { bucket: "day" }).total).toBe(3);
+    expect(throughputSeries(null as any, month).total).toBe(0);
+    const short = throughputSeries({ events: [] }, rangeFor({ range: "custom", custom: { from: "2026-12-20", to: "2026-12-21" } }, now));
+    expect(short.buckets).toHaveLength(2);
+    expect(short.n).toBe(0);
+    // Crossing year boundary labels include the year.
+    const cross = rangeFor({ range: "custom", custom: { from: "2026-12-30", to: "2027-01-02" } }, now);
+    const crossSeries = throughputSeries(history, cross);
+    expect(crossSeries.buckets[0].label).toBe("30 Dec 2026");
+    // Non-finite numeric timestamp is skipped.
+    expect(throughputSeries({ events: [{ at: NaN, to: "closed" }] }, short).total).toBe(0);
+  });
+});
+
+describe("headline model", () => {
+  test("headlineModel keeps four cells, pending placeholders and compare delta", () => {
+    const base = throughputSeries(
+      { events: [{ at: isoLocal(2026, 12, 2, 9), to: "closed", kind: "transition" }] },
+      rangeFor({ range: "7d" }, local(2026, 12, 5, 12)),
+    );
+    const off = headlineModel({ throughput: base });
+    expect(off.cells.map((c: any) => c.key)).toEqual(["throughput", "p50", "retries", "rework"]);
+    expect(off.cells[0].value).toBe("1");
+    expect(off.cells[0].pending).toBe(false);
+    expect(off.cells.slice(1).map((c: any) => c.value)).toEqual(["—", "—", "—"]);
+    expect(off.cells.slice(1).every((c: any) => c.pending)).toBe(true);
+    expect(off.n).toBe(1);
+    expect(off.prevN).toBe(0);
+    expect(off.compare).toBe(false);
+    expect(off.cells[0].delta).toBeNull();
+    expect(off.cells[0].text).toBe("");
+    expect(off.small).toBe(true);
+    expect(off.empty).toBe(false);
+    expect(off.note).toBe("n = 1");
+    expect(off.trend).toBeNull();
+
+    const on = headlineModel({
+      throughput: base,
+      previous: { ...base, n: 0, total: 0 },
+      compare: true,
+    });
+    expect(on.compare).toBe(true);
+    expect(on.cells[0].delta).toBe(1);
+    expect(on.cells[0].better).toBe(true);
+    expect(on.cells[0].text).toContain("vs previous");
+    expect(on.cells[0].text).toContain("↑");
+    const same = headlineModel({ throughput: base, previous: base, compare: true });
+    expect(same.cells[0].delta).toBe(0);
+    expect(same.cells[0].text).toBe("no change");
+    expect(same.cells[0].better).toBeNull();
+    const down = headlineModel({ throughput: { ...base, n: 0, total: 0 }, previous: base, compare: true });
+    expect(down.cells[0].delta).toBe(-1);
+    expect(down.cells[0].better).toBe(false);
+    expect(down.cells[0].text).toContain("↓");
+    expect(down.empty).toBe(true);
+    expect(down.note).toBe("No cards closed in this range");
+
+    const enough = headlineModel({
+      throughput: {
+        buckets: [{ count: 2 }, { count: 3 }],
+        total: 5,
+        n: 5,
+      },
+      previous: { total: 4 },
+      compare: true,
+      smallN: 5,
+    });
+    expect(enough.small).toBe(false);
+    expect(enough.trend).toBe("5 cards closed");
+    expect(enough.prevN).toBe(4);
+    expect(headlineModel().cells).toHaveLength(4);
+    expect(headlineModel({ throughput: { buckets: [{ count: 1 }], total: 1 }, previous: { total: 2 } }).prevN).toBe(2);
   });
 });
