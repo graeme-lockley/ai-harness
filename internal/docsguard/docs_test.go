@@ -155,17 +155,24 @@ func TestBuildBoardFoldsRaceIntoCoverage(t *testing.T) {
 	plan := byID["plan"]
 	var planIDs []string
 	var named board.Gate
+	var prTitle board.Gate
 	for _, g := range plan.Gates {
 		planIDs = append(planIDs, g.ID)
 		if g.ID == "named-tests" {
 			named = g
 		}
+		if g.ID == "pr-title" {
+			prTitle = g
+		}
 	}
-	if len(planIDs) != 3 || planIDs[0] != "shape" || planIDs[1] != "task-graph" || planIDs[2] != "named-tests" {
-		t.Errorf("plan gates = %v, want [shape task-graph named-tests]", planIDs)
+	if len(planIDs) != 4 || planIDs[0] != "shape" || planIDs[1] != "task-graph" || planIDs[2] != "named-tests" || planIDs[3] != "pr-title" {
+		t.Errorf("plan gates = %v, want [shape task-graph named-tests pr-title]", planIDs)
 	}
 	if named.Type != "command" || named.Run != "bash .ai-harness/gates/named-tests.sh" || named.Timeout != "30s" {
 		t.Errorf("named-tests gate = %+v, want command 30s running named-tests.sh", named)
+	}
+	if prTitle.Type != "command" || prTitle.Run != "bash .ai-harness/gates/pr-title.sh" || prTitle.Timeout != "30s" {
+		t.Errorf("pr-title gate = %+v, want command 30s running pr-title.sh", prTitle)
 	}
 
 	build := byID["build"]
@@ -188,7 +195,7 @@ func TestBuildBoardFoldsRaceIntoCoverage(t *testing.T) {
 		t.Fatal("build coverage gate missing")
 	}
 
-	for _, rel := range []string{".ai-harness/gates/named-tests.sh", ".ai-harness/gates/coverage.sh"} {
+	for _, rel := range []string{".ai-harness/gates/named-tests.sh", ".ai-harness/gates/pr-title.sh", ".ai-harness/gates/coverage.sh"} {
 		if _, err := os.Stat(filepath.Join("..", "..", rel)); err != nil {
 			t.Errorf("%s missing: %v", rel, err)
 		}

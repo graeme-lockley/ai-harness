@@ -111,6 +111,7 @@ func newFixture(t *testing.T) fixture {
 		".ai-harness/gates/coverage.sh",
 		".ai-harness/gates/task-graph.sh",
 		".ai-harness/gates/has-commits.sh",
+		".ai-harness/gates/pr-title.sh",
 		".ai-harness/gates/named-tests.sh",
 		".ai-harness/gates/runner-test.sh",
 		".ai-harness/gates/ui-test.sh",
@@ -397,6 +398,93 @@ func TestHasCommitsGateFailsWhenNotAhead(t *testing.T) {
 		if strings.HasPrefix(call, "repo: fetch ") {
 			t.Errorf("present origin/main should skip fetch, git calls: %v", f.calls(t, "git"))
 		}
+	}
+}
+
+func TestPrTitleGateAcceptsConventionalTitles(t *testing.T) {
+	cases := []struct {
+		name  string
+		title string
+	}{
+		{"quoted scoped title", `'feat(cards): recover unquoted pr_title'`},
+		{"bare type", "fix: stop fetching when origin/main exists"},
+		{"double-quoted docs title", `"docs(gates): pin the pr-title gate"`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			card := filepath.Join(f.root, "card.md")
+			write(t, card, "---\nid: x\npr_title: "+tc.title+"\n---\n\n## Scope\n\nBody.\n", 0o644)
+			stdout, stderr, exit := f.run(t, ".ai-harness/gates/pr-title.sh", "HARNESS_CARD="+card)
+			if exit != 0 {
+				t.Fatalf("exit = %d, want 0; stdout:\n%s\nstderr:\n%s", exit, stdout, stderr)
+			}
+			if strings.TrimSpace(stdout) != "pr-title ok" {
+				t.Errorf("stdout = %q, want only pr-title ok", stdout)
+			}
+			if stderr != "" {
+				t.Errorf("stderr = %q, want empty", stderr)
+			}
+		})
+	}
+}
+
+func TestPrTitleGateRejectsMissingLongOrNonConventional(t *testing.T) {
+	long := "feat(gates): " + strings.Repeat("a", 81-len("feat(gates): "))
+	cases := []struct {
+		name string
+		card string
+		msg  string
+	}{
+		{
+			"missing field ignores body line",
+			"---\nid: x\n---\n\n## Scope\n\npr_title: feat: body-only-secret\n",
+			"pr_title is missing from frontmatter",
+		},
+		{
+			"empty value",
+			"---\nid: x\npr_title: \"\"\n---\n\n## Scope\n\n",
+			"pr_title is empty",
+		},
+		{
+			"empty single-quoted value",
+			"---\nid: x\npr_title: ''\n---\n\n## Scope\n\n",
+			"pr_title is empty",
+		},
+		{
+			"long value",
+			"---\nid: x\npr_title: " + long + "\n---\n\n## Scope\n\n",
+			"pr_title is 81 chars; max is 80",
+		},
+		{
+			"non-conventional value",
+			"---\nid: x\npr_title: 'update the gate'\n---\n\n## Scope\n\n",
+			"pr_title is not a Conventional Commits title (<=80 chars)",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			card := filepath.Join(f.root, "card.md")
+			write(t, card, tc.card, 0o644)
+			stdout, stderr, exit := f.run(t, ".ai-harness/gates/pr-title.sh", "HARNESS_CARD="+card)
+			if exit != 1 {
+				t.Fatalf("exit = %d, want 1; stdout:\n%s\nstderr:\n%s", exit, stdout, stderr)
+			}
+			if stdout != "" {
+				t.Errorf("failure printed stdout: %q", stdout)
+			}
+			if strings.TrimSpace(stderr) != tc.msg {
+				t.Errorf("stderr = %q, want %q", strings.TrimSpace(stderr), tc.msg)
+			}
+			if lines := strings.Split(strings.TrimSpace(stderr), "\n"); len(lines) != 1 {
+				t.Errorf("stderr should be one line, got %d:\n%s", len(lines), stderr)
+			}
+			if strings.Contains(stderr, long) || strings.Contains(stderr, "update the gate") ||
+				strings.Contains(stderr, "body-only-secret") {
+				t.Errorf("stderr leaked the card value or body:\n%s", stderr)
+			}
+		})
 	}
 }
 

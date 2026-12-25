@@ -35,6 +35,11 @@ columns:
         description: "The Approach section names at least one test that will lock the behaviour."
         run: bash .ai-harness/gates/named-tests.sh
         timeout: 30s
+      - id: pr-title
+        type: command
+        description: "The card's pr_title is a Conventional Commits title of at most 80 characters."
+        run: bash .ai-harness/gates/pr-title.sh
+        timeout: 30s
     publish:
       type: keep
       description: "Keep: the card moves to `published` and nothing is landed."
