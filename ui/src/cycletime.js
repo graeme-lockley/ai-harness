@@ -1,8 +1,24 @@
 // Pure cycle-time model for the Report tab: normalises report history into UTC ranges,
 // computes nearest-rank percentiles, partitions lead time across board columns and builds
 // scatter points and the p50 delivery headline. No DOM, host clock, fetch or hex colours.
-import { formatDuration } from "./charts";
+import {
+  chartFrame,
+  crossesYear,
+  emptyHTML,
+  estimateColour,
+  formatDate,
+  formatDuration,
+  horizontalStackedBars,
+  linearScale,
+  plotHTML,
+  referenceLine,
+  scatter,
+  seriesColour,
+  tableHTML,
+  timeScale,
+} from "./charts";
 import { displayName } from "./column";
+import { esc } from "./html";
 import { cardRetries } from "./retries";
 
 const DAY_MS = 86400000;
@@ -11,6 +27,27 @@ const DASH = "—";
 const HOLDING_COLUMNS = new Set(["draft", "closed", "stranded"]);
 const SEGMENT_KEYS = Object.freeze(["queue", "working", "gate", "publish", "human"]);
 const ISO_DAY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const PERCENTILE_KEYS = Object.freeze(["p50", "p85", "p95"]);
+const SEGMENT_LABELS = Object.freeze({
+  queue: "Queueing",
+  working: "Working",
+  gate: "Gates",
+  publish: "Publish",
+  human: "Human wait",
+});
+const SCATTER_LEFT = 44;
+const SCATTER_TOP = 14;
+const SCATTER_PLOT_WIDTH = 520;
+const SCATTER_PLOT_HEIGHT = 168;
+const SCATTER_WIDTH = SCATTER_LEFT + SCATTER_PLOT_WIDTH;
+const SCATTER_HEIGHT = SCATTER_TOP + SCATTER_PLOT_HEIGHT + 28;
+const TIME_LEFT = 8;
+const TIME_LABEL_WIDTH = 76;
+const TIME_PLOT_WIDTH = 516;
+const TIME_TOP = 8;
+const TIME_ROW_HEIGHT = 18;
+const TIME_ROW_GAP = 8;
+const TIME_WIDTH = TIME_LEFT + TIME_LABEL_WIDTH + TIME_PLOT_WIDTH;
 
 function msOf(value) {
   if (typeof value === "number") return Number.isFinite(value) ? value : NaN;
@@ -560,4 +597,278 @@ export function cycleHeadline(input) {
     deltaText,
     better,
   };
+}
+
+
+function normaliseClock(clock, fallback) {
+  const candidate = clock === undefined || clock === null ? fallback : clock;
+  return candidate === "delivery" ? "delivery" : "lead";
+}
+
+function clockLabel(clock) {
+  return clock === "delivery" ? "Delivery" : "Lead";
+}
+
+function deltaInfo(delta) {
+  if (typeof delta !== "number" || !Number.isFinite(delta)) return { text: "", better: null };
+  if (delta === 0) return { text: "no change", better: null };
+  return {
+    text: `${delta > 0 ? "↑" : "↓"} ${durationText(Math.abs(delta))} vs previous`,
+    better: delta < 0,
+  };
+}
+
+function chartTableDetails(columns, rows, caption) {
+  return `<details class="chart-table-details"><summary>View as table</summary>${tableHTML({ columns, rows, caption })}</details>`;
+}
+
+function percentileFinding(stats, clock) {
+  const prefix = `${clockLabel(clock)} time`;
+  if (!stats.current.n) return `${prefix} · no closed cards · n = 0`;
+  const parts = [
+    prefix,
+    `p50 ${durationText(stats.current.p50)}`,
+    `p85 ${durationText(stats.current.p85)}`,
+    `p95 ${durationText(stats.current.p95)}`,
+    `n = ${stats.current.n}`,
+  ];
+  if (stats.compare && stats.before) {
+    parts.push(`prev n = ${stats.before.n}`);
+    if (!stats.suppressed) parts.push(`p50 ${deltaInfo(stats.delta.p50).text}`);
+  }
+  return parts.join(" · ");
+}
+
+function percentileFigureHTML(key, stats) {
+  const value = stats.current[key] === null ? DASH : durationText(stats.current[key]);
+  const before = stats.before ? stats.before[key] : null;
+  const beforeHtml = stats.compare
+    ? `<div class="chart-subtitle" data-before="${esc(key)}">before ${esc(before === null ? DASH : durationText(before))}</div>`
+    : "";
+  let deltaHtml = "";
+  if (stats.compare && !stats.suppressed) {
+    const info = deltaInfo(stats.delta[key]);
+    const cls = info.better === true ? "better" : info.better === false ? "worse" : "neutral";
+    deltaHtml = `<div class="headline-delta ${cls}">${esc(info.text)}</div>`;
+  } else if (stats.compare && stats.before) {
+    deltaHtml = `<div class="headline-delta neutral">prev n = ${stats.before.n}</div>`;
+  }
+  return `<div class="headline" data-percentile="${esc(key)}"><div class="headline-label">${esc(key)}</div><div class="headline-value">${esc(value)}</div>${beforeHtml}${deltaHtml}</div>`;
+}
+
+// cyclePercentilesHTML renders the p50/p85/p95 large-figure row for the selected clock with
+// its compare ghost, delta suppression, finding aria-label and equivalent table disclosure.
+export function cyclePercentilesHTML(input, clock = null) {
+  const selected = normaliseClock(clock, input && input.clock);
+  const stats = cyclePercentiles(input, selected);
+  const finding = percentileFinding(stats, selected);
+  const compareText = stats.compare && stats.before ? ` · prev n = ${stats.before.n}` : "";
+  const subtitle = `${clockLabel(selected)} time · n = ${stats.current.n}${compareText}`;
+  const figures =
+    stats.current.n === 0
+      ? emptyHTML("no closed cards")
+      : `<div class="report-cycle-figures">${PERCENTILE_KEYS.map((key) => percentileFigureHTML(key, stats)).join("")}</div>`;
+  const rows = PERCENTILE_KEYS.map((key) => {
+    let deltaCell = DASH;
+    if (stats.compare && !stats.suppressed) deltaCell = deltaInfo(stats.delta[key]).text || DASH;
+    const current = stats.current[key] === null ? DASH : durationText(stats.current[key]);
+    const before = stats.before && stats.before[key] !== null ? durationText(stats.before[key]) : DASH;
+    return [key, current, before, deltaCell, String(stats.current.n), String(stats.before ? stats.before.n : 0)];
+  });
+  const table = chartTableDetails(["Percentile", "Current", "Before", "Delta", "n", "Prev n"], rows, finding);
+  return `<div class="report-chart" data-chart="cycle-percentiles" data-clock-view="${esc(selected)}" role="group" aria-label="${esc(finding)}"><div class="chart"><p class="chart-title">${esc(finding)}</p><p class="chart-subtitle">${esc(subtitle)}</p>${figures}</div>${table}</div>`;
+}
+
+function segmentValues(segment) {
+  const out = {};
+  for (const key of SEGMENT_KEYS) {
+    const value = segment && typeof segment === "object" ? segment[key] : null;
+    out[key] = typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
+  }
+  return out;
+}
+
+function segmentTotal(segment) {
+  if (!segment || typeof segment !== "object" || !segment.n) return null;
+  let total = 0;
+  let any = false;
+  for (const key of SEGMENT_KEYS) {
+    const value = segment[key];
+    if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
+      total += value;
+      any = true;
+    }
+  }
+  return any ? total : null;
+}
+
+function columnFinding(row, compare) {
+  const total = segmentTotal(row.current);
+  if (row.current.n === 0 || total === null) return `${row.title} · no closed cards · n = 0`;
+  const parts = [`${row.title} · median ${durationText(total)}`, `n = ${row.current.n}`];
+  if (compare) {
+    const beforeTotal = segmentTotal(row.before);
+    if (row.before.n > 0 && beforeTotal !== null) {
+      if (total < beforeTotal) parts.push(`down from ${durationText(beforeTotal)}`);
+      else if (total > beforeTotal) parts.push(`up from ${durationText(beforeTotal)}`);
+      else parts.push(`same as ${durationText(beforeTotal)}`);
+    }
+  }
+  return parts.join(", ");
+}
+
+function columnSeries(row) {
+  return [
+    { key: "queue", colour: "var(--well)" },
+    { key: "working", colour: seriesColour(row.action, 0, 1) },
+    { key: "gate", colour: "var(--fjord)" },
+    { key: "publish", colour: "var(--faint)" },
+    { key: "human", colour: "var(--ochre)" },
+  ];
+}
+
+function columnSegmentText(segment, key) {
+  if (!segment || !segment.n) return DASH;
+  const value = segment[key];
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? durationText(value) : DASH;
+}
+
+function timeColumnChartHTML(row, compare) {
+  const finding = columnFinding(row, compare);
+  const dataRows = [
+    { label: "Current", values: segmentValues(row.current), note: row.current.n === 0 ? DASH : null },
+  ];
+  if (compare) {
+    dataRows.push({
+      label: "Before",
+      values: segmentValues(row.before),
+      compare: true,
+      note: row.before.n === 0 ? DASH : null,
+    });
+  }
+  const body = horizontalStackedBars(dataRows, {
+    width: TIME_PLOT_WIDTH,
+    rowHeight: TIME_ROW_HEIGHT,
+    rowGap: TIME_ROW_GAP,
+    left: TIME_LEFT,
+    top: TIME_TOP,
+    labelWidth: TIME_LABEL_WIDTH,
+    series: columnSeries(row),
+    format: (value) => durationText(value),
+    idPrefix: `cycle-${row.id}`,
+  });
+  const height = TIME_TOP + dataRows.length * TIME_ROW_HEIGHT + (dataRows.length - 1) * TIME_ROW_GAP + TIME_TOP;
+  const subtitle = `Median time per card${compare ? ` · prev n = ${row.before.n}` : ""} · queueing, working, gates, publish and human wait`;
+  return chartFrame({ title: finding, subtitle, ariaLabel: finding, width: TIME_WIDTH, height, body });
+}
+
+// timeByColumnHTML renders one horizontal stacked bar per column in board order with direct
+// segment duration labels, a compare ghost row and an equivalent table disclosure.
+export function timeByColumnHTML(input) {
+  const rows = timeByColumn(input);
+  const compare = !!(input && input.before);
+  if (!rows.length) {
+    const finding = "Where the time went · no closed cards · n = 0";
+    return `<div class="report-chart" data-chart="cycle-columns" role="group" aria-label="${esc(finding)}">${emptyHTML("no closed cards")}</div>`;
+  }
+  const charts = rows.map((row) => timeColumnChartHTML(row, compare)).join("");
+  const columns = ["Column", ...SEGMENT_KEYS.map((key) => SEGMENT_LABELS[key]), "n"];
+  const beforeColumns = compare
+    ? [`Prev ${SEGMENT_LABELS.queue}`, `Prev ${SEGMENT_LABELS.working}`, `Prev ${SEGMENT_LABELS.gate}`, `Prev ${SEGMENT_LABELS.publish}`, `Prev ${SEGMENT_LABELS.human}`]
+    : [];
+  const tableColumns = compare ? [...columns, ...beforeColumns, "Prev n"] : columns;
+  const tableRows = rows.map((row) => {
+    const currentCells = [row.title, ...SEGMENT_KEYS.map((key) => columnSegmentText(row.current, key)), String(row.current.n)];
+    const beforeCells = compare
+      ? [...SEGMENT_KEYS.map((key) => columnSegmentText(row.before, key)), String(row.before.n)]
+      : [];
+    return [...currentCells, ...beforeCells];
+  });
+  const table = chartTableDetails(tableColumns, tableRows, "Where the time went");
+  return `<div class="report-chart" data-chart="cycle-columns" role="group" aria-label="${esc("Where the time went")}"><div class="report-cycle-columns">${charts}</div>${table}</div>`;
+}
+
+function scatterFinding(points, clock) {
+  const prefix = `${clockLabel(clock)} time`;
+  if (!points.n) return `${prefix} scatter · no closed cards · n = 0`;
+  return `${points.n} cards closed · p50 ${durationText(points.p50)} · p85 ${durationText(points.p85)} · n = ${points.n}`;
+}
+
+function scatterTableHTML(points, range, finding) {
+  const year = range && crossesYear(range.fromMs, range.toMs);
+  const rows = points.points.map((point) => [
+    formatDate(point.xMs, { year: !!year }),
+    point.title ? `${point.title} (${point.id})` : point.id,
+    point.estimate,
+    String(point.retries),
+    durationText(point.yMs),
+  ]);
+  return chartTableDetails(["Close date", "Card", "Estimate", "Retries", "Cycle time"], rows, finding);
+}
+
+// cycleScatterHTML renders one scatter mark per closed card at its UTC close date and selected
+// cycle time, coloured by estimate, sized by retries, with labelled p50/p85 dashed references.
+export function cycleScatterHTML(input, clock = null) {
+  const selected = normaliseClock(clock, input && input.clock);
+  const points = scatterPoints(input, selected);
+  const finding = scatterFinding(points, selected);
+  const range = input && input.range ? input.range : null;
+  const stats = cyclePercentiles(input, selected);
+  const compareText = stats.compare && stats.before ? ` · prev n = ${stats.before.n}` : "";
+  const subtitle = `${clockLabel(selected)} time by UTC close date · colour estimate, size retries · n = ${points.n}${compareText}`;
+  const table = scatterTableHTML(points, range, finding);
+  if (!points.n) {
+    return `<div class="report-chart" data-chart="cycle-scatter" data-clock-view="${esc(selected)}" role="group" aria-label="${esc(finding)}"><figure class="chart"><figcaption class="chart-title">${esc(finding)}</figcaption><p class="chart-subtitle">${esc(subtitle)}</p>${emptyHTML("no closed cards")}</figure>${table}</div>`;
+  }
+  const fromMs = range && Number.isFinite(range.fromMs) ? range.fromMs : 0;
+  const toMs = range && Number.isFinite(range.toMs) ? range.toMs : DAY_MS - 1;
+  const maxY = Math.max(1, ...points.points.map((point) => point.yMs), ...points.references.map((ref) => ref.yMs));
+  const xScale = timeScale([fromMs, toMs], [0, SCATTER_PLOT_WIDTH]);
+  const yScale = linearScale([0, maxY], [SCATTER_PLOT_HEIGHT, 0]);
+  const marks = scatter(
+    points.points.map((point) => ({
+      id: point.id,
+      x: point.xMs,
+      y: point.yMs,
+      size: point.retries,
+      colour: estimateColour(point.estimate),
+    })),
+    { xScale, yScale },
+  );
+  const references = points.references
+    .map((ref) => referenceLine({ y: ref.yMs, label: ref.label, scale: yScale, width: SCATTER_PLOT_WIDTH }))
+    .join("");
+  const xLabels = xScale.ticks(3).map((tick) => {
+    const x = xScale.at(tick);
+    const anchor = x <= 0 ? "start" : x >= SCATTER_PLOT_WIDTH ? "end" : "middle";
+    return { x, label: formatDate(tick, { year: !!crossesYear(fromMs, toMs) }), anchor };
+  });
+  const body = plotHTML({
+    left: SCATTER_LEFT,
+    top: SCATTER_TOP,
+    width: SCATTER_PLOT_WIDTH,
+    height: SCATTER_PLOT_HEIGHT,
+    yTicks: yScale.ticks(4),
+    yScale,
+    marks: `${references}${marks}`,
+    xLabels,
+    formatTick: (value) => durationText(value),
+  });
+  const frame = chartFrame({ title: finding, subtitle, ariaLabel: finding, width: SCATTER_WIDTH, height: SCATTER_HEIGHT, body });
+  return `<div class="report-chart" data-chart="cycle-scatter" data-clock-view="${esc(selected)}" role="group" aria-label="${esc(finding)}">${frame}${table}</div>`;
+}
+
+function clockToggleHTML(selected) {
+  const option = (value, label) => {
+    const active = selected === value;
+    return `<button type="button" class="chart-range-option${active ? " active" : ""}" data-clock="${esc(value)}" aria-pressed="${active}">${esc(label)}</button>`;
+  };
+  return `<div class="chart-range" role="group" aria-label="Cycle-time clock">${option("lead", "Lead")}${option("delivery", "Delivery")}</div>`;
+}
+
+// cycleSectionHTML composes the Report cycle-time section: clock toggle, percentile row,
+// horizontal stacked column time and the cycle-time scatter, each with its table view.
+export function cycleSectionHTML(input, opts = {}) {
+  const clock = normaliseClock(opts && opts.clock, input && input.clock);
+  return `<section class="report-section" data-report-section="cycle-time"><div class="report-section-head"><h3 class="report-section-title">Cycle time</h3><span class="report-section-meta">Lead and delivery time · UTC dates</span></div>${clockToggleHTML(clock)}${cyclePercentilesHTML(input, clock)}${timeByColumnHTML(input)}${cycleScatterHTML(input, clock)}</section>`;
 }

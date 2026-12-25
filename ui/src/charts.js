@@ -35,6 +35,20 @@ const OUTCOME_COLOURS = Object.freeze({
   unavailable: "var(--faint)",
 });
 
+const ESTIMATE_COLOURS = Object.freeze({
+  s: "var(--chart-pine-3)",
+  m: "var(--chart-pine-1)",
+  l: "var(--chart-fjord-1)",
+  unknown: "var(--muted)",
+});
+
+// estimateColour maps the card estimate fact to the Charts categorical tokens; unknown values
+// stay stone so an absent estimate never invents a pipeline hue.
+export function estimateColour(estimate) {
+  const key = typeof estimate === "string" ? estimate.toLowerCase() : "";
+  return Object.hasOwn(ESTIMATE_COLOURS, key) ? ESTIMATE_COLOURS[key] : ESTIMATE_COLOURS.unknown;
+}
+
 // seriesColour names a palette token, never a literal: several columns of one type walk the
 // generated OKLCH lightness ramp and coordinator-only work stays stone.
 export function seriesColour(columnType, index = 0, count = 1) {
@@ -420,6 +434,72 @@ export function stackedBars(buckets, { band, yScale, series, idPrefix = "stack" 
   return `<g class="chart-stack">${defs ? `<defs>${defs}</defs>` : ""}${marks}</g>`;
 }
 
+// horizontalStackedBars draws one stacked row per item in board order, with optional row
+// labels, a token-coloured compare ghost and directly labelled segment durations.
+export function horizontalStackedBars(
+  rows,
+  { width = 480, rowHeight = 18, rowGap = 12, left = 0, top = 0, labelWidth = 0, series = [], format = null, idPrefix = "hstack" } = {},
+) {
+  if (!Array.isArray(rows) || !rows.length || !finiteNumber(width) || width <= 0 || !finiteNumber(rowHeight) || rowHeight <= 0) return "";
+  if (!Array.isArray(series) || !series.length) return "";
+  const items = series.filter((item) => item && typeof item === "object");
+  if (!items.length) return "";
+  let maxTotal = 0;
+  for (const row of rows) {
+    if (!row || typeof row !== "object") continue;
+    let total = 0;
+    for (const item of items) {
+      const value = Number(row.values && typeof row.values === "object" ? row.values[item.key] : undefined);
+      if (finiteNumber(value) && value > 0) total += value;
+    }
+    if (total > maxTotal) maxTotal = total;
+  }
+  const plotLeft = left + (finiteNumber(labelWidth) && labelWidth > 0 ? labelWidth : 0);
+  const xScale = linearScale([0, maxTotal > 0 ? maxTotal : 1], [plotLeft, plotLeft + width]);
+  let out = "";
+  let index = 0;
+  for (const row of rows) {
+    if (!row || typeof row !== "object") continue;
+    const y = top + index * (rowHeight + rowGap);
+    index++;
+    if (row.label !== undefined && row.label !== null && row.label !== "") {
+      out += `<text class="chart-label" x="${coord(plotLeft - 8)}" y="${coord(y + rowHeight / 2)}" text-anchor="end" dominant-baseline="middle" fill="var(--muted)">${esc(row.label)}</text>`;
+    }
+    let running = 0;
+    let marks = "";
+    for (const item of items) {
+      const raw = row.values && typeof row.values === "object" ? row.values[item.key] : undefined;
+      const value = Number(raw);
+      if (!(value > 0) || !Number.isFinite(value)) continue;
+      const x0 = xScale.at(running);
+      running += value;
+      const x1 = xScale.at(running);
+      const segWidth = x1 - x0;
+      if (!Number.isFinite(x0) || !(segWidth > 0)) continue;
+      const opacity = row.compare ? COMPARE_OPACITY : finiteNumber(item.opacity) ? item.opacity : null;
+      const opacityAttr = opacity === null ? "" : ` fill-opacity="${opacity}"`;
+      const radius = Math.min(2, segWidth / 2, rowHeight / 2);
+      const right = coord(x0 + segWidth);
+      const xStart = coord(x0);
+      const yTop = coord(y);
+      const yBottom = coord(y + rowHeight);
+      const path = `M ${xStart} ${yTop} L ${coord(x0 + segWidth - radius)} ${yTop} Q ${right} ${yTop} ${right} ${coord(y + radius)} L ${right} ${coord(y + rowHeight - radius)} Q ${right} ${yBottom} ${coord(x0 + segWidth - radius)} ${yBottom} L ${xStart} ${yBottom} Z`;
+      marks += `<path class="chart-bar chart-bar-cause" data-cause="${esc(item.key)}" d="${path}" fill="${colourToken(item.colour)}"${opacityAttr}/>`;
+      if (typeof format === "function") {
+        const label = format(value, item.key);
+        if (label) {
+          marks += `<text class="chart-label chart-direct-label" x="${coord(x0 + segWidth / 2)}" y="${coord(y + rowHeight / 2)}" text-anchor="middle" dominant-baseline="middle" fill="var(--ink)">${esc(label)}</text>`;
+        }
+      }
+    }
+    if (!marks && row.note) {
+      marks = `<text class="chart-label" x="${coord(plotLeft)}" y="${coord(y + rowHeight / 2)}" dominant-baseline="middle" fill="var(--muted)">${esc(row.note)}</text>`;
+    }
+    out += marks;
+  }
+  return out ? `<g class="chart-hstack" data-id="${esc(idPrefix)}">${out}</g>` : "";
+}
+
 const SCATTER_RADII = [2.5, 4, 5.5];
 
 export function scatter(points, { xScale, yScale } = {}) {
@@ -437,7 +517,7 @@ export function scatter(points, { xScale, yScale } = {}) {
     const ratio = maxSize > 0 ? size / maxSize : 0;
     const r = maxSize <= 0 || size <= 0 ? SCATTER_RADII[0] : ratio > 2 / 3 ? SCATTER_RADII[2] : ratio > 1 / 3 ? SCATTER_RADII[1] : SCATTER_RADII[0];
     const card = point.id !== undefined && point.id !== null && point.id !== "";
-    const idAttr = card ? ` tabindex="0" data-card-id="${esc(point.id)}"` : "";
+    const idAttr = card ? ` tabindex="0" data-card="${esc(point.id)}" data-card-id="${esc(point.id)}"` : "";
     out += `<circle class="chart-scatter" cx="${coord(cx)}" cy="${coord(cy)}" r="${r}" fill="${colourToken(point.colour)}" fill-opacity="0.7" stroke="var(--card)" stroke-width="1"${idAttr}/>`;
   }
   return out;
@@ -502,10 +582,11 @@ export function plotHTML({
   xScale = null,
   latestX,
   xLabels = null,
+  formatTick = null,
 } = {}) {
   if (!finiteNumber(width) || width <= 0 || !finiteNumber(height) || height <= 0 || !yScale) return "";
   const grid = gridHTML(yTicks, yScale, { width });
-  const axis = axisHTML(yTicks, yScale, { width });
+  const axis = axisHTML(yTicks, yScale, { width, formatTick });
   let labels = "";
   for (const item of Array.isArray(xLabels) ? xLabels : []) {
     if (!item || !finiteNumber(item.x) || typeof item.label !== "string") continue;
@@ -564,7 +645,7 @@ function axisLabel(value) {
   return Number.isInteger(value) ? formatCount(value) : String(Number(value.toPrecision(6)));
 }
 
-export function axisHTML(ticks, yScale, { width } = {}) {
+export function axisHTML(ticks, yScale, { width, formatTick = null } = {}) {
   if (!yScale) return "";
   const list = Array.isArray(ticks) ? ticks.slice(0, 4) : [];
   let out = "";
@@ -572,7 +653,8 @@ export function axisHTML(ticks, yScale, { width } = {}) {
     if (!finiteNumber(tick)) continue;
     const y = yScale.at(tick);
     if (!Number.isFinite(y)) continue;
-    out += `<text class="chart-label" x="-8" y="${coord(y)}" text-anchor="end" dominant-baseline="middle" fill="var(--muted)">${esc(axisLabel(tick))}</text>`;
+    const label = typeof formatTick === "function" ? formatTick(tick) : axisLabel(tick);
+    out += `<text class="chart-label" x="-8" y="${coord(y)}" text-anchor="end" dominant-baseline="middle" fill="var(--muted)">${esc(label)}</text>`;
   }
   return out;
 }

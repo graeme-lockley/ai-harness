@@ -716,6 +716,25 @@ kbd { padding: 1px 6px; font: 12px ui-monospace, SFMono-Regular, Menlo, monospac
 .chart-table th, .chart-table td { text-align: left; padding: 4px 8px 4px 0; border-bottom: 1px solid var(--hairline); }
 .chart-table caption { text-align: left; color: var(--muted); padding: 0 0 4px; }
 
+.report-section { margin: 0 0 48px; }
+.report-section:last-child { margin-bottom: 0; }
+.report-section-head { display: flex; align-items: baseline; gap: var(--space-3); margin: 0 0 var(--space-3); }
+.report-section-title { margin: 0; font-size: 15px; font-weight: 600; color: var(--ink); }
+.report-section-meta { font-size: 12px; color: var(--muted); }
+.report-section > .chart-range { margin-bottom: var(--space-3); }
+.report-chart { background: var(--card); margin: 0 0 48px; }
+.report-chart:last-child { margin-bottom: 0; }
+.report-chart .chart { margin-bottom: 0; }
+.report-cycle-figures { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-4); }
+.report-cycle-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: var(--space-4); }
+.chart-table-details { margin-top: var(--space-2); font-size: 12px; color: var(--muted); }
+.chart-table-details summary { cursor: pointer; font-size: 12px; color: var(--muted); }
+.chart-table-details[open] summary { margin-bottom: var(--space-2); }
+.chart-bar { stroke: none; }
+.chart-bar-compare { fill-opacity: .35; }
+.chart-scatter[data-card] { cursor: pointer; }
+.chart-scatter:focus-visible { outline: 2px solid var(--pine); outline-offset: 2px; }
+
 .report-tooltip-anchor {
   position: absolute;
   inset: 0;

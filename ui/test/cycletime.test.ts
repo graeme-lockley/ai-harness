@@ -1,12 +1,16 @@
 import { describe, expect, test } from "bun:test";
-import { formatDuration } from "../src/charts";
+import { formatDate, formatDuration } from "../src/charts";
 import {
   cycleHeadline,
   cycleInputs,
   cyclePercentiles,
+  cyclePercentilesHTML,
+  cycleScatterHTML,
+  cycleSectionHTML,
   percentiles,
   scatterPoints,
   timeByColumn,
+  timeByColumnHTML,
 } from "../src/cycletime";
 
 const HOUR = 3600000;
@@ -516,7 +520,7 @@ describe("cycle-time column segments", () => {
 });
 
 describe("cycle-time scatter and headline", () => {
-  test("scatterPoints maps closed cards to UTC close date, cycle time, estimate and retries with p50/p85 lines", () => {
+  test("scatter points place each closed card at its UTC close date and cycle time, coloured by estimate and sized by retries", () => {
     const { raw, before, range: current } = reportFixture();
     const input = cycleInputs(raw, current, before);
     const lead = scatterPoints(input, "lead");
@@ -580,7 +584,7 @@ describe("cycle-time scatter and headline", () => {
     expect(scatter.points[0].title).toBe("");
   });
 
-  test("cycleHeadline reports p50 delivery with direction, no-change and suppression to n only", () => {
+  test("the p50 delivery headline reports its value, n and delta or suppressed delta", () => {
     const current = monthCards([10, 20, 30, 40, 50]);
     const before = monthCards([20, 30, 40, 50, 60], 2, T0 - 7 * DAY);
     const beforeOpt = { range: { from: T0 - 7 * DAY, to: T0 }, report: before };
@@ -774,4 +778,189 @@ describe("cycle-time acceptance definitions", () => {
     expect(cyclePercentiles(input, "lead").current.n).toBe(2);
   });
 });
+});
+
+
+function beforeReport(durationsHours: number[], baseMs: number) {
+  const raw = monthCards(durationsHours, 2, baseMs);
+  return {
+    range: { from: baseMs, to: baseMs + 30 * DAY },
+    report: raw,
+  };
+}
+
+function monthInput(currentHours: number[], beforeHours: number[] | null, opts: any = {}) {
+  const currentRange = { from: T0, to: T0 + 30 * DAY };
+  const before = beforeHours
+    ? beforeReport(beforeHours, T0 - 30 * DAY)
+    : null;
+  return cycleInputs(monthCards(currentHours, 2, T0), currentRange, before, opts);
+}
+
+describe("cycle-time rendering", () => {
+  test("the view renders no closed cards instead of NaN for an empty range", () => {
+    const { raw, before } = reportFixture();
+    const empty = cycleInputs({ columns: raw.columns, cards: [] }, range, before);
+    const columnOnly = cycleInputs({ columns: raw.columns, cards: [] }, range);
+    const noColumns = cycleInputs({ columns: [], cards: [] }, range);
+    const html = cycleSectionHTML(empty);
+    const noSeries = cycleSectionHTML(noColumns);
+    expect(html).toContain("no closed cards");
+    expect(html).not.toContain("NaN");
+    expect(html).not.toContain("undefined");
+    expect(html).not.toContain("null");
+    expect(noSeries).not.toContain("NaN");
+    expect(noSeries).toContain("no closed cards");
+    expect(cyclePercentilesHTML(empty, "delivery")).toContain("no closed cards");
+    expect(cycleScatterHTML(empty, "delivery")).toContain("no closed cards");
+    expect(timeByColumnHTML(empty)).toContain("no closed cards");
+    expect(timeByColumnHTML(null)).toContain("no closed cards");
+    expect(timeByColumnHTML(columnOnly)).toContain(">—</text>");
+    expect(timeByColumnHTML(columnOnly)).toContain("no closed cards");
+  });
+
+  test("scatter clock toggle switches between lead and delivery times and reference lines are labelled p50 and p85", () => {
+    const { raw, before, range: current } = reportFixture();
+    const input = cycleInputs(raw, current, before);
+    const lead = cycleSectionHTML(input, { clock: "lead" });
+    const delivery = cycleSectionHTML(input, { clock: "delivery" });
+    expect(lead).toContain('data-clock="lead" aria-pressed="true"');
+    expect(lead).toContain('data-clock="delivery" aria-pressed="false"');
+    expect(delivery).toContain('data-clock="lead" aria-pressed="false"');
+    expect(delivery).toContain('data-clock="delivery" aria-pressed="true"');
+    expect(delivery).toContain('data-clock-view="delivery"');
+    expect(lead).toContain(`p50 · ${formatDuration((24 * HOUR) / 1000)}`);
+    expect(lead).toContain(`p85 · ${formatDuration((48 * HOUR) / 1000)}`);
+    expect(delivery).toContain(`p50 · ${formatDuration((18 * HOUR) / 1000)}`);
+    expect(delivery).toContain(`p85 · ${formatDuration((38 * HOUR) / 1000)}`);
+    expect((lead.match(/stroke-dasharray="4 3"/g) || []).length).toBeGreaterThanOrEqual(2);
+    expect((delivery.match(/stroke-dasharray="4 3"/g) || []).length).toBeGreaterThanOrEqual(2);
+    expect(lead).not.toBe(delivery);
+
+    const deliveryInput = cycleInputs(raw, current, before, { clock: "delivery" });
+    expect(cycleSectionHTML(deliveryInput)).toContain('data-clock="delivery" aria-pressed="true"');
+    expect(cycleScatterHTML(deliveryInput)).toContain('data-clock-view="delivery"');
+    expect(cyclePercentilesHTML(deliveryInput)).toContain("Delivery time");
+  });
+
+  test("scatter circles are coloured by estimate and sized by retries with card ids for navigation", () => {
+    const { raw, before, range: current } = reportFixture();
+    const input = cycleInputs(raw, current, before);
+    const html = cycleScatterHTML(input, "lead");
+    const circle = (id: string) => (html.match(new RegExp(`<circle[^>]*data-card="${id}"[^>]*>`)) || [""])[0];
+    expect(circle("c1")).toContain('fill="var(--chart-pine-1)"');
+    expect(circle("c1")).toContain('r="5.5"');
+    expect(circle("c1")).toContain('data-card-id="c1"');
+    expect(circle("c2")).toContain('fill="var(--chart-pine-3)"');
+    expect(circle("c2")).toContain('r="2.5"');
+    expect(html).toContain("Close date");
+    expect(html).toContain("Estimate");
+    expect(html).toContain("Retries");
+    expect(html).toContain("Cycle time");
+    expect(html).toContain("Second (c2)");
+  });
+
+  test("percentile figures show the compare ghost and delta only when both periods have enough cards", () => {
+    const worse = monthInput([10, 20, 30, 40, 50], [20, 40, 60, 80, 100]);
+    const worseHtml = cycleSectionHTML(worse, { clock: "delivery" });
+    expect(worseHtml).toContain('data-before="p50"');
+    expect(worseHtml).toContain("prev n = 5");
+    expect(worseHtml).toContain("vs previous");
+    expect(worseHtml).toContain("headline-delta better");
+    expect(worseHtml).toContain("down from");
+
+    const better = monthInput([20, 40, 60, 80, 100], [10, 20, 30, 40, 50]);
+    const betterHtml = cycleSectionHTML(better, { clock: "delivery" });
+    expect(betterHtml).toContain("headline-delta worse");
+    expect(betterHtml).toContain("up from");
+
+    const same = monthInput([20, 40, 60, 80, 100], [20, 40, 60, 80, 100]);
+    const sameHtml = cycleSectionHTML(same, { clock: "delivery" });
+    expect(sameHtml).toContain("no change");
+    expect(sameHtml).toContain("same as");
+    expect(sameHtml).toContain("headline-delta neutral");
+
+    const unsuppressed = monthInput([10, 20, 30, 40, 50], null);
+    const plain = cycleSectionHTML(unsuppressed, { clock: "delivery" });
+    expect(plain).not.toContain("data-before=");
+    expect(plain).not.toContain("vs previous");
+    expect(plain).not.toContain("prev n =");
+
+    const { raw, before } = reportFixture();
+    const suppressed = cycleInputs(raw, range, before);
+    const suppressedHtml = cyclePercentilesHTML(suppressed, "lead");
+    expect(suppressedHtml).toContain("prev n = 1");
+    expect(suppressedHtml).toContain("prev n = 1</div>");
+    expect(suppressedHtml).not.toContain("vs previous");
+  });
+
+  test("the cycle-time section uses only charts primitives and Charts colour classes with no raw hex colours", () => {
+    const { raw, before, range: current } = reportFixture();
+    const input = cycleInputs(raw, current, before);
+    const html = cycleSectionHTML(input, { clock: "lead" });
+    expect(html).not.toMatch(/#[0-9a-fA-F]{3,8}/);
+    expect(html).not.toContain("<rect");
+    expect(html).not.toContain("rx=");
+    expect(html).toContain('class="chart-plot"');
+    expect(html).toContain('class="chart-grid"');
+    expect(html).toContain('class="chart-reference"');
+    expect(html).toContain('class="chart-bar chart-bar-cause"');
+    expect(html).toContain('fill="var(--chart-pine-1)"');
+    expect(html).toContain('fill="var(--chart-pine-3)"');
+    expect(html).toContain('fill="var(--well)"');
+    expect(html).toContain('fill="var(--fjord)"');
+    expect(html).toContain('fill="var(--ochre)"');
+    expect(html).toContain('fill="var(--faint)"');
+    expect(html).toContain('fill="var(--muted)"');
+    expect(html).toContain("Lead");
+    expect(html).toContain("Delivery");
+  });
+
+  test("every cycle-time chart carries a finding aria-label and an equivalent table view", () => {
+    const { raw, before, range: current } = reportFixture();
+    const input = cycleInputs(raw, current, before);
+    const html = cycleSectionHTML(input, { clock: "lead" });
+    expect(html).toContain('data-report-section="cycle-time"');
+    expect(html).toContain('role="group" aria-label="Lead time · p50');
+    expect(html).toContain('role="group" aria-label="Where the time went"');
+    expect(html).toContain('role="group" aria-label="2 cards closed · p50');
+    expect(html).toContain('role="img" aria-label="Build · median');
+    expect(html).toContain('role="img" aria-label="Review · median');
+    expect(html).toContain('role="img" aria-label="Release · median');
+    expect(html).toContain('role="img" aria-label="Deps · median');
+    expect((html.match(/<details class="chart-table-details"><summary>View as table<\/summary><table class="chart-table">/g) || []).length).toBe(3);
+    expect(html).toContain("<th>Percentile</th>");
+    expect(html).toContain("<th>Queueing</th>");
+    expect(html).toContain("<th>Close date</th>");
+    expect(html).toContain("<td>p50</td>");
+    expect(html).toContain("UTC close date");
+    expect(html).toContain("Lead and delivery time · UTC dates");
+  });
+
+  test("scatter table formats cross-year dates, cards without titles and range fallbacks", () => {
+    const close = Date.UTC(2028, 0, 1, 12);
+    const start = Date.UTC(2027, 11, 30);
+    const report = {
+      columns: ["build", "release"],
+      cards: [
+        {
+          id: "cross",
+          events: [
+            trans(start, "draft", "ready", "build", "ready"),
+            trans(close, "build", "doing", "closed", ""),
+          ],
+        },
+      ],
+    };
+    const input = cycleInputs(report, { from: "2027-12-30", to: "2028-01-02" });
+    const html = cycleScatterHTML(input, "lead");
+    expect(html).toContain("cross");
+    expect(html).toContain(formatDate(Date.UTC(2028, 0, 1), { year: true }));
+    expect(html).toContain("var(--muted)");
+
+    const synthetic = { ...input, range: { from: Date.UTC(2027, 11, 30), to: Date.UTC(2028, 0, 2) } };
+    const fallback = cycleScatterHTML(synthetic, "lead");
+    expect(fallback).toContain("cross");
+    expect(fallback).not.toContain("NaN");
+  });
 });

@@ -11,12 +11,14 @@ import {
   crosshairHTML,
   directLabels,
   emptyHTML,
+  estimateColour,
   formatCount,
   formatDate,
   formatDuration,
   formatPercent,
   gridHTML,
   headlineHTML,
+  horizontalStackedBars,
   legendHTML,
   linearScale,
   lineSeries,
@@ -76,6 +78,17 @@ describe("colour", () => {
     expect(COMPARE_OPACITY).toBe(0.35);
     expect(COMPARE_DASH).toBe("4 3");
   });
+
+  test("estimateColour maps sizes to chart tokens and unknown estimates to stone", () => {
+    expect(estimateColour("s")).toBe("var(--chart-pine-3)");
+    expect(estimateColour("m")).toBe("var(--chart-pine-1)");
+    expect(estimateColour("l")).toBe("var(--chart-fjord-1)");
+    expect(estimateColour(" M ")).toBe("var(--muted)");
+    expect(estimateColour("xl")).toBe("var(--muted)");
+    expect(estimateColour(null)).toBe("var(--muted)");
+    expect(estimateColour(3)).toBe("var(--muted)");
+    expect(estimateColour("toString")).toBe("var(--muted)");
+  });
 });
 
 describe("formatters", () => {
@@ -125,6 +138,15 @@ describe("formatters", () => {
       formatCount(Infinity),
     ].join(" ");
     expect(rendered).not.toMatch(/NaN|Infinity|undefined/);
+  });
+
+  test("formatDuration prints durations in days and hours and an em dash for no value", () => {
+    expect(formatDuration(0)).toBe(`0${THIN_SPACE}s`);
+    expect(formatDuration(2700)).toBe(`45${THIN_SPACE}min`);
+    expect(formatDuration(21600)).toBe(`6${THIN_SPACE}h`);
+    expect(formatDuration(276480)).toBe(`3.2${THIN_SPACE}d`);
+    expect(formatDuration(NaN)).toBe("—");
+    expect(formatDuration(-1)).toBe("—");
   });
 
   test("formatDate adds the year only when asked and crossesYear detects a year boundary", () => {
@@ -386,6 +408,7 @@ describe("marks and annotation", () => {
     expect(html).toContain('stroke-width="1"');
     expect(circles[0]).toContain('tabindex="0"');
     expect(circles[0]).toContain('data-card-id="card-0"');
+    expect(circles[0]).toContain('data-card="card-0"');
     expect(circles[2]).not.toContain("tabindex");
     expect(circles[2]).not.toContain("data-card-id");
     expect(scatter([{ x: 0, y: 0, size: 0, colour: "var(--pine)" }], { xScale, yScale })).toContain('r="2.5"');
@@ -760,6 +783,46 @@ test("no string returned by charts contains a hex colour", () => {
 });
 
 
+describe("horizontal stacked bars", () => {
+  test("horizontalStackedBars lays out labelled rows with compare ghosts notes and direct labels", () => {
+    const series = [
+      { key: "a", colour: "var(--well)" },
+      { key: "b", colour: "var(--ochre)", opacity: 0.6 },
+    ];
+    const html = horizontalStackedBars(
+      [
+        { label: "Current", values: { a: 2, b: 3 } },
+        { label: "Before", values: { a: 1, b: 1 }, compare: true },
+        { label: "Empty", values: { a: 0, b: NaN }, note: "—" },
+        { values: { a: Infinity, b: 0 } },
+        { values: null },
+      ],
+      { width: 200, rowHeight: 18, rowGap: 8, left: 4, top: 2, labelWidth: 40, series, format: (v) => (Number.isFinite(v) ? `${v}` : ""), idPrefix: "test" },
+    );
+    expect(html).toContain('data-id="test"');
+    expect(html).toContain('data-cause="a"');
+    expect(html).toContain('fill-opacity="0.6"');
+    expect(html).toContain('fill-opacity="0.35"');
+    expect(html).toContain('text-anchor="end"');
+    expect(html).toContain(">Empty</text>");
+    expect(html).toContain(">—</text>");
+    expect(html).toContain("chart-direct-label");
+    expect(html).not.toContain("NaN");
+    expect(html).not.toMatch(/#[0-9a-fA-F]{3,8}/);
+
+    expect(horizontalStackedBars(null)).toBe("");
+    expect(horizontalStackedBars([], { width: 100, series })).toBe("");
+    expect(horizontalStackedBars([{ values: { a: 1 } }], { width: 0, series })).toBe("");
+    expect(horizontalStackedBars([{ values: { a: 1 } }], { width: 100, rowHeight: 0, series })).toBe("");
+    expect(horizontalStackedBars([{ values: { a: 1 } }], { width: 100, series: [] })).toBe("");
+    expect(horizontalStackedBars([{ values: { a: 1 } }], { width: 100, series: [null] })).toBe("");
+    expect(horizontalStackedBars([{ values: { a: 1 } }], { width: 100 })).toBe("");
+    const minimal = horizontalStackedBars([{ values: { a: 1 } }], { width: 100, series: [{ key: "a", colour: "var(--muted)" }] });
+    expect(minimal).toContain("chart-bar-cause");
+    expect(minimal).not.toContain("chart-direct-label");
+  });
+});
+
 describe("retry chart primitives", () => {
   test("sharedScale pins one y max and tick set across columns", () => {
     const empty = sharedScale([], [100, 0]);
@@ -847,6 +910,9 @@ describe("retry chart primitives", () => {
     expect(html).toContain('text-anchor="middle"');
     expect(html).toContain('text-anchor="end"');
     expect(html).toContain(">Start</text>");
+    expect(axisHTML([0, 10], yScale, { width: 50, formatTick: (value) => `${value} min` })).toContain(">0 min</text>");
+    expect(axisHTML([10], yScale, { width: 50, formatTick: () => "" })).toContain("></text>");
+    expect(plotHTML({ width: 100, height: 50, yTicks: [0], yScale, formatTick: (value) => `${value} h` })).toContain(">0 h</text>");
 
     const filtered = plotHTML({
       width: 100,
