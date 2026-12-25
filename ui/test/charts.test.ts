@@ -19,6 +19,7 @@ import {
   gridHTML,
   headlineHTML,
   horizontalStackedBars,
+  labelWidth,
   legendHTML,
   linearScale,
   lineSeries,
@@ -38,6 +39,7 @@ import {
   tooltipHTML,
   seriesColour,
   timeScale,
+  wrapLabel,
 } from "../src/charts";
 
 describe("colour", () => {
@@ -782,6 +784,46 @@ test("no string returned by charts contains a hex colour", () => {
   for (const out of outputs) expect(String(out)).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
 });
 
+
+describe("measured chart labels", () => {
+  test("labelWidth and wrapLabel size and wrap real 11px labels without losing characters", () => {
+    expect(labelWidth("")).toBe(0);
+    expect(labelWidth(null)).toBe(0);
+    expect(labelWidth("Gate")).toBe(25);
+    expect(labelWidth("Gate", { fontSize: 22 })).toBe(50);
+    expect(labelWidth("Gate", { fontSize: 0 })).toBe(25);
+    expect(wrapLabel("Queue for review", 0)).toEqual(["Queue for review"]);
+    expect(wrapLabel("   ")).toEqual([]);
+    expect(wrapLabel("Queue for review", 80)).toEqual(["Queue for", "review"]);
+    expect(wrapLabel("Queue for review", 40)).toEqual(["Queue", "for", "review"]);
+    expect(wrapLabel("Supercalifragilistic", 40).join("")).toBe("Supercalifragilistic");
+    expect(wrapLabel("alpha beta gamma", 80)).toEqual(["alpha beta", "gamma"]);
+  });
+
+  test("chartFrame and plotHTML keep 11px labels at 480, 960 and 1280", () => {
+    for (const width of [480, 960, 1280]) {
+      const plotWidth = width - 64;
+      const framed = chartFrame({ title: "Throughput", width, height: 220, body: "<g/>" });
+      expect(framed).toContain(`viewBox="0 0 ${width} 220"`);
+      expect(framed).toContain(`width="${width}"`);
+      const yScale = linearScale([0, 10], [160, 0]);
+      const xLabels = Array.from({ length: 24 }, (_, i) => ({
+        x: (i / 23) * plotWidth,
+        label: `12 Dec`,
+        anchor: i === 0 ? "start" : i === 23 ? "end" : "middle",
+      }));
+      const plot = plotHTML({ left: 40, top: 12, width: plotWidth, height: 160, yTicks: [0, 10], yScale, xLabels });
+      expect(plot).toContain(">10</text>");
+      const labels = plot.match(/x="[^"]+" y="180"[^>]*>([^<]+)<\/text>/g) || [];
+      expect(labels.length).toBeGreaterThan(0);
+      expect(labels.length).toBeLessThan(xLabels.length);
+      expect(plot).not.toContain("NaN");
+    }
+    const fallback = chartFrame({ title: "Fallback", width: 0, height: -1, body: "" });
+    expect(fallback).toContain('viewBox="0 0 640 220"');
+    expect(chartFrame({ title: "Fallback", width: NaN, height: NaN })).toContain('viewBox="0 0 640 220"');
+  });
+});
 
 describe("horizontal stacked bars", () => {
   test("horizontalStackedBars lays out labelled rows with compare ghosts notes and direct labels", () => {

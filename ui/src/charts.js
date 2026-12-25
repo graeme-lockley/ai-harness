@@ -11,6 +11,57 @@ const DASH = "—";
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 const finiteNumber = (n) => typeof n === "number" && Number.isFinite(n);
+const DEFAULT_CHART_WIDTH = 640;
+const DEFAULT_CHART_HEIGHT = 220;
+const LABEL_FONT_SIZE = 11;
+const LABEL_CHAR_WIDTH = 6.2;
+const X_LABEL_GAP = 10;
+
+// labelWidth estimates the rendered width of an 11px chart label in real pixels. Renderers
+// use it to reserve margins and thin ticks against the measured chart width.
+export function labelWidth(text, { fontSize = LABEL_FONT_SIZE } = {}) {
+  const value = String(text ?? "");
+  if (!value) return 0;
+  const size = finiteNumber(fontSize) && fontSize > 0 ? fontSize : LABEL_FONT_SIZE;
+  return Math.ceil(value.length * LABEL_CHAR_WIDTH * (size / LABEL_FONT_SIZE));
+}
+
+// wrapLabel breaks a label into lines that each fit maxWidth, keeping every character of a
+// long word by splitting it rather than clipping it.
+export function wrapLabel(text, maxWidth, { fontSize = LABEL_FONT_SIZE } = {}) {
+  const words = String(text ?? "").trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  const limit = finiteNumber(maxWidth) && maxWidth > 0 ? maxWidth : Infinity;
+  const fits = (value) => labelWidth(value, { fontSize }) <= limit;
+  const lines = [];
+  let line = "";
+  for (const word of words) {
+    const joined = line ? `${line} ${word}` : word;
+    if (fits(joined)) {
+      line = joined;
+      continue;
+    }
+    if (line) {
+      lines.push(line);
+      line = "";
+    }
+    if (fits(word)) {
+      line = word;
+      continue;
+    }
+    let chunk = "";
+    for (const ch of word) {
+      if (chunk && !fits(chunk + ch)) {
+        lines.push(chunk);
+        chunk = "";
+      }
+      chunk += ch;
+    }
+    line = chunk;
+  }
+  if (line) lines.push(line);
+  return lines;
+}
 
 function toDate(input) {
   if (input instanceof Date) return Number.isFinite(input.getTime()) ? input : null;
@@ -587,10 +638,16 @@ export function plotHTML({
   if (!finiteNumber(width) || width <= 0 || !finiteNumber(height) || height <= 0 || !yScale) return "";
   const grid = gridHTML(yTicks, yScale, { width });
   const axis = axisHTML(yTicks, yScale, { width, formatTick });
+  const placed = [];
   let labels = "";
   for (const item of Array.isArray(xLabels) ? xLabels : []) {
     if (!item || !finiteNumber(item.x) || typeof item.label !== "string") continue;
     const anchor = item.anchor === "start" || item.anchor === "end" ? item.anchor : "middle";
+    const w = labelWidth(item.label);
+    const start = anchor === "start" ? item.x : anchor === "end" ? item.x - w : item.x - w / 2;
+    const end = start + w;
+    if (placed.some(([a, b]) => start < b + X_LABEL_GAP && end + X_LABEL_GAP > a)) continue;
+    placed.push([start, end]);
     labels += `<text class="chart-label" x="${coord(item.x)}" y="${coord(height + 20)}" text-anchor="${anchor}" fill="var(--muted)">${esc(item.label)}</text>`;
   }
   const overlay = Array.isArray(annotations) && xScale ? markers(annotations, { xScale, height, latestX }) : "";
@@ -620,7 +677,9 @@ const safeCoord = (n) => (finiteNumber(n) ? coord(n) : 0);
 
 export function chartFrame({ title, subtitle, ariaLabel, width, height, body } = {}) {
   const label = esc(ariaLabel || title || "Chart");
-  return `<figure class="chart"><figcaption class="chart-title">${esc(title)}</figcaption><p class="chart-subtitle">${esc(subtitle)}</p><svg class="chart-plot" role="img" aria-label="${label}" viewBox="0 0 ${width} ${height}" tabindex="0">${body ?? ""}</svg></figure>`;
+  const w = finiteNumber(width) && width > 0 ? width : DEFAULT_CHART_WIDTH;
+  const h = finiteNumber(height) && height > 0 ? height : DEFAULT_CHART_HEIGHT;
+  return `<figure class="chart"><figcaption class="chart-title">${esc(title)}</figcaption><p class="chart-subtitle">${esc(subtitle)}</p><svg class="chart-plot" role="img" aria-label="${label}" viewBox="0 0 ${coord(w)} ${coord(h)}" width="${coord(w)}" height="${coord(h)}" tabindex="0">${body ?? ""}</svg></figure>`;
 }
 
 export function gridHTML(ticks, yScale, { width, baseline = true } = {}) {
