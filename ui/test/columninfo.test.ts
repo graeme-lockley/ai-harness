@@ -115,7 +115,7 @@ describe("columnInfoHTML", () => {
     expect(html).toContain(`<div class="ci-lead ci-prose"><p>Fast-forward main.</p>`);
     expect(html).toContain(`run <span class="ci-mono">git merge --ff-only</span>`);
     expect(html).toContain(`timeout <span class="ci-mono">2m</span>`);
-    expect(html).toContain(`prompt <span class="ci-mono">publish.md</span>`);
+    expect(html).toContain(`prompt <span class="ci-mono"><a class="ci-file-link" href="#file/publish.md" title="publish.md">publish.md</a></span>`);
     expect(html).toContain(`Rework</h3>`);
     expect(html).toContain(`Build <span class="ci-mono">limit 1</span>`);
     expect(html).toContain(`<code class="ci-when">all gates pass</code>`);
@@ -335,7 +335,9 @@ describe("columnInfoHTML", () => {
       'prompt <span class="ci-mono"><a class="ci-file-link" href="#file/prompts/verify.md" title="prompts/verify.md">prompts/verify.md</a></span>',
     );
     expect(paths).toContain('prompt <span class="ci-mono">prompts/&lt;x&gt;.md</span>');
-    expect(paths).toContain('prompt <span class="ci-mono">publish.md</span>');
+    expect(paths).toContain(
+      'prompt <span class="ci-mono"><a class="ci-file-link" href="#file/publish.md" title="publish.md">publish.md</a></span>',
+    );
     expect(paths).not.toContain('class="ci-prompt"');
 
     const prose = columnInfoHTML({
