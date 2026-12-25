@@ -37,7 +37,6 @@ export const RANGES = Object.freeze([
   Object.freeze({ id: "custom", label: "Custom" }),
 ]);
 
-const DEFAULT_RANGE = "30d";
 const DAY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 const pad = (n) => String(n).padStart(2, "0");
@@ -111,18 +110,31 @@ function earliestEventDay(history, cal) {
   return earliest === null ? null : cal.startOfDay(earliest);
 }
 
-// rangeFor resolves the saved preference to a half-open local-day window [from, to). Custom
-// dates that are missing, malformed or reversed fall back to the default 30-day window.
+// defaultRange is the 30-day cap window, clamped forward to the first recorded event when that
+// event falls inside the cap. A history that starts before the cap leaves the full 30 days.
+function defaultRange(now, cal, history = null) {
+  const today = cal.startOfDay(now);
+  const to = cal.addDays(today, 1);
+  const capFrom = cal.addDays(today, -29);
+  const earliest = earliestEventDay(history, cal);
+  const from = earliest !== null && earliest > capFrom && earliest < to ? earliest : capFrom;
+  return rangeOf("default", from, to, cal);
+}
+
+// rangeFor resolves the saved preference to a half-open local-day window [from, to). A missing
+// or invalid preference follows recorded history up to 30 days; custom dates that are missing,
+// malformed or reversed fall back to that same default window.
 export function rangeFor(prefs, now, calendar = localCalendar, history = null) {
   const cal = calendar || localCalendar;
-  const choice = RANGES.some((r) => r.id === prefs?.range) ? prefs.range : DEFAULT_RANGE;
+  const raw = prefs?.range;
+  const choice = raw === null || raw === undefined ? "default" : RANGES.some((r) => r.id === raw) ? raw : "default";
   if (choice === "custom") {
     const from = parseDay(prefs?.custom?.from, cal);
     const toDay = parseDay(prefs?.custom?.to, cal);
     if (from !== null && toDay !== null && from <= toDay) {
       return rangeOf("custom", from, cal.addDays(toDay, 1), cal);
     }
-    return presetRange(DEFAULT_RANGE, now, cal);
+    return defaultRange(now, cal, history);
   }
   if (choice === "all") {
     const today = cal.startOfDay(now);
@@ -132,6 +144,7 @@ export function rangeFor(prefs, now, calendar = localCalendar, history = null) {
     if (earliest !== null && from >= to) return rangeOf("all", today, to, cal);
     return rangeOf("all", from, to, cal);
   }
+  if (choice === "default") return defaultRange(now, cal, history);
   return presetRange(choice, now, cal);
 }
 
@@ -146,7 +159,7 @@ export function reportKey(project) {
   return `harness:report:${project}`;
 }
 
-const DEFAULT_PREFS = Object.freeze({ range: DEFAULT_RANGE, custom: null, compare: false });
+const DEFAULT_PREFS = Object.freeze({ range: null, custom: null, compare: false });
 
 function normalizeCustom(custom) {
   if (!custom || typeof custom !== "object" || Array.isArray(custom)) return null;
@@ -159,7 +172,7 @@ function normalizeCustom(custom) {
 // normalizePrefs keeps only valid range, custom and compare fields, defaulting each bad field.
 export function normalizeReportPrefs(prefs) {
   if (!prefs || typeof prefs !== "object" || Array.isArray(prefs)) return { ...DEFAULT_PREFS };
-  const range = RANGES.some((r) => r.id === prefs.range) ? prefs.range : DEFAULT_RANGE;
+  const range = RANGES.some((r) => r.id === prefs.range) ? prefs.range : null;
   const custom = normalizeCustom(prefs.custom);
   const compare = typeof prefs.compare === "boolean" ? prefs.compare : false;
   return { range, custom, compare };

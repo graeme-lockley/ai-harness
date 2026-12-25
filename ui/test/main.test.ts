@@ -2623,6 +2623,46 @@ describe("Report tab wiring", () => {
     expect($("report-view").querySelector('[data-report-section="retries"]')).not.toBeNull();
   });
 
+  test("default report request resolves the window from fetched history", async () => {
+    await showBoard();
+    await resetReport();
+    const now = new Date();
+    const earliest = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 3, 12).toISOString();
+    reportPayload = (url) => ({
+      from: url.searchParams.get("from"),
+      to: url.searchParams.get("to"),
+      columns: ["build", "review", "closed"],
+      markers: [],
+      markers_error: "",
+      cards: [
+        {
+          id: "hist",
+          opening_column: "build",
+          opening_sub_column: "ready",
+          column: "build",
+          sub_column: "ready",
+          events: [{ kind: "transition", at: earliest, from: "draft", to: "build", sub_column: "ready" }],
+        },
+      ],
+    });
+    await clickTab("report");
+    expect(reportRequests).toHaveLength(1);
+    const q = new URLSearchParams(reportRequests[0].split("?")[1]);
+    expect(Date.parse(q.get("from")!)).toBeLessThan(Date.parse("2000-01-01T00:00:00Z"));
+    expect(Date.parse(q.get("to")!)).toBeGreaterThan(now.getTime());
+    expect($("report-view").querySelectorAll('[data-chart="cfd"] tbody tr')).toHaveLength(4);
+    expect([...$("report-view").querySelectorAll(".chart-range-option.active")].map((el) => (el as HTMLElement).dataset.range)).toEqual([]);
+
+    reportRequests.length = 0;
+    rangeButton("30d").click();
+    await settle();
+    expect(reportRequests).toHaveLength(1);
+    const saved = new URLSearchParams(reportRequests[0].split("?")[1]);
+    const days = (Date.parse(saved.get("to")!) - Date.parse(saved.get("from")!)) / 86400000;
+    expect(Math.round(days)).toBe(30);
+    expect(reportPrefs().range).toBe("30d");
+  });
+
   test("report opens full width beside the panel and hides the board", async () => {
     await resetReport();
     await showBoard();

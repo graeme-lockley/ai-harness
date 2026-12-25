@@ -70,7 +70,7 @@ describe("range model", () => {
 
     const ninety = rangeFor({ range: "90d" }, now);
     expect(ninety.days).toBe(90);
-    expect(rangeFor({ range: "unknown" }, now).preset).toBe("30d");
+    expect(rangeFor({ range: "unknown" }, now).preset).toBe("default");
 
     const custom = rangeFor({ range: "custom", custom: { from: "2026-02-27", to: "2026-03-02" } }, now);
     expect(custom.preset).toBe("custom");
@@ -88,7 +88,7 @@ describe("range model", () => {
       { range: "custom", custom: { from: "2026-03-03", to: "2026-03-02" } },
     ]) {
       const fallback = rangeFor(bad, now);
-      expect(fallback.preset).toBe("30d");
+      expect(fallback.preset).toBe("default");
       expect(fallback.days).toBe(30);
     }
 
@@ -124,6 +124,68 @@ describe("range model", () => {
     expect(RANGES.map((r) => r.id)).toEqual(["7d", "30d", "90d", "all", "custom"]);
   });
 
+  test("default range follows the first recorded event capped at 30 days", () => {
+    const now = local(2026, 3, 10, 15);
+    const capFrom = local(2026, 2, 9);
+    const empty = rangeFor(null, now);
+    expect(empty).toEqual({ preset: "default", from: capFrom, to: local(2026, 3, 11), days: 30, label: empty.label });
+    expect(empty.label).toContain("Feb");
+
+    const sixDays = rangeFor(null, now, localCalendar, {
+      events: [{ at: isoLocal(2026, 3, 5, 9) }, { at: isoLocal(2026, 3, 8, 9) }],
+    });
+    expect(sixDays.preset).toBe("default");
+    expect(sixDays.from).toBe(local(2026, 3, 5));
+    expect(sixDays.to).toBe(local(2026, 3, 11));
+    expect(sixDays.days).toBe(6);
+
+    const sixtyDays = rangeFor({ range: null }, now, localCalendar, {
+      events: [{ at: isoLocal(2026, 1, 15, 9) }],
+    });
+    expect(sixtyDays.preset).toBe("default");
+    expect(sixtyDays.from).toBe(capFrom);
+    expect(sixtyDays.to).toBe(local(2026, 3, 11));
+    expect(sixtyDays.days).toBe(30);
+
+    const future = rangeFor({ range: null }, now, localCalendar, {
+      events: [{ at: isoLocal(2026, 3, 20, 9) }],
+    });
+    expect(future.from).toBe(capFrom);
+    expect(future.to).toBe(local(2026, 3, 11));
+
+    const malformed = rangeFor({ range: null }, now, localCalendar, { events: [{ at: "bad" }, null] });
+    expect(malformed.from).toBe(capFrom);
+    expect(malformed.days).toBe(30);
+    const badCustom = rangeFor({ range: "custom", custom: { from: "2026-03-03", to: "2026-03-02" } }, now, localCalendar, {
+      events: [{ at: isoLocal(2026, 3, 5, 9) }],
+    });
+    expect(badCustom.preset).toBe("default");
+    expect(badCustom.from).toBe(local(2026, 3, 5));
+    expect(badCustom.days).toBe(6);
+  });
+
+  test("saved 30d stays exact while the default leaves explicit choices untouched", () => {
+    const now = local(2026, 3, 10, 15);
+    const history = { events: [{ at: isoLocal(2026, 2, 20, 9) }] };
+    const saved = rangeFor({ range: "30d" }, now, localCalendar, history);
+    expect(saved.preset).toBe("30d");
+    expect(saved.from).toBe(local(2026, 2, 9));
+    expect(saved.to).toBe(local(2026, 3, 11));
+    expect(saved.days).toBe(30);
+
+    expect(rangeFor({ range: "7d" }, now, localCalendar, history)).toMatchObject({ preset: "7d", from: local(2026, 3, 4), days: 7 });
+    expect(rangeFor({ range: "90d" }, now, localCalendar, history).days).toBe(90);
+    expect(rangeFor({ range: "all" }, now, localCalendar, history).from).toBe(local(2026, 2, 20));
+    expect(rangeFor({ range: "custom", custom: { from: "2026-03-01", to: "2026-03-03" } }, now, localCalendar, history)).toMatchObject({
+      preset: "custom",
+      from: local(2026, 3, 1),
+      to: local(2026, 3, 4),
+    });
+    expect(normalizeReportPrefs({ range: "30d" })).toEqual({ range: "30d", custom: null, compare: false });
+    expect(normalizeReportPrefs({ range: "unknown" })).toEqual({ range: null, custom: null, compare: false });
+    expect(normalizeReportPrefs(undefined)).toEqual({ range: null, custom: null, compare: false });
+  });
+
   test("previousRange is the equal-length local-day window before the range", () => {
     const now = local(2026, 3, 10, 15);
     const week = rangeFor({ range: "7d" }, now);
@@ -141,7 +203,7 @@ describe("report preferences", () => {
   test("report preferences round-trip per project through a stub storage and fall back on corrupt data", () => {
     const storage = memory();
     expect(reportKey("acme/tools")).toBe("harness:report:acme/tools");
-    expect(loadReportPrefs(storage, "acme/tools")).toEqual({ range: "30d", custom: null, compare: false });
+    expect(loadReportPrefs(storage, "acme/tools")).toEqual({ range: null, custom: null, compare: false });
     const saved = saveReportPrefs(storage, "acme/tools", {
       range: "custom",
       custom: { from: "2026-03-01", to: "2026-03-03" },
@@ -156,19 +218,19 @@ describe("report preferences", () => {
 
     for (const raw of ["{oops", "null", "[]", '"30d"', "42"]) {
       storage.setItem("harness:report:acme/tools", raw);
-      expect(loadReportPrefs(storage, "acme/tools")).toEqual({ range: "30d", custom: null, compare: false });
+      expect(loadReportPrefs(storage, "acme/tools")).toEqual({ range: null, custom: null, compare: false });
     }
     storage.setItem("harness:report:acme/tools", JSON.stringify({ range: "bad", custom: "x", compare: "yes" }));
-    expect(loadReportPrefs(storage, "acme/tools")).toEqual({ range: "30d", custom: null, compare: false });
+    expect(loadReportPrefs(storage, "acme/tools")).toEqual({ range: null, custom: null, compare: false });
     storage.setItem("harness:report:acme/tools", JSON.stringify({ range: "custom", custom: { from: "2026-03-03", to: "2026-03-01" } }));
     expect(loadReportPrefs(storage, "acme/tools")).toEqual({ range: "custom", custom: null, compare: false });
     storage.setItem("harness:report:acme/tools", JSON.stringify({ range: "90d", custom: [], compare: true }));
     expect(loadReportPrefs(storage, "acme/tools")).toEqual({ range: "90d", custom: null, compare: true });
 
     const broken = { getItem: () => { throw new Error("denied"); }, setItem: () => { throw new Error("denied"); } };
-    expect(loadReportPrefs(broken, "acme/tools")).toEqual({ range: "30d", custom: null, compare: false });
-    expect(normalizeReportPrefs(null)).toEqual({ range: "30d", custom: null, compare: false });
-    expect(saveReportPrefs(null, "acme/tools", null)).toEqual({ range: "30d", custom: null, compare: false });
+    expect(loadReportPrefs(broken, "acme/tools")).toEqual({ range: null, custom: null, compare: false });
+    expect(normalizeReportPrefs(null)).toEqual({ range: null, custom: null, compare: false });
+    expect(saveReportPrefs(null, "acme/tools", null)).toEqual({ range: null, custom: null, compare: false });
   });
 });
 

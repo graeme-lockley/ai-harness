@@ -1344,13 +1344,20 @@ function reportWindowKey(range) {
   return `${range.from}:${range.to}`;
 }
 
-// reportRequestRange resolves the window to ask the server for. All needs a wide window so
-// the server's earliest event can replace the provisional day; the other presets are exact.
+// needsHistory is true when the range depends on the server's earliest recorded event: the
+// default choice (no explicit range) and All.
+function needsHistory(prefs) {
+  return !prefs.range || prefs.range === "all";
+}
+
+// reportRequestRange resolves the window to ask the server for. Ranges that depend on history
+// need a wide window so the server's earliest event can replace the provisional day; explicit
+// presets are exact.
 function reportRequestRange(prefs, now) {
-  if (prefs.range === "all") {
+  if (needsHistory(prefs)) {
     const today = localCalendar.startOfDay(now);
     return {
-      preset: "all",
+      preset: prefs.range || "default",
       from: localCalendar.startOfDay(0),
       to: localCalendar.addDays(today, 1),
       days: 0,
@@ -1632,7 +1639,7 @@ async function loadReportModel(rep, seq, key, prefs, now, requestRange, force) {
       if (rep !== state.report || seq !== rep.seq) return;
       rep.histories.set(historyKey, history);
     }
-    const resolvedRange = prefs.range === "all" ? rangeFor(prefs, now, localCalendar, history) : requestRange;
+    const resolvedRange = needsHistory(prefs) ? rangeFor(prefs, now, localCalendar, history) : requestRange;
     const previousWindow = previousRange(resolvedRange, localCalendar);
     let previousHistory = null;
     if (prefs.compare) {
