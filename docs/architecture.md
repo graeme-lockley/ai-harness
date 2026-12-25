@@ -419,7 +419,6 @@ Settled here for the boundary; remaining detail:
 |---|---|
 | Concrete on-`main` git/forge checks | Technical design |
 | Exact freshen git commands and workspace pool sizing | Technical design |
-| History storage engine and retention | Technical design |
 | Run-record file/engine shape (Architecture requires the record exists) | Technical design |
 | Store engine and `seq` implementation | Technical design |
 | Store engine, migrations, resource concurrency at the DB | Technical design ([ADR-0007](adr/0007-sqlite-goose-store.md)); Architecture requires resource authority only |

@@ -76,7 +76,7 @@ Queries:
 
 - boards, cards (content from the store), positions and facts;
 - running agents, and which card each holds;
-- one card's history (required; event shape is an open decision);
+- one card's history;
 - an agent's run log, and a card's runs;
 - a project's session (whether Pi is live, model, branch, dirty tree);
 - files in the session workspace: tree, one file, git status and diff.
@@ -1493,7 +1493,6 @@ invariants above; if an invariant must move, it moves here first.
 
 | Open question | Why it is open | Responsible |
 |---|---|---|
-| History storage and retention (Architecture: event kinds frozen) | Event kinds in Architecture; engine/retention not. | Technical design |
 | Session idle-exit duration, file size caps, and the exact runner prompt/abort messages | Bound in invariant 20 and [ADR-0009](adr/0009-project-sessions.md); numbers and wire wait on the slice. | Technical design; API package / runner protocol |
 | Normative wire API: OpenAPI on HTTP (sync), AsyncAPI on WebSocket (async) | Protocols ([ADR-0001](adr/0001-http-websocket-transport.md)); package grows by slice ([ADR-0004](adr/0004-incremental-api-package.md)); framework in [api/](api/). | API package; Technical design realises it |
 | Predicate expression language for `next.when` (facts, content, operators) | First-match exclusive successor is frozen; the expression syntax is not. | Technical design |
