@@ -80,7 +80,8 @@ func TestDispatch_AgentJob(t *testing.T) {
 		"### Gate shape\n\n- Field `estimate` (enum: s, m, l)\n- Field `owner` (not declared by template story)\n",
 		"- Section `## Scope`\n",
 		"- Checklist `## Tasks`, every item ticked (not declared by template story)\n",
-		"## Harness contract", "`$HARNESS_CARD`", "`$HARNESS_OUTPUT`", `{"outcome": "stuck", "summary": "why"}`)
+		"## Harness contract", "`$HARNESS_CARD`", "`$HARNESS_OUTPUT`", `{"outcome": "stuck", "summary": "why"}`,
+		"Do not run the `harness` CLI; the card file, `$HARNESS_FACTS`, `$HARNESS_OUTPUT` and this appendix are your whole I/O contract.")
 	if strings.Contains(job.Appendix, "Previous attempt") || strings.Contains(job.Appendix, "cannot be checked") {
 		t.Errorf("a first attempt carries no evidence:\n%s", job.Appendix)
 	}
@@ -393,7 +394,8 @@ func TestAppendix_CardInPrompt(t *testing.T) {
 		got := f.dispatch(t, id).Appendix
 		contains(t, col+" card", got, "## The card\n\n", "id: "+id, "## Scope\n\nWhole card scope.", "## Risks\n\nWhole card risk.",
 			"do not `cat` `$HARNESS_CARD`", "do not `echo` `$HARNESS_*`", `echo "$HARNESS_FACTS"`,
-			"## Harness contract")
+			"## Harness contract",
+			"Do not run the `harness` CLI; the card file, `$HARNESS_FACTS`, `$HARNESS_OUTPUT` and this appendix are your whole I/O contract.")
 		if strings.Index(got, "## The card") > strings.Index(got, "## Harness contract") {
 			t.Errorf("%s: The card must come before Harness contract:\n%s", col, got)
 		}

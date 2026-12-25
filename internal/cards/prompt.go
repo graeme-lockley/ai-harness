@@ -149,6 +149,7 @@ const contract = `## Harness contract
 - The card is the file at ` + "`$HARNESS_CARD`" + `. Edit it to record your work; the harness takes your
   edit back when you finish. Its id, project, board and template cannot change.
 - The facts recorded on the card are in ` + "`$HARNESS_FACTS`" + ` as JSON.
+- Do not run the ` + "`harness`" + ` CLI; the card file, ` + "`$HARNESS_FACTS`" + `, ` + "`$HARNESS_OUTPUT`" + ` and this appendix are your whole I/O contract.
 - When you have finished, write ` + "`" + `{"summary": "what you did", "facts": {"name": "value"}}` + "`" + ` to
   ` + "`$HARNESS_OUTPUT`" + `; facts are optional.
 - If you cannot finish, write ` + "`" + `{"outcome": "stuck", "summary": "why"}` + "`" + ` to ` + "`$HARNESS_OUTPUT`" + ` instead.
