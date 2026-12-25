@@ -98,6 +98,7 @@ func newFixture(t *testing.T) fixture {
 	}
 	for _, rel := range []string{
 		".ai-harness/gates/coverage.sh",
+		".ai-harness/gates/named-tests.sh",
 		".ai-harness/gates/runner-test.sh",
 		".ai-harness/gates/ui-test.sh",
 		".ai-harness/gates/gofmt.sh",
@@ -187,6 +188,72 @@ func equal(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+func TestNamedTestsGateAcceptsTestLocks(t *testing.T) {
+	cases := []struct {
+		name     string
+		approach string
+	}{
+		{"go test", "Lock it with TestNamedTestsGateAcceptsTestLocks."},
+		{"it call", `it("rejects missing locks", () => {})`},
+		{"test call", `test("rejects missing locks", () => {})`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			card := filepath.Join(f.root, "card.md")
+			write(t, card, "## Approach\n\n"+tc.approach+"\n", 0o644)
+			stdout, stderr, exit := f.run(t, ".ai-harness/gates/named-tests.sh", "HARNESS_CARD="+card)
+			if exit != 0 {
+				t.Fatalf("exit = %d, want 0; stdout:\n%s\nstderr:\n%s", exit, stdout, stderr)
+			}
+			if !strings.Contains(stdout, "named-tests ok: ") {
+				t.Errorf("stdout missing success line:\n%s", stdout)
+			}
+		})
+	}
+}
+
+func TestNamedTestsGateRejectsNoTestLock(t *testing.T) {
+	cases := []struct {
+		name string
+		card string
+		msg  string
+	}{
+		{
+			"prose only",
+			"## Approach\n\nVerify manually; testing and iterator are not locks.\n",
+			"Approach names no test lock",
+		},
+		{
+			"test outside approach",
+			"## Solution\n\nTestFoo locks it.\n\n## Approach\n\nDo it by hand.\n",
+			"Approach names no test lock",
+		},
+		{
+			"missing approach",
+			"## Solution\n\nTestFoo locks it.\n",
+			"no ## Approach section",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			card := filepath.Join(f.root, "card.md")
+			write(t, card, tc.card, 0o644)
+			_, stderr, exit := f.run(t, ".ai-harness/gates/named-tests.sh", "HARNESS_CARD="+card)
+			if exit != 1 {
+				t.Fatalf("exit = %d, want 1; stderr:\n%s", exit, stderr)
+			}
+			if !strings.Contains(stderr, tc.msg) {
+				t.Errorf("stderr missing %q:\n%s", tc.msg, stderr)
+			}
+			if lines := strings.Split(strings.TrimSpace(stderr), "\n"); len(lines) != 1 {
+				t.Errorf("stderr should be one line, got %d:\n%s", len(lines), stderr)
+			}
+		})
+	}
 }
 
 func TestCoverageGateRunsGoOnly(t *testing.T) {

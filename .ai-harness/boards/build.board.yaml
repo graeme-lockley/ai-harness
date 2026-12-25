@@ -30,6 +30,11 @@ columns:
         description: "The Task graph section renders as the mermaid graph of quoted commit nodes whose labels match the Tasks lines."
         run: bash .ai-harness/gates/task-graph.sh
         timeout: 30s
+      - id: named-tests
+        type: command
+        description: "The Approach section names at least one test that will lock the behaviour."
+        run: bash .ai-harness/gates/named-tests.sh
+        timeout: 30s
     publish:
       type: keep
       description: "Keep: the card moves to `published` and nothing is landed."
