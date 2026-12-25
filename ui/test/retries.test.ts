@@ -452,6 +452,32 @@ describe("retries markup", () => {
     expect(chunks.every((chunk) => chunk.includes("Board change"))).toBe(true);
   });
 
+  test("marker rules align with the bucket centres on the band scale", () => {
+    const input = viewInput({
+      markers: [
+        { at: iso(T0 + DAY), subject: "Edge", paths: [".ai-harness"] },
+        { at: iso(T0 + 3 * DAY), subject: "Middle", paths: [".pi/skills"] },
+      ],
+    });
+    const html = retriesSmallMultiplesHTML(input);
+    const build = html.split('<div class="report-retries-chart"')[1].split('<div class="report-retries-chart"')[0];
+    const centres = [
+      ...new Set(
+        [...build.matchAll(/<rect class="chart-bar chart-bar-cause"[^>]*\sx="([^"]+)"[^>]*\swidth="([^"]+)"/g)].map(([, x, width]) =>
+          (Number(x) + Number(width) / 2).toFixed(2),
+        ),
+      ),
+    ].map(Number).sort((a, b) => a - b);
+    const markerXs = [...build.matchAll(/<line x1="([^"]+)" y1="0" x2="[^"]+" y2="160" stroke="var\(--pine\)"/g)].map(([, x]) =>
+      Number(x),
+    );
+    expect(centres.length).toBe(7);
+    expect(markerXs.length).toBe(2);
+    expect(Math.abs(markerXs[0] - centres[0])).toBeLessThan(0.05);
+    expect(Math.abs(markerXs[1] - centres[2])).toBeLessThan(0.05);
+    expect(markerXs.every((x) => x >= 0 && x <= 300)).toBe(true);
+  });
+
   test("markers outside the range do not render", () => {
     const input = viewInput({
       markers: [
@@ -498,6 +524,22 @@ describe("retries markup", () => {
     const scales = [...html.matchAll(/data-y-max="([^"]+)"/g)].map((match) => match[1]);
     expect(scales).toEqual(["1", "1"]);
     expect(html.match(/class="chart-grid"/g)?.length).toBe(6);
+    const chunks = html.split('<div class="report-retries-chart"').slice(1);
+    expect(chunks.length).toBe(2);
+    const expectedHeights = [128, 160];
+    chunks.forEach((chunk, index) => {
+      const totals = new Map();
+      const rects = [...chunk.matchAll(/<rect class="chart-bar chart-bar-cause"[^>]*\sx="([^"]+)"[^>]*\sy="([^"]+)"[^>]*\sheight="([^"]+)"/g)];
+      expect(rects.length).toBeGreaterThan(0);
+      for (const [, x, y, height] of rects) {
+        const top = Number(y);
+        const h = Number(height);
+        expect(top).toBeGreaterThanOrEqual(0);
+        expect(top + h).toBeLessThanOrEqual(160);
+        totals.set(x, (totals.get(x) || 0) + h);
+      }
+      for (const total of totals.values()) expect(Math.abs(total - expectedHeights[index])).toBeLessThan(0.05);
+    });
   });
 
   test("causes use charts outcome colours and hatching with no hex literals", () => {

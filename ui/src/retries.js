@@ -15,7 +15,6 @@ import {
   sharedScale,
   stackedBars,
   tableHTML,
-  timeScale,
 } from "./charts";
 import { displayName } from "./column";
 import { esc } from "./html";
@@ -530,8 +529,22 @@ function retryFinding(col, compareRow) {
   return `${title} · ${rate} retries per card (n=${col.totals.entries})`;
 }
 
-function markerOverlay(markers, range) {
-  const xScale = timeScale([range.from, range.to], [0, MINI_PLOT_WIDTH]);
+function markerScale(buckets, band) {
+  const times = buckets.map((bucket) => bucket.to);
+  const xs = buckets.map((bucket) => band.at(bucket.label) + band.band / 2);
+  const at = (value) => {
+    const ms = msOf(value);
+    if (ms <= times[0]) return xs[0];
+    let i = 1;
+    while (i < times.length - 1 && ms > times[i]) i += 1;
+    const span = times[i] - times[i - 1];
+    return xs[i - 1] + ((ms - times[i - 1]) / span) * (xs[i] - xs[i - 1]);
+  };
+  return { at };
+}
+
+function markerOverlay(markers, buckets, band) {
+  const xScale = markerScale(buckets, band);
   const annotations = markers.map((marker) => ({
     x: msOf(marker.at),
     label: marker.subject || "Change",
@@ -548,7 +561,20 @@ function retriesMiniHTML(col, input, shared, compareRow, markers) {
   const subtitle = parts.join(" · ");
   const labels = col.buckets.map((bucket) => bucket.label);
   const band = bandScale(labels, [0, MINI_PLOT_WIDTH], 0.3);
-  const bars = col.buckets.map((bucket) => ({ label: bucket.label, values: bucket.causes }));
+  // Stack each cause's share of entries so the segments sum to the bucket's retry rate and
+  // share the rate scale across columns; buckets with no entries contribute an empty stack.
+  const bars = col.buckets.map((bucket) => {
+    const factor = rateOf(1, bucket.entries);
+    return {
+      label: bucket.label,
+      values: {
+        stuck: bucket.causes.stuck * factor,
+        gate: bucket.causes.gate * factor,
+        rework: bucket.causes.rework * factor,
+        unavailable: bucket.causes.unavailable * factor,
+      },
+    };
+  });
   const marks = stackedBars(bars, {
     band,
     yScale: shared.scale,
@@ -559,7 +585,7 @@ function retriesMiniHTML(col, input, shared, compareRow, markers) {
     const tick = band.ticks[index];
     return { x: band.at(tick.label) + band.band / 2, label: tick.label, anchor: "middle" };
   });
-  const overlay = markerOverlay(markers, input.range);
+  const overlay = markerOverlay(markers, col.buckets, band);
   const body = plotHTML({
     left: MINI_LEFT,
     top: MINI_TOP,
