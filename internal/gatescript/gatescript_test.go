@@ -17,6 +17,10 @@ import (
 // passing total for `go tool cover -func`.
 const goStub = `#!/usr/bin/env bash
 printf 'go %s: %s\n' "$(basename "$PWD")" "$*" >> "$FAKE_LOG"
+if [ "${FAKE_GO_FAIL:-}" = "1" ]; then
+  echo "fake go: failed" >&2
+  exit 7
+fi
 if [ "${1:-}" = "test" ]; then
   profile=""
   for arg in "$@"; do
@@ -99,6 +103,8 @@ func newFixture(t *testing.T) fixture {
 		".ai-harness/gates/gofmt.sh",
 		".ai-harness/gates/generated.sh",
 		".ai-harness/gates/facts-sha.sh",
+		".ai-harness/gates/rebase-onto-main.sh",
+		".ai-harness/gates/rebase-before-review.sh",
 		".ai-harness/gates/harness-env.sh",
 		"scripts/check-coverage.sh",
 	} {
@@ -740,6 +746,40 @@ func TestFixupGateFailsWhenCommitFails(t *testing.T) {
 	}
 	if !strings.Contains(stderr, "commit failed") {
 		t.Errorf("stderr missing commit failure note:\n%s", stderr)
+	}
+}
+
+func TestRebaseBeforeReviewAbortsConflict(t *testing.T) {
+	f := newFixture(t)
+	stdout, stderr, exit := f.run(t, ".ai-harness/gates/rebase-before-review.sh", "FAKE_GO_FAIL=1")
+	if exit != 7 {
+		t.Fatalf("exit = %d, want 7; stdout:\n%s\nstderr:\n%s", exit, stdout, stderr)
+	}
+	wantGo := []string{"repo: run ./cmd/harness branch rebase"}
+	if got := f.calls(t, "go"); !equal(got, wantGo) {
+		t.Errorf("go calls = %v, want %v", got, wantGo)
+	}
+	wantGit := []string{"repo: rebase --abort"}
+	if got := f.calls(t, "git"); !equal(got, wantGit) {
+		t.Errorf("git calls = %v, want %v", got, wantGit)
+	}
+	if !strings.Contains(stderr, "fake go: failed") {
+		t.Errorf("stderr missing original failure:\n%s", stderr)
+	}
+}
+
+func TestRebaseBeforeReviewCleanDoesNotAbort(t *testing.T) {
+	f := newFixture(t)
+	stdout, stderr, exit := f.run(t, ".ai-harness/gates/rebase-before-review.sh")
+	if exit != 0 {
+		t.Fatalf("exit = %d, want 0; stdout:\n%s\nstderr:\n%s", exit, stdout, stderr)
+	}
+	wantGo := []string{"repo: run ./cmd/harness branch rebase"}
+	if got := f.calls(t, "go"); !equal(got, wantGo) {
+		t.Errorf("go calls = %v, want %v", got, wantGo)
+	}
+	if got := f.calls(t, "git"); len(got) != 0 {
+		t.Errorf("git calls = %v, want none", got)
 	}
 }
 
