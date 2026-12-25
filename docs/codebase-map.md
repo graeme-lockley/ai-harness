@@ -9,7 +9,18 @@ order — a working aid kept fresh by `internal/docsguard/codebase_map_test.go`.
 paths and stat-checked by the guard. Write real paths, no leading `./`, and never write the
 two-word command name (hyphenate it as `harness-server`) — a docs guard rejects the spaced form.
 
-## Owners
+## Contents
+
+- **Owners — Go** — api, cmd/*, internal/*
+- **Owners — runner** — runner/src/*.ts
+- **Owners — UI** — ui/src/*.js, ui/*.ts
+- **Recipes** — common change recipes
+- **Traps** — known sharp edges
+- **Links** — design docs and references
+
+Use `rg` to find a row instead of reading the whole file.
+
+## Owners — Go
 
 | Path | Owns | Entry points | Tested through | Gotcha |
 |---|---|---|---|---|
@@ -43,11 +54,19 @@ two-word command name (hyphenate it as `harness-server`) — a docs guard reject
 | `internal/syshome` | Resolves `$SYSTEM_HOME` and its directory layout | `Resolve`, `Ensure`, `Layout` accessors | pure `getenv` injection, temp dirs | no host env reads inside: inject `getenv` |
 | `internal/template` | Parses and validates card templates under `.ai-harness/templates` | `Parse`, `LoadDir`, `Template.FieldOrder`, `Template.TextFields` | YAML/markdown text tests, this repo's templates | templates declare sections, fields and checklists |
 | `internal/testgit` | Builds local bare git repos and commits for tests | `Bare`, `Commit`, `Write`, `Run` | self-tests with failing `testing.TB` fake | test-only; production code never imports it |
+## Owners — runner
+
+| Path | Owns | Entry points | Tested through | Gotcha |
+|---|---|---|---|---|
 | `runner/src/outcome.ts` | Classifies a Pi assistant error as unavailable (gateway/transport) or stuck | `classifyOutcome` | `runner/test/outcome.test.ts` pure | single match list for transport tokens, HTTP 402/429/502/503/504/529 and billing/quota phrases (`insufficient_balance`, `insufficient balance`, `exceeded your monthly quota`) |
 | `runner/src/pi.ts` | Spawns Pi in RPC mode and frames its JSONL stdout | `Lines`, `startPi`, `Pi` | `runner/test/fake-pi.ts` | splits on LF only, never U+2028/2029 |
 | `runner/src/protocol.ts` | Runner wire messages from `docs/runner/protocol.yaml` | `envelope`, `parse`, one-shot and session payload types | pure round-trip tests in `runner/test/session.test.ts` | keep in step with the protocol README/AsyncAPI |
 | `runner/src/session.ts` | One-shot run and live project session: dial the server, start Pi, forward output, report/stream | `optionsFromEnv`, `runSession`, `sessionOptionsFromEnv`, `runProjectSession`, `entry` | `runner/test/session.test.ts` against `Bun.serve` | token is single-use; session mode never sends `result`; grace period before SIGKILL; board Pi runs use `--no-skills` with one `--skill .pi/skills/<name>` per workspace skill directory except `harness-session` |
 | `runner/src/main.ts` | Runner process entry: dispatches one-shot or session mode from env and exits with its code | `main` | not directly (exercised via build/bundle) | thin entry; logic belongs in `session.ts` |
+## Owners — UI
+
+| Path | Owns | Entry points | Tested through | Gotcha |
+|---|---|---|---|---|
 | `ui/src/ansi.js` | ANSI SGR to token classes for log rendering | `ansiHTML` | `bun test` pure | chunk-safe open state |
 | `ui/src/api.js` | Browser API client | `api` | injectable `fetch`/`origin` against `Bun.serve` | defaults to globals so tests can stub |
 | `ui/src/card.js` | Pure card-face vocabulary and fact gems | `subOf`, `face`, `factEntries`, `shortBranch`, `truncate` | `bun test` pure | no DOM/markup |
