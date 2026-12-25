@@ -186,6 +186,9 @@ func (s *Service) evidence(ctx context.Context, col board.Column, c Card) (strin
 		return fmt.Sprintf("The card gate %s found these unmet:\n\n%s\n", step, bullets(summary)), nil
 	}
 	out := fmt.Sprintf("The %s run was stuck: %s\n", step, orNone(summary))
+	if strings.Contains(summary, "\n") {
+		out = fmt.Sprintf("The %s run was stuck:\n\n```\n%s\n```\n", step, summary)
+	}
 	if t := tail(log); t != "" {
 		out += "\nThe end of its log:\n\n```\n" + t + "\n```\n"
 	}

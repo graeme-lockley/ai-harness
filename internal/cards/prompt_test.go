@@ -138,6 +138,16 @@ func TestDispatch_RetryEvidence(t *testing.T) {
 		t.Errorf("a missing log is left out:\n%s", got)
 	}
 
+	multi := f.doing(t, "build", 2)
+	job = f.dispatch(t, multi)
+	must(t, os.MkdirAll(filepath.Dir(job.Log), 0o755))
+	must(t, os.WriteFile(job.Log, []byte("line one\nline two\n"), 0o644))
+	f.complete(t, execute.Result{RunID: job.RunID, Outcome: execute.Stuck, Summary: "line one\nline two"})
+	got = retry(multi)
+	contains(t, "multi-line evidence", got,
+		"The unit run was stuck:\n\n```\nline one\nline two\n```\n",
+		"The end of its log:\n\n```\nline one\nline two\n```\n")
+
 	human := f.doing(t, "build", 3)
 	_, err := f.svc.Answer(ctx, human, AnswerRequest{Note: "needs tests\nand docs"})
 	must(t, err)
