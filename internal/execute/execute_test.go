@@ -38,6 +38,11 @@ type fakeGit struct {
 	onMain      bool
 	ancestorErr error
 	ancestry    []string
+
+	reviewDiff    string
+	reviewCommits string
+	reviewErr     error
+	reviews       int
 }
 
 func (f *fakeGit) Clone(_ context.Context, _, dir string) (string, error) {
@@ -70,6 +75,11 @@ func (f *fakeGit) Land(ctx context.Context, _, _ string, out io.Writer) (Landing
 func (f *fakeGit) IsAncestor(_ context.Context, dir, commit, of string) (bool, error) {
 	f.ancestry = append(f.ancestry, dir+" "+commit+" "+of)
 	return f.onMain, f.ancestorErr
+}
+
+func (f *fakeGit) Review(_ context.Context, _ string) (string, string, error) {
+	f.reviews++
+	return f.reviewDiff, f.reviewCommits, f.reviewErr
 }
 
 func job(t *testing.T, run string) Job {
@@ -177,6 +187,80 @@ func TestRun_FailedCommandHarvestsLogTail(t *testing.T) {
 
 	if got := lastLines(filepath.Join(t.TempDir(), "missing.log"), summaryLines); got != "" {
 		t.Errorf("missing log lastLines = %q", got)
+	}
+}
+
+func TestRun_ReviewArtifacts(t *testing.T) {
+	log, buf := logger()
+	g := &fakeGit{reviewDiff: "diff body", reviewCommits: "commits body"}
+	e := New(g, "/h", log)
+	j := job(t, "true")
+	j.ReviewArtifacts = true
+	res, ok := e.run(context.Background(), j)
+	if !ok || res.Outcome != OK {
+		t.Fatalf("result = %+v", res)
+	}
+	if g.reviews != 1 {
+		t.Errorf("Review calls = %d, want 1", g.reviews)
+	}
+	dir := filepath.Join(j.Dir, HarnessDir)
+	for name, want := range map[string]string{DiffFile: "diff body", CommitsFile: "commits body"} {
+		if got, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(got) != want {
+			t.Errorf("%s = %q, %v; want %q", name, got, err, want)
+		}
+	}
+	var rec map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+		var one map[string]any
+		if err := json.Unmarshal([]byte(line), &one); err == nil && one["msg"] == "review artifacts written" {
+			rec = one
+		}
+	}
+	if rec == nil || rec["project"] != "acme/tools" || rec["card"] != "card-1" || rec["run_id"] != "r1" ||
+		rec["dir"] != j.Dir || len(rec) != 7 {
+		t.Errorf("review record = %v; server log = %s", rec, buf.String())
+	}
+	if strings.Contains(buf.String(), "diff body") || strings.Contains(buf.String(), "commits body") {
+		t.Errorf("review content was logged: %s", buf.String())
+	}
+
+	j.RunID, j.ReviewArtifacts = "r2", false
+	j.Run = "test ! -e .harness/" + DiffFile + " && test ! -e .harness/" + CommitsFile
+	if res, ok := e.run(context.Background(), j); !ok || res.Outcome != OK || g.reviews != 1 {
+		t.Errorf("a non-review job must clear both files without calling Review: %+v reviews=%d", res, g.reviews)
+	}
+}
+
+func TestRun_ReviewArtifactsFail(t *testing.T) {
+	log, _ := logger()
+	j := job(t, "true")
+	j.ReviewArtifacts = true
+	g := &fakeGit{reviewErr: errors.New("bad revision origin/main")}
+	res, ok := New(g, "/h", log).run(context.Background(), j)
+	if !ok || res.Outcome != Stuck || res.Summary != "bad revision origin/main" {
+		t.Errorf("result = %+v", res)
+	}
+	if !strings.Contains(readLog(t, j), "harness: bad revision origin/main") {
+		t.Errorf("log = %q", readLog(t, j))
+	}
+}
+
+func TestRun_ReviewArtifactsRealGitIsClean(t *testing.T) {
+	log, _ := logger()
+	bare := testgit.Bare(t, "main", testgit.HarnessFiles)
+	j := job(t, "true")
+	j.Remote, j.Branch, j.ReviewArtifacts = bare, "main", true
+	res, ok := New(ExecGit{}, "/h", log).run(context.Background(), j)
+	if !ok || res.Outcome != OK {
+		t.Fatalf("result = %+v\n%s", res, readLog(t, j))
+	}
+	for _, name := range []string{DiffFile, CommitsFile} {
+		if _, err := os.Stat(filepath.Join(j.Dir, HarnessDir, name)); err != nil {
+			t.Errorf("%s not written: %v", name, err)
+		}
+	}
+	if got := testgit.Run(t, j.Dir, "status", "--porcelain"); got != "" {
+		t.Errorf("git status not clean:\n%s", got)
 	}
 }
 
@@ -382,6 +466,7 @@ func TestRun_SetupFailures(t *testing.T) {
 		{"harness is a file", &fakeGit{setup: writeFile(HarnessDir)}, true},
 		{"output is a directory", &fakeGit{setup: writeFile(HarnessDir + "/" + OutputFile + "/x")}, true},
 		{"card is a directory", &fakeGit{setup: mkdir(HarnessDir + "/" + CardFile)}, true},
+		{"diff.patch is a directory", &fakeGit{setup: writeFile(HarnessDir + "/" + DiffFile + "/x")}, true},
 	}
 	for _, tc := range cases {
 		log, _ := logger()

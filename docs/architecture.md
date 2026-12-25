@@ -88,7 +88,7 @@ publish phase on that workspace, not a parallel git job beside an agent run.
 |---|---|---|---|
 | Board definitions, templates, `harness.yaml` | Project git | Remote + server `repos/<project>/` on `main` | Humans (git); server **pull/read only** on this clone |
 | Projects, card content, positions, facts, flags, allocations, intents, held emit, `seq` | Server | `store/harness.db` (one per server; rows keyed by project UUID) | Coordinator only |
-| Card workspace (product clone + gitignored `.harness/card.md`) | Server | `workspaces/<project>/<ws>/`, bound to one card at a time | Coordinator (materialize, **`land`**); board agent/commands (product + card file); coordinator (harvest) |
+| Card workspace (product clone + gitignored `.harness/` files: card, review diff and commits) | Server | `workspaces/<project>/<ws>/`, bound to one card at a time | Coordinator (materialize, **`land`**); board agent/commands (product + card file); coordinator (harvest) |
 | Session workspace | Server | `workspaces/<project>/session/` | Session agent and the operator (files API); never a card land tree |
 | Session conversation | Server | `runs/<project>/session/` | Server / runner wrapper (Pi session file, transcript) |
 | Run records, run logs, gate evidence | Server | `runs/<project>/<card>/` | Server / runner wrapper |

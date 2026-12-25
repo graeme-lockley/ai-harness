@@ -38,6 +38,10 @@ const (
 	OutputFile = "output.json"
 	// RequirementsFile holds Job.Requirements; it is absent when the column has no card gates.
 	RequirementsFile = "requirements.json"
+	// DiffFile holds a review job's branch diff against origin/main.
+	DiffFile = "diff.patch"
+	// CommitsFile holds a review job's commit log with stat lines.
+	CommitsFile = "commits.txt"
 )
 
 // Landing is what a land did: the branch tip now on main, whether it was already there, and
@@ -54,6 +58,7 @@ type Git interface {
 	Freshen(ctx context.Context, dir, branch string) (commit string, err error)
 	Land(ctx context.Context, dir, branch string, out io.Writer) (Landing, error)
 	IsAncestor(ctx context.Context, dir, commit, of string) (bool, error)
+	Review(ctx context.Context, dir string) (diff, commits string, err error)
 }
 
 // Mirror keeps the server's `repos/<project>/` clones; Refresh pulls one and returns its
@@ -103,6 +108,8 @@ type Job struct {
 	// Requirements is the column's card requirements as JSON, written to `$HARNESS_REQUIREMENTS`;
 	// "" when the column has no card gates.
 	Requirements string
+	// ReviewArtifacts writes the branch's diff and commit log under `.harness/` before the run.
+	ReviewArtifacts bool
 	// Log receives the command's stdout and stderr, or the agent's rendered events, and the
 	// harness's notes. An agent's raw events go beside it, in EventsFile(Log), and its
 	// transcript in TranscriptFile(Log) (or Transcript when set).
@@ -225,7 +232,7 @@ func (e *Executor) run(ctx context.Context, job Job) (Result, bool) {
 
 	var env []string
 	if job.Kind != KindLand {
-		if err := e.stage(job); err != nil {
+		if err := e.stage(ctx, job); err != nil {
 			if ctx.Err() != nil {
 				return Result{}, false
 			}
@@ -533,14 +540,15 @@ func (e *Executor) prepare(ctx context.Context, job Job) (freshened bool, err er
 	return freshened, nil
 }
 
-// stage makes `.harness/`, clears any output and requirements from an earlier step, and writes
-// the card and its requirements.
-func (e *Executor) stage(job Job) error {
+// stage makes `.harness/`, clears any output, requirements and review artifacts from an
+// earlier step, writes the card and its requirements, and for a review job writes the branch's
+// diff and commit log.
+func (e *Executor) stage(ctx context.Context, job Job) error {
 	dir := filepath.Join(job.Dir, HarnessDir)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	for _, name := range []string{OutputFile, RequirementsFile} {
+	for _, name := range []string{OutputFile, RequirementsFile, DiffFile, CommitsFile} {
 		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
@@ -549,10 +557,21 @@ func (e *Executor) stage(job Job) error {
 	if job.Requirements != "" {
 		files = append(files, [2]string{RequirementsFile, job.Requirements})
 	}
+	if job.ReviewArtifacts {
+		diff, commits, err := e.git.Review(ctx, job.Dir)
+		if err != nil {
+			return err
+		}
+		files = append(files, [2]string{DiffFile, diff}, [2]string{CommitsFile, commits})
+	}
 	for _, f := range files {
 		if err := os.WriteFile(filepath.Join(dir, f[0]), []byte(f[1]), 0o644); err != nil {
 			return err
 		}
+	}
+	if job.ReviewArtifacts {
+		e.log.InfoContext(ctx, "review artifacts written", "project", job.Project, "card", job.Card,
+			"run_id", job.RunID, "dir", job.Dir)
 	}
 	return nil
 }

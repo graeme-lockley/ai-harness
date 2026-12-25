@@ -291,6 +291,7 @@ func (s *Service) Dispatch(ctx context.Context, id string) (execute.Job, error) 
 			return execute.Job{}, s.exhaust(ctx, c)
 		}
 		job.PromptPath = st.Prompt
+		job.ReviewArtifacts = col.ID == reviewColumn
 		if job.Appendix, err = s.appendix(ctx, col, c, d); err != nil {
 			return execute.Job{}, err
 		}

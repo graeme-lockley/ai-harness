@@ -420,3 +420,29 @@ func TestAppendix_CardInPrompt(t *testing.T) {
 	got = f.dispatch(t, fallback).Appendix
 	contains(t, "build fallback", got, "## The card\n\n", "id: "+fallback, "## Context\n\nctx only.", "## Risks\n\nrisk only.")
 }
+
+func TestDispatch_ReviewEvidence(t *testing.T) {
+	f := promptFixture(t)
+	build := f.dispatch(t, f.doing(t, "build", 0))
+	if build.ReviewArtifacts {
+		t.Error("a build agent job must not request review artifacts")
+	}
+	if strings.Contains(build.Appendix, "## Review evidence") {
+		t.Errorf("a build agent job has no review evidence:\n%s", build.Appendix)
+	}
+	review := f.dispatch(t, f.doing(t, "review", 0))
+	if !review.ReviewArtifacts {
+		t.Error("a review agent job must request review artifacts")
+	}
+	contains(t, "review evidence", review.Appendix,
+		"## Review evidence\n\n",
+		".harness/diff.patch", ".harness/commits.txt",
+		"git diff origin/main...HEAD", "git log --stat --decorate=no origin/main..HEAD",
+		"## Harness contract")
+	for _, col := range []string{"plan", "fix"} {
+		job := f.dispatch(t, f.doing(t, col, 0))
+		if job.ReviewArtifacts || strings.Contains(job.Appendix, "## Review evidence") {
+			t.Errorf("%s job must not carry review evidence: %+v\n%s", col, job.ReviewArtifacts, job.Appendix)
+		}
+	}
+}

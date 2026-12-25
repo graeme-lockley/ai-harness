@@ -931,7 +931,10 @@ The server owns the card. While a card is bound to a workspace, the coordinator
 **materializes** store content to `<workspace>/.harness/card.md` (on freshen at start, and
 whenever the store copy changes). That directory is listed in the workspace's `.git/info/exclude`,
 so it is gitignored and the ignore rule is not itself a product commit. `$HARNESS_CARD` points at
-that path. The agent, a command, or a human edit may change it.
+that path. The agent, a command, or a human edit may change it. For a review agent, the server
+also writes the branch's `origin/main...HEAD` diff to `.harness/diff.patch` and its commit log to
+`.harness/commits.txt` there before Pi starts; other runs clear those stale files, and all are
+gitignored.
 
 ### Workspace lifetime
 

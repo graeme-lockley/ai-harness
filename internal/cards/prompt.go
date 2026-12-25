@@ -88,6 +88,9 @@ func (s *Service) appendix(ctx context.Context, col board.Column, c Card, d proj
 	}
 	b.WriteString(deps)
 	b.WriteString("## The card\n\n" + cardNote + "\n\n" + cardText(col.ID, c.File) + "\n\n")
+	if col.ID == reviewColumn {
+		b.WriteString(reviewEvidence)
+	}
 	b.WriteString(contract)
 	return b.String(), nil
 }
@@ -134,6 +137,11 @@ func (s *Service) cardBody(ctx context.Context, id string) (string, error) {
 	err := s.store.DB().QueryRowContext(ctx, `SELECT body FROM cards WHERE id = ?`, id).Scan(&body)
 	return body, err
 }
+
+// reviewEvidence tells a review agent to read the diff and commits the harness wrote.
+const reviewEvidence = "## Review evidence\n\n" +
+	"The harness wrote this branch's diff against `origin/main` to `.harness/diff.patch` and its commit log to `.harness/commits.txt` before this run started. " +
+	"Read those files instead of running `git diff origin/main...HEAD` or `git log --stat --decorate=no origin/main..HEAD` and dumping the patch into a tool result.\n\n"
 
 // contract is how an agent works with the harness.
 const contract = `## Harness contract
