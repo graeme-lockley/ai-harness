@@ -55,6 +55,7 @@ export const TYPE_WORD = Object.freeze({
   llm: "LLM",
   keep: "Keep",
   land: "Land",
+  coordinator: "Coordinator",
 });
 
 export const typeWord = (type) => (Object.hasOwn(TYPE_WORD, type) ? TYPE_WORD[type] : displayName(type));
@@ -66,6 +67,7 @@ export const TYPE_ICON = Object.freeze({
   card: "list-checks",
   llm: "sparkles",
   land: "git-merge",
+  coordinator: "circle-dot",
 });
 
 export const typeIcon = (type) => (Object.hasOwn(TYPE_ICON, type) ? TYPE_ICON[type] : "");

@@ -1,0 +1,253 @@
+import { describe, expect, test } from "bun:test";
+import { cycleInputs } from "../src/cycletime";
+import { flowAnchor, flowModel } from "../src/flow";
+import { reportInputs } from "../src/retries";
+
+const HOUR = 3600000;
+const DAY = 24 * HOUR;
+const T0 = Date.UTC(2027, 0, 10);
+const iso = (ms: number) => new Date(ms).toISOString();
+
+const RANGE = { from: T0, to: T0 + 7 * DAY };
+const PREV_RANGE = { from: T0 - 7 * DAY, to: T0 };
+
+function trans(at: number, from: string, fromSub: string, to: string, sub: string) {
+  return { kind: "transition", at: iso(at), from, from_sub_column: fromSub, to, sub_column: sub };
+}
+
+function currentReport() {
+  return {
+    columns: ["build", "review"],
+    cards: [
+      {
+        id: "c1",
+        title: "Current",
+        estimate: "m",
+        events: [
+          trans(T0, "draft", "ready", "build", "ready"),
+          trans(T0 + HOUR, "build", "ready", "build", "doing"),
+          trans(T0 + 2 * HOUR, "build", "doing", "review", "ready"),
+          trans(T0 + 5 * HOUR, "review", "ready", "closed", ""),
+        ],
+        runs: [
+          {
+            column: "build",
+            step: "action",
+            kind: "agent",
+            attempt: 2,
+            outcome: "stuck",
+            started_at: iso(T0 + 30 * 60000),
+          },
+        ],
+      },
+    ],
+  };
+}
+
+function previousReport() {
+  const P0 = T0 - 3 * DAY;
+  return {
+    columns: ["build", "review"],
+    cards: [
+      {
+        id: "p1",
+        title: "Previous",
+        estimate: "m",
+        events: [
+          trans(P0, "draft", "ready", "build", "ready"),
+          trans(P0 + 4 * HOUR, "build", "ready", "review", "ready"),
+          trans(P0 + 5 * HOUR, "review", "ready", "closed", ""),
+        ],
+      },
+    ],
+  };
+}
+
+const metrics = {
+  retries: reportInputs(currentReport(), RANGE),
+  cycle: cycleInputs(currentReport(), RANGE),
+};
+const previousMetrics = {
+  retries: reportInputs(previousReport(), PREV_RANGE),
+  cycle: cycleInputs(previousReport(), PREV_RANGE),
+};
+
+describe("flow model", () => {
+  test("flowAnchor names the shared report anchor for a column", () => {
+    expect(flowAnchor("build")).toBe("flow-col-build");
+    expect(flowAnchor(null)).toBe("flow-col-");
+  });
+
+  test("normalises missing model input to a quiet empty model", () => {
+    const empty = flowModel();
+    expect(empty).toEqual({ nodes: [], forward: [], rework: [], finding: "no moves in this range", maxCount: 0 });
+    const bare = flowModel({
+      columns: ["build"],
+      events: [{ kind: "transition", card: "c", at: iso(T0), to: "build" }],
+    });
+    expect(bare.nodes[0]).toMatchObject({
+      id: "build",
+      label: "Build",
+      type: "coordinator",
+      removed: false,
+      entered: 0,
+      medianMs: null,
+      retryRate: 0,
+      compare: null,
+    });
+    expect(bare.finding).toBe("no moves in this range");
+  });
+
+  test("counts forward transitions and ignores within-column sub-column moves", () => {
+    const events = [
+      { kind: "answer", card: "ignored", at: iso(T0) },
+      { kind: "transition", card: "c1", at: iso(T0 + HOUR), from: "build", to: "build" },
+      { kind: "transition", card: "c1", at: iso(T0 + 2 * HOUR), from: "build", to: "review" },
+      { kind: "transition", card: "c2", at: iso(T0 + 3 * HOUR), from: "review", to: "release" },
+      { kind: "transition", card: "c3", at: iso(T0 + 4 * HOUR), from: "review", to: "build" },
+      { kind: "transition", card: "c4", at: iso(T0 + 5 * HOUR), from: "build", to: "review" },
+      { kind: "transition", card: "c5", at: iso(T0 + 6 * HOUR), to: "build" },
+      { kind: "transition", card: "c6", at: iso(T0 + 7 * HOUR), from: "build", to: "closed" },
+    ];
+    const model = flowModel({ columns: ["build", "review", "release"], events });
+    expect(model.nodes.map((node) => node.id)).toEqual(["build", "review", "release"]);
+    expect(model.forward).toEqual([
+      { from: "build", to: "review", count: 2, share: 2 / 3 },
+      { from: "review", to: "release", count: 1, share: 1 / 3 },
+    ]);
+    expect(model.rework).toEqual([]);
+    expect(model.maxCount).toBe(2);
+    expect(model.finding).toContain("Build → Review is the heaviest forward edge");
+    expect(model.finding).toContain("Build has the highest retry rate");
+  });
+
+  test("counts rework events once and does not also count their transition as forward", () => {
+    const events = [
+      { kind: "transition", card: "c1", seq: 4, at: iso(T0 + HOUR), from: "build", to: "review" },
+      { kind: "rework", card: "c1", seq: 4, at: iso(T0 + HOUR), from: "build", to: "review" },
+      { kind: "rework", card: "c2", at: iso(T0 + 2 * HOUR), from: "review", to: "build" },
+      { kind: "rework", card: "c2", at: iso(T0 + 2 * HOUR), from: "review", to: "build" },
+      { kind: "transition", card: "c3", at: iso(T0 + 3 * HOUR), from: "build", to: "review" },
+      { kind: "transition", card: "c4", at: iso(T0 + 4 * HOUR), from: "review", to: "build" },
+      { kind: "rework", card: "c4", at: iso(T0 + 4 * HOUR), from: "review", to: "build" },
+    ];
+    const model = flowModel({ columns: ["build", "review"], events });
+    expect(model.forward).toEqual([{ from: "build", to: "review", count: 1, share: 1 }]);
+    expect(model.rework).toEqual([
+      { from: "build", to: "review", count: 1, share: 1 / 4 },
+      { from: "review", to: "build", count: 3, share: 3 / 4 },
+    ]);
+    expect(model.maxCount).toBe(1);
+    expect(model.finding).toContain("Review → Build is the busiest rework pair");
+  });
+
+  test("appends removed columns with in-range events faded and omits silent ones", () => {
+    const columns: any[] = [
+      { id: "build", action: { type: "agent" } },
+      "triage",
+      { id: "review" },
+      { id: "legacy", label: "Legacy", action: "human", removed: true },
+      { id: "old", title: "Old Lane", action: { type: "command" }, removed: true },
+      { id: "nameless", removed: true },
+      { id: "silent", label: "Silent", removed: true },
+      "closed",
+      null,
+      7,
+    ];
+    const events = [
+      { kind: "answer", card: "ignored", at: iso(T0) },
+      { kind: "transition", card: "c1", at: iso(T0 + HOUR), from: "gone", to: "build" },
+      { kind: "transition", card: "c2", at: iso(T0 + 2 * HOUR), from: "build", to: "legacy" },
+      { kind: "transition", card: "c3", at: iso(T0 + 3 * HOUR), from: "old", to: "build" },
+      { kind: "transition", card: "c4", at: iso(T0 + 4 * HOUR), from: "review", to: "nameless" },
+      { kind: "transition", card: "c5", at: iso(T0 + 5 * HOUR), from: "build", to: "closed" },
+    ];
+    const model = flowModel({ columns, events });
+    expect(model.nodes.map((node) => node.id)).toEqual(["build", "triage", "review", "gone", "legacy", "old", "nameless"]);
+    const byId = Object.fromEntries(model.nodes.map((node) => [node.id, node]));
+    expect(byId.build).toMatchObject({ label: "Build", type: "agent", removed: false });
+    expect(byId.triage).toMatchObject({ label: "Triage", type: "coordinator", removed: false });
+    expect(byId.review).toMatchObject({ label: "Review", type: "coordinator", removed: false });
+    expect(byId.legacy).toMatchObject({ label: "Legacy", type: "human", removed: true });
+    expect(byId.old).toMatchObject({ label: "Old Lane", type: "command", removed: true });
+    expect(byId.nameless).toMatchObject({ label: "Coordinator", type: "coordinator", removed: true });
+    expect(byId.gone).toMatchObject({ label: "Coordinator", type: "coordinator", removed: true });
+    expect(byId.silent).toBeUndefined();
+    expect(byId.closed).toBeUndefined();
+  });
+
+  test("a removed column known only from events is drawn faded with a coordinator mark", () => {
+    const model = flowModel({
+      columns: [{ id: "build", action: { type: "agent" } }],
+      events: [
+        { kind: "transition", card: "c1", at: iso(T0), from: "legacy", to: "build" },
+        { kind: "rework", card: "c2", at: iso(T0 + HOUR), from: "build", to: "legacy" },
+      ],
+    });
+    expect(model.nodes.map((node) => node.id)).toEqual(["build", "legacy"]);
+    expect(model.nodes[1]).toEqual({
+      id: "legacy",
+      label: "Coordinator",
+      type: "coordinator",
+      removed: true,
+      retryRate: 0,
+      entered: 0,
+      medianMs: null,
+      compare: null,
+    });
+  });
+
+  test("draws draft and stranded only when events enter them", () => {
+    const leaving = flowModel({
+      columns: ["build", "review", "draft", "stranded"],
+      events: [{ kind: "transition", card: "c1", at: iso(T0 + HOUR), from: "draft", to: "build" }],
+    });
+    expect(leaving.nodes.map((node) => node.id)).toEqual(["build", "review"]);
+
+    const entered = flowModel({
+      columns: ["build", "review"],
+      events: [
+        { kind: "transition", card: "c1", at: iso(T0 + HOUR), from: "build", to: "stranded" },
+        { kind: "transition", card: "c2", at: iso(T0 + 2 * HOUR), from: "build", to: "draft" },
+      ],
+    });
+    expect(entered.nodes.map((node) => node.id)).toEqual(["draft", "build", "review", "stranded"]);
+    const draft = entered.nodes.find((node) => node.id === "draft")!;
+    const stranded = entered.nodes.find((node) => node.id === "stranded")!;
+    expect(draft).toMatchObject({ label: "Draft", type: "coordinator", removed: false });
+    expect(stranded).toMatchObject({ label: "Stranded", type: "coordinator", removed: false });
+  });
+
+  test("takes entered, median and retry rate from the cycle-time and retries modules", () => {
+    const model = flowModel({ columns: ["build", "review"], events: [], metrics });
+    const byId = Object.fromEntries(model.nodes.map((node) => [node.id, node]));
+    expect(byId.build).toMatchObject({ entered: 1, medianMs: 2 * HOUR, retryRate: 1, compare: null });
+    expect(byId.review).toMatchObject({ entered: 1, medianMs: 3 * HOUR, retryRate: 0, compare: null });
+  });
+
+  test("pairs node metrics with the compare range into moss and rust deltas", () => {
+    const model = flowModel({ columns: ["build", "review"], events: [], metrics, compare: previousMetrics });
+    const byId = Object.fromEntries(model.nodes.map((node) => [node.id, node]));
+    expect(byId.build.compare).toEqual({
+      entered: { before: 1, delta: 0, tone: "neutral" },
+      medianMs: { before: 4 * HOUR, delta: -2 * HOUR, tone: "moss" },
+      retryRate: { before: 0, delta: 1, tone: "rust" },
+    });
+    expect(byId.review.compare).toEqual({
+      entered: { before: 1, delta: 0, tone: "neutral" },
+      medianMs: { before: HOUR, delta: 2 * HOUR, tone: "rust" },
+      retryRate: { before: 0, delta: 0, tone: "neutral" },
+    });
+
+    const emptyCompare = {
+      retries: reportInputs({ columns: ["build", "review"], cards: [] }, PREV_RANGE),
+      cycle: cycleInputs({ columns: ["build", "review"], cards: [] }, PREV_RANGE),
+    };
+    const missing = flowModel({ columns: ["build"], events: [], metrics, compare: emptyCompare });
+    expect(missing.nodes[0].compare).toEqual({
+      entered: { before: 0, delta: 1, tone: "moss" },
+      medianMs: { before: null, delta: null, tone: "neutral" },
+      retryRate: { before: 0, delta: 1, tone: "rust" },
+    });
+  });
+});

@@ -75,7 +75,7 @@ describe("column vocabulary", () => {
   });
 
   test("typeWord maps known types and falls back to display names", () => {
-    expect(TYPE_WORD).toEqual({ agent: "Agent", human: "Human", command: "Command", card: "Card", llm: "LLM", keep: "Keep", land: "Land" });
+    expect(TYPE_WORD).toEqual({ agent: "Agent", human: "Human", command: "Command", card: "Card", llm: "LLM", keep: "Keep", land: "Land", coordinator: "Coordinator" });
     for (const [type, word] of Object.entries(TYPE_WORD)) expect(typeWord(type)).toBe(word);
     expect(typeWord("robot-arm")).toBe("Robot Arm");
     expect(typeWord("")).toBe("");
@@ -83,8 +83,10 @@ describe("column vocabulary", () => {
   });
 
   test("typeIcon maps the icon-bearing types and returns empty for the rest", () => {
-    expect(TYPE_ICON).toEqual({ agent: "sparkles", human: "hand", command: "terminal", card: "list-checks", llm: "sparkles", land: "git-merge" });
+    expect(TYPE_ICON).toEqual({ agent: "sparkles", human: "hand", command: "terminal", card: "list-checks", llm: "sparkles", land: "git-merge", coordinator: "circle-dot" });
     for (const [type, name] of Object.entries(TYPE_ICON)) expect(typeIcon(type)).toBe(name);
+    expect(typeWord("coordinator")).toBe("Coordinator");
+    expect(typeIcon("coordinator")).toBe("circle-dot");
     expect(typeIcon("keep")).toBe("");
     expect(typeIcon("robot")).toBe("");
     expect(typeIcon(undefined)).toBe("");
