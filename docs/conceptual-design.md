@@ -1282,8 +1282,8 @@ target lacks room and the emit still fits in its `wip`, the write records a held
 card stays in `done`. `publish()` applies the hold later, and the action is not run again. If
 the emit is larger than a target's `wip`, the card is marked `failed`.
 
-An action's `facts` are recorded on the card as-is, so the block above becomes `facts.sha` and
-`facts.pr`. Prompts and gates read them with `{{facts.branch}}` or `{{facts.pr}}`, which is how a
+An action's or command step's `facts` are recorded on the card as-is, so the block above becomes
+`facts.sha` and `facts.pr`. Prompts and gates read them with `{{facts.branch}}` or `{{facts.pr}}`, which is how a
 later column finds the branch or the PR without being told out of band. Last write wins: a later
 column that writes the same key replaces it.
 

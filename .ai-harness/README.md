@@ -30,7 +30,7 @@ failed dependencies keep it waiting with the reason shown on the card.
 | `release` | **human** | — | Pass only if you would execute the plan as-is (`prompts/release.md`) | `harness answer --pass`; rework `release → plan` |
 | `deps` | coordinator | — | Wait until every card named in `depends_on` is `closed`; no attempt, workspace or agent slot | `dependencies` gate |
 | `branch` | command | — | Branch `card/<slug>-<idprefix>` from `origin/main`, push, `facts.branch` | `on-branch` gate |
-| `build` | agent | `fast`, then one `reasoning` retry | Walk the Task graph; small conventional commits; do not push | `not-main`, `has-commits`, `clean-tree`, `gofmt`, `govet`, `generated`, `coverage`, `race`, `runner-test`, `ui-test`, `card-commits`, `facts-sha`, `push-branch`, `done` gates |
+| `build` | agent | `fast`, then one `reasoning` retry | Walk the Task graph; small conventional commits; do not push | `not-main`, `has-commits`, `fixup`, `clean-tree`, `gofmt`, `govet`, `generated`, `coverage`, `race`, `runner-test`, `ui-test`, `card-commits`, `facts-sha`, `push-branch`, `done` gates |
 | `review` | agent | `reasoning` | Qualitative report; tick Quality honestly | `conflict-free`, `quality` gates; rework `review → build` |
 | `pr` | command | — | `gh pr create` titled with the card's Conventional `pr_title`; `facts.pr` | `conflict-free`, `pr-open` gates |
 | `land` | coordinator | — | `publish: land` onto `main`; GitHub then marks the PR merged | — |
