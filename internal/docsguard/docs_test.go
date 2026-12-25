@@ -110,6 +110,30 @@ func TestUIUXReportFullWidthView(t *testing.T) {
 	)
 }
 
+func TestUIUXReportEditorialComposition(t *testing.T) {
+	text := strings.Join(strings.Fields(read(t, "docs/ui-ux.md")), " ")
+	needles := []string{
+		"four equal headline tiles",
+		"2×2 below 720px",
+		"full-width hero",
+		"stack below 960px",
+		"one line per column that had any retry in the range",
+		"compact cause split beside the chart for the hovered or selected column",
+		"No retries:",
+		"one horizontal stacked-bar chart on a shared time scale",
+		"one labelled row per column in board order",
+		"until the selection matches cards",
+		"exactly one heading per chart",
+		"no section label above a single-chart section",
+	}
+	for _, needle := range needles {
+		if !strings.Contains(text, needle) {
+			t.Errorf("docs/ui-ux.md: missing %q", needle)
+		}
+	}
+	assertAbsent(t, "docs/ui-ux.md", "regular grid of small multiples")
+}
+
 func TestBoardReadmeListsEveryGateAndRework(t *testing.T) {
 	b := boardDef(t)
 	rel := ".ai-harness/README.md"

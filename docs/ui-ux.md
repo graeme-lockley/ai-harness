@@ -603,15 +603,22 @@ light theme only and every colour names a token from **Colour** above.
 - **Stance** — ink on linen: editorial, quiet, confident (FT / Linear Insights, not a BI
   dashboard). Every element earns its ink; richness comes from data shape, direct labels and
   annotation, never chrome.
-- **Page composition** — the article flow. A headline strip carries four figures: throughput,
-  p50 delivery time, retries per card and rework rate. Each figure has a 32px Schibsted
-  Grotesk 500 tabular value, an 11px muted label above it, a 24px-high sparkline below it and
-  change versus compare as an arrow plus text in moss (better) or rust (worse), never a
-  coloured pill. Then one section per chart, separated by 48px whitespace and a 12px muted
-  section label, not boxes. In the full-width Report view, charts sit on `--card` paper
-  inside the 1280px centred page with canvas side margins; no card-in-card, no shadows and
-  no plot borders. Use an 8px spacing grid, fluid plot widths and small multiples that share
-  axes and scales in a regular grid.
+- **Page composition** — the article flow, composed as an editorial page rather than a stack
+  of charts. A headline strip carries four equal headline tiles: throughput, p50 delivery
+  time, retries per card and rework rate. Each tile has a 32px Schibsted Grotesk 500 tabular
+  value, an 11px muted label above it with `n` on the label line (`Throughput · n = 12`), a
+  24px-high sparkline below it and change versus compare as an arrow plus text in moss
+  (better) or rust (worse), never a coloured pill; a suppressed delta shows nothing rather
+  than a floating `n = N`. The tiles collapse to 2×2 below 720px. **Board flow** is the
+  full-width hero, then **Cumulative flow** and **Throughput** sit side by side in two
+  columns that stack below 960px, followed by **Retries**, **Cycle time** and **Burn-up**.
+  Sections are separated by 48px whitespace, not boxes. In the full-width Report view, charts
+  sit on `--card` paper inside the 1280px centred page with canvas side margins; no
+  card-in-card, no shadows and no plot borders. Use an 8px spacing grid and fluid plot widths.
+  There is exactly one heading per chart: the chart's finding title is the heading. No
+  duplicate heading, no section label above a single-chart section, and no repeated
+  subtitles across rows; a section carries a 12px muted label only when it groups several
+  charts (only Cycle time does).
 - **Real-pixel chart sizing** — every chart renders at the measured pixel width of its
   container rather than scaling a fixed-width drawing. The chart's `viewBox` width equals the
   rendered container width, so the SVG scale is 1 and 11px labels stay 11 CSS pixels at 480,
@@ -997,29 +1004,20 @@ Escape closes the view and restores the board's exact scroll position and persis
 The view scrolls on `--canvas`; its content is `max-width: 1280px`, centred with canvas side
 margins, and chart figures and sections sit on `--card` paper. Its layout runs top to bottom:
 range and **Compare with previous period** controls (the 7d, 30d, 90d, All and Custom
-local-date range is persisted per project), the headline strip with four fixed figures (Throughput
-computed, p50 delivery time, retries per card and rework rate — p50 delivery time, retries
-per card and rework rate filled with their current value and a delta against the previous
-period, or `n = N` when the comparison is suppressed), **Board flow** with its forwarding
-ribbons and rework arcs, **Cumulative flow** with its finding
-title, direct band labels and per-column occupancy, **Throughput** as day or week bars with
-its own `n` and, when comparing, the previous period's `n`, **Retries by column**, and
-**Cycle time**. A failed fetch renders inline with Retry keeping the last range.
+local-date range is persisted per project), four equal headline tiles with 32px figures,
+sparklines, deltas and `n` in each label line (Throughput computed, p50 delivery time,
+retries per card and rework rate — p50 delivery time, retries per card and rework rate
+filled with their current value and a delta against the previous period, or no delta when
+the comparison is suppressed), **Board flow** as the full-width hero with its forwarding
+ribbons and rework arcs, **Cumulative flow** and **Throughput** side by side stacking below
+960px, **Retries by column**, **Cycle time**, and **Burn-up**. **Cumulative flow** carries its
+finding title, direct band labels and per-column occupancy; **Throughput** draws day or week
+bars with its own `n` and, when comparing, the previous period's `n`. A failed fetch renders
+inline with Retry keeping the last range. There is exactly one heading per chart; only Cycle
+time, which groups several charts, carries a 12px muted section label, and no section label
+sits above a single-chart section.
 
-**Retries by column** is a regular grid of small multiples, one per column, sharing one y
-scale. Each mini chart is titled with its column display name and finding sentence (also
-its `aria-label`), shows the trailing 7-day retry rate per card entering that column (daily
-samples up to 90 days, weekly buckets beyond), and carries an equivalent table view.
-Retries are split into four stacked causes in the Charts outcome colours: agent `stuck`
-rust, gate failure rust at 60% opacity, rework rust hatch, and gateway `unavailable` in
-`--faint`; human restarts and strands are separate counts in the section footer, never in
-the retry rate or cause stack. Change markers for `.ai-harness/`, `.pi/skills/` and
-`AGENTS.md` render as vertical annotation rules with the commit subject and touched areas on
-hover; a `markers_error` shows a quiet `Markers unavailable · <error>` notice while the
-charts still render. When compare is on, the compare strip lists each column's current and
-previous rates with both `n` and shows a ratio only when both sides have at least five
-cards. When the selected range starts before 2026-12-23 the section shows the quiet
-approximation footnote "Before 2026-12-23 gateway failures were recorded as agent stuck."
+**Retries by column** is one chart, not a grid of small multiples. It draws one line per column that had any retry in the range in its Charts colour on one shared rate scale, directly labelled at the right end with collision avoidance; each line shows the trailing 7-day retry rate per card entering that column (daily samples up to 90 days, weekly buckets beyond). Compare is a dashed 35% ghost line. A compact cause split beside the chart for the hovered or selected column (defaulting to the worst-rate column) shows the four stacked causes in the Charts outcome colours: agent `stuck` rust, gate failure rust at 60% opacity, rework rust hatch, and gateway `unavailable` in `--faint`; human restarts and strands are separate counts in the section footer, never in the retry rate or cause stack. Columns with no retries are named in one quiet `No retries:` line; when every column is zero the section renders one honest empty state with no SVG, axes or cause bar. The chart carries one equivalent table view. Change markers for `.ai-harness/`, `.pi/skills/` and `AGENTS.md` render as vertical annotation rules once on the retries chart at bucket centres with the commit subject and touched areas on hover; a `markers_error` shows a quiet `Markers unavailable · <error>` notice while the charts still render. When compare is on, the compare strip lists each column's current and previous rates with both `n` and shows a ratio only when both sides have at least five cards. When the selected range starts before 2026-12-23 the section shows the quiet approximation footnote "Before 2026-12-23 gateway failures were recorded as agent stuck."
 
 **Board flow** is the Report's hero figure: the board's columns left to right as quiet
 nodes in board order, then any columns already removed from the board faded at the end when
@@ -1035,41 +1033,36 @@ transition events are not double-counted as forward moves. Hovering a ribbon hig
 and dims the rest to 25%, with a tooltip naming the count and share. The figure's
 `aria-label` is its finding sentence (heaviest forward edge, busiest rework pair, highest
 retry rate), and an **Edge table** disclosure lists kind, from, to, count and share.
-Clicking a node — or pressing Enter on it — scrolls the **Retries by column** and **Cycle
-time** where-the-time-went views to that column and highlights both matching charts. It
+Clicking a node — or pressing Enter on it — scrolls the **Retries by column** chart's matching series and the **Where the time went** row for that column into view and highlights both. It
 draws only through `ui/src/charts.js` primitives and tokens; `ui/src/flow.js` owns the
 model, layout and SVG.
 
 **Cycle time** follows the retries section and has two clocks, Lead and Delivery,
-switched by the section's toggle; it measures wall-clock time only (no business days or
-working hours, with UTC day boundaries for the range). **Percentiles** is a large-figure row
-for p50, p85 and p95, never a table: nearest-rank over the closed cards in the range, with
-each figure's `n` and the compare range's `n` beneath it, showing the before range and its
-delta (or `n = N` suppression when either side has no closed cards or fewer than five).
-Lead time runs from the `draft` → entry `ready` transition to `closed`; delivery time runs
-from the first passing `answer` in `release` (falling back to the first `release → deps`
-transition) to `closed`. Open cards are excluded and `n` counts closed cards only; an empty
-range renders "no closed cards" instead of NaN. **Where the time went** is one stacked
-horizontal bar per column in board order, the median per card for each closed card that
-visited the column, split into queueing (`ready`/`published`), working (`doing`, agent or
-command), gates, publish (`done`) and waiting on a human (`release`, any `awaiting`
-sub-column), with the compare range as a ghost and direct labels. **Scatter** places one
-point per card closed in the range — x is its UTC close date, y its cycle time on the
-selected clock, colour its `estimate` (s, m, l or unknown) and size its retries — with
-labelled p50 and p85 dashed reference lines; clicking a point opens that card's tab. Each
-chart carries its finding `aria-label` and a "View as table" disclosure.
+switched by the toggle in the section's 12px muted label row; it measures wall-clock time
+only (no business days or working hours, with UTC day boundaries for the range). The
+percentile figures sit beside the scatter in a two-column grid. **Percentiles** is a
+large-figure row for p50, p85 and p95, never a table: nearest-rank over the closed cards in
+the range, with each figure's `n` and the compare range's `n` beneath it, showing the before
+range and its delta (or `n = N` suppression when either side has no closed cards or fewer
+than five). Lead time runs from the `draft` → entry `ready` transition to `closed`; delivery
+time runs from the first passing `answer` in `release` (falling back to the first
+`release → deps` transition) to `closed`. Open cards are excluded and `n` counts closed
+cards only; an empty range renders "no closed cards" instead of NaN. **Where the time went**
+sits below as one horizontal stacked-bar chart on a shared time scale, with one labelled row per column in board order: the median per card for each closed card that visited the column, split into queueing (`ready`/`published`), working (`doing`, agent or command), gates, publish (`done`) and waiting on a human (`release`, any `awaiting` sub-column). Rows share one time scale rather than being normalised to 100%, with direct row and segment labels and one table view; the compare range adds a ghost row beside each current row without a second column anchor. **Scatter** places one point per card closed in the range — x is its UTC close date, y its cycle time on the selected clock, colour its `estimate` (s, m, l or unknown) and size its retries — with labelled p50 and p85 dashed reference lines; clicking a point opens that card's tab. Each chart carries its finding `aria-label` and a "View as table" disclosure.
 
 **Burn-up** follows Cycle time and tracks a selected set of cards over the Report's active
 range, in UTC days. Its editor takes card ids or unique id prefixes, a date range and a title
 substring; matched cards list their mono short id and title, while unknown ids and ambiguous
-prefixes stay inline in rust warnings. The chart draws cumulative scope as muted steps and
-closed cards as moss steps with a soft moss area, plus the p50 and p85 forecast dates from
-the last 14 days of throughput labelled as an estimate with `n` (hidden below three closed
-cards, when finished, or with no recent throughput). A **Burn-down** toggle swaps to a
-single thin rust remaining line without rescaling or refetching. The selection — ids, from,
-to and title — is stored per project at `harness:burnup:<project>`, normalising malformed
-values and swallowing storage errors; the table disclosure lists date, scope, closed and
-remaining.
+prefixes stay inline in rust warnings. It shows only the selection field (with inline
+warnings and matches) and a one-line explanation until the selection matches cards, with no
+toggle, chart, axes, SVG or table; once a selection matches cards it reveals the chart,
+toggle and table. The chart draws cumulative scope as muted steps and closed cards as moss
+steps with a soft moss area, plus the p50 and p85 forecast dates from the last 14 days of
+throughput labelled as an estimate with `n` (hidden below three closed cards, when finished,
+or with no recent throughput). A **Burn-down** toggle swaps to a single thin rust
+remaining line without rescaling or refetching. The selection — ids, from, to and title — is
+stored per project at `harness:burnup:<project>`, normalising malformed values and
+swallowing storage errors; the table disclosure lists date, scope, closed and remaining.
 
 Every chart on the page renders at its measured container width in real pixels and reflows
 when its container resizes, as **Charts** requires. Every visual rule for this page —

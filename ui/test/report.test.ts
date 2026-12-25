@@ -824,13 +824,42 @@ describe("report markup", () => {
 });
 
 describe("Report docs", () => {
-  test("docs/ui-ux.md documents the Report page and defers its visual rules to Charts", () => {
+  test("ui-ux.md documents the editorial report composition", () => {
     const doc = readFileSync(new URL("../../docs/ui-ux.md", import.meta.url), "utf8");
     const start = doc.indexOf("### Report");
     const end = doc.indexOf("### Pi's output");
     expect(start).toBeGreaterThan(doc.indexOf("### Project panel"));
     expect(end).toBeGreaterThan(start);
     const section = doc.slice(start, end);
+    const flat = section.replace(/\s+/g, " ");
+    const chartsStart = doc.indexOf("### Charts");
+    const chartsEnd = doc.indexOf("### Card anatomy (north star)");
+    expect(chartsStart).toBeGreaterThan(0);
+    expect(chartsEnd).toBeGreaterThan(chartsStart);
+    const charts = doc.slice(chartsStart, chartsEnd).replace(/\s+/g, " ");
+    for (const phrase of [
+      "four equal headline tiles",
+      "2×2 below 720px",
+      "full-width hero",
+      "stack below 960px",
+      "exactly one heading per chart",
+      "no section label above a single-chart section",
+      "There is exactly one heading per chart",
+    ]) {
+      expect(charts + " " + flat).toContain(phrase);
+    }
+    for (const phrase of [
+      "one line per column that had any retry in the range",
+      "compact cause split beside the chart for the hovered or selected column",
+      "No retries:",
+      "one horizontal stacked-bar chart on a shared time scale",
+      "one labelled row per column in board order",
+      "until the selection matches cards",
+      "exactly one heading per chart",
+    ]) {
+      expect(flat).toContain(phrase);
+    }
+    expect(flat).not.toContain("regular grid of small multiples");
     expect(section).toContain("pinned project-panel tab");
     expect(section).toContain("Compare with previous period");
     expect(section).toContain("7d, 30d, 90d, All and Custom");
@@ -840,6 +869,11 @@ describe("Report docs", () => {
     expect(section).toContain("**Charts**");
     expect(section).toContain("adds no new visual rules");
     expect(section).toContain("ui/src/charts.js");
+    expect(section).toContain("**Burn-up**");
+    expect(section).toContain("Burn-down");
+    expect(section).toContain("UTC days");
+    expect(section).toContain("estimate with `n`");
+    expect(section).toContain("harness:burnup:<project>");
     expect(doc).toContain("Chat · Closed <n> · Files · Report");
   });
 });
