@@ -39,7 +39,7 @@ flowchart TD
 
 - One node, one conventional commit, tree green after that commit.
 - A node that says “implement X and update docs” is two nodes.
-- More than eight nodes: ship a first slice; say so in Risks.
+- More than eight nodes **fails** the `task-graph` gate; split the work instead of only noting it in Risks.
 
 ## Fields
 
@@ -63,6 +63,8 @@ Never `echo` a `$HARNESS_*` variable, never `cat $HARNESS_CARD`, and never `cat`
 The codebase map is one row, not the whole file: `rg` the owner row you need.
 
 ## Dependencies
+
+If Solution touches a spine file (`docs/conceptual-design.md`, `docs/architecture.md`, `docs/technical-design.md`, `docs/ui-ux.md`, `docs/codebase-map.md`, `ui/src/main.js`), add `depends_on` on any open card from `## Other open cards` whose title claims it; do not run `harness status` or `harness card show`.
 
 Fill `depends_on` as a frontmatter list of **card ids or unique id prefixes only** —
 never commit shas, branch names, PR numbers or issue numbers. A `Builds on:` line that names a commit

@@ -50,9 +50,11 @@ Do **not** tick Tasks or Quality — those gates run later.
 4. **Stage the work.** **Task graph** is a mermaid `flowchart TD` of **commits**, not a wish
    list. One node = one conventional commit that leaves the tree green. Edges are “must land
    before”. Quote every label, `A["type(scope): summary"]` — an unquoted `(scope)` breaks the
-   diagram, and the `task-graph` gate fails it. No node does two things (code+docs of different packages is two nodes). If the
-   graph has more than eight nodes, say so in Risks and keep the first slice shippable.
-5. **Declare dependencies.** The frontmatter `depends_on` list holds
+   diagram, and the `task-graph` gate fails it. No node does two things (code+docs of different packages is two nodes).
+   More than eight nodes **fails** the `task-graph` gate; split the work instead of only noting it in Risks.
+5. **Declare dependencies.** If Solution touches a spine file (`docs/conceptual-design.md`, `docs/architecture.md`, `docs/technical-design.md`, `docs/ui-ux.md`, `docs/codebase-map.md`, `ui/src/main.js`), add `depends_on` on any open card from `## Other open cards` whose title claims it; do not run `harness status` or `harness card show`.
+
+   The frontmatter `depends_on` list holds
    **card ids or unique id prefixes only** — never commit shas, branch names, PR numbers or
    issue numbers; those stay in Scope's `Builds on:` line and contribute nothing to
    `depends_on`. Include every card named in `Builds on:`, plus any card whose files or spec

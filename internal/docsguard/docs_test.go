@@ -579,6 +579,15 @@ func TestPlanningSkillCarriesThePlanPromptRules(t *testing.T) {
 	)
 }
 
+func TestPlanningDocsRequireSpineDependenciesAndNodeCap(t *testing.T) {
+	spine := "If Solution touches a spine file (`docs/conceptual-design.md`, `docs/architecture.md`, `docs/technical-design.md`, `docs/ui-ux.md`, `docs/codebase-map.md`, `ui/src/main.js`), add `depends_on` on any open card from `## Other open cards` whose title claims it; do not run `harness status` or `harness card show`."
+	cap := "More than eight nodes **fails** the `task-graph` gate; split the work instead of only noting it in Risks."
+	for _, rel := range []string{".ai-harness/prompts/plan.md", ".pi/skills/harness-planning/SKILL.md"} {
+		assertContains(t, rel, spine, cap)
+		assertAbsent(t, rel, "say so in Risks", "More than eight nodes: ship a first slice")
+	}
+}
+
 func TestPlanningSkillScopesDependsOnToCardIds(t *testing.T) {
 	const rel = ".pi/skills/harness-planning/SKILL.md"
 	assertContains(t, rel,
