@@ -77,10 +77,21 @@ func (s *Server) handleReport(w http.ResponseWriter, r *http.Request) {
 
 func toReport(rep report.Report) api.Report {
 	out := api.Report{
-		From:    rep.From,
-		To:      rep.To,
-		Columns: append([]string{}, rep.Columns...),
-		Cards:   []api.ReportCard{},
+		From:         rep.From,
+		To:           rep.To,
+		Columns:      append([]string{}, rep.Columns...),
+		Markers:      []api.ReportMarker{},
+		MarkersError: rep.MarkersError,
+		Cards:        []api.ReportCard{},
+	}
+	for _, m := range rep.Markers {
+		paths := make([]api.ReportMarkerPaths, 0, len(m.Paths))
+		for _, p := range m.Paths {
+			paths = append(paths, api.ReportMarkerPaths(p))
+		}
+		out.Markers = append(out.Markers, api.ReportMarker{
+			Sha: m.SHA, At: m.At.UTC(), Subject: m.Subject, Paths: paths,
+		})
 	}
 	for _, c := range rep.Cards {
 		card := api.ReportCard{

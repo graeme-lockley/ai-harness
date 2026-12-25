@@ -142,6 +142,11 @@ func TestReportHandler_WireMapping(t *testing.T) {
 		From:    "2026-12-01T00:00:00Z",
 		To:      "2026-12-25T00:00:00Z",
 		Columns: []string{"plan", "build"},
+		Markers: []report.Marker{{
+			SHA: "abc123", At: time.Date(2026, 12, 2, 4, 4, 5, 0, time.FixedZone("plus1", 3600)),
+			Subject: "Touch agents", Paths: []string{".ai-harness", "AGENTS.md"},
+		}},
+		MarkersError: "mirror offline",
 		Cards: []report.Card{
 			{
 				ID: "c1", Title: "Title", Kind: "gap", Estimate: "m", Priority: "high",
@@ -173,6 +178,15 @@ func TestReportHandler_WireMapping(t *testing.T) {
 	}
 	if got.From != stub.rep.From || got.To != stub.rep.To || !reflect.DeepEqual(got.Columns, []string{"plan", "build"}) {
 		t.Errorf("report header = %+v", got)
+	}
+	if len(got.Markers) != 1 || got.Markers[0].Sha != "abc123" ||
+		!got.Markers[0].At.Equal(time.Date(2026, 12, 2, 3, 4, 5, 0, time.UTC)) ||
+		got.Markers[0].At.Location() != time.UTC || got.Markers[0].Subject != "Touch agents" ||
+		!reflect.DeepEqual(got.Markers[0].Paths, []api.ReportMarkerPaths{".ai-harness", "AGENTS.md"}) {
+		t.Errorf("markers = %+v", got.Markers)
+	}
+	if got.MarkersError != "mirror offline" {
+		t.Errorf("markers_error = %q", got.MarkersError)
 	}
 	if len(got.Cards) != 2 {
 		t.Fatalf("cards = %+v", got.Cards)
@@ -215,7 +229,8 @@ func TestReportHandler_WireMapping(t *testing.T) {
 		t.Errorf("c2 = %+v", c2)
 	}
 	body := rec.Body.String()
-	for _, want := range []string{`"sub_column": null`, `"pass": true`, `"pass": false`, `"events": []`, `"runs": []`} {
+	for _, want := range []string{`"sub_column": null`, `"pass": true`, `"pass": false`, `"events": []`, `"runs": []`,
+		`"markers_error": "mirror offline"`, `"sha": "abc123"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("body missing %s: %s", want, body)
 		}
@@ -230,9 +245,29 @@ func TestReportHandler_WireMapping(t *testing.T) {
 	}
 }
 
+func TestReportMarkers_EmptyIsJSONArray(t *testing.T) {
+	stub := &stubReporter{rep: report.Report{
+		From: "2026-12-01T00:00:00Z", To: "2026-12-25T00:00:00Z",
+		Columns: []string{}, Cards: []report.Card{},
+	}}
+	rec := getReportPath(t, reportTestServer(stub),
+		"/report?project=acme/tools&board=build&from=2026-12-01T00:00:00Z&to=2026-12-25T00:00:00Z")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `"markers": []`) {
+		t.Errorf("body missing empty markers array: %s", body)
+	}
+	if strings.Contains(body, "markers_error") {
+		t.Errorf("body carries markers_error on success: %s", body)
+	}
+}
+
 func TestToReport_EmptySlicesAndPassPointer(t *testing.T) {
 	empty := toReport(report.Report{})
-	if empty.Columns == nil || len(empty.Columns) != 0 || empty.Cards == nil || len(empty.Cards) != 0 {
+	if empty.Columns == nil || len(empty.Columns) != 0 || empty.Cards == nil || len(empty.Cards) != 0 ||
+		empty.Markers == nil || len(empty.Markers) != 0 || empty.MarkersError != "" {
 		t.Errorf("empty report = %+v", empty)
 	}
 	pass := false

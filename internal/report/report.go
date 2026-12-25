@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/graeme-lockley/ai-harness/internal/project"
@@ -36,10 +37,20 @@ type Request struct {
 
 // Report is one board's history for a window, with its columns in declared order.
 type Report struct {
-	From    string
-	To      string
-	Columns []string
-	Cards   []Card
+	From         string
+	To           string
+	Columns      []string
+	Markers      []Marker
+	MarkersError string
+	Cards        []Card
+}
+
+// Marker is one commit on main inside the window that touched an instruction area.
+type Marker struct {
+	SHA     string
+	At      time.Time
+	Subject string
+	Paths   []string
 }
 
 // Card is one card on the board with the events and runs that fall inside the window.
@@ -80,15 +91,19 @@ type Run struct {
 	EndedAt   string
 }
 
-// Service reads reports from the store.
+// Service reads reports from the store and main's instruction markers from the project mirror.
 type Service struct {
-	store *store.Store
-	defs  Definitions
+	store     *store.Store
+	defs      Definitions
+	mirror    Mirror
+	markerGit MarkerGit
+	log       *slog.Logger
 }
 
-// New builds a report service over the open store and a definitions reader.
-func New(st *store.Store, defs Definitions) *Service {
-	return &Service{store: st, defs: defs}
+// New builds a report service over the open store, a definitions reader, the pull-only mirror
+// and the git history reader.
+func New(st *store.Store, defs Definitions, mirror Mirror, markerGit MarkerGit, log *slog.Logger) *Service {
+	return &Service{store: st, defs: defs, mirror: mirror, markerGit: markerGit, log: log}
 }
 
 // Query seams; tests replace them to fail a pass.
@@ -150,6 +165,7 @@ func (s *Service) Report(ctx context.Context, req Request) (Report, error) {
 		From:    req.From.UTC().Format(time.RFC3339Nano),
 		To:      req.To.UTC().Format(time.RFC3339Nano),
 		Columns: make([]string, 0, len(d.Board.Board.Columns)),
+		Markers: []Marker{},
 		Cards:   []Card{},
 	}
 	for _, col := range d.Board.Board.Columns {
@@ -208,6 +224,7 @@ func (s *Service) Report(ctx context.Context, req Request) (Report, error) {
 		}
 		out.Cards = append(out.Cards, card)
 	}
+	s.attachMarkers(ctx, req, &out)
 	return out, nil
 }
 

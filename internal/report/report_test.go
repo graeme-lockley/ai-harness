@@ -1,10 +1,13 @@
 package report
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -12,6 +15,7 @@ import (
 	"time"
 
 	"github.com/graeme-lockley/ai-harness/internal/board"
+	"github.com/graeme-lockley/ai-harness/internal/gitclient"
 	"github.com/graeme-lockley/ai-harness/internal/project"
 	"github.com/graeme-lockley/ai-harness/internal/store"
 )
@@ -42,10 +46,50 @@ func (s *stubDefinitions) Definitions(context.Context, string, string) (project.
 	return s.d, nil
 }
 
+type stubMirror struct {
+	dir     string
+	err     error
+	project string
+	calls   int
+}
+
+func (s *stubMirror) Refresh(_ context.Context, project string) (string, error) {
+	s.calls++
+	s.project = project
+	if s.err != nil {
+		return "", s.err
+	}
+	return s.dir, nil
+}
+
+type stubMarkerGit struct {
+	commits []gitclient.PathCommit
+	err     error
+	dir     string
+	from    time.Time
+	to      time.Time
+	paths   []string
+	calls   int
+}
+
+func (s *stubMarkerGit) CommitsTouching(_ context.Context, dir string, from, to time.Time, paths ...string) ([]gitclient.PathCommit, error) {
+	s.calls++
+	s.dir = dir
+	s.from, s.to = from, to
+	s.paths = append([]string{}, paths...)
+	if s.err != nil {
+		return nil, s.err
+	}
+	return s.commits, nil
+}
+
 type reportFixture struct {
-	st   *store.Store
-	svc  *Service
-	defs *stubDefinitions
+	st        *store.Store
+	svc       *Service
+	defs      *stubDefinitions
+	mirror    *stubMirror
+	markerGit *stubMarkerGit
+	logs      *bytes.Buffer
 }
 
 func newReportFixture(t *testing.T) *reportFixture {
@@ -67,7 +111,33 @@ func newReportFixture(t *testing.T) *reportFixture {
 		Project: project.Project{ID: reportProjectID, Name: "acme/tools"},
 		Board:   board.Loaded{Ref: board.BoardRef{ID: "build", Priority: 1}, Board: b},
 	}}
-	return &reportFixture{st: st, svc: New(st, defs), defs: defs}
+	logs := &bytes.Buffer{}
+	log := slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	mirror := &stubMirror{dir: "repos/acme/tools"}
+	markerGit := &stubMarkerGit{}
+	return &reportFixture{
+		st: st, svc: New(st, defs, mirror, markerGit, log), defs: defs,
+		mirror: mirror, markerGit: markerGit, logs: logs,
+	}
+}
+
+// records returns the captured log records with message msg.
+func (f *reportFixture) records(t *testing.T, msg string) []map[string]any {
+	t.Helper()
+	var out []map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(f.logs.String()), "\n") {
+		if line == "" {
+			continue
+		}
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("bad log record %q: %v", line, err)
+		}
+		if rec["msg"] == msg {
+			out = append(out, rec)
+		}
+	}
+	return out
 }
 
 func (f *reportFixture) exec(t *testing.T, query string, args ...any) {
@@ -295,7 +365,8 @@ func TestReport_FieldDecoding(t *testing.T) {
 	empty := newReportFixture(t)
 	if got, err := empty.svc.Report(context.Background(), Request{Project: "acme/tools", Board: "build", From: from, To: to}); err != nil {
 		t.Fatal(err)
-	} else if got.Cards == nil || len(got.Cards) != 0 || got.Columns == nil || len(got.Columns) != 2 {
+	} else if got.Cards == nil || len(got.Cards) != 0 || got.Columns == nil || len(got.Columns) != 2 ||
+		got.Markers == nil || len(got.Markers) != 0 || got.MarkersError != "" {
 		t.Errorf("empty board = %+v", got)
 	}
 }
