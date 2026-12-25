@@ -843,8 +843,9 @@ func TestAgentsDescribesSkillAutoDiscovery(t *testing.T) {
 		"--approve",
 		"column prompts carry their own rules",
 		"do not tell an agent to read a skill file as a startup step",
+		"except `harness-session`",
 	)
-	assertAbsent(t, rel, "Load them by reading")
+	assertAbsent(t, rel, "Load them by reading", "with an explicit `--skill .pi/skills/`")
 }
 
 func TestAgentsListsSessionSkill(t *testing.T) {

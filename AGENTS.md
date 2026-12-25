@@ -4,12 +4,13 @@ Read [`docs/codebase-map.md`](docs/codebase-map.md) before exploring the code: i
 per package and module, the common recipes, and the traps. Update it in the same commit when
 you add, move or remove a package or module.
 
-Pi skills for this repo live in [`.pi/skills/`](.pi/skills/). Board agents load them in every
-agent run because the runner passes `--approve` (which trusts the workspace's `.pi/skills/`
-and `AGENTS.md`) and `--no-skills` with an explicit `--skill .pi/skills/` for the workspace's
-skills, so Pi no longer auto-discovers global ones; column prompts carry their own rules and
-do not tell an agent to read a skill file as a startup step. Session agents and humans read
-the matching `SKILL.md`:
+Pi skills for this repo live in [`.pi/skills/`](.pi/skills/). Board agents load each
+workspace skill directory in every agent run except `harness-session`, because the runner
+passes `--approve` (which trusts the workspace's `.pi/skills/` and `AGENTS.md`) and
+`--no-skills` with one `--skill .pi/skills/<name>` per directory, so Pi no longer
+auto-discovers global ones; column prompts carry their own rules and do not tell an agent to read a skill file as a startup step.
+Session agents discover `harness-session` and every other workspace skill; session agents and
+humans read the matching `SKILL.md`:
 
 | Skill | When |
 |---|---|
