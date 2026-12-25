@@ -655,10 +655,13 @@ light theme only and every colour names a token from **Colour** above.
   dotted line with a `--pine-soft` band between p50 and p85, labels both dates as an estimate
   with `n`, and is hidden below three closed cards, when nothing remains or with no recent
   throughput.
-- **Annotation** — change markers are hairline vertical rules in `--pine` at 50% with a 6px
-  pine diamond at the top. Labels (commit subject, areas touched) appear on hover/focus, and
-  the one nearest the latest data point is labelled by default. Annotations are first-class
-  storytelling, not decoration.
+- **Annotation** — change markers are merged per local day and drawn once on a thin
+  `--hairline` track above the plot: one 6px pine diamond per day with a `count` badge when
+  more than one commit lands that day and a hairline `--pine` rule at 50% through the plot.
+  Hover/focus shows a tooltip of up to eight commit subjects and touched areas plus `+N more`;
+  only the merged marker nearest the latest data point carries a short default label, and
+  only when it fits without colliding. Annotations are first-class storytelling, not
+  decoration.
 - **Numbers and units** — tabular lining figures everywhere. Durations are humanised to two
   significant figures with a thin space ("3.2 d", "45 min", "6 h"). Dates read "18 Dec",
   adding the year only when the range crosses one. Percentages drop decimals above 10%,
@@ -1004,20 +1007,28 @@ Escape closes the view and restores the board's exact scroll position and persis
 The view scrolls on `--canvas`; its content is `max-width: 1280px`, centred with canvas side
 margins, and chart figures and sections sit on `--card` paper. Its layout runs top to bottom:
 range and **Compare with previous period** controls (the 7d, 30d, 90d, All and Custom
-local-date range is persisted per project), four equal headline tiles with 32px figures,
+local-date range is persisted per project; with no saved preference the default follows
+recorded history from its first event through today, capped at 30 days, while explicit
+choices stay exact and no option is highlighted for the default), four equal headline tiles
+with 32px figures,
 sparklines, deltas and `n` in each label line (Throughput computed, p50 delivery time,
 retries per card and rework rate — p50 delivery time, retries per card and rework rate
 filled with their current value and a delta against the previous period, or no delta when
 the comparison is suppressed), **Board flow** as the full-width hero with its forwarding
 ribbons and rework arcs, **Cumulative flow** and **Throughput** side by side stacking below
 960px, **Retries by column**, **Cycle time**, and **Burn-up**. **Cumulative flow** carries its
-finding title, direct band labels and per-column occupancy; **Throughput** draws day or week
-bars with its own `n` and, when comparing, the previous period's `n`. A failed fetch renders
-inline with Retry keeping the last range. There is exactly one heading per chart; only Cycle
+finding title, direct band labels and per-column occupancy, and charts only the board's flow
+columns (WIP): holding columns `closed`, `stranded` and `draft` are excluded from bands,
+labels and findings, and a finding with no flow-column move falls back to `Work in progress
+by column`; removed real flow columns stay labelled `(removed)`. When the axis starts before
+the first recorded event the plot carries a quiet muted `No history before 20 Dec` note at
+the left instead of a flat lead-in. **Throughput** remains the place closures are counted:
+it draws day or week bars with its own `n` and, when comparing, the previous period's `n`. A
+failed fetch renders inline with Retry keeping the last range. There is exactly one heading per chart; only Cycle
 time, which groups several charts, carries a 12px muted section label, and no section label
 sits above a single-chart section.
 
-**Retries by column** is one chart, not a grid of small multiples. It draws one line per column that had any retry in the range in its Charts colour on one shared rate scale, directly labelled at the right end with collision avoidance; each line shows the trailing 7-day retry rate per card entering that column (daily samples up to 90 days, weekly buckets beyond). Compare is a dashed 35% ghost line. A compact cause split beside the chart for the hovered or selected column (defaulting to the worst-rate column) shows the four stacked causes in the Charts outcome colours: agent `stuck` rust, gate failure rust at 60% opacity, rework rust hatch, and gateway `unavailable` in `--faint`; human restarts and strands are separate counts in the section footer, never in the retry rate or cause stack. Columns with no retries are named in one quiet `No retries:` line; when every column is zero the section renders one honest empty state with no SVG, axes or cause bar. The chart carries one equivalent table view. Change markers for `.ai-harness/`, `.pi/skills/` and `AGENTS.md` render as vertical annotation rules once on the retries chart at bucket centres with the commit subject and touched areas on hover; a `markers_error` shows a quiet `Markers unavailable · <error>` notice while the charts still render. When compare is on, the compare strip lists each column's current and previous rates with both `n` and shows a ratio only when both sides have at least five cards. When the selected range starts before 2026-12-23 the section shows the quiet approximation footnote "Before 2026-12-23 gateway failures were recorded as agent stuck."
+**Retries by column** is one chart, not a grid of small multiples. It draws one line per column that had any retry in the range in its Charts colour on one shared rate scale, directly labelled at the right end with collision avoidance; each line shows the trailing 7-day retry rate per card entering that column (daily samples up to 90 days, weekly buckets beyond). Compare is a dashed 35% ghost line. A compact cause split beside the chart for the hovered or selected column (defaulting to the worst-rate column) shows the four stacked causes in the Charts outcome colours: agent `stuck` rust, gate failure rust at 60% opacity, rework rust hatch, and gateway `unavailable` in `--faint`; human restarts and strands are separate counts in the section footer, never in the retry rate or cause stack. Columns with no retries are named in one quiet `No retries:` line; when every column is zero the section renders one honest empty state with no SVG, axes or cause bar. The chart carries one equivalent table view. Change markers for `.ai-harness/`, `.pi/skills/` and `AGENTS.md` are merged per local day into one diamond on a thin marker track above the retries chart with a count badge when more than one commit lands that day, and a hairline rule through the plot at the day's bucket centre; hover or focus shows a tooltip listing up to eight commit subjects and touched areas plus `+N more`, and only the latest marker carries a short default label when it fits without colliding; a `markers_error` shows a quiet `Markers unavailable · <error>` notice while the charts still render. When compare is on, the compare strip lists each column's current and previous rates with both `n` and shows a ratio only when both sides have at least five cards. When the selected range starts before 2026-12-23 the section shows the quiet approximation footnote "Before 2026-12-23 gateway failures were recorded as agent stuck."
 
 **Board flow** is the Report's hero figure: the board's columns left to right as quiet
 nodes in board order, then any columns already removed from the board faded at the end when
