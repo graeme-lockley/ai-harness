@@ -223,6 +223,11 @@ func TestReportHandler_WireMapping(t *testing.T) {
 	if strings.Contains(body, `"pass": null`) {
 		t.Errorf("body carries an absent pass field: %s", body)
 	}
+	for _, key := range []string{"body", "summary", "log", "transcript", "exit_code", "has_log"} {
+		if strings.Contains(body, fmt.Sprintf("%q:", key)) {
+			t.Errorf("body carries forbidden key %q: %s", key, body)
+		}
+	}
 }
 
 func TestToReport_EmptySlicesAndPassPointer(t *testing.T) {

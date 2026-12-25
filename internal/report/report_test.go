@@ -230,6 +230,12 @@ func TestReport_Runs(t *testing.T) {
 	if len(got.Cards) != 1 {
 		t.Fatalf("cards = %+v", got.Cards)
 	}
+	text := fmt.Sprintf("%+v", got)
+	for _, secret := range []string{"SECRET BODY", "SECRET SUMMARY", "SECRET LOG", "SECRET TRANSCRIPT"} {
+		if strings.Contains(text, secret) {
+			t.Errorf("report leaks %s: %s", secret, text)
+		}
+	}
 	want := []Run{
 		{Column: "build", Step: "action", Kind: "action", Attempt: 1, Outcome: "", Model: "p/m",
 			StartedAt: "2026-12-10T00:00:00Z", EndedAt: ""},
