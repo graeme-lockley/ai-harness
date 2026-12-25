@@ -1,6 +1,29 @@
 // Pure burn-up model for the Report tab: UTC day helpers, selection parsing and matching,
 // per-project selection storage, daily series, throughput forecast and chart markup. No DOM,
-// fetch or colour literals; charts.js owns every SVG mark.
+// fetch or colour literals; charts.js owns every chart mark.
+import {
+  chartFrame,
+  crossesYear,
+  directLabels,
+  emptyHTML,
+  formatCount,
+  formatDate,
+  lineSeries,
+  linearScale,
+  plotHTML,
+  stackedArea,
+  tableHTML,
+  timeScale,
+} from "./charts";
+import { esc, short } from "./html";
+
+const PLOT_LEFT = 40;
+const PLOT_TOP = 14;
+const PLOT_WIDTH = 520;
+const PLOT_HEIGHT = 168;
+const PLOT_RIGHT = 64;
+const CHART_WIDTH = PLOT_LEFT + PLOT_WIDTH + PLOT_RIGHT;
+const CHART_HEIGHT = PLOT_TOP + PLOT_HEIGHT + 28;
 const ISO_DAY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 function parseDay(value) {
@@ -219,6 +242,232 @@ export function burnupForecast(days) {
   const p50 = addDays(last.date, Math.ceil(remaining / rate));
   const p85 = addDays(last.date, Math.ceil((remaining + Z85 * Math.sqrt(remaining)) / rate));
   return { p50, p85, n: closed, rate, remaining };
+}
+
+
+function shownForecast(days, forecast) {
+  if (!forecast || typeof forecast !== "object") return null;
+  const last = Array.isArray(days) && days.length ? days[days.length - 1] : null;
+  if (!last) return null;
+  const closed = Number(last.closed) || 0;
+  const n = forecast.n === undefined ? closed : Number(forecast.n) || 0;
+  if (closed < 3 || n < 3 || (Number(last.remaining) || 0) <= 0) return null;
+  if (!dayOf(forecast.p50) || !dayOf(forecast.p85)) return null;
+  return forecast;
+}
+
+function dayMs(day) {
+  const valid = dayOf(day);
+  return valid ? Date.parse(`${valid}T00:00:00Z`) : NaN;
+}
+
+function dayPoints(days, key) {
+  return days.map((day) => ({ x: dayMs(day?.date), y: Number(day?.[key]) || 0 }));
+}
+
+// normalizeView keeps only the burn-down view name; every other value falls back to burn-up.
+export function normalizeView(view) {
+  return view === "burndown" ? "burndown" : "burnup";
+}
+
+// chartModel builds the shared scales once from the full series and draws the selected view's
+// marks through charts.js primitives: burn-up scope/closed/forecast or the burn-down remaining line.
+export function chartModel(days, forecast, view) {
+  const list = Array.isArray(days) ? days : [];
+  const selectedView = normalizeView(view);
+  const last = list.length ? list[list.length - 1] : null;
+  const from = list.length ? dayOf(list[0]?.date) : "";
+  let to = last ? dayOf(last?.date) : "";
+  let yMax = 1;
+  for (const day of list) {
+    const scope = Number(day?.scope);
+    if (Number.isFinite(scope) && scope > yMax) yMax = scope;
+  }
+  const fx = shownForecast(list, forecast);
+  if (fx) {
+    const p85 = dayOf(fx.p85);
+    if (p85 && p85 > to) to = p85;
+  }
+  const xScale = timeScale([dayMs(from), dayMs(to)], [0, PLOT_WIDTH]);
+  const yScale = linearScale([0, yMax], [PLOT_HEIGHT, 0]);
+  const ticks = yScale.ticks(4);
+  const year = !!(from && to && crossesYear(dayMs(from), dayMs(to)));
+  const xLabels = xScale.ticks(4).map((tick) => {
+    const x = xScale.at(tick);
+    const anchor = x <= 0 ? "start" : x >= PLOT_WIDTH ? "end" : "middle";
+    return { x, label: formatDate(tick, { year }), anchor };
+  });
+  let marks = "";
+  let series;
+  if (selectedView === "burndown") {
+    const remaining = dayPoints(list, "remaining");
+    marks = lineSeries(remaining, { colour: "var(--rust)" });
+    series = { remaining };
+  } else {
+    const scope = dayPoints(list, "scope");
+    const closed = dayPoints(list, "closed");
+    const scopeLine = lineSeries(scope, { curve: "step", colour: "var(--muted)", lastDot: false });
+    const closedArea = stackedArea([{ key: "closed", colour: "var(--moss)", points: closed }], { xScale, yScale });
+    const closedLine = lineSeries(closed, { curve: "step", colour: "var(--moss)" });
+    let forecastPoints = [];
+    let forecastMarks = "";
+    if (fx) {
+      const lastScope = Number(last?.scope) || 0;
+      const lastClosed = Number(last?.closed) || 0;
+      forecastPoints = [
+        { x: dayMs(last?.date), y: lastClosed },
+        { x: dayMs(fx.p50), y: lastScope },
+        { x: dayMs(fx.p85), y: lastScope },
+      ];
+      const band = stackedArea([{ key: "forecast", colour: "var(--pine-soft)", points: forecastPoints }], { xScale, yScale });
+      const line = lineSeries(forecastPoints, { colour: "var(--moss)", compare: true, lastDot: false });
+      const labels = directLabels(
+        [
+          { name: `p50 ${fx.p50}`, colour: "var(--pine)", y: yScale.at(lastScope) },
+          { name: `p85 ${fx.p85}`, colour: "var(--moss)", y: yScale.at(lastScope) },
+        ],
+        { height: PLOT_HEIGHT, minGap: 14, right: PLOT_WIDTH + PLOT_RIGHT - 8 },
+      );
+      forecastMarks = `${band}${line}${labels}`;
+    }
+    marks = `${scopeLine}${closedArea}${closedLine}${forecastMarks}`;
+    series = { scope, closed, forecast: forecastPoints };
+  }
+  return {
+    view: selectedView,
+    days: list,
+    forecast: fx,
+    from,
+    to,
+    yMax,
+    xScale,
+    yScale,
+    ticks,
+    xLabels,
+    marks,
+    series,
+  };
+}
+
+// chartLabel states the finding in text for aria-labels and captions, including the labelled
+// forecast estimate and n only when the forecast is shown.
+export function chartLabel(daysOrModel, forecastArg, viewArg) {
+  let days;
+  let forecast;
+  let view;
+  if (Array.isArray(daysOrModel)) {
+    days = daysOrModel;
+    forecast = forecastArg;
+    view = viewArg;
+  } else if (daysOrModel && typeof daysOrModel === "object") {
+    days = Array.isArray(daysOrModel.days) ? daysOrModel.days : [];
+    forecast = forecastArg === undefined ? daysOrModel.forecast : forecastArg;
+    view = viewArg === undefined ? daysOrModel.view : viewArg;
+  } else {
+    days = [];
+    forecast = forecastArg;
+    view = viewArg;
+  }
+  const selectedView = normalizeView(view);
+  const last = days.length ? days[days.length - 1] : null;
+  if (selectedView === "burndown") {
+    const remaining = Number(last?.remaining) || 0;
+    return `Burn-down: ${remaining} remaining`;
+  }
+  const scope = Number(last?.scope) || 0;
+  const closed = Number(last?.closed) || 0;
+  let label = `Burn-up: ${scope} total, ${closed} closed`;
+  const fx = shownForecast(days, forecast);
+  if (fx) label += `; forecast p50 ${fx.p50}, p85 ${fx.p85} (estimate, n=${fx.n === undefined ? closed : fx.n})`;
+  return label;
+}
+
+// burnupEditorHTML renders the selection fields, resolved mono ids with titles and inline
+// unknown/ambiguous warnings in the rust warning class.
+export function burnupEditorHTML(selection, match = null) {
+  const selected = normalizeSelection(selection);
+  const source = match && typeof match === "object" ? match : {};
+  const cards = Array.isArray(source.cards) ? source.cards : Array.isArray(source.matched) ? source.matched : [];
+  const unknown = Array.isArray(source.unknown) ? source.unknown : [];
+  const ambiguous = Array.isArray(source.ambiguous) ? source.ambiguous : [];
+  const items = cards
+    .map((card) => `<li><code>${esc(short(String(card?.id ?? "")))}</code> ${esc(String(card?.title ?? ""))}</li>`)
+    .join("");
+  const matchedHtml = items ? `<ul class="burnup-matches">${items}</ul>` : "";
+  const warnings = [];
+  for (const ref of unknown) warnings.push(`unknown: ${String(ref)}`);
+  for (const entry of ambiguous) {
+    const ids = Array.isArray(entry?.ids) ? entry.ids.map(String).join(", ") : "";
+    warnings.push(`ambiguous: ${String(entry?.ref ?? "")} (${ids})`);
+  }
+  const warnHtml = warnings.length ? `<p class="burnup-warn">${esc(warnings.join(" · "))}</p>` : "";
+  return `<div class="burnup-editor"><label class="burnup-field">Card ids <input type="text" data-burnup-ids value="${esc(selected.ids)}" placeholder="short ids, comma or space separated"></label><label class="burnup-field">From <input type="date" data-burnup-from value="${esc(selected.from)}"></label><label class="burnup-field">To <input type="date" data-burnup-to value="${esc(selected.to)}"></label><label class="burnup-field">Title <input type="text" data-burnup-title value="${esc(selected.title)}" placeholder="title contains"></label>${matchedHtml}${warnHtml}</div>`;
+}
+
+// burnupToggleHTML renders the segmented burn-up / burn-down view switch.
+export function burnupToggleHTML(view) {
+  const active = normalizeView(view);
+  const option = (value, label) => {
+    const on = active === value;
+    return `<button type="button" class="chart-range-option burnup-view${on ? " active" : ""}" data-burnup-view="${value}" aria-pressed="${on}">${esc(label)}</button>`;
+  };
+  return `<div class="chart-range burnup-toggle" role="group" aria-label="Burn-up view">${option("burnup", "Burn-up")}${option("burndown", "Burn-down")}</div>`;
+}
+
+// burnupTableHTML exposes the daily scope, closed and remaining series as a details table.
+export function burnupTableHTML(days) {
+  const list = Array.isArray(days) ? days : [];
+  const rows = list.map((day) => [
+    String(day?.date ?? ""),
+    String(Number(day?.scope) || 0),
+    String(Number(day?.closed) || 0),
+    String(Number(day?.remaining) || 0),
+  ]);
+  const table = tableHTML({ columns: ["Date", "Scope", "Closed", "Remaining"], rows }).replace(
+    '<table class="chart-table"',
+    '<table class="burnup-table"',
+  );
+  return `<details class="chart-table-details"><summary>View as table</summary>${table}</details>`;
+}
+
+// burnupHTML composes the editor, view toggle, finding-labelled chart drawn via charts.js and
+// the equivalent table disclosure.
+export function burnupHTML({ days, forecast, selection, match, view } = {}) {
+  const list = Array.isArray(days) ? days : [];
+  const selectedView = normalizeView(view);
+  const model = chartModel(list, forecast, selectedView);
+  const label = chartLabel(model);
+  const fx = shownForecast(list, forecast);
+  let subtitle = selectedView === "burndown" ? "Remaining selected cards by UTC day" : "Scope and closed selected cards by UTC day";
+  if (selectedView === "burnup" && fx) subtitle += ` · forecast estimate p50 ${fx.p50}, p85 ${fx.p85}`;
+  let chart;
+  if (!list.length) {
+    chart = `<figure class="chart chart-empty"><figcaption class="chart-title">${esc(label)}</figcaption><p class="chart-subtitle">${esc(subtitle)}</p>${emptyHTML("No cards selected for this range")}</figure>`;
+  } else {
+    const body = plotHTML({
+      left: PLOT_LEFT,
+      top: PLOT_TOP,
+      width: PLOT_WIDTH,
+      height: PLOT_HEIGHT,
+      yTicks: model.ticks,
+      yScale: model.yScale,
+      marks: model.marks,
+      xLabels: model.xLabels,
+      formatTick: (value) => formatCount(value),
+    });
+    chart = chartFrame({
+      title: label,
+      subtitle,
+      ariaLabel: label,
+      width: CHART_WIDTH,
+      height: CHART_HEIGHT,
+      body,
+    });
+  }
+  const editor = burnupEditorHTML(selection, match);
+  const toggle = burnupToggleHTML(selectedView);
+  const table = burnupTableHTML(list);
+  return `<div class="burnup"><div class="burnup-controls">${editor}${toggle}</div><div class="report-chart burnup-chart" data-chart="burnup" data-burnup-view="${selectedView}" role="group" aria-label="${esc(label)}">${chart}${table}</div></div>`;
 }
 
 // loadSelection reads and normalises a project's selection, returning the empty selection on
