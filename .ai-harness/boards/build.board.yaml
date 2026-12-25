@@ -133,14 +133,9 @@ columns:
         timeout: 2m
       - id: coverage
         type: command
-        description: "Every package with statements keeps 100% statement coverage."
+        description: "Every package with statements keeps 100% statement coverage, running the Go suite once under the race detector."
         run: bash .ai-harness/gates/coverage.sh
-        timeout: 15m
-      - id: race
-        type: command
-        description: "The Go test suite passes under the race detector."
-        run: bash .ai-harness/gates/race.sh
-        timeout: 20m
+        timeout: 30m
       - id: runner-test
         type: command
         description: "The Bun runner tests pass at 100% line and function coverage."

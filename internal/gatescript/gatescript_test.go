@@ -268,12 +268,12 @@ func TestCoverageGateRunsGoOnly(t *testing.T) {
 	goCalls := f.calls(t, "go")
 	foundTest := false
 	for _, call := range goCalls {
-		if strings.Contains(call, ": test ./...") {
+		if strings.Contains(call, ": test -race ./... -covermode=atomic -coverprofile=") {
 			foundTest = true
 		}
 	}
 	if !foundTest {
-		t.Fatalf("coverage gate did not run go test ./...; go calls: %v", goCalls)
+		t.Fatalf("coverage gate did not run go test -race ./... with coverage; go calls: %v", goCalls)
 	}
 	if !strings.Contains(stdout, "coverage: 100% of statements") {
 		t.Errorf("stdout missing coverage summary:\n%s", stdout)
@@ -291,6 +291,11 @@ func TestCheckCoverageScriptStillRunsBunUnlessSkipped(t *testing.T) {
 		if got := f.calls(t, "bun"); !equal(got, want) {
 			t.Fatalf("bun calls = %v, want %v", got, want)
 		}
+		for _, call := range f.calls(t, "go") {
+			if strings.Contains(call, " -race ") {
+				t.Errorf("default check-coverage ran with -race: %s", call)
+			}
+		}
 	})
 	t.Run("with SKIP_RUNNER=1", func(t *testing.T) {
 		f := newFixture(t)
@@ -303,6 +308,26 @@ func TestCheckCoverageScriptStillRunsBunUnlessSkipped(t *testing.T) {
 		}
 		if got := f.calls(t, "go"); len(got) == 0 {
 			t.Fatal("SKIP_RUNNER=1 skipped the go calls too")
+		}
+	})
+	t.Run("with GO_RACE=1", func(t *testing.T) {
+		f := newFixture(t)
+		stdout, stderr, exit := f.run(t, "scripts/check-coverage.sh", "GO_RACE=1")
+		if exit != 0 {
+			t.Fatalf("exit = %d, want 0; stdout:\n%s\nstderr:\n%s", exit, stdout, stderr)
+		}
+		foundRace := false
+		for _, call := range f.calls(t, "go") {
+			if strings.Contains(call, ": test -race ./... -covermode=atomic -coverprofile=") {
+				foundRace = true
+			}
+		}
+		if !foundRace {
+			t.Errorf("GO_RACE=1 did not run go test -race ./...; go calls: %v", f.calls(t, "go"))
+		}
+		want := []string{"runner: test", "ui: run test"}
+		if got := f.calls(t, "bun"); !equal(got, want) {
+			t.Fatalf("bun calls = %v, want %v", got, want)
 		}
 	})
 }

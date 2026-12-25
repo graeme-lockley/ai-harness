@@ -35,6 +35,7 @@ jobs:
       - name: Test with 100% coverage
         run: ./scripts/check-coverage.sh
         env:
+          GO_RACE: "1"
           SKIP_RUNNER: "1"
 
   runner:

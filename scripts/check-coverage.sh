@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fail unless every Go package with statements, and the TypeScript runner and UI, reports
-# 100% coverage.
+# 100% coverage. Set GO_RACE=1 to run the Go suite once under the race detector.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
@@ -8,7 +8,7 @@ cd "$root"
 profile="$(mktemp)"
 trap 'rm -f "$profile"' EXIT
 
-go test ./... -covermode=atomic -coverprofile="$profile"
+go test ${GO_RACE:+-race} ./... -covermode=atomic -coverprofile="$profile"
 # Generated code (*.gen.go, from `go generate`) is excluded; everything hand-written is held to 100%.
 filtered="$(mktemp)"
 trap 'rm -f "$profile" "$filtered"' EXIT
