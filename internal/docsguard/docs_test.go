@@ -205,15 +205,17 @@ func TestBuildBoardFoldsRaceIntoCoverage(t *testing.T) {
 	}
 	assertContains(t, ".ai-harness/gates/coverage.sh", "GO_RACE=1 SKIP_RUNNER=1 ./scripts/check-coverage.sh")
 	assertContains(t, "scripts/check-coverage.sh", "${GO_RACE:+-race}")
-	assertContains(t, ".ai-harness/README.md", "`named-tests`")
+	assertContains(t, ".ai-harness/README.md", "`named-tests`", "`pr-title`")
 	assertAbsent(t, ".ai-harness/README.md", "`race`")
 	assertContains(t, ".pi/skills/harness-gates/SKILL.md",
 		"`named-tests`",
+		"`pr-title`",
+		"at most eight nodes",
 		"`Test…`/`it(`/`test(`",
 		"coverage (runs the Go suite under the",
 	)
 	assertAbsent(t, ".pi/skills/harness-gates/SKILL.md", "coverage, race,")
-	assertContains(t, "docs/codebase-map.md", "named-tests.sh", "race-in-coverage")
+	assertContains(t, "docs/codebase-map.md", "named-tests.sh", "race-in-coverage", "task-graph.sh", "has-commits.sh", "pr-title.sh", "8-node task graph cap")
 	assertContains(t, "docs/technical-design.md",
 		"The `coverage` gate sets `GO_RACE=1` so the same `go test ./...` pass runs under the race detector with no separate `race` gate, and CI's `go` job sets `GO_RACE=1` too.",
 	)

@@ -25,9 +25,11 @@ description: >-
   frontmatter `depends_on` list is `closed`. Unknown, ambiguous, cyclic or failed/stranded
   dependencies keep it waiting; the reason is shown on the card and in `harness status`.
   Re-checking happens on later coordinator passes, including when a dependency reaches `closed`.
-- Plan's gates are `shape` (card), `task-graph` (command) and `named-tests` (command): one
-  mermaid `flowchart TD`, every node label double-quoted `A["…"]`, labels equal to the Tasks
-  lines, and Approach must name a `Test…`/`it(`/`test(` lock.
+- Plan's gates are `shape` (card), `task-graph` (command), `named-tests` (command) and
+  `pr-title` (command): one mermaid `flowchart TD`, every node label double-quoted `A["…"]`,
+  at most eight nodes, labels equal to the Tasks lines, Approach must name a
+  `Test…`/`it(`/`test(` lock, and `pr_title` must be a Conventional Commits title of at
+  most 80 characters.
 - Command gates are the only deterministic product checks. Build's suite is: not-main,
   has-commits, clean-tree, gofmt, govet, generated, coverage (runs the Go suite under the
   race detector), runner-test (if `runner/` changed), ui-test (if `ui/` changed; runs
