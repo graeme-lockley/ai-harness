@@ -827,9 +827,11 @@ coordinator's values, and a write that changes them has that change discarded an
 run log or the command's reply. Anything else is stored as written — an undeclared key, a field
 of the wrong type, a missing section — and fails the next `card` gate that looks at it.
 
-One thing is refused: frontmatter that is not valid YAML. The coordinator cannot tell header from
-fields from body, so there is nothing to store; the write fails with the parse message and the
-card is unchanged. That is a syntax error, not a judgement about content.
+One thing is refused: frontmatter that is not valid YAML, apart from one recovery. A top-level
+unquoted `pr_title` whose value is a Conventional Commits title (`type(scope): summary` or
+`type: summary`) is read as if quoted. Any other invalid frontmatter cannot be told apart as
+header, fields and body, so there is nothing to store; the write fails with the parse message and
+the card is unchanged. That is a syntax error, not a judgement about content.
 
 Fields and facts are kept apart on purpose. A field is a claim — an estimate, a design link, a
 risk — and whoever works the card may change it. A fact is evidence — the branch, the PR, the
