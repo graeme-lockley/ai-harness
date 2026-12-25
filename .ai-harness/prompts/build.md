@@ -36,7 +36,7 @@ a path: `echo "$HARNESS_FACTS"`, never `cat` it. You are already on
 
 ## Gates (do not do their job)
 
-After you finish, the harness will run, in order: not-main, has-commits, clean-tree, gofmt, govet, generated-files, the `coverage` gate (`SKIP_RUNNER=1 ./scripts/check-coverage.sh`, Go coverage only), then `runner-test` (`bun install --frozen-lockfile` then `bun test` when `runner/` changed), then `ui-test` (`bun install --frozen-lockfile` then `bun run test` when `ui/` changed), `go test -race`, every commit Conventional with `Card: <id>`, `facts.sha == HEAD`, push-branch, then a card gate that every Task is ticked and Work log is non-empty.
+After you finish, the harness will run, in order: not-main, has-commits, fixup (`gofmt -w` on unformatted Go files except `/vendor/`, `go generate ./api` when `docs/api/openapi.yaml` changed, committing only its own mechanical changes with the `Card: <id>` footer, then stamping `facts.sha`), clean-tree, gofmt, govet, generated-files, the `coverage` gate (`SKIP_RUNNER=1 ./scripts/check-coverage.sh`, Go coverage only), then `runner-test` (`bun install --frozen-lockfile` then `bun test` when `runner/` changed), then `ui-test` (`bun install --frozen-lockfile` then `bun run test` when `ui/` changed), `go test -race`, every commit Conventional with `Card: <id>`, `facts.sha == HEAD`, push-branch, then a card gate that every Task is ticked and Work log is non-empty.
 
 - You **may** run a focused `go test` for the package you just changed so you are not surprised.
   Your shell carries the harness's own `HARNESS_*` variables, which break tests that start
@@ -67,5 +67,4 @@ pushed (you should not have pushed).
 
 ## Output
 
-`$HARNESS_OUTPUT`: `{"summary":"what landed","facts":{"sha":"<HEAD>"}}` so later columns can
-name the tip. If you cannot finish the graph, `{"outcome":"stuck","summary":"which node and why"}`.
+`$HARNESS_OUTPUT`: write only `{"summary":"what landed"}` plus any facts other than `sha`; the harness owns `facts.sha` and stamps it from `git rev-parse HEAD` at the fixup gate, so do not write `facts.sha` yourself. If you cannot finish the graph, `{"outcome":"stuck","summary":"which node and why"}`.
