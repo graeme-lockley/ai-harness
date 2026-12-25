@@ -1325,6 +1325,22 @@ function renderFilesTab() {
   });
 }
 
+// revealHeading scrolls the rendered file-tab heading with the given id into view after the
+// active tab body has settled, so both fresh opens and already-open tabs find it.
+function revealHeading(anchor) {
+  if (!anchor) return;
+  queueMicrotask(() => {
+    const view = $("file-tab").querySelector(".filetab-markdown-view");
+    if (!view) return;
+    for (const el of view.querySelectorAll("[id]")) {
+      if (el.id === anchor) {
+        el.scrollIntoView({ block: "start" });
+        return;
+      }
+    }
+  });
+}
+
 async function renderFileTab(filePath) {
   const el = $("file-tab");
   if (!el) return;
@@ -3347,7 +3363,9 @@ document.addEventListener("click", async (e) => {
     const path = filePathFromHref(fileLink.getAttribute("href") || "");
     if (path) {
       closeColumnInfo();
+      const anchor = fileLink.getAttribute("data-anchor") || "";
       await openFileTab(path);
+      revealHeading(anchor);
     }
     return;
   }

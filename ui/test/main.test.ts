@@ -129,13 +129,28 @@ const route = (path: string): unknown => {
   if (path.startsWith("/api/logs?run=log-text-1")) {
     return { format: "text", run: "log-text-1", step: "land", content: "landing card\n" };
   }
-  if (path.startsWith("/api/session/tree"))
-    return {
-      entries: [
+  if (path.startsWith("/api/session/tree")) {
+    const dir = new URLSearchParams(path.split("?")[1] || "").get("path") || "";
+    const trees: Record<string, unknown[]> = {
+      "": [
         { name: "go.mod", path: "go.mod", kind: "file", size: 9, git: ".M", ignored: false },
         { name: "README.md", path: "README.md", kind: "file", size: 12, git: "", ignored: false },
+        { name: "docs", path: "docs", kind: "dir", size: 0, git: "", ignored: false },
+      ],
+      docs: [
+        { name: "README.md", path: "docs/README.md", kind: "file", size: 100, git: "", ignored: false },
+        { name: "adr", path: "docs/adr", kind: "dir", size: 0, git: "", ignored: false },
+        { name: "api", path: "docs/api", kind: "dir", size: 0, git: "", ignored: false },
+      ],
+      "docs/adr": [
+        { name: "0009-project-sessions.md", path: "docs/adr/0009-project-sessions.md", kind: "file", size: 40, git: "", ignored: false },
+      ],
+      "docs/api": [
+        { name: "README.md", path: "docs/api/README.md", kind: "file", size: 20, git: "", ignored: false },
       ],
     };
+    return { entries: trees[dir] || [] };
+  }
   if (path.startsWith("/api/session/status")) return { entries: [{ path: "go.mod", codes: ".M", renamed_from: "" }] };
   if (path.startsWith("/api/session/file")) {
     const filePath = new URLSearchParams(path.split("?")[1] || "").get("path");
@@ -148,6 +163,37 @@ const route = (path: string): unknown => {
         truncated: false,
         content: "# Title\n\n```mermaid\ngraph TD\n  A-->B\n```\n",
       };
+    }
+    if (filePath === "docs/README.md") {
+      return {
+        path: "docs/README.md",
+        size: 100,
+        version: "v1",
+        binary: false,
+        truncated: false,
+        content:
+          "# Docs Guide\n\n## Where the API is designed\n\n" +
+          "[adr](adr/0009-project-sessions.md) [root](../README.md) [api](api/README.md) " +
+          "[self heading](README.md#where-the-api-is-designed) " +
+          "[adr heading](adr/0009-project-sessions.md#adr-9) " +
+          "[api dir](api/) [external](https://example.com/a.md)\n",
+      };
+    }
+    if (filePath === "docs/adr/0009-project-sessions.md") {
+      return {
+        path: "docs/adr/0009-project-sessions.md",
+        size: 40,
+        version: "v1",
+        binary: false,
+        truncated: false,
+        content: "# ADR 9\n\n[ux](../ui-ux.md)\n",
+      };
+    }
+    if (filePath === "docs/ui-ux.md") {
+      return { path: "docs/ui-ux.md", size: 30, version: "v1", binary: false, truncated: false, content: "# UI UX\n" };
+    }
+    if (filePath === "docs/api/README.md") {
+      return { path: "docs/api/README.md", size: 20, version: "v1", binary: false, truncated: false, content: "# API\n" };
     }
     return { path: "go.mod", size: 9, version: "v1", binary: false, truncated: false, content: "module x\n" };
   }
@@ -1608,6 +1654,93 @@ describe("project panel wiring", () => {
       expect(saveRequests.at(-1)).toEqual({ content: "my unsaved draft", revision: 1 });
     } finally {
       await resetCardFixtures(boardWS);
+    }
+  });
+
+  const openDocReadme = async () => {
+    await clickTab("files");
+    if (!$("files-tab").querySelector('.tree-node[data-path="docs/README.md"]')) {
+      ($("files-tab").querySelector('.tree-node[data-path="docs"]') as HTMLElement).click();
+      await settle();
+    }
+    ($("files-tab").querySelector('.tree-node[data-path="docs/README.md"]') as HTMLElement).click();
+    await settle();
+  };
+  const clickLink = async (selector: string) => {
+    const link = $("file-tab").querySelector(selector) as HTMLElement;
+    expect(link).not.toBeNull();
+    link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    await settle();
+  };
+
+  test("clicking a relative markdown link opens the resolved file tab", async () => {
+    await closeLeftoverTabs();
+    await clickTab("chat");
+    await openDocReadme();
+    expect(selected()).toEqual(["docs/README.md"]);
+    const fileCalls = () => requests.filter((r) => r.startsWith("/api/session/file")).length;
+    let before = fileCalls();
+    await clickLink('a[href="#file/docs/adr/0009-project-sessions.md"]');
+    expect(selected()).toEqual(["docs/adr/0009-project-sessions.md"]);
+    expect(shown()).toEqual(["file-tab"]);
+    expect(fileCalls()).toBe(before + 1);
+
+    await clickLink('a[href="#file/docs/ui-ux.md"]');
+    expect(selected()).toEqual(["docs/ui-ux.md"]);
+    expect(fileCalls()).toBe(before + 2);
+
+    await clickTab("docs/README.md");
+    before = fileCalls();
+    await clickLink('a[href="#file/README.md"]');
+    expect(selected()).toEqual(["README.md"]);
+    expect(fileCalls()).toBe(before + 1);
+    expect($("file-tab").querySelector(".filetab-markdown-view h1")!.textContent).toBe("Title");
+
+    await closeLeftoverTabs();
+    await clickTab("chat");
+  });
+
+  test("a relative link to an already-open background file tab focuses it without adding a duplicate tab", async () => {
+    await closeLeftoverTabs();
+    await clickTab("chat");
+    await openDocReadme();
+    await clickLink('a[href="#file/docs/adr/0009-project-sessions.md"]');
+    expect(selected()).toEqual(["docs/adr/0009-project-sessions.md"]);
+    await clickTab("chat");
+    await clickTab("docs/README.md");
+    const before = requests.filter((r) => r.startsWith("/api/session/file")).length;
+    await clickLink('a[href="#file/docs/adr/0009-project-sessions.md"]');
+    expect(selected()).toEqual(["docs/adr/0009-project-sessions.md"]);
+    expect(shown()).toEqual(["file-tab"]);
+    expect(requests.filter((r) => r.startsWith("/api/session/file")).length).toBe(before);
+    expect(tabIdsInStrip().filter((id) => id === "docs/adr/0009-project-sessions.md")).toHaveLength(1);
+    await closeLeftoverTabs();
+    await clickTab("chat");
+  });
+
+  test("a relative link with a fragment scrolls the matching heading into view", async () => {
+    const scrolled: { id: string; block?: string }[] = [];
+    const proto = Element.prototype as any;
+    const original = proto.scrollIntoView;
+    proto.scrollIntoView = function (this: HTMLElement, opts?: { block?: string }) {
+      scrolled.push({ id: this.id, block: opts?.block });
+    };
+    try {
+      await closeLeftoverTabs();
+      await clickTab("chat");
+      await openDocReadme();
+      await clickLink('a[href="#file/docs/README.md"][data-anchor="where-the-api-is-designed"]');
+      expect(selected()).toEqual(["docs/README.md"]);
+      expect(scrolled.at(-1)).toEqual({ id: "where-the-api-is-designed", block: "start" });
+
+      await clickLink('a[href="#file/docs/adr/0009-project-sessions.md"][data-anchor="adr-9"]');
+      expect(selected()).toEqual(["docs/adr/0009-project-sessions.md"]);
+      expect(scrolled.at(-1)).toEqual({ id: "adr-9", block: "start" });
+    } finally {
+      if (original === undefined) delete proto.scrollIntoView;
+      else proto.scrollIntoView = original;
+      await closeLeftoverTabs();
+      await clickTab("chat");
     }
   });
 });
