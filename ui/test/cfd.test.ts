@@ -99,20 +99,39 @@ describe("cfdSeries", () => {
     const make = (values: number[], label = "Build", id = "build") => ({
       columns: [{ id, label, values }],
     });
-    expect(cfdFinding(make([1, 2]), "this week")).toBe("WIP in build doubled this week.");
-    expect(cfdFinding(make([1, 3], "QA"), "this month")).toBe("QA WIP rose by 2 this month.");
+    expect(cfdFinding(make([1, 2]), "this week")).toBe("build WIP rose by 1 this week.");
+    expect(cfdFinding(make([1, 3], "QA"), "this month")).toBe("WIP in QA doubled this month.");
+    expect(cfdFinding(make([2, 5], "Build"), "this week")).toBe("WIP in build doubled this week.");
     expect(cfdFinding(make([4, 1], "In Progress"), "this quarter")).toBe("in progress WIP fell by 3 this quarter.");
     expect(cfdFinding(make([2, 2]), "over this range")).toBe("WIP held steady over this range.");
     expect(cfdFinding(make([0, 0]), "over this range")).toBe("WIP held steady over this range.");
-    expect(cfdFinding({ columns: [{ id: "x", label: "X", values: [1, 5] }, { id: "y", label: "Y", values: [5, 1] }] }, "this week")).toBe(
-      "x WIP rose by 4 this week.",
-    );
+    // An at-least-doubled band wins over a larger absolute move.
+    expect(
+      cfdFinding(
+        { columns: [{ id: "wide", label: "Wide", values: [10, 7] }, { id: "build", label: "Build", values: [1, 3] }] },
+        "this week",
+      ),
+    ).toBe("WIP in build doubled this week.");
+    // Without a doubled band, equal absolute moves break ties by board order.
+    expect(
+      cfdFinding(
+        { columns: [{ id: "x", label: "X", values: [10, 8] }, { id: "y", label: "Y", values: [8, 10] }] },
+        "this week",
+      ),
+    ).toBe("x WIP fell by 2 this week.");
+    // First doubled band in board order wins ties.
+    expect(
+      cfdFinding(
+        { columns: [{ id: "x", label: "X", values: [1, 3] }, { id: "y", label: "Y", values: [1, 5] }] },
+        "this week",
+      ),
+    ).toBe("WIP in x doubled this week.");
     expect(cfdFinding({ columns: [{ id: "empty", values: [] }] }, "this week")).toBe("WIP held steady this week.");
     expect(cfdFinding({}, "this week")).toBe("WIP held steady this week.");
     expect(sentenceLabel("API Review Team")).toBe("API review team");
     expect(sentenceLabel("")).toBe("");
-    expect(cfdFinding({ columns: [{ id: "", label: "", values: [1, 3] }] }, "over this range")).toBe("WIP rose by 2 over this range.");
-    expect(cfdFinding({ columns: [{ id: "", label: "", values: [1, 2] }] }, "over this range")).toBe("WIP doubled over this range.");
+    expect(cfdFinding({ columns: [{ id: "", label: "", values: [1, 3] }] }, "over this range")).toBe("WIP doubled over this range.");
+    expect(cfdFinding({ columns: [{ id: "", label: "", values: [1, 2] }] }, "over this range")).toBe("WIP rose by 1 over this range.");
 
     const series30 = cfdSeries(
       { columns: [{ id: "build", label: "Build" }], opening: { a: "build" }, events: [{ at: day(1), card: "a", to: "build" }] },

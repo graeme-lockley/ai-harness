@@ -39,9 +39,11 @@ function periodFor(range) {
   }
 }
 
-// cfdFinding states the largest opening-to-closing change in WIP as one sentence.
+// cfdFinding states one WIP finding: an at-least-doubled band wins, otherwise the
+// largest absolute opening-to-closing move, with ties broken by board order.
 export function cfdFinding(series, period) {
   const cols = Array.isArray(series?.columns) ? series.columns : [];
+  let doubled = null;
   let chosen = null;
   let best = 0;
   for (const col of cols) {
@@ -50,19 +52,22 @@ export function cfdFinding(series, period) {
     const start = values[0];
     const end = values[values.length - 1];
     const delta = end - start;
+    const candidate = { col, start, end, delta };
+    if (!doubled && end >= 2 * start && end - start >= 2) doubled = candidate;
     if (chosen === null || Math.abs(delta) > Math.abs(best)) {
-      chosen = { col, start, end, delta };
+      chosen = candidate;
       best = delta;
     }
   }
-  if (!chosen || chosen.delta === 0) return `WIP held steady ${period}.`;
-  const label = sentenceLabel(chosen.col.label || chosen.col.id);
-  if (chosen.delta > 0 && chosen.start > 0 && chosen.end === chosen.start * 2) {
+  const pick = doubled || chosen;
+  if (!pick || pick.delta === 0) return `WIP held steady ${period}.`;
+  const label = sentenceLabel(pick.col.label || pick.col.id);
+  if (pick === doubled) {
     return label ? `WIP in ${label} doubled ${period}.` : `WIP doubled ${period}.`;
   }
   const subject = label ? `${label} WIP` : "WIP";
-  if (chosen.delta > 0) return `${subject} rose by ${chosen.delta} ${period}.`;
-  return `${subject} fell by ${-chosen.delta} ${period}.`;
+  if (pick.delta > 0) return `${subject} rose by ${pick.delta} ${period}.`;
+  return `${subject} fell by ${-pick.delta} ${period}.`;
 }
 
 function eventTime(at) {
