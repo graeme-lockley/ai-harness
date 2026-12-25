@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { labelWidth } from "../src/charts";
 import {
   addDays,
   burnupEditorHTML,
@@ -395,6 +396,40 @@ describe("burn-up chart markup", () => {
     expect(down).not.toContain('fill="var(--moss)"');
     expect(down).not.toContain('fill="var(--pine-soft)"');
     expect(down).not.toContain('stroke="var(--muted)"');
+  });
+
+  test("burn-up draws real-pixel labels at 480, 960 and 1280", () => {
+    for (const width of [480, 960, 1280]) {
+      const model = chartModel(days, forecast, "burnup", width);
+      expect(model.width).toBe(width);
+      expect(model.left).toBeGreaterThanOrEqual(24);
+      expect(model.right).toBeGreaterThanOrEqual(12);
+      expect(model.left + model.plotWidth + model.right).toBe(width);
+      expect(model.xScale.at(model.xScale.ticks(4)[0])).toBeGreaterThanOrEqual(0);
+      expect(model.xScale.at(model.xScale.ticks(4)[3])).toBeLessThanOrEqual(model.plotWidth);
+      const html = burnupHTML({ days, forecast, selection, match: null, view: "burnup", width });
+      expect(html).toContain('data-chart-measure="burnup"');
+      expect(html).toContain(`viewBox="0 0 ${width} 210"`);
+      expect(html).toContain(`width="${width}" height="210"`);
+      const labels = [...html.matchAll(/<text class="chart-label chart-direct-label" x="([^"]+)"[^>]*>([^<]+)<\/text>/g)];
+      expect(labels.length).toBe(2);
+      for (const [, rawX, text] of labels) {
+        const right = model.left + Number(rawX);
+        expect(right).toBeLessThanOrEqual(width);
+        expect(right - labelWidth(text)).toBeGreaterThanOrEqual(0);
+      }
+    }
+    const base = { days, forecast, selection, match: null, view: "burnup" };
+    expect(burnupHTML(base, 480)).toContain('viewBox="0 0 480 210"');
+    expect(burnupHTML(base, { width: 960 })).toContain('viewBox="0 0 960 210"');
+    expect(burnupHTML(base, { burnup: 1280 })).toContain('viewBox="0 0 1280 210"');
+    expect(burnupHTML({ ...base, widths: { burnup: 480 } })).toContain('viewBox="0 0 480 210"');
+    expect(burnupHTML({ ...base, width: 0 })).toContain('viewBox="0 0 624 210"');
+    expect(burnupHTML({ ...base, days: [] }, 480)).toContain('data-chart-measure="burnup"');
+    const plainModel = chartModel(days, null, "burnup", 480);
+    expect(plainModel.right).toBe(12);
+    expect(plainModel.width).toBe(480);
+    expect(plainModel.xScale.at(plainModel.xScale.ticks(4)[0])).toBeGreaterThanOrEqual(0);
   });
 
   test("swaps burn-up and burn-down series without changing scales", () => {

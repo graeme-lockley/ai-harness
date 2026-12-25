@@ -8,6 +8,7 @@ import {
   emptyHTML,
   formatCount,
   formatDate,
+  labelWidth,
   lineSeries,
   linearScale,
   plotHTML,
@@ -25,6 +26,19 @@ const PLOT_RIGHT = 64;
 const CHART_WIDTH = PLOT_LEFT + PLOT_WIDTH + PLOT_RIGHT;
 const CHART_HEIGHT = PLOT_TOP + PLOT_HEIGHT + 28;
 const ISO_DAY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+function finiteWidth(value) {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
+}
+
+function burnupWidth(value) {
+  const direct = finiteWidth(value);
+  if (direct !== null) return direct;
+  if (value && typeof value === "object") {
+    return finiteWidth(value.width) ?? finiteWidth(value.widths?.burnup) ?? finiteWidth(value.burnup);
+  }
+  return null;
+}
 
 function parseDay(value) {
   if (typeof value !== "string" || value.length < 10) return "";
@@ -272,7 +286,7 @@ export function normalizeView(view) {
 
 // chartModel builds the shared scales once from the full series and draws the selected view's
 // marks through charts.js primitives: burn-up scope/closed/forecast or the burn-down remaining line.
-export function chartModel(days, forecast, view) {
+export function chartModel(days, forecast, view, width = null) {
   const list = Array.isArray(days) ? days : [];
   const selectedView = normalizeView(view);
   const last = list.length ? list[list.length - 1] : null;
@@ -288,13 +302,25 @@ export function chartModel(days, forecast, view) {
     const p85 = dayOf(fx.p85);
     if (p85 && p85 > to) to = p85;
   }
-  const xScale = timeScale([dayMs(from), dayMs(to)], [0, PLOT_WIDTH]);
   const yScale = linearScale([0, yMax], [PLOT_HEIGHT, 0]);
   const ticks = yScale.ticks(4);
+  const measured = burnupWidth(width);
+  const totalWidth = measured ?? CHART_WIDTH;
+  let left = PLOT_LEFT;
+  let right = PLOT_RIGHT;
+  let plotWidth = PLOT_WIDTH;
+  if (measured !== null) {
+    const axisWidth = ticks.reduce((max, tick) => Math.max(max, labelWidth(formatCount(tick))), 0);
+    left = Math.max(24, Math.ceil(axisWidth) + 16);
+    const labelRight = fx ? Math.max(labelWidth(`p50 ${fx.p50}`), labelWidth(`p85 ${fx.p85}`)) + 16 : 12;
+    right = Math.max(12, Math.ceil(labelRight));
+    plotWidth = Math.max(40, totalWidth - left - right);
+  }
+  const xScale = timeScale([dayMs(from), dayMs(to)], [0, plotWidth]);
   const year = !!(from && to && crossesYear(dayMs(from), dayMs(to)));
   const xLabels = xScale.ticks(4).map((tick) => {
     const x = xScale.at(tick);
-    const anchor = x <= 0 ? "start" : x >= PLOT_WIDTH ? "end" : "middle";
+    const anchor = x <= 0 ? "start" : x >= plotWidth ? "end" : "middle";
     return { x, label: formatDate(tick, { year }), anchor };
   });
   let marks = "";
@@ -326,7 +352,7 @@ export function chartModel(days, forecast, view) {
           { name: `p50 ${fx.p50}`, colour: "var(--pine)", y: yScale.at(lastScope) },
           { name: `p85 ${fx.p85}`, colour: "var(--moss)", y: yScale.at(lastScope) },
         ],
-        { height: PLOT_HEIGHT, minGap: 14, right: PLOT_WIDTH + PLOT_RIGHT - 8 },
+        { height: PLOT_HEIGHT, minGap: 14, right: plotWidth + right - 8 },
       );
       forecastMarks = `${band}${line}${labels}`;
     }
@@ -340,6 +366,11 @@ export function chartModel(days, forecast, view) {
     from,
     to,
     yMax,
+    width: totalWidth,
+    height: CHART_HEIGHT,
+    left,
+    right,
+    plotWidth,
     xScale,
     yScale,
     ticks,
@@ -432,10 +463,13 @@ export function burnupTableHTML(days) {
 
 // burnupHTML composes the editor, view toggle, finding-labelled chart drawn via charts.js and
 // the equivalent table disclosure.
-export function burnupHTML({ days, forecast, selection, match, view } = {}) {
+export function burnupHTML(input = {}, widthArg = null) {
+  const data = input && typeof input === "object" ? input : {};
+  const { days, forecast, selection, match, view } = data;
   const list = Array.isArray(days) ? days : [];
   const selectedView = normalizeView(view);
-  const model = chartModel(list, forecast, selectedView);
+  const width = burnupWidth(widthArg) ?? burnupWidth(data.width) ?? burnupWidth(data.widths);
+  const model = chartModel(list, forecast, selectedView, width);
   const label = chartLabel(model);
   const fx = shownForecast(list, forecast);
   let subtitle = selectedView === "burndown" ? "Remaining selected cards by UTC day" : "Scope and closed selected cards by UTC day";
@@ -445,9 +479,9 @@ export function burnupHTML({ days, forecast, selection, match, view } = {}) {
     chart = `<figure class="chart chart-empty"><figcaption class="chart-title">${esc(label)}</figcaption><p class="chart-subtitle">${esc(subtitle)}</p>${emptyHTML("No cards selected for this range")}</figure>`;
   } else {
     const body = plotHTML({
-      left: PLOT_LEFT,
+      left: model.left,
       top: PLOT_TOP,
-      width: PLOT_WIDTH,
+      width: model.plotWidth,
       height: PLOT_HEIGHT,
       yTicks: model.ticks,
       yScale: model.yScale,
@@ -459,7 +493,7 @@ export function burnupHTML({ days, forecast, selection, match, view } = {}) {
       title: label,
       subtitle,
       ariaLabel: label,
-      width: CHART_WIDTH,
+      width: model.width,
       height: CHART_HEIGHT,
       body,
     });
@@ -467,7 +501,7 @@ export function burnupHTML({ days, forecast, selection, match, view } = {}) {
   const editor = burnupEditorHTML(selection, match);
   const toggle = burnupToggleHTML(selectedView);
   const table = burnupTableHTML(list);
-  return `<div class="burnup"><div class="burnup-controls">${editor}${toggle}</div><div class="report-chart burnup-chart" data-chart="burnup" data-burnup-view="${selectedView}" role="group" aria-label="${esc(label)}">${chart}${table}</div></div>`;
+  return `<div class="burnup"><div class="burnup-controls">${editor}${toggle}</div><div class="report-chart burnup-chart" data-chart="burnup" data-chart-measure="burnup" data-burnup-view="${selectedView}" role="group" aria-label="${esc(label)}">${chart}${table}</div></div>`;
 }
 
 // loadSelection reads and normalises a project's selection, returning the empty selection on

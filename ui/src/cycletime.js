@@ -9,6 +9,7 @@ import {
   formatDate,
   formatDuration,
   horizontalStackedBars,
+  labelWidth,
   linearScale,
   plotHTML,
   referenceLine,
@@ -49,6 +50,28 @@ const TIME_TOP = 8;
 const TIME_ROW_HEIGHT = 18;
 const TIME_ROW_GAP = 8;
 const TIME_WIDTH = TIME_LEFT + TIME_LABEL_WIDTH + TIME_PLOT_WIDTH;
+
+function finiteWidth(value) {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
+}
+
+function columnWidthFor(widths, id) {
+  const direct = finiteWidth(widths);
+  if (direct !== null) return direct;
+  if (widths && typeof widths === "object") {
+    return finiteWidth(widths[`cycle-column:${id}`]) ?? finiteWidth(widths.cycleColumns) ?? finiteWidth(widths["cycle-columns"]) ?? finiteWidth(widths.width);
+  }
+  return null;
+}
+
+function scatterWidth(widths) {
+  const direct = finiteWidth(widths);
+  if (direct !== null) return direct;
+  if (widths && typeof widths === "object") {
+    return finiteWidth(widths["cycle-scatter"]) ?? finiteWidth(widths.cycleScatter) ?? finiteWidth(widths.width);
+  }
+  return null;
+}
 
 function msOf(value) {
   if (typeof value === "number") return Number.isFinite(value) ? value : NaN;
@@ -734,7 +757,7 @@ function columnSegmentText(segment, key) {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? durationText(value) : DASH;
 }
 
-function timeColumnChartHTML(row, compare) {
+function timeColumnChartHTML(row, compare, width = null) {
   const finding = columnFinding(row, compare);
   const dataRows = [
     { label: "Current", values: segmentValues(row.current), note: row.current.n === 0 ? DASH : null },
@@ -747,25 +770,36 @@ function timeColumnChartHTML(row, compare) {
       note: row.before.n === 0 ? DASH : null,
     });
   }
+  const measured = finiteWidth(width);
+  const totalWidth = measured ?? TIME_WIDTH;
+  let left = TIME_LEFT;
+  let labelMargin = TIME_LABEL_WIDTH;
+  let plotWidth = TIME_PLOT_WIDTH;
+  if (measured !== null) {
+    left = TIME_LEFT;
+    const textWidth = dataRows.reduce((max, item) => Math.max(max, labelWidth(item.label)), 0);
+    labelMargin = Math.max(24, Math.ceil(textWidth) + 12);
+    plotWidth = Math.max(40, totalWidth - left - labelMargin);
+  }
   const body = horizontalStackedBars(dataRows, {
-    width: TIME_PLOT_WIDTH,
+    width: plotWidth,
     rowHeight: TIME_ROW_HEIGHT,
     rowGap: TIME_ROW_GAP,
-    left: TIME_LEFT,
+    left,
     top: TIME_TOP,
-    labelWidth: TIME_LABEL_WIDTH,
+    labelWidth: labelMargin,
     series: columnSeries(row),
     format: (value) => durationText(value),
     idPrefix: `cycle-${row.id}`,
   });
   const height = TIME_TOP + dataRows.length * TIME_ROW_HEIGHT + (dataRows.length - 1) * TIME_ROW_GAP + TIME_TOP;
   const subtitle = `Median time per card${compare ? ` · prev n = ${row.before.n}` : ""} · queueing, working, gates, publish and human wait`;
-  return chartFrame({ title: finding, subtitle, ariaLabel: finding, width: TIME_WIDTH, height, body });
+  return chartFrame({ title: finding, subtitle, ariaLabel: finding, width: totalWidth, height, body });
 }
 
 // timeByColumnHTML renders one horizontal stacked bar per column in board order with direct
 // segment duration labels, a compare ghost row and an equivalent table disclosure.
-export function timeByColumnHTML(input) {
+export function timeByColumnHTML(input, widths = null) {
   const rows = timeByColumn(input);
   const compare = !!(input && input.before);
   if (!rows.length) {
@@ -773,7 +807,7 @@ export function timeByColumnHTML(input) {
     return `<div class="report-chart" data-chart="cycle-columns" role="group" aria-label="${esc(finding)}">${emptyHTML("no closed cards")}</div>`;
   }
   const charts = rows
-    .map((row) => `<div class="report-cycle-column" id="${esc(flowAnchor(row.id))}-time" data-report-col="${esc(row.id)}" data-flow-anchor="${esc(flowAnchor(row.id))}">${timeColumnChartHTML(row, compare)}</div>`)
+    .map((row) => `<div class="report-cycle-column" id="${esc(flowAnchor(row.id))}-time" data-report-col="${esc(row.id)}" data-flow-anchor="${esc(flowAnchor(row.id))}" data-chart-measure="cycle-column:${esc(row.id)}">${timeColumnChartHTML(row, compare, columnWidthFor(widths, row.id))}</div>`)
     .join("");
   const columns = ["Column", ...SEGMENT_KEYS.map((key) => SEGMENT_LABELS[key]), "n"];
   const beforeColumns = compare
@@ -811,8 +845,17 @@ function scatterTableHTML(points, range, finding) {
 
 // cycleScatterHTML renders one scatter mark per closed card at its UTC close date and selected
 // cycle time, coloured by estimate, sized by retries, with labelled p50/p85 dashed references.
-export function cycleScatterHTML(input, clock = null) {
-  const selected = normaliseClock(clock, input && input.clock);
+export function cycleScatterHTML(input, clock = null, widths = null) {
+  let selectedClock = clock;
+  let widthSource = widths;
+  if (typeof clock === "number") {
+    widthSource = clock;
+    selectedClock = null;
+  } else if (clock && typeof clock === "object") {
+    widthSource = clock.widths ?? clock.width ?? widths;
+    selectedClock = clock.clock ?? null;
+  }
+  const selected = normaliseClock(selectedClock, input && input.clock);
   const points = scatterPoints(input, selected);
   const finding = scatterFinding(points, selected);
   const range = input && input.range ? input.range : null;
@@ -820,14 +863,24 @@ export function cycleScatterHTML(input, clock = null) {
   const compareText = stats.compare && stats.before ? ` · prev n = ${stats.before.n}` : "";
   const subtitle = `${clockLabel(selected)} time by UTC close date · colour estimate, size retries · n = ${points.n}${compareText}`;
   const table = scatterTableHTML(points, range, finding);
+  const measured = scatterWidth(widthSource);
   if (!points.n) {
-    return `<div class="report-chart" data-chart="cycle-scatter" data-clock-view="${esc(selected)}" role="group" aria-label="${esc(finding)}"><figure class="chart"><figcaption class="chart-title">${esc(finding)}</figcaption><p class="chart-subtitle">${esc(subtitle)}</p>${emptyHTML("no closed cards")}</figure>${table}</div>`;
+    return `<div class="report-chart" data-chart="cycle-scatter" data-chart-measure="cycle-scatter" data-clock-view="${esc(selected)}" role="group" aria-label="${esc(finding)}"><figure class="chart"><figcaption class="chart-title">${esc(finding)}</figcaption><p class="chart-subtitle">${esc(subtitle)}</p>${emptyHTML("no closed cards")}</figure>${table}</div>`;
   }
   const fromMs = range && Number.isFinite(range.fromMs) ? range.fromMs : 0;
   const toMs = range && Number.isFinite(range.toMs) ? range.toMs : DAY_MS - 1;
   const maxY = Math.max(1, ...points.points.map((point) => point.yMs), ...points.references.map((ref) => ref.yMs));
-  const xScale = timeScale([fromMs, toMs], [0, SCATTER_PLOT_WIDTH]);
   const yScale = linearScale([0, maxY], [SCATTER_PLOT_HEIGHT, 0]);
+  const yTicks = yScale.ticks(4);
+  const totalWidth = measured ?? SCATTER_WIDTH;
+  let left = SCATTER_LEFT;
+  let plotWidth = SCATTER_PLOT_WIDTH;
+  if (measured !== null) {
+    const axisWidth = yTicks.reduce((max, tick) => Math.max(max, labelWidth(durationText(tick))), 0);
+    left = Math.max(24, Math.ceil(axisWidth) + 16);
+    plotWidth = Math.max(40, totalWidth - left - 12);
+  }
+  const xScale = timeScale([fromMs, toMs], [0, plotWidth]);
   const marks = scatter(
     points.points.map((point) => ({
       id: point.id,
@@ -839,26 +892,26 @@ export function cycleScatterHTML(input, clock = null) {
     { xScale, yScale },
   );
   const references = points.references
-    .map((ref) => referenceLine({ y: ref.yMs, label: ref.label, scale: yScale, width: SCATTER_PLOT_WIDTH }))
+    .map((ref) => referenceLine({ y: ref.yMs, label: ref.label, scale: yScale, width: plotWidth }))
     .join("");
   const xLabels = xScale.ticks(3).map((tick) => {
     const x = xScale.at(tick);
-    const anchor = x <= 0 ? "start" : x >= SCATTER_PLOT_WIDTH ? "end" : "middle";
+    const anchor = x <= 0 ? "start" : x >= plotWidth ? "end" : "middle";
     return { x, label: formatDate(tick, { year: !!crossesYear(fromMs, toMs) }), anchor };
   });
   const body = plotHTML({
-    left: SCATTER_LEFT,
+    left,
     top: SCATTER_TOP,
-    width: SCATTER_PLOT_WIDTH,
+    width: plotWidth,
     height: SCATTER_PLOT_HEIGHT,
-    yTicks: yScale.ticks(4),
+    yTicks,
     yScale,
     marks: `${references}${marks}`,
     xLabels,
     formatTick: (value) => durationText(value),
   });
-  const frame = chartFrame({ title: finding, subtitle, ariaLabel: finding, width: SCATTER_WIDTH, height: SCATTER_HEIGHT, body });
-  return `<div class="report-chart" data-chart="cycle-scatter" data-clock-view="${esc(selected)}" role="group" aria-label="${esc(finding)}">${frame}${table}</div>`;
+  const frame = chartFrame({ title: finding, subtitle, ariaLabel: finding, width: totalWidth, height: SCATTER_HEIGHT, body });
+  return `<div class="report-chart" data-chart="cycle-scatter" data-chart-measure="cycle-scatter" data-clock-view="${esc(selected)}" role="group" aria-label="${esc(finding)}">${frame}${table}</div>`;
 }
 
 function clockToggleHTML(selected) {
@@ -871,7 +924,8 @@ function clockToggleHTML(selected) {
 
 // cycleSectionHTML composes the Report cycle-time section: clock toggle, percentile row,
 // horizontal stacked column time and the cycle-time scatter, each with its table view.
-export function cycleSectionHTML(input, opts = {}) {
+export function cycleSectionHTML(input, opts = {}, widths = null) {
   const clock = normaliseClock(opts && opts.clock, input && input.clock);
-  return `<section class="report-section" data-report-section="cycle-time"><div class="report-section-head"><h3 class="report-section-title">Cycle time</h3><span class="report-section-meta">Lead and delivery time · UTC dates</span></div>${clockToggleHTML(clock)}${cyclePercentilesHTML(input, clock)}${timeByColumnHTML(input)}${cycleScatterHTML(input, clock)}</section>`;
+  const widthSource = widths ?? (opts && typeof opts === "object" ? opts.widths ?? opts.width ?? null : null);
+  return `<section class="report-section" data-report-section="cycle-time"><div class="report-section-head"><h3 class="report-section-title">Cycle time</h3><span class="report-section-meta">Lead and delivery time · UTC dates</span></div>${clockToggleHTML(clock)}${cyclePercentilesHTML(input, clock)}${timeByColumnHTML(input, widthSource)}${cycleScatterHTML(input, clock, widthSource)}</section>`;
 }

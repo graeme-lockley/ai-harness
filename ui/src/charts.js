@@ -28,6 +28,10 @@ export function labelWidth(text, { fontSize = LABEL_FONT_SIZE } = {}) {
 
 // wrapLabel breaks a label into lines that each fit maxWidth, keeping every character of a
 // long word by splitting it rather than clipping it.
+function inlineLabelWidth(text) {
+  return labelWidth(text);
+}
+
 export function wrapLabel(text, maxWidth, { fontSize = LABEL_FONT_SIZE } = {}) {
   const words = String(text ?? "").trim().split(/\s+/).filter(Boolean);
   if (!words.length) return [];
@@ -538,7 +542,7 @@ export function horizontalStackedBars(
       marks += `<path class="chart-bar chart-bar-cause" data-cause="${esc(item.key)}" d="${path}" fill="${colourToken(item.colour)}"${opacityAttr}/>`;
       if (typeof format === "function") {
         const label = format(value, item.key);
-        if (label) {
+        if (label && inlineLabelWidth(label) + 6 <= segWidth) {
           marks += `<text class="chart-label chart-direct-label" x="${coord(x0 + segWidth / 2)}" y="${coord(y + rowHeight / 2)}" text-anchor="middle" dominant-baseline="middle" fill="var(--ink)">${esc(label)}</text>`;
         }
       }

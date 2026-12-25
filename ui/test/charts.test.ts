@@ -852,6 +852,13 @@ describe("horizontal stacked bars", () => {
     expect(html).not.toContain("NaN");
     expect(html).not.toMatch(/#[0-9a-fA-F]{3,8}/);
 
+    const narrow = horizontalStackedBars(
+      [{ label: "Current", values: { a: 2, b: 3 } }],
+      { width: 80, rowHeight: 18, left: 4, labelWidth: 40, series, format: () => "too wide to fit" },
+    );
+    expect(narrow).toContain("chart-bar-cause");
+    expect(narrow).not.toContain("chart-direct-label");
+
     expect(horizontalStackedBars(null)).toBe("");
     expect(horizontalStackedBars([], { width: 100, series })).toBe("");
     expect(horizontalStackedBars([{ values: { a: 1 } }], { width: 0, series })).toBe("");

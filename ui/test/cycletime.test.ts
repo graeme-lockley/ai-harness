@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { formatDate, formatDuration } from "../src/charts";
+import { formatDate, formatDuration, labelWidth } from "../src/charts";
 import {
   cycleHeadline,
   cycleInputs,
@@ -935,6 +935,50 @@ describe("cycle-time rendering", () => {
     expect(html).toContain("<td>p50</td>");
     expect(html).toContain("UTC close date");
     expect(html).toContain("Lead and delivery time · UTC dates");
+  });
+
+  test("cycle-time bars and scatter fit 480, 960 and 1280 without clipped labels", () => {
+    const { raw, before, range: current } = reportFixture();
+    const input = cycleInputs(raw, current, before);
+    const rows = timeByColumn(input);
+    for (const width of [480, 960, 1280]) {
+      const widths: any = { "cycle-scatter": width };
+      for (const row of rows) widths[`cycle-column:${row.id}`] = width;
+      const bars = timeByColumnHTML(input, widths);
+      for (const row of rows) {
+        expect(bars).toContain(`data-chart-measure="cycle-column:${row.id}"`);
+      }
+      expect(bars.match(new RegExp(`viewBox="0 0 ${width} `, "g"))?.length).toBe(rows.length);
+      for (const match of bars.matchAll(/<text class="chart-label chart-direct-label" x="([^"]+)"[^>]*>([^<]+)<\/text>/g)) {
+        const centre = Number(match[1]);
+        const half = labelWidth(match[2]) / 2;
+        expect(centre - half).toBeGreaterThanOrEqual(0);
+        expect(centre + half).toBeLessThanOrEqual(width);
+      }
+      const scatter = cycleScatterHTML(input, "lead", widths);
+      expect(scatter).toContain('data-chart-measure="cycle-scatter"');
+      expect(scatter).toContain(`viewBox="0 0 ${width} 210"`);
+      expect(scatter).toContain(`width="${width}"`);
+      const section = cycleSectionHTML(input, { clock: "lead", widths });
+      expect(section).toContain(`viewBox="0 0 ${width} `);
+    }
+    const direct = timeByColumnHTML(input, 480);
+    expect(direct).toContain('viewBox="0 0 480 ');
+    expect(direct).not.toContain('viewBox="0 0 600 ');
+    const columns = { "cycle-column:build": 480, cycleColumns: 960, "cycle-columns": 1280 };
+    expect(timeByColumnHTML(input, columns)).toContain('viewBox="0 0 480 ');
+    expect(timeByColumnHTML(input, { cycleColumns: 960 })).toContain('viewBox="0 0 960 ');
+    expect(timeByColumnHTML(input, { "cycle-columns": 1280 })).toContain('viewBox="0 0 1280 ');
+    expect(timeByColumnHTML(input, { width: 800 })).toContain('viewBox="0 0 800 ');
+    expect(cycleScatterHTML(input, 480)).toContain('viewBox="0 0 480 210"');
+    expect(cycleScatterHTML(input, { clock: "lead", width: 960 })).toContain('viewBox="0 0 960 210"');
+    expect(cycleScatterHTML(input, { clock: "lead", widths: { cycleScatter: 1280 } })).toContain('viewBox="0 0 1280 210"');
+    expect(cycleScatterHTML(input, { clock: "lead", widths: { width: 800 } })).toContain('viewBox="0 0 800 210"');
+    expect(cycleScatterHTML(input, "lead", { "cycle-scatter": 480 })).toContain('viewBox="0 0 480 210"');
+    expect(cycleScatterHTML(input, "lead", { cycleScatter: 960 })).toContain('viewBox="0 0 960 210"');
+    expect(cycleScatterHTML(input, "lead", { width: 1280 })).toContain('viewBox="0 0 1280 210"');
+    expect(cycleSectionHTML(input, { clock: "lead" }, { "cycle-scatter": 480 })).toContain('viewBox="0 0 480 210"');
+    expect(cycleSectionHTML(input, { clock: "lead", width: 960 })).toContain('viewBox="0 0 960 210"');
   });
 
   test("scatter table formats cross-year dates, cards without titles and range fallbacks", () => {
