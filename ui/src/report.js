@@ -486,6 +486,11 @@ export function cfdChartHTML(series, { compare = false, previous = null, label =
     minGap: 12,
     right: plotWidth + right - 8,
   });
+  const historyFrom = typeof series?.historyFrom === "string" ? series.historyFrom : "";
+  const leadNote =
+    historyFrom && days.length && historyFrom > (days[0] || "")
+      ? `<text class="chart-label chart-lead-note" x="4" y="14" text-anchor="start" fill="var(--muted)">No history before ${esc(formatDate(`${historyFrom}T00:00:00Z`))}</text>`
+      : "";
   const year = crossesYear(`${days[0] ?? ""}T00:00:00Z`, `${days[days.length - 1] ?? ""}T00:00:00Z`);
   const dateW = labelWidth(formatDate(`${days[0] ?? ""}T00:00:00Z`, { year }));
   const maxTicks = Math.max(2, Math.floor(plotWidth / Math.max(24, dateW + 18)));
@@ -497,7 +502,7 @@ export function cfdChartHTML(series, { compare = false, previous = null, label =
       return `<text class="chart-label" x="${x}" y="${PLOT_HEIGHT + 20}" text-anchor="${anchor}" fill="var(--muted)">${esc(formatDate(`${day}T00:00:00Z`, { year }))}</text>`;
     })
     .join("");
-  const body = `<g transform="translate(${left} ${CHART_TOP})">${grid}${axis}${ghost}${area}${labels}${xLabels}</g>`;
+  const body = `<g transform="translate(${left} ${CHART_TOP})">${grid}${axis}${ghost}${area}${labels}${leadNote}${xLabels}</g>`;
   const title = series?.finding || "Cumulative flow";
   const parts = [];
   if (label) parts.push(label);

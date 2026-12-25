@@ -689,6 +689,7 @@ kbd { padding: 1px 6px; font: 12px ui-monospace, SFMono-Regular, Menlo, monospac
 .chart-grid { stroke: var(--hairline); stroke-width: 1; }
 .chart-baseline { stroke: var(--ink); stroke-opacity: .4; stroke-width: 1; }
 .chart-label { font-size: 11px; fill: var(--muted); font-variant-numeric: tabular-nums; }
+.chart-lead-note { font-style: italic; }
 .chart-direct-label { font-weight: 500; }
 .chart-tooltip { background: var(--card); box-shadow: var(--shadow-overlay); border-radius: 8px; font-size: 12px; font-variant-numeric: tabular-nums; padding: 8px 10px; }
 .chart-tooltip-title { color: var(--muted); margin-bottom: 4px; }

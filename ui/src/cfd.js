@@ -161,6 +161,7 @@ export function cfdSeries(history, range, calendar = localCalendar) {
   }
 
   const period = periodFor(range);
+  const earliestDay = events.length ? cal.startOfDay(events[0].at) : null;
   const series = {
     from,
     to: end,
@@ -169,6 +170,7 @@ export function cfdSeries(history, range, calendar = localCalendar) {
     maxY,
     n: occupiedCards.size,
     period,
+    historyFrom: earliestDay !== null && earliestDay > from ? cal.dayKey(earliestDay) : null,
     finding: "",
   };
   series.finding = cfdFinding(series, period);

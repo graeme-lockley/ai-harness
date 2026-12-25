@@ -703,6 +703,37 @@ describe("report markup", () => {
     expect(throughputChartHTML(throughputSeries({ events: [{ at: isoLocal(2026, 12, 3, 9), to: "closed" }] }, short))).toContain("text-anchor=\"middle\"");
   });
 
+  test("cfd chart marks a quiet lead-in before recorded history", () => {
+    const now = local(2026, 12, 25, 12);
+    const history = {
+      columns: [{ id: "build", label: "Build", action: "agent" }],
+      opening: { c1: "build" },
+      events: [{ at: isoLocal(2026, 12, 20, 9), card: "c1", from: "draft", to: "build", kind: "transition" }],
+    };
+    const savedRange = rangeFor({ range: "30d" }, now);
+    const saved = cfdSeries(history, savedRange);
+    expect(saved.from).toBe(local(2026, 11, 26));
+    expect(saved.historyFrom).toBe("2026-12-20");
+    const savedHtml = cfdChartHTML(saved, { label: savedRange.label });
+    expect(savedHtml).toContain("No history before 20 Dec");
+    expect(savedHtml).toContain('<text class="chart-label chart-lead-note" x="4" y="14" text-anchor="start" fill="var(--muted)">No history before 20 Dec</text>');
+    expect(savedHtml.indexOf("No history before 20 Dec")).toBeLessThan(savedHtml.indexOf("</svg>"));
+
+    const defaultRange = rangeFor(null, now, localCalendar, history);
+    expect(defaultRange.from).toBe(local(2026, 12, 20));
+    const defaultSeries = cfdSeries(history, defaultRange);
+    expect(defaultSeries.historyFrom).toBeNull();
+    expect(cfdChartHTML(defaultSeries, { label: defaultRange.label })).not.toContain("No history before");
+
+    const startsSameDay = cfdSeries(history, rangeFor({ range: "custom", custom: { from: "2026-12-20", to: "2026-12-22" } }, now));
+    expect(startsSameDay.historyFrom).toBeNull();
+    expect(cfdChartHTML({ ...defaultSeries, historyFrom: "2026-12-20" })).not.toContain("No history before");
+    expect(cfdChartHTML({ ...defaultSeries, historyFrom: "2026-12-21" })).toContain("No history before 21 Dec");
+    expect(cfdChartHTML({ ...defaultSeries, historyFrom: 42 })).not.toContain("No history before");
+    const noEvents = cfdSeries({ columns: [{ id: "build", label: "Build" }], opening: { c1: "build" }, events: [] }, savedRange);
+    expect(noEvents.historyFrom).toBeNull();
+  });
+
   test("compare overlay carries its own previous-range n", () => {
     const history = historyFor();
     const prevHistory = {
