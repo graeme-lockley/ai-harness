@@ -194,7 +194,7 @@ not because we plan to swap foundations later.
 | **Agent vs coordinator forge credentials** | First dual-cred push/land need |
 | **Project session** | File API slices over the session workspace: tree / read / stale write / git status and diff, all through the `Resolve` helper. The session resource and its wire paths are settled under **Session**; the runner side under **Runner protocol** and **Session runs**; Conceptual and [ADR-0009](adr/0009-project-sessions.md) bind the behaviour. |
 
-Do not block module init or `/health` on freshen, predicates, history, forge split, or sessions.
+Do not block module init or `/health` on freshen, predicates, forge split, or sessions.
 
 ## What this is not
 
