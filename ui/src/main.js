@@ -50,6 +50,7 @@ import { adaptReport, loadReportPrefs, localCalendar, previousRange, rangeFor, r
 import { reportInputs, retriesHeadlines, retriesSectionHTML } from "./retries";
 import { cycleHeadline, cycleInputs, cycleSectionHTML } from "./cycletime";
 import { flowAnchor, flowModel, flowSVG } from "./flow";
+import { burnupForecast, burnupHTML, burnupSeries, loadSelection, normalizeSelection, normalizeView, reportCards, saveSelection, selectCards } from "./burnup";
 
 // Card bodies are agent-written and agents read steerable repo content, so Mermaid is loaded
 // only when a card has a diagram, from the fixed /mermaid.js chunk configured with strict
@@ -144,6 +145,8 @@ const state = {
     lastRequest: null,
     clock: "lead",
   },
+  burnup: { ids: "", from: "", to: "", title: "" },
+  burnupView: "burnup",
 };
 
 const loadEditor = () =>
@@ -209,6 +212,8 @@ async function selectBoard({ project, board }) {
   state.closedQuery = "";
   state.closedPositions = new Map();
   state.report = freshReportState(project);
+  state.burnup = loadSelection(project, localStorage);
+  state.burnupView = "burnup";
   state.activeTab = null;
   state.mru = [];
   state.tab = "plan";
@@ -1454,6 +1459,56 @@ function appendReportSection(html, section) {
   return end >= 0 ? `${html.slice(0, end)}${section}${html.slice(end)}` : `${html}${section}`;
 }
 
+function reportBurnupRange(view) {
+  const range = view?.range;
+  if (!range || !Number.isFinite(range.from) || !Number.isFinite(range.to)) return undefined;
+  return {
+    from: localCalendar.dayKey(range.from),
+    to: localCalendar.dayKey(localCalendar.addDays(range.to, -1)),
+  };
+}
+
+function burnupViewData(view) {
+  const cards = Array.isArray(view?.burnupCards) ? view.burnupCards : [];
+  const selection = normalizeSelection(state.burnup);
+  const match = selectCards(cards, selection);
+  const series = burnupSeries(cards, selection, reportBurnupRange(view));
+  const days = series.days;
+  return { days, forecast: burnupForecast(days), selection, match, view: state.burnupView };
+}
+
+function burnupSectionHTML(view) {
+  const data = burnupViewData(view);
+  return `<section class="report-section" data-report-section="burnup"><div class="report-section-head"><h3 class="report-section-title">Burn-up</h3><span class="report-section-meta">Selected cards by UTC day</span></div>${burnupHTML(data)}</section>`;
+}
+
+function paintBurnupParts() {
+  const view = state.report.view;
+  if (!view) return;
+  const root = $("report-tab").querySelector(".burnup");
+  if (!root) return;
+  const temp = document.createElement("div");
+  temp.innerHTML = burnupHTML(burnupViewData(view));
+  const next = temp.querySelector(".burnup");
+  if (!next) return;
+  const editor = root.querySelector(".burnup-editor");
+  const nextEditor = next.querySelector(".burnup-editor");
+  if (editor && nextEditor) {
+    for (const child of [...editor.children]) {
+      if (!child.classList.contains("burnup-field")) child.remove();
+    }
+    for (const child of [...nextEditor.children]) {
+      if (!child.classList.contains("burnup-field")) editor.appendChild(child);
+    }
+  }
+  const toggle = root.querySelector(".burnup-toggle");
+  const nextToggle = next.querySelector(".burnup-toggle");
+  if (toggle && nextToggle) toggle.replaceWith(nextToggle);
+  const chart = root.querySelector(".burnup-chart");
+  const nextChart = next.querySelector(".burnup-chart");
+  if (chart && nextChart) chart.replaceWith(nextChart);
+}
+
 function reportHTMLWithSections(view, clock = "lead") {
   const prepared = withReportHeadlines(view);
   let html = reportPageHTML(prepared);
@@ -1469,6 +1524,9 @@ function reportHTMLWithSections(view, clock = "lead") {
   if (prepared.cycle && !prepared.loading && !prepared.error) {
     html = appendReportSection(html, cycleSectionHTML(prepared.cycle, { clock }));
   }
+  if (prepared.burnupCards && !prepared.loading && !prepared.error) {
+    html = appendReportSection(html, burnupSectionHTML(prepared));
+  }
   return html;
 }
 
@@ -1476,6 +1534,7 @@ async function fetchReportHistory(range) {
   const payload = await reportApi(state.project, state.board, range);
   const history = adaptReport(payload, state.data);
   history.raw = payload;
+  history.burnupCards = reportCards(payload);
   return history;
 }
 
@@ -1521,6 +1580,7 @@ async function loadReportModel(rep, seq, key, prefs, now, requestRange, force) {
     model.retries = reportHistoryInput(history, previousHistory, resolvedRange, previousWindow, prefs.compare);
     model.cycle = reportCycleInput(history, previousHistory, resolvedRange, previousWindow, prefs.compare);
     model.flow = flowModel(reportFlowInput(history, previousHistory, resolvedRange, previousWindow, prefs.compare));
+    model.burnupCards = history.burnupCards || [];
     rep.cache.set(key, model);
     rep.key = key;
     rep.range = resolvedRange;
@@ -1744,6 +1804,15 @@ $("report-tab").addEventListener("click", (e) => {
     paintReport();
     return;
   }
+  const burnupViewButton = e.target.closest("button[data-burnup-view]");
+  if (burnupViewButton) {
+    const next = normalizeView(burnupViewButton.dataset.burnupView);
+    if (state.burnupView !== next) {
+      state.burnupView = next;
+      paintBurnupParts();
+    }
+    return;
+  }
   const flowNode = e.target.closest("[data-flow-col]");
   if (flowNode) {
     focusReportColumn(flowNode.getAttribute("data-flow-col") || "");
@@ -1777,8 +1846,20 @@ $("report-tab").addEventListener("keydown", (e) => {
   focusReportColumn(flowNode.getAttribute("data-flow-col") || "");
 });
 
+function onBurnupInput(e) {
+  const input = e.target.closest ? e.target.closest("[data-burnup-ids], [data-burnup-from], [data-burnup-to], [data-burnup-title]") : null;
+  if (!input) return;
+  const attr = ["data-burnup-ids", "data-burnup-from", "data-burnup-to", "data-burnup-title"].find((name) => input.hasAttribute(name));
+  if (!attr) return;
+  const key = attr.slice("data-burnup-".length);
+  state.burnup = saveSelection(state.project, { ...state.burnup, [key]: input.value }, localStorage);
+  paintBurnupParts();
+}
+
 $("report-tab").addEventListener("input", onReportCustomInput);
 $("report-tab").addEventListener("change", onReportCustomInput);
+$("report-tab").addEventListener("input", onBurnupInput);
+$("report-tab").addEventListener("change", onBurnupInput);
 $("report-tab").addEventListener("pointermove", (e) => {
   const plot = e.target.closest ? e.target.closest(".chart-plot") : null;
   if (plot) reportTooltipAt(plot, e.clientX, e.clientY);

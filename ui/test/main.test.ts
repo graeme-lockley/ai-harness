@@ -2643,6 +2643,106 @@ describe("Report tab wiring", () => {
     expect(compared.find((text) => text.includes("Rework rate"))).toContain("no change");
   });
 
+  test("Report burn-up toggle swaps series without changing scales and persists selection per project", async () => {
+    localStorage.removeItem(`harness:report:${PROJECT}`);
+    localStorage.removeItem(`harness:burnup:${PROJECT}`);
+    localStorage.setItem(
+      `harness:burnup:${PROJECT}`,
+      JSON.stringify({ ids: "abcdef01, abcdef02, abcdef03, 12345678", from: "", to: "", title: "" }),
+    );
+    reportFailure = null;
+    reportRequests.length = 0;
+    reportPayload = (url) => {
+      const from = url.searchParams.get("from")!;
+      const toMs = Date.parse(url.searchParams.get("to")!);
+      const closedAt = new Date(toMs - 60 * 60 * 1000).toISOString();
+      const ids = ["abcdef01", "abcdef02", "abcdef03", "12345678"];
+      const cards = ids.map((id, i) => ({
+        id,
+        title: `Burn-up card ${i}`,
+        kind: "story",
+        estimate: "m",
+        priority: "normal",
+        column: i < 3 ? "closed" : "build",
+        opening_column: "plan",
+        sub_column: i < 3 ? "done" : "ready",
+        created_at: from,
+        events:
+          i < 3
+            ? [{ kind: "transition", at: closedAt, from: "plan", from_sub_column: "", to: "closed", sub_column: "done" }]
+            : [],
+        runs: [],
+      }));
+      return {
+        from,
+        to: url.searchParams.get("to"),
+        columns: ["plan", "build", "closed"],
+        markers: [],
+        markers_error: "",
+        cards,
+      };
+    };
+    const select = $("board-select") as HTMLSelectElement;
+    select.value = "0";
+    select.dispatchEvent(new Event("change"));
+    await settle();
+    await clickTab("report");
+    const tab = $("report-tab");
+    const section = tab.querySelector('[data-report-section="burnup"]');
+    expect(section).not.toBeNull();
+    const before = section!.querySelector(".burnup-chart .chart-plot") as SVGElement;
+    expect(before).not.toBeNull();
+    const beforeViewBox = before.getAttribute("viewBox");
+    const beforeTicks = [...before.querySelectorAll(".chart-label")]
+      .map((el) => el.textContent || "")
+      .filter((text) => /^\d+$/.test(text));
+    const beforeLabel = before.getAttribute("aria-label") || "";
+    expect(beforeLabel).toContain("Burn-up: 4 total, 3 closed");
+    expect(beforeLabel).toContain("estimate, n=3");
+    expect(reportRequests).toHaveLength(1);
+
+    const downButton = tab.querySelector('button[data-burnup-view="burndown"]') as HTMLButtonElement;
+    downButton.click();
+    const after = tab.querySelector(".burnup-chart .chart-plot") as SVGElement;
+    expect(after.getAttribute("viewBox")).toBe(beforeViewBox);
+    const afterTicks = [...after.querySelectorAll(".chart-label")]
+      .map((el) => el.textContent || "")
+      .filter((text) => /^\d+$/.test(text));
+    expect(afterTicks).toEqual(beforeTicks);
+    expect(after.getAttribute("aria-label")).toContain("Burn-down: 1 remaining");
+    expect(tab.querySelector('[data-burnup-view="burndown"]')!.getAttribute("aria-pressed")).toBe("true");
+    expect(tab.querySelector(".burnup-chart")!.innerHTML).toContain('stroke="var(--rust)"');
+    expect(tab.querySelector(".burnup-chart")!.innerHTML).not.toContain('stroke="var(--moss)"');
+    expect(reportRequests).toHaveLength(1);
+
+    const idsInput = tab.querySelector("[data-burnup-ids]") as HTMLInputElement;
+    idsInput.focus();
+    idsInput.value = "abcdef01 zzzz";
+    idsInput.setSelectionRange(9, 9);
+    idsInput.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(document.activeElement).toBe(idsInput);
+    expect(idsInput.selectionStart).toBe(9);
+    expect(JSON.parse(localStorage.getItem(`harness:burnup:${PROJECT}`)!)).toEqual({
+      ids: "abcdef01 zzzz",
+      from: "",
+      to: "",
+      title: "",
+    });
+    expect(tab.querySelector(".burnup-matches")!.textContent).toContain("Burn-up card 0");
+    expect(tab.querySelector(".burnup-matches")!.textContent).not.toContain("Burn-up card 1");
+    expect(tab.querySelector(".burnup-warn")!.textContent).toContain("unknown: zzzz");
+    expect(tab.querySelector(".burnup-chart")!.textContent).toContain("Burn-down: 0 remaining");
+    expect(reportRequests).toHaveLength(1);
+
+    select.value = "0";
+    select.dispatchEvent(new Event("change"));
+    await settle();
+    await clickTab("report");
+    expect((tab.querySelector("[data-burnup-ids]") as HTMLInputElement).value).toBe("abcdef01 zzzz");
+    expect(tab.querySelector(".burnup-warn")!.textContent).toContain("unknown: zzzz");
+    localStorage.removeItem(`harness:burnup:${PROJECT}`);
+  });
+
   test("the Report fills the p50 delivery headline with its value and delta", async () => {
     await resetReport();
     let currentFrom: number | null = null;
