@@ -1,7 +1,28 @@
 // The Report tab's pure model: local-day range selection, per-project preferences and, in later
 // commits, report history adaptation, throughput buckets, headline cells and page markup.
-import { crossesYear, formatCount, formatDate } from "./charts";
+import {
+  axisHTML,
+  bandScale,
+  bars,
+  chartFrame,
+  crossesYear,
+  directLabels,
+  emptyHTML,
+  formatCount,
+  formatDate,
+  gridHTML,
+  headlineHTML,
+  legendHTML,
+  linearScale,
+  outcomeColour,
+  rangeControlHTML,
+  seriesColour,
+  stackedArea,
+  tableHTML,
+} from "./charts";
 import { displayName } from "./column";
+import { cfdSeries } from "./cfd";
+import { esc } from "./html";
 
 export const RANGES = Object.freeze([
   Object.freeze({ id: "7d", days: 7, label: "7d" }),
@@ -319,4 +340,295 @@ export function headlineModel({ throughput, previous = null, compare = false, sm
       ...PENDING_CELLS.map((cell) => ({ ...cell })),
     ],
   };
+}
+
+const CHART_WIDTH = 640;
+const CHART_HEIGHT = 220;
+const CHART_LEFT = 44;
+const CHART_TOP = 16;
+const PLOT_WIDTH = 500;
+const LABEL_MARGIN = 96;
+const PLOT_HEIGHT = 168;
+
+function tickIndices(count, max) {
+  if (count <= 0) return [];
+  if (count <= max) return Array.from({ length: count }, (_, i) => i);
+  const out = [];
+  for (let i = 0; i < max; i++) out.push(Math.round((i * (count - 1)) / (max - 1)));
+  return [...new Set(out)];
+}
+
+function seriesColours(columns) {
+  const groups = new Map();
+  for (const col of columns) {
+    const key = col.action ?? "other";
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(col);
+  }
+  const colours = new Map();
+  for (const group of groups.values()) {
+    group.forEach((col, i) => colours.set(col.id, seriesColour(col.action, i, group.length)));
+  }
+  return colours;
+}
+
+function chartTableHTML(columns, rows, caption) {
+  return `<details class="chart-table-details"><summary>View as table</summary>${tableHTML({ columns, rows, caption })}</details>`;
+}
+
+// cfdChartHTML draws the cumulative flow stack through the shared chart primitives: stacked
+// areas, grid, axis, direct right-edge band labels and an optional ghost of the previous range.
+export function cfdChartHTML(series, { compare = false, previous = null, label = "" } = {}) {
+  const days = Array.isArray(series?.days) ? series.days : [];
+  const cols = Array.isArray(series?.columns) ? series.columns : [];
+  const prev = compare && previous ? previous : null;
+  const n = series?.n ?? 0;
+  const prevN = previous?.n ?? 0;
+  const maxY = Math.max(1, series?.maxY ?? 0, prev?.maxY ?? 0);
+  const xScale = linearScale([0, Math.max(1, days.length - 1)], [0, PLOT_WIDTH]);
+  const yScale = linearScale([0, maxY], [PLOT_HEIGHT, 0]);
+  const colours = seriesColours(cols);
+  const pointsFor = (values) => days.map((_, i) => ({ x: i, y: (values || [])[i] ?? 0 }));
+  const currentBands = cols.map((col) => ({ key: col.id, colour: colours.get(col.id), points: pointsFor(col.values) }));
+  let ghost = "";
+  if (prev) {
+    const prevCols = new Map((Array.isArray(prev.columns) ? prev.columns : []).map((col) => [col.id, col]));
+    const ghostBands = cols.map((col) => ({
+      key: `${col.id}-compare`,
+      colour: colours.get(col.id),
+      compare: true,
+      points: pointsFor(prevCols.get(col.id)?.values),
+    }));
+    ghost = stackedArea(ghostBands, { xScale, yScale });
+  }
+  const area = stackedArea(currentBands, { xScale, yScale });
+  const ticks = yScale.ticks(4);
+  const grid = gridHTML(ticks, yScale, { width: PLOT_WIDTH });
+  const axis = axisHTML(ticks, yScale, { width: PLOT_WIDTH });
+  let running = 0;
+  const labelItems = [];
+  for (const col of cols) {
+    const values = col.values || [];
+    const last = values[values.length - 1] || 0;
+    const middle = running + last / 2;
+    running += last;
+    labelItems.push({ name: col.label, colour: colours.get(col.id), y: yScale.at(middle) });
+  }
+  const labels = directLabels(labelItems, {
+    height: PLOT_HEIGHT,
+    minGap: 12,
+    right: PLOT_WIDTH + LABEL_MARGIN - 8,
+  });
+  const year = crossesYear(`${days[0] ?? ""}T00:00:00Z`, `${days[days.length - 1] ?? ""}T00:00:00Z`);
+  const xLabels = tickIndices(days.length, 3)
+    .map((i) => {
+      const day = days[i];
+      const anchor = i === 0 ? "start" : i === days.length - 1 ? "end" : "middle";
+      const x = xScale.at(i).toFixed(2);
+      return `<text class="chart-label" x="${x}" y="${PLOT_HEIGHT + 20}" text-anchor="${anchor}" fill="var(--muted)">${esc(formatDate(`${day}T00:00:00Z`, { year }))}</text>`;
+    })
+    .join("");
+  const body = `<g transform="translate(${CHART_LEFT} ${CHART_TOP})">${grid}${axis}${ghost}${area}${labels}${xLabels}</g>`;
+  const title = series?.finding || "Cumulative flow";
+  const parts = [];
+  if (label) parts.push(label);
+  parts.push("Cards in each column, end of local day");
+  parts.push(`n = ${n}`);
+  if (compare) parts.push(`prev n = ${prevN}`);
+  const subtitle = parts.join(" · ");
+  const legend = legendHTML(
+    cols.map((col) => ({ key: col.id, label: col.label, colour: colours.get(col.id) })),
+    { stacked: true },
+  );
+  const rows = days.map((day, i) => [day, ...cols.map((col) => String((col.values || [])[i] ?? 0))]);
+  const frame = chartFrame({
+    title,
+    subtitle,
+    ariaLabel: title,
+    width: CHART_WIDTH,
+    height: CHART_HEIGHT,
+    body,
+  });
+  return `<div class="report-chart" data-chart="cfd">${legend}${frame}${chartTableHTML(["Day", ...cols.map((col) => col.label)], rows, title)}</div>`;
+}
+
+// throughputChartHTML draws closed-card counts as bars, with the previous range ghosted behind
+// when compare is on. Empty and small-n states follow the Charts section of docs/ui-ux.md.
+export function throughputChartHTML(series, { compare = false, previous = null, label = "", smallN = 5 } = {}) {
+  const buckets = Array.isArray(series?.buckets) ? series.buckets : [];
+  const prevBuckets = Array.isArray(previous?.buckets) ? previous.buckets : [];
+  const n = series?.n ?? series?.total ?? 0;
+  const prevN = previous?.n ?? previous?.total ?? 0;
+  const small = n < smallN;
+  const title = n > 0 && !small ? `${formatCount(n)} cards closed` : "Throughput";
+  const parts = [];
+  if (label) parts.push(label);
+  parts.push(`Cards closed per ${series?.bucket === "week" ? "week" : "day"}`);
+  parts.push(`n = ${n}`);
+  if (compare) parts.push(`prev n = ${prevN}`);
+  const subtitle = parts.join(" · ");
+  if (n === 0) {
+    const empty = `<figure class="chart chart-empty"><figcaption class="chart-title">${esc(title)}</figcaption><p class="chart-subtitle">${esc(subtitle)}</p>${emptyHTML("No cards closed in this range")}</figure>`;
+    return `<div class="report-chart" data-chart="throughput">${empty}</div>`;
+  }
+  const labels = buckets.map((bucket) => bucket.label);
+  const band = bandScale(labels, [0, PLOT_WIDTH], 0.3);
+  let maxValue = 1;
+  for (const bucket of buckets) {
+    const count = Number(bucket.count) || 0;
+    if (count > maxValue) maxValue = count;
+  }
+  if (compare) {
+    for (const bucket of prevBuckets) {
+      const count = Number(bucket.count) || 0;
+      if (count > maxValue) maxValue = count;
+    }
+  }
+  const yScale = linearScale([0, maxValue], [PLOT_HEIGHT, 0]);
+  const ticks = yScale.ticks(4);
+  const grid = gridHTML(ticks, yScale, { width: PLOT_WIDTH });
+  const axis = axisHTML(ticks, yScale, { width: PLOT_WIDTH });
+  let ghost = "";
+  if (compare) {
+    ghost = bars(
+      buckets.map((bucket, i) => ({
+        label: bucket.label,
+        value: Number(prevBuckets[i]?.count) || 0,
+        colour: outcomeColour("closed"),
+        compare: true,
+      })),
+      { band, yScale },
+    );
+  }
+  const current = bars(
+    buckets.map((bucket) => ({
+      label: bucket.label,
+      value: Number(bucket.count) || 0,
+      colour: outcomeColour("closed"),
+    })),
+    { band, yScale },
+  );
+  const xLabels = tickIndices(buckets.length, 4)
+    .map((i) => {
+      const tick = band.ticks[i];
+      const x = (band.at(tick.label) + band.band / 2).toFixed(2);
+      return `<text class="chart-label" x="${x}" y="${PLOT_HEIGHT + 20}" text-anchor="middle" fill="var(--muted)">${esc(tick.label)}</text>`;
+    })
+    .join("");
+  const body = `<g transform="translate(${CHART_LEFT} ${CHART_TOP})">${grid}${axis}${ghost}${current}${xLabels}</g>`;
+  const ariaLabel = `${small ? "Throughput" : `${formatCount(n)} cards closed`}, n = ${n}${compare ? `, prev n = ${prevN}` : ""}`;
+  const frame = chartFrame({
+    title,
+    subtitle,
+    ariaLabel,
+    width: CHART_WIDTH,
+    height: CHART_HEIGHT,
+    body,
+  });
+  const rows = buckets.map((bucket) => [bucket.label, String(Number(bucket.count) || 0)]);
+  return `<div class="report-chart" data-chart="throughput">${frame}${chartTableHTML(["Date", "Cards closed"], rows, title)}</div>`;
+}
+
+export function reportControlsHTML(prefs, range) {
+  const row = rangeControlHTML({
+    options: RANGES.map((entry) => ({ id: entry.id, label: entry.label })),
+    active: prefs.range,
+    compare: prefs.compare,
+  });
+  let custom = "";
+  if (prefs.range === "custom") {
+    const chosen = normalizeCustom(prefs.custom) || {
+      from: localCalendar.dayKey(range.from),
+      to: localCalendar.dayKey(localCalendar.addDays(range.to, -1)),
+    };
+    custom = `<div class="report-custom-range"><label class="report-custom-label">From <input type="date" data-report-custom="from" value="${esc(chosen.from)}" aria-label="From date"></label><label class="report-custom-label">To <input type="date" data-report-custom="to" value="${esc(chosen.to)}" aria-label="To date"></label></div>`;
+  }
+  return `<div class="report-controls">${row}${custom}</div>`;
+}
+
+export function headlineStripHTML(model) {
+  const cells = Array.isArray(model?.cells) ? model.cells : [];
+  const html = cells
+    .map((cell) =>
+      headlineHTML({
+        label: cell.label,
+        value: cell.value,
+        spark: cell.spark,
+        delta: cell.delta == null ? "" : cell.text,
+        deltaBetter: cell.better,
+        pending: cell.pending,
+      }),
+    )
+    .join("");
+  return `<section class="report-headline" aria-label="Headline figures">${html}</section>`;
+}
+
+// reportPageModel computes the CFD and throughput series once for the current and (when
+// comparing) previous range, plus the four headline cells.
+export function reportPageModel({
+  history = null,
+  previousHistory = null,
+  range = null,
+  previous = null,
+  prefs = null,
+  calendar = localCalendar,
+  now = Date.now(),
+  loading = false,
+  error = "",
+  smallN = 5,
+} = {}) {
+  const cal = calendar || localCalendar;
+  const prefsNorm = normalizeReportPrefs(prefs);
+  const window = range || rangeFor(prefsNorm, now, cal, history);
+  const previousWindow = previous || previousRange(window, cal);
+  const compare = prefsNorm.compare;
+  const cfd = history ? cfdSeries(history, window, cal) : null;
+  const previousCfd = compare && previousHistory ? cfdSeries(previousHistory, previousWindow, cal) : null;
+  const throughput = history ? throughputSeries(history, window, cal) : null;
+  const previousThroughput = compare && previousHistory ? throughputSeries(previousHistory, previousWindow, cal) : null;
+  const headline = headlineModel({
+    throughput: throughput || { buckets: [], total: 0, n: 0 },
+    previous: previousThroughput,
+    compare,
+    smallN,
+  });
+  return {
+    prefs: prefsNorm,
+    range: window,
+    previousRange: previousWindow,
+    compare,
+    loading: !!loading,
+    error: error || "",
+    history,
+    previousHistory,
+    cfd,
+    previousCfd,
+    throughput,
+    previousThroughput,
+    headline,
+    smallN,
+  };
+}
+
+export function reportPageHTML(model) {
+  const m = model || {};
+  const prefs = m.prefs || normalizeReportPrefs(null);
+  const range = m.range || rangeFor(prefs, Date.now(), localCalendar);
+  const controls = reportControlsHTML(prefs, range);
+  let content;
+  if (m.loading) {
+    content = `<p class="report-loading" role="status">Loading report…</p>`;
+  } else if (m.error) {
+    content = `<div class="report-error" role="alert"><p>${esc(m.error)}</p><button type="button" class="report-retry" data-action="report-retry">Retry</button></div>`;
+  } else {
+    const cfd = m.cfd;
+    const throughput = m.throughput;
+    const compare = !!m.compare;
+    const previousCfd = m.previousCfd || null;
+    const previousThroughput = m.previousThroughput || null;
+    const cfdMeta = `n = ${cfd?.n ?? 0}${compare ? ` · prev n = ${previousCfd?.n ?? 0}` : ""}`;
+    const throughputMeta = `n = ${throughput?.n ?? 0}${compare ? ` · prev n = ${previousThroughput?.n ?? 0}` : ""}`;
+    content = `${headlineStripHTML(m.headline)}<section class="report-section" data-report-section="cfd"><div class="report-section-head"><h3 class="report-section-title">Cumulative flow</h3><span class="report-section-meta">${esc(cfdMeta)}</span></div>${cfdChartHTML(cfd, { compare, previous: previousCfd, label: range.label })}</section><section class="report-section" data-report-section="throughput"><div class="report-section-head"><h3 class="report-section-title">Throughput</h3><span class="report-section-meta">${esc(throughputMeta)}</span></div>${throughputChartHTML(throughput, { compare, previous: previousThroughput, label: range.label, smallN: m.smallN })}</section>`;
+  }
+  return `<div class="report-body">${controls}${content}</div>`;
 }

@@ -331,7 +331,9 @@ export function stackedArea(series, { xScale, yScale } = {}) {
     let d = `M ${top[0][0]} ${top[0][1]}`;
     for (let i = 1; i < len; i++) d += ` L ${top[i][0]} ${top[i][1]}`;
     for (let i = len - 1; i >= 0; i--) d += ` L ${bottom[i][0]} ${bottom[i][1]}`;
-    out += `<path class="chart-area" data-key="${esc(band.key)}" d="${d} Z" fill="${colourToken(band.colour)}" fill-opacity="0.85"/>`;
+    const cls = `chart-area${band.compare ? " chart-area-compare" : ""}`;
+    const opacity = band.compare ? COMPARE_OPACITY : 0.85;
+    out += `<path class="${cls}" data-key="${esc(band.key)}" d="${d} Z" fill="${colourToken(band.colour)}" fill-opacity="${opacity}"/>`;
     if (b < bands.length - 1) {
       let sep = `M ${top[0][0]} ${top[0][1]}`;
       for (let i = 1; i < len; i++) sep += ` L ${top[i][0]} ${top[i][1]}`;
@@ -359,7 +361,9 @@ export function bars(items, { band, yScale } = {}) {
     const r = Math.min(2, width / 2, height / 2);
     const x2 = x + width;
     const d = `M ${coord(x)} ${coord(bottom)} L ${coord(x)} ${coord(top + r)} Q ${coord(x)} ${coord(top)} ${coord(x + r)} ${coord(top)} L ${coord(x2 - r)} ${coord(top)} Q ${coord(x2)} ${coord(top)} ${coord(x2)} ${coord(top + r)} L ${coord(x2)} ${coord(bottom)} Z`;
-    out += `<path class="chart-bar" d="${d}" fill="${colourToken(item.colour)}"/>`;
+    const cls = `chart-bar${item.compare ? " chart-bar-compare" : ""}`;
+    const opacity = item.compare ? ` fill-opacity="${COMPARE_OPACITY}"` : "";
+    out += `<path class="${cls}" d="${d}" fill="${colourToken(item.colour)}"${opacity}/>`;
   }
   return out;
 }
@@ -533,12 +537,27 @@ function sparklineSVG(spark) {
   return `<svg class="headline-spark" viewBox="0 0 64 24" width="64" height="24" aria-hidden="true"><path d="${d}" fill="none" stroke="var(--chart-pine-1)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 }
 
-export function headlineHTML({ label, value, spark, delta, deltaBetter } = {}) {
+export function headlineHTML({ label, value, spark, delta, deltaBetter, pending = false } = {}) {
   const text = String(delta ?? "").trim();
-  const arrow = text.startsWith("-") ? "↓" : "↑";
-  const deltaText = text.replace(/^[+-]\s*/, "");
-  const deltaClass = deltaBetter ? "better" : "worse";
-  return `<div class="headline"><div class="headline-label">${esc(label)}</div><div class="headline-value">${esc(value)}</div>${sparklineSVG(spark)}<div class="headline-delta ${deltaClass}">${arrow} ${esc(deltaText)}</div></div>`;
+  let deltaHtml = "";
+  if (text) {
+    let arrow;
+    let deltaText;
+    if (/^[↑↓]/.test(text)) {
+      arrow = text[0];
+      deltaText = text.slice(1).trim();
+    } else if (text === "no change") {
+      arrow = "";
+      deltaText = text;
+    } else {
+      arrow = text.startsWith("-") ? "↓" : "↑";
+      deltaText = text.replace(/^[+-]\s*/, "");
+    }
+    const deltaClass = deltaBetter === true ? "better" : deltaBetter === false ? "worse" : "neutral";
+    deltaHtml = `<div class="headline-delta ${deltaClass}">${arrow ? `${arrow} ` : ""}${esc(deltaText)}</div>`;
+  }
+  const cls = `headline${pending ? " headline-pending" : ""}`;
+  return `<div class="${cls}"><div class="headline-label">${esc(label)}</div><div class="headline-value">${esc(value)}</div>${pending ? "" : sparklineSVG(spark)}${deltaHtml}</div>`;
 }
 
 export function emptyHTML(message = "No cards closed in this range") {
@@ -560,8 +579,10 @@ export function rangeControlHTML({ options, active, compare = false } = {}) {
   const list = Array.isArray(options) ? options : [];
   const items = list
     .map((option) => {
-      const isActive = String(option) === String(active);
-      return `<button type="button" class="chart-range-option${isActive ? " active" : ""}" data-range="${esc(option)}" aria-pressed="${isActive}">${esc(option)}</button>`;
+      const value = option && typeof option === "object" ? option.id : option;
+      const label = option && typeof option === "object" ? option.label : option;
+      const isActive = String(value) === String(active);
+      return `<button type="button" class="chart-range-option${isActive ? " active" : ""}" data-range="${esc(value)}" aria-pressed="${isActive}">${esc(label)}</button>`;
     })
     .join("");
   const toggleClass = `chart-range-compare${compare ? " active" : ""}`;

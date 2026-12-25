@@ -324,6 +324,12 @@ describe("marks and annotation", () => {
     expect(html).toContain('stroke="var(--card)"');
     expect(html).toContain('stroke-width="1"');
     expect(html).toContain('class="chart-area-separator" d="M 0 80 L 100 70 L 200 90" fill="none" stroke="var(--card)" stroke-width="1"');
+    const ghost = stackedArea(
+      [{ key: "g", colour: "var(--chart-pine-1)", compare: true, points: [{ x: 0, y: 1 }, { x: 1, y: 1 }, { x: 2, y: 1 }] }],
+      { xScale, yScale },
+    );
+    expect(ghost).toContain('class="chart-area chart-area-compare"');
+    expect(ghost).toContain('fill-opacity="0.35"');
     expect(stackedArea([], { xScale, yScale })).toBe("");
     expect(stackedArea([{ key: "x", points: [] }], { xScale, yScale })).toBe("");
     expect(stackedArea(series, {})).toBe("");
@@ -344,6 +350,9 @@ describe("marks and annotation", () => {
     expect(html).toContain('fill="var(--chart-pine-1)"');
     expect(html).toContain('d="M 15 100 L 15 52 Q 15 50 17 50 L 83 50 Q 85 50 85 52 L 85 100 Z"');
     expect(html).toContain('d="M 115 100 L 115 2 Q 115 0 117 0 L 183 0 Q 185 0 185 2 L 185 100 Z"');
+    const ghost = bars([{ label: "a", value: 4, colour: "var(--moss)", compare: true }], { band, yScale });
+    expect(ghost).toContain('class="chart-bar chart-bar-compare"');
+    expect(ghost).toContain('fill-opacity="0.35"');
     expect(bars([], { band, yScale })).toBe("");
     expect(bars(items, {})).toBe("");
     expect(bars([{ label: "a", value: NaN, colour: "var(--pine)" }, null], { band, yScale })).toBe("");
@@ -636,7 +645,17 @@ describe("composition and interaction", () => {
     expect(single).toContain('<path d=""');
     expect(single).toContain("↑ 3");
     expect(headlineHTML({ label: "None", value: "0" })).toContain('class="headline"');
+    expect(headlineHTML({ label: "None", value: "0" })).not.toContain("headline-delta");
     expect(headlineHTML({ label: "Array", value: "0", spark: [1, 2], delta: 0 })).toContain("↑ 0");
+    const pending = headlineHTML({ label: "p50", value: "—", pending: true });
+    expect(pending).toContain('class="headline headline-pending"');
+    expect(pending).not.toContain("headline-spark");
+    expect(headlineHTML({ label: "Flat", value: "4", delta: "no change", deltaBetter: null })).toContain(
+      '<div class="headline-delta neutral">no change</div>',
+    );
+    expect(headlineHTML({ label: "Up", value: "4", delta: "↑ 2 vs previous", deltaBetter: true })).toContain(
+      '<div class="headline-delta better">↑ 2 vs previous</div>',
+    );
   });
 
   test("range control is a segmented text row with a pine underline on the active option", () => {
@@ -655,6 +674,9 @@ describe("composition and interaction", () => {
     const compared = rangeControlHTML({ options: ["7d", "<30d>"], active: "7d", compare: true });
     expect(compared).toContain('class="chart-range-compare active" aria-pressed="true"');
     expect(compared).toContain("&lt;30d&gt;");
+    const labelled = rangeControlHTML({ options: [{ id: "all", label: "All" }, { id: "custom", label: "Custom" }], active: "all" });
+    expect(labelled).toContain('data-range="all" aria-pressed="true">All</button>');
+    expect(labelled).toContain('data-range="custom" aria-pressed="false">Custom</button>');
     expect(rangeControlHTML({})).toContain('class="chart-range"');
     expect(rangeControlHTML()).toContain('class="chart-range"');
   });

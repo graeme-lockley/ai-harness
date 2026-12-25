@@ -13,7 +13,14 @@ import {
   fetchReport,
   headlineModel,
   throughputSeries,
+  cfdChartHTML,
+  throughputChartHTML,
+  reportControlsHTML,
+  headlineStripHTML,
+  reportPageModel,
+  reportPageHTML,
 } from "../src/report";
+import { cfdSeries } from "../src/cfd";
 
 const memory = () => {
   const entries = new Map<string, string>();
@@ -381,5 +388,241 @@ describe("headline model", () => {
     expect(enough.prevN).toBe(4);
     expect(headlineModel().cells).toHaveLength(4);
     expect(headlineModel({ throughput: { buckets: [{ count: 1 }], total: 1 }, previous: { total: 2 } }).prevN).toBe(2);
+  });
+});
+
+describe("report markup", () => {
+  const historyFor = () => ({
+    columns: [
+      { id: "plan", label: "Plan", action: "human" },
+      { id: "build", label: "Build", action: "agent" },
+      { id: "closed", label: "Closed", action: null },
+    ],
+    opening: { c1: "plan", c2: "build" },
+    events: [
+      { at: isoLocal(2026, 12, 2, 9), card: "c1", from: "plan", to: "build", kind: "transition" },
+      { at: isoLocal(2026, 12, 3, 9), card: "c2", from: "build", to: "closed", kind: "transition" },
+      { at: isoLocal(2026, 12, 4, 9), card: "c1", from: "build", to: "closed", kind: "transition" },
+    ],
+    markers: [],
+  });
+  const range = rangeFor({ range: "7d" }, local(2026, 12, 5, 12));
+
+  test("chart markup draws through charts primitives and contains no colour literals", () => {
+    const history = historyFor();
+    const cfd = cfdSeries(history, range);
+    const cfdHtml = cfdChartHTML(cfd, { label: range.label });
+    expect(cfdHtml).toContain('class="chart"');
+    expect(cfdHtml).toContain('class="chart-area"');
+    expect(cfdHtml).toContain('class="chart-grid"');
+    expect(cfdHtml).toContain('class="chart-baseline"');
+    expect(cfdHtml).toContain('class="chart-label chart-direct-label"');
+    expect(cfdHtml).toContain("View as table");
+    expect(cfdHtml).toContain('class="chart-table"');
+    expect(cfdHtml).toContain('role="img"');
+    expect(cfdHtml).toContain("var(--chart-");
+    expect(cfdHtml).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/);
+    expect(cfdHtml).not.toContain("<rect");
+
+    const throughput = throughputSeries(history, range);
+    const barsHtml = throughputChartHTML(throughput, { label: range.label });
+    expect(barsHtml).toContain('class="chart-bar"');
+    expect(barsHtml).toContain('class="chart-grid"');
+    expect(barsHtml).toContain('class="chart-baseline"');
+    expect(barsHtml).toContain('role="img"');
+    expect(barsHtml).toContain("var(--moss)");
+    expect(barsHtml).toContain("View as table");
+    expect(barsHtml).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/);
+    expect(barsHtml).not.toContain("<rect");
+
+    const controls = reportControlsHTML({ range: "30d", custom: null, compare: false }, range);
+    const headline = headlineStripHTML(headlineModel({ throughput }));
+    const page = reportPageHTML(
+      reportPageModel({ history, range, prefs: { range: "30d", custom: null, compare: false } }),
+    );
+    for (const html of [controls, headline, page]) {
+      expect(html).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/);
+    }
+    expect(controls).toContain('data-range="all" aria-pressed="false">All</button>');
+    expect(controls).toContain('data-range="custom" aria-pressed="false">Custom</button>');
+    expect(headline).toContain('class="headline"');
+    expect(headline).toContain('class="headline headline-pending"');
+    expect(headline).toContain("—");
+  });
+
+  test("cfd HTML labels bands directly, omits a legend at five bands and carries role=img with the finding aria-label", () => {
+    const five = {
+      columns: ["a", "b", "c", "d", "e"].map((id, i) => ({
+        id,
+        label: `Band ${id.toUpperCase()}`,
+        action: i === 0 ? "human" : i === 1 ? "agent" : i === 2 ? "command" : null,
+      })),
+      opening: { a: "a", b: "b", c: "c", d: "d", e: "e" },
+      events: [],
+    };
+    const cfd = cfdSeries(five, range);
+    expect(cfd.columns).toHaveLength(5);
+    expect(cfd.n).toBe(5);
+    const html = cfdChartHTML(cfd);
+    expect((html.match(/class="chart-label chart-direct-label"/g) || []).length).toBe(5);
+    expect(html).not.toContain("chart-legend");
+    expect(html).toContain(`role="img" aria-label="${cfd.finding}"`);
+    expect(html).toContain(`<figcaption class="chart-title">${cfd.finding}</figcaption>`);
+    expect(cfd.finding).toBe("WIP held steady this week.");
+
+    const six = {
+      columns: [...five.columns, { id: "f", label: "Band F", action: "agent" }],
+      opening: { ...five.opening, f: "f" },
+      events: [],
+    };
+    const sixHtml = cfdChartHTML(cfdSeries(six, range));
+    expect(sixHtml).toContain("chart-legend");
+    expect((sixHtml.match(/class="chart-legend-item"/g) || []).length).toBe(6);
+
+    // Empty series still renders a labelled empty frame and no tick labels.
+    const blank = cfdChartHTML({ days: [], columns: [], finding: "", n: 0, maxY: 0 });
+    expect(blank).toContain('aria-label="Cumulative flow"');
+    expect(blank).not.toContain("chart-direct-label");
+    // Short ranges render every day/bucket tick.
+    const short = rangeFor({ range: "custom", custom: { from: "2026-12-03", to: "2026-12-04" } }, local(2026, 12, 5, 12));
+    expect(cfdChartHTML(cfdSeries(five, short))).toContain("text-anchor=\"start\"");
+    expect(throughputChartHTML(throughputSeries({ events: [{ at: isoLocal(2026, 12, 3, 9), to: "closed" }] }, short))).toContain("text-anchor=\"middle\"");
+  });
+
+  test("compare is drawn as ghost bars and ghost bands with their own n", () => {
+    const history = historyFor();
+    const prevHistory = {
+      columns: [{ id: "plan", label: "Plan", action: "human" }, { id: "build", label: "Build", action: "agent" }],
+      opening: { old1: "plan", old2: "plan" },
+      events: [{ at: isoLocal(2026, 11, 26, 9), card: "old1", from: "plan", to: "closed", kind: "transition" }],
+    };
+    const currentCfd = cfdSeries(history, range);
+    const previousCfd = cfdSeries(prevHistory, previousRange(range));
+    expect(currentCfd.n).toBe(2);
+    expect(previousCfd.n).toBe(2);
+    const cfdHtml = cfdChartHTML(currentCfd, { compare: true, previous: previousCfd });
+    expect(cfdHtml).toContain("chart-area-compare");
+    expect(cfdHtml).toContain("prev n = 2");
+    expect(cfdHtml).toContain('fill-opacity="0.35"');
+
+    const currentBars = throughputSeries(history, range);
+    const prevBars = throughputSeries(prevHistory, previousRange(range));
+    expect(currentBars.n).toBe(2);
+    expect(prevBars.n).toBe(1);
+    const barsHtml = throughputChartHTML(currentBars, { compare: true, previous: prevBars });
+    expect(barsHtml).toContain("chart-bar-compare");
+    expect(barsHtml).toContain("chart-bar");
+    expect(barsHtml).toContain("prev n = 1");
+    expect(barsHtml).toContain('aria-label="Throughput, n = 2, prev n = 1"');
+    expect(barsHtml).toContain('fill-opacity="0.35"');
+
+    const model = reportPageModel({
+      history,
+      previousHistory: prevHistory,
+      range,
+      prefs: { range: "7d", custom: null, compare: true },
+    });
+    expect(model.previousCfd!.n).toBe(2);
+    expect(model.previousThroughput!.n).toBe(1);
+    const page = reportPageHTML(model);
+    expect(page).toContain('data-report-section="cfd"');
+    expect(page).toContain("prev n = 2");
+    expect(page).toContain("prev n = 1");
+    const throughSection = page.split('data-report-section="throughput"')[1];
+    expect(throughSection).toContain("prev n = 1");
+    expect(page).toContain("vs previous");
+    // Compare with no previous payload still labels prev n = 0.
+    expect(cfdChartHTML(currentCfd, { compare: true })).toContain("prev n = 0");
+    expect(throughputChartHTML(currentBars, { compare: true })).toContain("prev n = 0");
+    expect(throughputChartHTML(currentBars, { compare: true })).toContain('class="chart-bar"');
+  });
+
+  test("headline and throughput show empty and small-n states for 0 and 3 closed cards", () => {
+    const now = local(2026, 12, 5, 12);
+    const emptyHistory = { columns: [{ id: "build", label: "Build", action: "agent" }], opening: {}, events: [] };
+    const emptyThroughput = throughputSeries(emptyHistory, range);
+    expect(emptyThroughput.n).toBe(0);
+    const emptyHtml = throughputChartHTML(emptyThroughput);
+    expect(emptyHtml).toContain('<p class="chart-empty">No cards closed in this range</p>');
+    expect(emptyHtml).not.toContain("<svg");
+    expect(emptyHtml).not.toContain("chart-baseline");
+    expect(emptyHtml).toContain('<figcaption class="chart-title">Throughput</figcaption>');
+    expect(emptyHtml).toContain("n = 0");
+    const emptyHeadline = headlineModel({ throughput: emptyThroughput });
+    expect(emptyHeadline.empty).toBe(true);
+    expect(emptyHeadline.note).toBe("No cards closed in this range");
+    expect(emptyHeadline.cells[0].value).toBe("0");
+    expect(emptyHeadline.trend).toBeNull();
+
+    const smallHistory = {
+      columns: [{ id: "build", label: "Build", action: "agent" }],
+      opening: {},
+      events: [
+        { at: isoLocal(2026, 12, 2, 9), card: "a", to: "closed", kind: "transition" },
+        { at: isoLocal(2026, 12, 3, 9), card: "b", to: "closed", kind: "transition" },
+        { at: isoLocal(2026, 12, 4, 9), card: "c", to: "closed", kind: "transition" },
+      ],
+    };
+    const smallThroughput = throughputSeries(smallHistory, range);
+    expect(smallThroughput.n).toBe(3);
+    const smallHtml = throughputChartHTML(smallThroughput);
+    expect(smallHtml).toContain('<figcaption class="chart-title">Throughput</figcaption>');
+    expect(smallHtml).toContain("n = 3");
+    expect(smallHtml).not.toContain("3 cards closed");
+    expect(smallHtml).toContain('role="img" aria-label="Throughput, n = 3"');
+    expect(smallHtml).toContain('class="chart-bar"');
+    const smallHeadline = headlineModel({ throughput: smallThroughput });
+    expect(smallHeadline.small).toBe(true);
+    expect(smallHeadline.trend).toBeNull();
+    expect(smallHeadline.cells[0].value).toBe("3");
+    const smallPage = reportPageHTML(
+      reportPageModel({ history: smallHistory, range, now, prefs: { range: "7d", custom: null, compare: false } }),
+    );
+    expect(smallPage).toContain("n = 3");
+    expect(smallPage).not.toContain("3 cards closed");
+  });
+
+  test("the report page composes the headline strip and both chart sections", () => {
+    const history = historyFor();
+    const prefs = { range: "custom", custom: { from: "2026-11-29", to: "2026-12-05" }, compare: false };
+    const customRange = rangeFor(prefs, local(2026, 12, 5, 12));
+    const model = reportPageModel({ history, range: customRange, prefs });
+    expect(model.range).toBe(customRange);
+    expect(model.previousRange.preset).toBe("custom");
+    const page = reportPageHTML(model);
+    expect(page).toContain('<div class="report-body">');
+    expect(page).toContain('class="report-controls"');
+    expect(page).toContain('data-report-custom="from" value="2026-11-29"');
+    expect(page).toContain('data-report-custom="to" value="2026-12-05"');
+    expect(page).toContain('class="report-headline"');
+    expect((page.match(/class="headline(?: headline-pending)?"/g) || []).length).toBe(4);
+    expect(page).toContain('<h3 class="report-section-title">Cumulative flow</h3>');
+    expect(page).toContain('<h3 class="report-section-title">Throughput</h3>');
+    expect(page).toContain('data-chart="cfd"');
+    expect(page).toContain('data-chart="throughput"');
+    expect(page).toContain("View as table");
+    // Custom controls fall back to the resolved range when the saved custom dates are invalid.
+    const invalid = reportControlsHTML({ range: "custom", custom: { from: "bad", to: "worse" }, compare: false }, range);
+    expect(invalid).toContain(`value="${localCalendar.dayKey(range.from)}"`);
+    expect(invalid).toContain(`value="${localCalendar.dayKey(localCalendar.addDays(range.to, -1))}"`);
+
+    const loading = reportPageHTML(reportPageModel({ loading: true, prefs: { range: "30d", custom: null, compare: false }, now: local(2026, 12, 5, 12) }));
+    expect(loading).toContain("Loading report…");
+    expect(loading).toContain('class="report-controls"');
+    const failed = reportPageModel({ error: "boom <x>", prefs: { range: "30d", custom: null, compare: false }, now: local(2026, 12, 5, 12) });
+    const failedHtml = reportPageHTML(failed);
+    expect(failedHtml).toContain('class="report-error"');
+    expect(failedHtml).toContain("boom &lt;x&gt;");
+    expect(failedHtml).toContain('data-action="report-retry">Retry</button>');
+    expect(failedHtml).toContain('data-range="30d"');
+    // Defensive fallbacks for an empty model leave the controls and empty sections usable.
+    expect(reportPageHTML(undefined)).toContain('class="report-controls"');
+    expect(reportPageHTML({ prefs: undefined, range: undefined } as any)).toContain('class="report-controls"');
+    expect(reportPageHTML({} as any)).toContain('data-chart="throughput"');
+    expect(reportPageHTML({ prefs: { range: "7d", custom: null, compare: false }, range, loading: true, error: "ignored" }).toString()).toContain("Loading report…");
+    expect(reportControlsHTML({ range: "7d", custom: null, compare: false }, range)).not.toContain("report-custom-range");
+    expect(headlineStripHTML(undefined)).toBe('<section class="report-headline" aria-label="Headline figures"></section>');
+    expect(reportPageModel().headline.cells).toHaveLength(4);
+    expect(reportPageModel({ prefs: { range: "7d", custom: null, compare: true } }).previousRange.preset).toBe("7d");
   });
 });

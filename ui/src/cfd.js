@@ -154,6 +154,7 @@ export function cfdSeries(history, range, calendar = localCalendar) {
     days: days.map((day) => cal.dayKey(day)),
     columns,
     maxY,
+    n: cards.size,
     period,
     finding: "",
   };
