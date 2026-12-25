@@ -227,3 +227,224 @@ export function bandScale(labels, [r0, r1], gap = 0.3) {
   const ticks = list.map((label) => ({ label, x: at(label), width: band }));
   return { at, band, step, ticks };
 }
+
+const TOKEN_REF = /^var\(--[a-z0-9-]+\)$/i;
+const coord = (n) => Number(Number(n).toFixed(2));
+
+function colourToken(colour) {
+  return typeof colour === "string" && TOKEN_REF.test(colour) ? colour : "var(--muted)";
+}
+
+function isFinitePoint(point) {
+  return point && finiteNumber(point.x) && finiteNumber(point.y);
+}
+
+function cleanPoints(points) {
+  if (!Array.isArray(points)) return [];
+  return points.filter(isFinitePoint).slice().sort((a, b) => a.x - b.x);
+}
+
+export function monotonePath(points) {
+  const sorted = cleanPoints(points);
+  const pts = sorted.filter((p, i) => i === 0 || p.x !== sorted[i - 1].x);
+  if (!pts.length) return "";
+  if (pts.length === 1) return `M ${coord(pts[0].x)} ${coord(pts[0].y)}`;
+  if (pts.length === 2) return `M ${coord(pts[0].x)} ${coord(pts[0].y)} L ${coord(pts[1].x)} ${coord(pts[1].y)}`;
+  const n = pts.length;
+  const dx = [];
+  const slope = [];
+  for (let i = 0; i < n - 1; i++) {
+    dx.push(pts[i + 1].x - pts[i].x);
+    slope.push((pts[i + 1].y - pts[i].y) / dx[i]);
+  }
+  const tangent = new Array(n);
+  tangent[0] = slope[0];
+  tangent[n - 1] = slope[n - 2];
+  for (let i = 1; i < n - 1; i++) {
+    if (slope[i - 1] * slope[i] <= 0) {
+      tangent[i] = 0;
+    } else {
+      const w1 = 2 * dx[i] + dx[i - 1];
+      const w2 = dx[i] + 2 * dx[i - 1];
+      tangent[i] = (w1 + w2) / (w1 / slope[i - 1] + w2 / slope[i]);
+    }
+  }
+  let d = `M ${coord(pts[0].x)} ${coord(pts[0].y)}`;
+  for (let i = 0; i < n - 1; i++) {
+    const h = dx[i] / 3;
+    d += ` C ${coord(pts[i].x + h)} ${coord(pts[i].y + tangent[i] * h)} ${coord(pts[i + 1].x - h)} ${coord(pts[i + 1].y - tangent[i + 1] * h)} ${coord(pts[i + 1].x)} ${coord(pts[i + 1].y)}`;
+  }
+  return d;
+}
+
+export function stepPath(points) {
+  const pts = cleanPoints(points);
+  if (!pts.length) return "";
+  let d = `M ${coord(pts[0].x)} ${coord(pts[0].y)}`;
+  for (let i = 1; i < pts.length; i++) d += ` H ${coord(pts[i].x)} V ${coord(pts[i].y)}`;
+  return d;
+}
+
+export function lineSeries(points, { curve = "monotone", colour, focus = false, compare = false, lastDot = true } = {}) {
+  const pts = cleanPoints(points);
+  if (!pts.length) return "";
+  const stroke = colourToken(colour);
+  const d = curve === "step" ? stepPath(pts) : monotonePath(pts);
+  const attrs = [
+    `class="chart-line${compare ? " chart-line-compare" : ""}"`,
+    `d="${d}"`,
+    'fill="none"',
+    `stroke="${stroke}"`,
+    `stroke-width="${focus ? 2 : 1.5}"`,
+    'stroke-linecap="round"',
+    'stroke-linejoin="round"',
+  ];
+  if (compare) attrs.push(`stroke-opacity="${COMPARE_OPACITY}"`, `stroke-dasharray="${COMPARE_DASH}"`);
+  let out = `<path ${attrs.join(" ")}/>`;
+  if (lastDot && !compare) {
+    const last = pts[pts.length - 1];
+    out += `<circle class="chart-last-dot" cx="${coord(last.x)}" cy="${coord(last.y)}" r="3" fill="${stroke}"/>`;
+  }
+  return out;
+}
+
+export function stackedArea(series, { xScale, yScale } = {}) {
+  if (!Array.isArray(series) || !series.length || !xScale || !yScale) return "";
+  const bands = series
+    .map((s) => ({ ...s, points: cleanPoints(s && s.points) }))
+    .filter((s) => s.points.length);
+  if (!bands.length) return "";
+  const len = Math.min(...bands.map((s) => s.points.length));
+  const running = new Array(len).fill(0);
+  const previous = new Array(len).fill(0);
+  let out = "";
+  for (let b = 0; b < bands.length; b++) {
+    const band = bands[b];
+    const top = [];
+    const bottom = [];
+    for (let i = 0; i < len; i++) {
+      running[i] += band.points[i].y;
+      const x = coord(xScale.at(bands[0].points[i].x));
+      top.push([x, coord(yScale.at(running[i]))]);
+      bottom.push([x, coord(yScale.at(previous[i]))]);
+    }
+    let d = `M ${top[0][0]} ${top[0][1]}`;
+    for (let i = 1; i < len; i++) d += ` L ${top[i][0]} ${top[i][1]}`;
+    for (let i = len - 1; i >= 0; i--) d += ` L ${bottom[i][0]} ${bottom[i][1]}`;
+    out += `<path class="chart-area" data-key="${esc(band.key)}" d="${d} Z" fill="${colourToken(band.colour)}" fill-opacity="0.85"/>`;
+    if (b < bands.length - 1) {
+      let sep = `M ${top[0][0]} ${top[0][1]}`;
+      for (let i = 1; i < len; i++) sep += ` L ${top[i][0]} ${top[i][1]}`;
+      out += `<path class="chart-area-separator" d="${sep}" fill="none" stroke="var(--card)" stroke-width="1"/>`;
+    }
+    for (let i = 0; i < len; i++) previous[i] = running[i];
+  }
+  return out;
+}
+
+export function bars(items, { band, yScale } = {}) {
+  if (!Array.isArray(items) || !items.length || !band || !yScale) return "";
+  const baseline = yScale.at(0);
+  if (!Number.isFinite(baseline)) return "";
+  const width = band.band;
+  let out = "";
+  for (const item of items) {
+    if (!item || !finiteNumber(item.value)) continue;
+    const x = band.at(item.label);
+    const valueY = yScale.at(item.value);
+    const top = Math.min(baseline, valueY);
+    const bottom = Math.max(baseline, valueY);
+    const height = bottom - top;
+    if (!Number.isFinite(x) || !Number.isFinite(valueY) || height <= 0 || width <= 0) continue;
+    const r = Math.min(2, width / 2, height / 2);
+    const x2 = x + width;
+    const d = `M ${coord(x)} ${coord(bottom)} L ${coord(x)} ${coord(top + r)} Q ${coord(x)} ${coord(top)} ${coord(x + r)} ${coord(top)} L ${coord(x2 - r)} ${coord(top)} Q ${coord(x2)} ${coord(top)} ${coord(x2)} ${coord(top + r)} L ${coord(x2)} ${coord(bottom)} Z`;
+    out += `<path class="chart-bar" d="${d}" fill="${colourToken(item.colour)}"/>`;
+  }
+  return out;
+}
+
+const SCATTER_RADII = [2.5, 4, 5.5];
+
+export function scatter(points, { xScale, yScale } = {}) {
+  if (!Array.isArray(points) || !points.length || !xScale || !yScale) return "";
+  const valid = points.filter(isFinitePoint);
+  if (!valid.length) return "";
+  let maxSize = 0;
+  for (const point of valid) if (finiteNumber(point.size) && point.size > maxSize) maxSize = point.size;
+  let out = "";
+  for (const point of valid) {
+    const cx = xScale.at(point.x);
+    const cy = yScale.at(point.y);
+    if (!Number.isFinite(cx) || !Number.isFinite(cy)) continue;
+    const size = finiteNumber(point.size) ? point.size : 0;
+    const ratio = maxSize > 0 ? size / maxSize : 0;
+    const r = maxSize <= 0 || size <= 0 ? SCATTER_RADII[0] : ratio > 2 / 3 ? SCATTER_RADII[2] : ratio > 1 / 3 ? SCATTER_RADII[1] : SCATTER_RADII[0];
+    const card = point.id !== undefined && point.id !== null && point.id !== "";
+    const idAttr = card ? ` tabindex="0" data-card-id="${esc(point.id)}"` : "";
+    out += `<circle class="chart-scatter" cx="${coord(cx)}" cy="${coord(cy)}" r="${r}" fill="${colourToken(point.colour)}" fill-opacity="0.7" stroke="var(--card)" stroke-width="1"${idAttr}/>`;
+  }
+  return out;
+}
+
+export function referenceLine({ y, label, scale, width } = {}) {
+  if (!finiteNumber(y) || !scale || !finiteNumber(width) || width <= 0) return "";
+  const py = scale.at(y);
+  if (!Number.isFinite(py)) return "";
+  return `<line class="chart-reference" x1="0" y1="${coord(py)}" x2="${coord(width)}" y2="${coord(py)}" stroke="var(--muted)" stroke-width="1" stroke-dasharray="4 3"/><text class="chart-label chart-reference-label" x="${coord(width)}" y="${coord(py - 4)}" text-anchor="end" fill="var(--muted)">${esc(label)}</text>`;
+}
+
+function xKey(value) {
+  if (value instanceof Date) return value.getTime();
+  if (typeof value === "number") return value;
+  if (typeof value === "string") return Date.parse(value);
+  return NaN;
+}
+
+export function markers(annotations, { xScale, height, latestX } = {}) {
+  if (!Array.isArray(annotations) || !annotations.length || !xScale || !finiteNumber(height) || height <= 0) return "";
+  const entries = [];
+  for (const ann of annotations) {
+    if (!ann) continue;
+    const key = xKey(ann.x);
+    const x = xScale.at(ann.x);
+    if (!Number.isFinite(key) || !Number.isFinite(x)) continue;
+    entries.push({ ann, x, key });
+  }
+  if (!entries.length) return "";
+  const target = latestX === undefined ? Math.max(...entries.map((entry) => entry.key)) : xKey(latestX);
+  let shown = 0;
+  let best = Infinity;
+  for (let i = 0; i < entries.length; i++) {
+    const distance = Math.abs(entries[i].key - target);
+    if (distance < best || (distance === best && entries[i].key > entries[shown].key)) {
+      best = distance;
+      shown = i;
+    }
+  }
+  let out = "";
+  for (let i = 0; i < entries.length; i++) {
+    const { ann, x } = entries[i];
+    const cls = i === shown ? "chart-marker shown" : "chart-marker";
+    out += `<g class="${cls}" tabindex="0"><line x1="${coord(x)}" y1="0" x2="${coord(x)}" y2="${coord(height)}" stroke="var(--pine)" stroke-opacity="0.5" stroke-width="1"/><path class="chart-marker-diamond" d="M ${coord(x)} 1 L ${coord(x + 3)} 4 L ${coord(x)} 7 L ${coord(x - 3)} 4 Z" fill="var(--pine)"/><text class="chart-marker-label" x="${coord(x + 6)}" y="12" fill="var(--ink)">${esc(ann.label)}</text><text class="chart-marker-detail" x="${coord(x + 6)}" y="24" fill="var(--muted)">${esc(ann.detail)}</text></g>`;
+  }
+  return out;
+}
+
+export function directLabels(labels, { height, minGap = 14, right } = {}) {
+  if (!Array.isArray(labels) || !labels.length || !finiteNumber(height) || height <= 0 || !finiteNumber(minGap) || minGap < 0) return "";
+  const valid = labels
+    .filter((label) => label && finiteNumber(label.y))
+    .map((label) => ({ name: label.name, colour: colourToken(label.colour), y: label.y }));
+  if (!valid.length) return "";
+  valid.sort((a, b) => a.y - b.y);
+  const ys = valid.map((label) => label.y);
+  for (let i = 1; i < ys.length; i++) ys[i] = Math.max(ys[i], ys[i - 1] + minGap);
+  const overflow = ys[ys.length - 1] - height;
+  if (overflow > 0) for (let i = 0; i < ys.length; i++) ys[i] -= overflow;
+  const underflow = -ys[0];
+  if (underflow > 0) for (let i = 0; i < ys.length; i++) ys[i] += underflow;
+  return valid
+    .map((label, i) => `<text class="chart-label chart-direct-label" x="${coord(right ?? 0)}" y="${coord(Math.min(height, Math.max(0, ys[i])))}" fill="${label.colour}" text-anchor="end">${esc(label.name)}</text>`)
+    .join("");
+}
