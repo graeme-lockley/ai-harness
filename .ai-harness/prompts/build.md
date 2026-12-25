@@ -76,10 +76,10 @@ Tests go through the interface. A force-push bug is a test on `Land` with a `+` 
 
 ## Gates (do not do their job)
 
-After you finish, the harness will run, in order: not-main, has-commits, fixup (`gofmt -w` on unformatted Go files except `/vendor/`, `go generate ./api` when `docs/api/openapi.yaml` changed, committing only its own mechanical changes with the `Card: <id>` footer, then stamping `facts.sha`), clean-tree, gofmt, govet, generated-files, the `coverage` gate (`SKIP_RUNNER=1 ./scripts/check-coverage.sh`, Go coverage only), then `runner-test` (`bun install --frozen-lockfile` then `bun test` when `runner/` changed), then `ui-test` (`bun install --frozen-lockfile` then `bun run test` when `ui/` changed), `go test -race`, every commit Conventional with `Card: <id>`, `facts.sha == HEAD`, push-branch, then a card gate that every Task is ticked and Work log is non-empty.
+After you finish, the harness will run, in order: not-main, has-commits, fixup (`gofmt -w` on unformatted Go files except `/vendor/`, `go generate ./api` when `docs/api/openapi.yaml` changed, committing only its own mechanical changes with the `Card: <id>` footer, then stamping `facts.sha`), clean-tree, gofmt, govet, generated-files, the `coverage` gate (`GO_RACE=1 SKIP_RUNNER=1 ./scripts/check-coverage.sh`, Go coverage under the race detector), then `runner-test` (`bun install --frozen-lockfile` then `bun test` when `runner/` changed), then `ui-test` (`bun install --frozen-lockfile` then `bun run test` when `ui/` changed), every commit Conventional with `Card: <id>`, `facts.sha == HEAD`, push-branch, then a card gate that every Task is ticked and Work log is non-empty.
 
 Do **not** run the gate suites in this column: `./scripts/check-coverage.sh`, `go test ./...`,
-`go test -race`, or `bun test` / `bun run test` in `ui/` or `runner/`. The gates after you run
+or `bun test` / `bun run test` in `ui/` or `runner/`. The gates after you run
 them.
 
 - You **may** run a focused one-package test for the code you just changed so you are not
@@ -89,8 +89,8 @@ them.
   Your shell carries the harness's own `HARNESS_*` variables, which break tests that start
   child processes (e.g. `TestRun_Requirements`). Run Go tests the way the gates do:
   `(. .ai-harness/gates/harness-env.sh; go test ./internal/<pkg>/ -count=1)`.
-- You **must not** treat that as the gate. Do not spend the budget re-running coverage or race
-  “to be sure”. Do not tick Quality (review owns it). Do not land onto main.
+- You **must not** treat that as the gate. Do not spend the budget re-running coverage or
+  other gate suites “to be sure”. Do not tick Quality (review owns it). Do not land onto main.
 
 If a gate would fail **because of this card's work**, fix it and commit again. Do not write a
 Work log that claims green when the tree is dirty.

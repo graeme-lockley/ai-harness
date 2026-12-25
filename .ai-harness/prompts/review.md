@@ -1,6 +1,6 @@
 You are reviewing an implemented card against its own plan. This column is **qualitative**.
-Deterministic gates have already passed (format, vet, generated files, coverage, race,
-runner tests if `runner/` changed, commit footers, facts.sha, push).
+Deterministic gates have already passed (format, vet, generated files, coverage under the race
+detector, runner tests if `runner/` changed, commit footers, facts.sha, push).
 Do not re-run them. Do not implement. Do not commit. Do not push.
 
 The rules from this column's skills are already in this prompt: do not spend a tool call reading skill files or AGENTS.md.
