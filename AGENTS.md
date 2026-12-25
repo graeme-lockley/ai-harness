@@ -4,8 +4,9 @@ Read [`docs/codebase-map.md`](docs/codebase-map.md) before exploring the code: i
 per package and module, the common recipes, and the traps. Update it in the same commit when
 you add, move or remove a package or module.
 
-Pi skills for this repo live in [`.pi/skills/`](.pi/skills/). Load them by reading the
-matching `SKILL.md` (RPC runs pass `--approve` so Pi can also auto-discover them):
+Pi skills for this repo live in [`.pi/skills/`](.pi/skills/). Pi auto-discovers them in every
+agent run because the runner passes `--approve`, which trusts the workspace's `.pi/skills/`
+and `AGENTS.md`, so column prompts carry their own rules and do not tell an agent to read a skill file as a startup step. Session agents and humans read the matching `SKILL.md`:
 
 | Skill | When |
 |---|---|

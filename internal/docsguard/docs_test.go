@@ -587,6 +587,17 @@ func TestReviewPromptCarriesSpecSpine(t *testing.T) {
 	}
 }
 
+func TestAgentsDescribesSkillAutoDiscovery(t *testing.T) {
+	const rel = "AGENTS.md"
+	assertContains(t, rel,
+		"auto-discovers",
+		"--approve",
+		"column prompts carry their own rules",
+		"do not tell an agent to read a skill file as a startup step",
+	)
+	assertAbsent(t, rel, "Load them by reading")
+}
+
 func TestAgentsListsSessionSkill(t *testing.T) {
 	assertContains(t, "AGENTS.md", "harness-session")
 }
