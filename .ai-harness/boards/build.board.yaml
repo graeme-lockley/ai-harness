@@ -193,8 +193,7 @@ columns:
       prompt: .ai-harness/prompts/review.md
       budget: 20m
       escalation:
-        - { attempts: 1, model: fast, description: "One attempt on the fast model: review cannot change the branch, so a retry sees the same diff." }
-        - { attempts: 1, model: reasoning, description: "One reasoning attempt for a fresh read of the same diff." }
+        - { attempts: 1, model: reasoning, description: "One attempt on the reasoning model: review cannot change the branch, so a retry sees the same diff." }
     rework: { column: build, limit: 2 }
     gates:
       - id: conflict-free

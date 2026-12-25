@@ -177,10 +177,13 @@ func TestBuildBoardDescribesEveryRule(t *testing.T) {
 	for _, c := range b.Columns {
 		byID[c.ID] = c
 	}
-	const reviewComment = "One attempt on the fast model: review cannot change the branch, so a retry sees the same diff."
+	const reviewComment = "One attempt on the reasoning model: review cannot change the branch, so a retry sees the same diff."
 	review := byID["review"]
-	if review.Action == nil || len(review.Action.Escalation) == 0 || review.Action.Escalation[0].Description != reviewComment {
+	if review.Action == nil || len(review.Action.Escalation) != 1 || review.Action.Escalation[0].Description != reviewComment {
 		t.Errorf("review escalation rung does not carry the moved comment: %+v", review.Action)
+	}
+	if review.Action != nil && (len(review.Action.Escalation) != 1 || review.Action.Escalation[0].Model != "reasoning") {
+		t.Errorf("review escalation must have exactly one reasoning rung: %+v", review.Action)
 	}
 	const prComment = "Open the PR with the plan's Conventional pr_title. Land fast-forwards main to the PR's head, so GitHub marks it merged; nobody merges it by hand."
 	if byID["pr"].Description != prComment {
