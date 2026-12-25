@@ -24,6 +24,10 @@ import {
 import { displayName } from "./column";
 import { cfdSeries } from "./cfd";
 import { esc } from "./html";
+import { burnupHTML } from "./burnup";
+import { cycleHeadline, cycleSectionHTML, cycleSpark } from "./cycletime";
+import { flowSVG } from "./flow";
+import { retriesHeadlines, retriesSectionHTML, retriesSpark } from "./retries";
 
 export const RANGES = Object.freeze([
   Object.freeze({ id: "7d", days: 7, label: "7d" }),
@@ -295,32 +299,67 @@ export function throughputSeries(history, range, calendar = localCalendar, { buc
   return { bucket: mode, buckets, total, n: total };
 }
 
-const PENDING_CELLS = Object.freeze([
-  Object.freeze({ key: "p50", label: "p50 delivery time", value: "—", pending: true }),
-  Object.freeze({ key: "retries", label: "Retries per card", value: "—", pending: true }),
-  Object.freeze({ key: "rework", label: "Rework rate", value: "—", pending: true }),
-]);
-
 function deltaCell(n, prevN, compare) {
-  if (!compare) return { delta: null, text: "", better: null };
+  if (!compare) return { delta: null, deltaText: "", text: "", better: null };
   const delta = n - prevN;
-  if (delta === 0) return { delta: 0, text: "no change", better: null };
+  if (delta === 0) return { delta: 0, deltaText: "no change", text: "no change", better: null };
+  const text = `${delta > 0 ? "↑" : "↓"} ${formatCount(Math.abs(delta))} vs previous`;
+  return { delta, deltaText: text, text, better: delta > 0 };
+}
+
+function pendingCell(key, label) {
+  return { key, label, n: null, value: "—", spark: [], delta: null, deltaText: "", text: "", better: null, pending: true };
+}
+
+function metricCell(key, label, stats, spark) {
   return {
-    delta,
-    text: `${delta > 0 ? "↑" : "↓"} ${formatCount(Math.abs(delta))} vs previous`,
-    better: delta > 0,
+    key,
+    label,
+    n: stats.n,
+    value: stats.display,
+    spark: Array.isArray(spark) ? spark : [],
+    delta: stats.delta,
+    deltaText: stats.deltaText,
+    text: stats.deltaText,
+    better: stats.better,
+    pending: false,
   };
 }
 
-// headlineModel lays out the four fixed headline cells. Throughput is computed from the
-// current range and, when compare is on, carries the previous range's own count.
-export function headlineModel({ throughput, previous = null, compare = false, smallN = 5 } = {}) {
+// headlineModel lays out the four fixed headline cells: throughput from the range buckets,
+// p50 delivery from the cycle-time input and retries/rework from the retries input, each with
+// n on the label line and a sparkline of the same metric at bucket resolution.
+export function headlineModel({ throughput, previous = null, compare = false, smallN = 5, retries = null, cycle = null } = {}) {
   const series = throughput || { buckets: [], total: 0, n: 0 };
   const n = series.n ?? series.total ?? 0;
   const prevN = previous?.n ?? previous?.total ?? 0;
   const delta = deltaCell(n, prevN, !!compare);
   const empty = n === 0;
   const small = n < smallN;
+  const hasCycle = !!cycle && typeof cycle === "object";
+  const hasRetries = !!retries && typeof retries === "object";
+  const cycleStats = hasCycle ? cycleHeadline(cycle) : null;
+  const retryStats = hasRetries ? retriesHeadlines(retries) : null;
+  const cells = [
+    {
+      key: "throughput",
+      label: "Throughput",
+      n,
+      value: formatCount(n),
+      pending: false,
+      spark: (series.buckets || []).map((b) => b.count),
+      ...delta,
+    },
+    cycleStats
+      ? metricCell("p50", "p50 delivery", cycleStats, cycleSpark(cycle).values)
+      : pendingCell("p50", "p50 delivery"),
+    retryStats
+      ? metricCell("retries", "Retries per card", retryStats.retries, retriesSpark(retries, "retries").values)
+      : pendingCell("retries", "Retries per card"),
+    retryStats
+      ? metricCell("rework", "Rework rate", retryStats.rework, retriesSpark(retries, "rework").values)
+      : pendingCell("rework", "Rework rate"),
+  ];
   return {
     n,
     prevN,
@@ -329,17 +368,7 @@ export function headlineModel({ throughput, previous = null, compare = false, sm
     small,
     note: empty ? "No cards closed in this range" : `n = ${n}`,
     trend: small ? null : `${formatCount(Math.round(n))} cards closed`,
-    cells: [
-      {
-        key: "throughput",
-        label: "Throughput",
-        value: formatCount(n),
-        pending: false,
-        spark: (series.buckets || []).map((b) => b.count),
-        ...delta,
-      },
-      ...PENDING_CELLS.map((cell) => ({ ...cell })),
-    ],
+    cells,
   };
 }
 
@@ -585,9 +614,10 @@ export function headlineStripHTML(model) {
     .map((cell) =>
       headlineHTML({
         label: cell.label,
+        n: cell.n ?? null,
         value: cell.value,
         spark: cell.spark,
-        delta: cell.delta == null ? "" : cell.text,
+        delta: cell.deltaText == null ? cell.text || "" : cell.deltaText,
         deltaBetter: cell.better,
         pending: cell.pending,
       }),
@@ -609,6 +639,11 @@ export function reportPageModel({
   loading = false,
   error = "",
   smallN = 5,
+  clock = "lead",
+  retries = null,
+  cycle = null,
+  flow = null,
+  burnupCards = null,
 } = {}) {
   const cal = calendar || localCalendar;
   const prefsNorm = normalizeReportPrefs(prefs);
@@ -624,6 +659,8 @@ export function reportPageModel({
     previous: previousThroughput,
     compare,
     smallN,
+    retries,
+    cycle,
   });
   return {
     prefs: prefsNorm,
@@ -640,6 +677,11 @@ export function reportPageModel({
     previousThroughput,
     headline,
     smallN,
+    clock: clock === "delivery" ? "delivery" : "lead",
+    retries,
+    cycle,
+    flow,
+    burnupCards,
   };
 }
 
@@ -660,9 +702,15 @@ export function reportPageHTML(model, widths = null) {
     const compare = !!m.compare;
     const previousCfd = m.previousCfd || null;
     const previousThroughput = m.previousThroughput || null;
-    const cfdMeta = `n = ${cfd?.n ?? 0}${compare ? ` · prev n = ${previousCfd?.n ?? 0}` : ""}`;
-    const throughputMeta = `n = ${throughput?.n ?? 0}${compare ? ` · prev n = ${previousThroughput?.n ?? 0}` : ""}`;
-    content = `${headlineStripHTML(m.headline)}<section class="report-section" data-report-section="cfd"><div class="report-section-head"><h3 class="report-section-title">Cumulative flow</h3><span class="report-section-meta">${esc(cfdMeta)}</span></div>${cfdChartHTML(cfd, { compare, previous: previousCfd, label: range.label, width: map.cfd })}</section><section class="report-section" data-report-section="throughput"><div class="report-section-head"><h3 class="report-section-title">Throughput</h3><span class="report-section-meta">${esc(throughputMeta)}</span></div>${throughputChartHTML(throughput, { compare, previous: previousThroughput, label: range.label, smallN: m.smallN, width: map.throughput })}</section>`;
+    const flow = m.flow
+      ? `<section class="report-section report-flow" data-report-section="flow">${flowSVG(m.flow, map.flow ?? null)}</section>`
+      : "";
+    const retries = m.retries ? retriesSectionHTML(m.retries) : "";
+    const cycle = m.cycle ? cycleSectionHTML(m.cycle, { clock: m.clock || "lead", widths: map }, map) : "";
+    const burnup = m.burnup
+      ? `<section class="report-section" data-report-section="burnup">${burnupHTML(m.burnup, map.burnup ?? null)}</section>`
+      : "";
+    content = `${headlineStripHTML(m.headline)}${flow}<div class="report-grid-2 report-flow-pair"><section class="report-section" data-report-section="cfd">${cfdChartHTML(cfd, { compare, previous: previousCfd, label: range.label, width: map.cfd })}</section><section class="report-section" data-report-section="throughput">${throughputChartHTML(throughput, { compare, previous: previousThroughput, label: range.label, smallN: m.smallN, width: map.throughput })}</section></div>${retries}${cycle}${burnup}`;
   }
   return `<div class="report-body">${controls}${content}</div>`;
 }

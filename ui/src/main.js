@@ -48,9 +48,9 @@ import { contextFromMentions, mentionCandidates, mentionChipHTML, mentionToken, 
 import { harnessTouch, pulseClass, resolveTouch, touchesWithin } from "./pulse";
 import { crosshairHTML, seriesColour, tooltipHTML } from "./charts";
 import { adaptReport, changedChartWidths, loadReportPrefs, localCalendar, previousRange, rangeFor, reportPageHTML, reportPageModel, saveReportPrefs } from "./report";
-import { reportInputs, retriesHeadlines, retriesSectionHTML } from "./retries";
-import { cycleHeadline, cycleInputs, cycleSectionHTML } from "./cycletime";
-import { flowAnchor, flowModel, flowSVG } from "./flow";
+import { reportInputs, retriesByColumn, retriesCauseBarHTML } from "./retries";
+import { cycleInputs } from "./cycletime";
+import { flowAnchor, flowModel } from "./flow";
 import { burnupForecast, burnupHTML, burnupSeries, loadSelection, normalizeSelection, normalizeView, reportCards, saveSelection, selectCards } from "./burnup";
 
 // Card bodies are agent-written and agents read steerable repo content, so Mermaid is loaded
@@ -146,6 +146,9 @@ const state = {
     morphFrom: null,
     lastRequest: null,
     clock: "lead",
+    retryColumn: null,
+    retryHover: null,
+    causeColumn: null,
   },
   burnup: { ids: "", from: "", to: "", title: "" },
   burnupView: "burnup",
@@ -1325,6 +1328,9 @@ function freshReportState(project) {
     morphFrom: null,
     lastRequest: null,
     clock: "lead",
+    retryColumn: null,
+    retryHover: null,
+    causeColumn: null,
     widths: {},
   };
 }
@@ -1422,7 +1428,7 @@ function reportCycleInput(history, previousHistory, range, previousWindow, compa
   return cycleInputs(report, range, before);
 }
 
-function reportFlowInput(history, previousHistory, range, previousWindow, compare) {
+function reportFlowInput(history, previousHistory, range, previousWindow, compare, prepared = null) {
   const report = history?.raw || history;
   const before = compare && previousHistory ? { report: previousHistory.raw || previousHistory, range: previousWindow } : null;
   const events = Array.isArray(history?.events)
@@ -1437,59 +1443,17 @@ function reportFlowInput(history, previousHistory, range, previousWindow, compar
         fromSub: event.fromSub,
       }))
     : [];
+  const metrics = prepared
+    ? { retries: prepared.retries, cycle: prepared.cycle }
+    : { retries: reportInputs(report, range), cycle: cycleInputs(report, range) };
   return {
     columns: Array.isArray(history?.columns) ? history.columns : [],
     events,
-    metrics: { retries: reportInputs(report, range), cycle: cycleInputs(report, range) },
+    metrics,
     compare: before
       ? { retries: reportInputs(before.report, before.range), cycle: cycleInputs(before.report, before.range) }
       : null,
   };
-}
-
-function withReportHeadlines(view) {
-  if (!view || view.loading || view.error) return view;
-  if (!view.headline || !Array.isArray(view.headline.cells)) return view;
-  let cells = view.headline.cells;
-  if (view.cycle) {
-    const stats = cycleHeadline(view.cycle);
-    cells = cells.map((cell) =>
-      cell.key !== "p50"
-        ? cell
-        : {
-            ...cell,
-            value: stats.display,
-            pending: false,
-            spark: [],
-            delta: stats.suppressed ? stats.deltaText : stats.delta,
-            text: stats.deltaText,
-            better: stats.better,
-          },
-    );
-  }
-  if (view.retries) {
-    const headlines = retriesHeadlines(view.retries);
-    cells = cells.map((cell) => {
-      if (cell.key !== "retries" && cell.key !== "rework") return cell;
-      const stats = headlines[cell.key];
-      if (!stats) return cell;
-      return {
-        ...cell,
-        value: stats.display,
-        pending: false,
-        spark: [],
-        delta: stats.suppressed ? stats.deltaText : stats.delta,
-        text: stats.deltaText,
-        better: stats.better,
-      };
-    });
-  }
-  return { ...view, headline: { ...view.headline, cells } };
-}
-
-function appendReportSection(html, section) {
-  const end = html.lastIndexOf("</div>");
-  return end >= 0 ? `${html.slice(0, end)}${section}${html.slice(end)}` : `${html}${section}`;
 }
 
 function reportBurnupRange(view) {
@@ -1508,12 +1472,6 @@ function burnupViewData(view) {
   const series = burnupSeries(cards, selection, reportBurnupRange(view));
   const days = series.days;
   return { days, forecast: burnupForecast(days), selection, match, view: state.burnupView };
-}
-
-function burnupSectionHTML(view, widths = null) {
-  const data = burnupViewData(view);
-  const width = widths && typeof widths === "object" ? widths.burnup : widths;
-  return `<section class="report-section" data-report-section="burnup"><div class="report-section-head"><h3 class="report-section-title">Burn-up</h3><span class="report-section-meta">Selected cards by UTC day</span></div>${burnupHTML(data, width ?? null)}</section>`;
 }
 
 function paintBurnupParts() {
@@ -1535,35 +1493,23 @@ function paintBurnupParts() {
       if (!child.classList.contains("burnup-field")) editor.appendChild(child);
     }
   }
-  const toggle = root.querySelector(".burnup-toggle");
+  const controls = root.querySelector(".burnup-controls");
+  for (const old of [...root.querySelectorAll(".burnup-toggle, .burnup-chart, .burnup-hint")]) old.remove();
   const nextToggle = next.querySelector(".burnup-toggle");
-  if (toggle && nextToggle) toggle.replaceWith(nextToggle);
-  const chart = root.querySelector(".burnup-chart");
+  if (controls && nextToggle) controls.appendChild(nextToggle);
   const nextChart = next.querySelector(".burnup-chart");
-  if (chart && nextChart) chart.replaceWith(nextChart);
+  if (nextChart) root.appendChild(nextChart);
+  const nextHint = next.querySelector(".burnup-hint");
+  if (nextHint) root.appendChild(nextHint);
   observeReportCharts();
 }
 
 function reportHTMLWithSections(view, clock = "lead", widths = null) {
-  const prepared = withReportHeadlines(view);
   const widthMap = widths && typeof widths === "object" ? widths : null;
-  let html = reportPageHTML(prepared, widthMap);
-  if (prepared.flow && !prepared.loading && !prepared.error) {
-    html = appendReportSection(
-      html,
-      `<section class="report-section" data-report-section="flow"><div class="report-section-head"><h3 class="report-section-title">Board flow</h3><span class="report-section-meta">Forward moves and rework by board column</span></div>${flowSVG(prepared.flow, widthMap?.flow ?? null)}</section>`,
-    );
+  if (view && !view.loading && !view.error) {
+    return reportPageHTML({ ...view, clock, burnup: burnupViewData(view) }, widthMap);
   }
-  if (prepared.retries && !prepared.loading && !prepared.error) {
-    html = appendReportSection(html, retriesSectionHTML(prepared.retries, widthMap));
-  }
-  if (prepared.cycle && !prepared.loading && !prepared.error) {
-    html = appendReportSection(html, cycleSectionHTML(prepared.cycle, { clock, widths: widthMap }, widthMap));
-  }
-  if (prepared.burnupCards && !prepared.loading && !prepared.error) {
-    html = appendReportSection(html, burnupSectionHTML(prepared, widthMap));
-  }
-  return html;
+  return reportPageHTML(view, widthMap);
 }
 
 async function fetchReportHistory(range) {
@@ -1631,11 +1577,48 @@ function observeReportCharts() {
   for (const el of root.querySelectorAll("[data-chart-measure]")) reportResizeObserver.observe(el);
 }
 
+function retriesDefaultColumn(view) {
+  const columns = view && view.retries ? retriesByColumn(view.retries) : [];
+  if (!columns.length) return null;
+  return columns.reduce((best, col) => (col.totals.rate > best.totals.rate ? col : best), columns[0]).column;
+}
+
+function syncRetryColumn(view) {
+  if (!state.report.retryColumn) return;
+  const columns = view && view.retries ? retriesByColumn(view.retries) : [];
+  if (!columns.some((col) => col.column === state.report.retryColumn)) state.report.retryColumn = null;
+}
+
+function showRetriesCause(id = null) {
+  const view = state.report.view;
+  if (!view || !view.retries) return;
+  const chosen = id || state.report.retryColumn || retriesDefaultColumn(view);
+  if (!chosen) return;
+  const root = $("report-view");
+  for (const series of root.querySelectorAll("[data-series-col]")) {
+    series.classList.toggle("selected", series.getAttribute("data-series-col") === chosen);
+  }
+  if (state.report.causeColumn === chosen) return;
+  const current = root.querySelector(".report-retries-cause");
+  const html = retriesCauseBarHTML(view.retries, chosen);
+  if (current && html) {
+    const holder = document.createElement("div");
+    holder.innerHTML = html;
+    const fresh = holder.firstElementChild;
+    if (fresh) current.replaceWith(fresh);
+  }
+  state.report.causeColumn = chosen;
+}
+
 function paintReport({ animate = false, from = null } = {}) {
   const el = $("report-content");
   const view = state.report.view || reportPageModel({ prefs: state.report.prefs, loading: true });
+  syncRetryColumn(view);
   const before = animate ? from || captureReportGeometry($("report-view")) : null;
   el.innerHTML = reportHTMLWithSections(view, state.report.clock, state.report.widths);
+  state.report.causeColumn = null;
+  state.report.retryHover = null;
+  if (!view.loading && !view.error && view.retries) showRetriesCause(state.report.retryColumn || null);
   if (before) animateReportGeometry($("report-view"), before);
   observeReportCharts();
 }
@@ -1661,6 +1644,9 @@ async function loadReportModel(rep, seq, key, prefs, now, requestRange, force) {
         rep.histories.set(prevKey, previousHistory);
       }
     }
+    const retries = reportHistoryInput(history, previousHistory, resolvedRange, previousWindow, prefs.compare);
+    const cycle = reportCycleInput(history, previousHistory, resolvedRange, previousWindow, prefs.compare);
+    const flow = flowModel(reportFlowInput(history, previousHistory, resolvedRange, previousWindow, prefs.compare, { retries, cycle }));
     const model = reportPageModel({
       prefs,
       history,
@@ -1670,11 +1656,12 @@ async function loadReportModel(rep, seq, key, prefs, now, requestRange, force) {
       now,
       loading: false,
       error: "",
+      clock: state.report.clock,
+      retries,
+      cycle,
+      flow,
+      burnupCards: history.burnupCards || [],
     });
-    model.retries = reportHistoryInput(history, previousHistory, resolvedRange, previousWindow, prefs.compare);
-    model.cycle = reportCycleInput(history, previousHistory, resolvedRange, previousWindow, prefs.compare);
-    model.flow = flowModel(reportFlowInput(history, previousHistory, resolvedRange, previousWindow, prefs.compare));
-    model.burnupCards = history.burnupCards || [];
     rep.cache.set(key, model);
     rep.key = key;
     rep.range = resolvedRange;
@@ -1929,6 +1916,16 @@ $("report-view").addEventListener("click", (e) => {
     focusReportColumn(flowNode.getAttribute("data-flow-col") || "");
     return;
   }
+  const retrySeries = e.target.closest("[data-series-col]");
+  if (retrySeries) {
+    const id = retrySeries.getAttribute("data-series-col") || "";
+    if (id) {
+      state.report.retryColumn = id;
+      state.report.retryHover = null;
+      showRetriesCause(id);
+    }
+    return;
+  }
   const point = e.target.closest("[data-card]");
   if (point) {
     const id = point.getAttribute("data-card") || point.getAttribute("data-card-id") || "";
@@ -1971,13 +1968,38 @@ $("report-view").addEventListener("input", onReportCustomInput);
 $("report-view").addEventListener("change", onReportCustomInput);
 $("report-view").addEventListener("input", onBurnupInput);
 $("report-view").addEventListener("change", onBurnupInput);
+function onReportRetryPointer(e) {
+  const series = e.target && e.target.closest ? e.target.closest("[data-series-col]") : null;
+  if (series) {
+    const id = series.getAttribute("data-series-col") || "";
+    if (id) {
+      state.report.retryHover = id;
+      showRetriesCause(id);
+    }
+    return;
+  }
+  if (state.report.retryHover) {
+    state.report.retryHover = null;
+    showRetriesCause(state.report.retryColumn || null);
+  }
+}
+
+function leaveReportPointer() {
+  hideReportTooltip();
+  if (state.report.retryHover) {
+    state.report.retryHover = null;
+    showRetriesCause(state.report.retryColumn || null);
+  }
+}
+
 $("report-view").addEventListener("pointermove", (e) => {
   const plot = e.target.closest ? e.target.closest(".chart-plot") : null;
   if (plot) reportTooltipAt(plot, e.clientX, e.clientY);
   else hideReportTooltip();
+  onReportRetryPointer(e);
 });
-$("report-view").addEventListener("pointerleave", hideReportTooltip);
-$("report-view").addEventListener("mouseleave", hideReportTooltip);
+$("report-view").addEventListener("pointerleave", leaveReportPointer);
+$("report-view").addEventListener("mouseleave", leaveReportPointer);
 $("report-view").addEventListener("focusin", (e) => {
   const plot = e.target.closest ? e.target.closest(".chart-plot") : null;
   if (!plot) return;

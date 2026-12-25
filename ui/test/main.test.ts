@@ -2571,6 +2571,38 @@ describe("Report tab wiring", () => {
     };
   };
 
+  const retriesPayloadBody = (url: URL) => {
+    const from = Date.parse(url.searchParams.get("from")!);
+    const at = from + 60 * 60 * 1000;
+    const iso = (ms: number) => new Date(ms).toISOString();
+    const cards = Array.from({ length: 5 }, (_, i) => ({
+      id: `r${i}`,
+      title: `Retry ${i}`,
+      kind: "story",
+      estimate: "m",
+      priority: "normal",
+      column: "closed",
+      opening_column: "plan",
+      sub_column: "done",
+      created_at: iso(from),
+      events: [
+        { kind: "transition", at: iso(at + i * 1000), from: "plan", from_sub_column: "ready", to: "build", sub_column: "ready" },
+      ],
+      runs: [],
+    }));
+    cards[0].runs.push({ column: "build", step: "action", kind: "agent", attempt: 2, started_at: iso(at + 10000), outcome: "stuck" } as never);
+    cards[1].runs.push({ column: "review", step: "action", kind: "command", attempt: 2, started_at: iso(at + 11000), outcome: "failed" } as never);
+    cards[2].events.push({ kind: "rework", at: iso(at + 12000), column: "review", to: "build", count: 1 } as never);
+    return {
+      from: url.searchParams.get("from"),
+      to: url.searchParams.get("to"),
+      columns: ["build", "review", "closed"],
+      markers: [],
+      markers_error: "",
+      cards,
+    };
+  };
+
   test("clicking Report opens the Report tab and fetches the range once", async () => {
     await resetReport();
     await clickTab("report");
@@ -2740,45 +2772,31 @@ describe("Report tab wiring", () => {
 
   test("report tab renders the retries section and fills both headline numbers", async () => {
     await resetReport();
-    reportPayload = (url) => {
-      const from = Date.parse(url.searchParams.get("from")!);
-      const at = from + 60 * 60 * 1000;
-      const iso = (ms: number) => new Date(ms).toISOString();
-      const cards = Array.from({ length: 5 }, (_, i) => ({
-        id: `r${i}`,
-        title: `Retry ${i}`,
-        kind: "story",
-        estimate: "m",
-        priority: "normal",
-        column: "closed",
-        opening_column: "plan",
-        sub_column: "done",
-        created_at: iso(from),
-        events: [
-          { kind: "transition", at: iso(at + i * 1000), from: "plan", from_sub_column: "ready", to: "build", sub_column: "ready" },
-        ],
-        runs: [],
-      }));
-      cards[0].runs.push({ column: "build", step: "action", kind: "agent", attempt: 2, started_at: iso(at + 10000), outcome: "stuck" } as never);
-      cards[1].runs.push({ column: "build", step: "action", kind: "command", attempt: 2, started_at: iso(at + 11000), outcome: "failed" } as never);
-      cards[2].events.push({ kind: "rework", at: iso(at + 12000), column: "review", to: "build", count: 1 } as never);
-      return {
-        from: url.searchParams.get("from"),
-        to: url.searchParams.get("to"),
-        columns: ["build", "review", "closed"],
-        markers: [],
-        markers_error: "",
-        cards,
-      };
-    };
+    reportPayload = retriesPayloadBody;
     await clickTab("report");
     rangeButton("7d").click();
     await settle();
     const tab = $("report-view");
     const section = tab.querySelector('[data-report-section="retries"]');
     expect(section).not.toBeNull();
+    expect(section!.querySelectorAll(".report-retries-chart .chart").length).toBe(1);
     expect(section!.querySelectorAll("[data-retry-column]").length).toBe(2);
     expect(section!.textContent).toContain("Retries by column");
+    const cause = () => section!.querySelector("[data-retries-cause]")!.textContent || "";
+    expect(cause()).toContain("Causes · Build");
+    const reviewSeries = section!.querySelector('[data-series-col="review"]') as Element;
+    const buildSeries = section!.querySelector('[data-series-col="build"]') as Element;
+    reviewSeries.dispatchEvent(new MouseEvent("pointermove", { bubbles: true }));
+    expect(cause()).toContain("Causes · Review");
+    expect(reviewSeries.classList.contains("selected")).toBe(true);
+    tab.dispatchEvent(new MouseEvent("mouseleave", { bubbles: true }));
+    expect(cause()).toContain("Causes · Build");
+    reviewSeries.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(cause()).toContain("Causes · Review");
+    tab.dispatchEvent(new MouseEvent("mouseleave", { bubbles: true }));
+    expect(cause()).toContain("Causes · Review");
+    buildSeries.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(cause()).toContain("Causes · Build");
     const headlines = [...tab.querySelectorAll(".headline")].map((el) => el.textContent || "");
     const retries = headlines.find((text) => text.includes("Retries per card"))!;
     const rework = headlines.find((text) => text.includes("Rework rate"))!;
@@ -2793,10 +2811,46 @@ describe("Report tab wiring", () => {
     const compare = $("report-view").querySelector("[data-retries-compare]");
     expect(compare).not.toBeNull();
     expect(compare!.textContent).toContain("Compare with previous period");
-    expect(compare!.textContent).toContain("0.6 (n=5)");
+    expect(compare!.textContent).toContain("0.4 (n=5)");
+    expect(compare!.textContent).toContain("0 (n=0)");
     const compared = [...$("report-view").querySelectorAll(".headline")].map((el) => el.textContent || "");
     expect(compared.find((text) => text.includes("Retries per card"))).toContain("no change");
     expect(compared.find((text) => text.includes("Rework rate"))).toContain("no change");
+  });
+
+  test("hovering or selecting a retries series updates the cause bar and leaving restores the selected column", async () => {
+    await resetReport();
+    reportPayload = retriesPayloadBody;
+    await clickTab("report");
+    rangeButton("7d").click();
+    await settle();
+    const tab = $("report-view");
+    const section = tab.querySelector('[data-report-section="retries"]') as HTMLElement;
+    const cause = () => section.querySelector("[data-retries-cause]")!.textContent || "";
+    const build = section.querySelector('[data-series-col="build"]') as Element;
+    const review = section.querySelector('[data-series-col="review"]') as Element;
+    expect(cause()).toContain("Causes · Build");
+
+    review.dispatchEvent(new MouseEvent("pointermove", { bubbles: true }));
+    expect(cause()).toContain("Causes · Review");
+    expect(review.classList.contains("selected")).toBe(true);
+    expect(build.classList.contains("selected")).toBe(false);
+    review.dispatchEvent(new MouseEvent("pointermove", { bubbles: true }));
+    expect(cause()).toContain("Causes · Review");
+    section.dispatchEvent(new MouseEvent("pointermove", { bubbles: true }));
+    expect(cause()).toContain("Causes · Build");
+
+    review.dispatchEvent(new MouseEvent("pointermove", { bubbles: true }));
+    tab.dispatchEvent(new MouseEvent("pointerleave", { bubbles: true }));
+    expect(cause()).toContain("Causes · Build");
+
+    review.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(cause()).toContain("Causes · Review");
+    expect(section.querySelector('[data-series-col="review"]')!.classList.contains("selected")).toBe(true);
+    tab.dispatchEvent(new MouseEvent("mouseleave", { bubbles: true }));
+    expect(cause()).toContain("Causes · Review");
+    build.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(cause()).toContain("Causes · Build");
   });
 
   test("Report burn-up toggle swaps series without changing scales and persists selection per project", async () => {
@@ -2890,12 +2944,93 @@ describe("Report tab wiring", () => {
     expect(tab.querySelector(".burnup-chart")!.textContent).toContain("Burn-down: 0 remaining");
     expect(reportRequests).toHaveLength(1);
 
+    idsInput.value = "zzzz";
+    idsInput.setSelectionRange(2, 2);
+    idsInput.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(document.activeElement).toBe(idsInput);
+    expect(idsInput.selectionStart).toBe(2);
+    expect(tab.querySelector(".burnup-chart")).toBeNull();
+    expect(tab.querySelector(".burnup-toggle")).toBeNull();
+    expect(tab.querySelector(".burnup-hint")!.textContent).toContain("Select cards to draw a burn-up.");
+    expect(tab.querySelector(".burnup-warn")!.textContent).toContain("unknown: zzzz");
+    expect(reportRequests).toHaveLength(1);
+
+    idsInput.value = "abcdef01 zzzz";
+    idsInput.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(document.activeElement).toBe(idsInput);
+    expect(tab.querySelector(".burnup-chart")!.textContent).toContain("Burn-down: 0 remaining");
+    expect(tab.querySelector(".burnup-hint")).toBeNull();
+    expect(reportRequests).toHaveLength(1);
+
     select.value = "0";
     select.dispatchEvent(new Event("change"));
     await settle();
     await clickTab("report");
     expect((tab.querySelector("[data-burnup-ids]") as HTMLInputElement).value).toBe("abcdef01 zzzz");
     expect(tab.querySelector(".burnup-warn")!.textContent).toContain("unknown: zzzz");
+    localStorage.removeItem(`harness:burnup:${PROJECT}`);
+  });
+
+  test("burn-up reveals the chart when the selection matches and hides it when cleared without losing input focus", async () => {
+    localStorage.removeItem(`harness:burnup:${PROJECT}`);
+    localStorage.removeItem(`harness:report:${PROJECT}`);
+    localStorage.setItem(`harness:burnup:${PROJECT}`, JSON.stringify({ ids: "abcdef01", from: "", to: "", title: "" }));
+    reportFailure = null;
+    reportRequests.length = 0;
+    reportPayload = (url) => {
+      const from = url.searchParams.get("from")!;
+      const toMs = Date.parse(url.searchParams.get("to")!);
+      const closedAt = new Date(toMs - 60 * 60 * 1000).toISOString();
+      return {
+        from,
+        to: url.searchParams.get("to"),
+        columns: ["plan", "build", "closed"],
+        markers: [],
+        markers_error: "",
+        cards: [
+          {
+            id: "abcdef01",
+            title: "Focus card",
+            kind: "story",
+            estimate: "m",
+            priority: "normal",
+            column: "closed",
+            opening_column: "plan",
+            sub_column: "done",
+            created_at: from,
+            events: [{ kind: "transition", at: closedAt, from: "plan", from_sub_column: "", to: "closed", sub_column: "done" }],
+            runs: [],
+          },
+        ],
+      };
+    };
+    const select = $("board-select") as HTMLSelectElement;
+    select.value = "0";
+    select.dispatchEvent(new Event("change"));
+    await settle();
+    await clickTab("report");
+    const tab = $("report-view");
+    expect(tab.querySelector(".burnup-chart")).not.toBeNull();
+
+    const idsInput = tab.querySelector("[data-burnup-ids]") as HTMLInputElement;
+    idsInput.focus();
+    idsInput.value = "zzzz";
+    idsInput.setSelectionRange(2, 2);
+    idsInput.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(document.activeElement).toBe(idsInput);
+    expect(idsInput.selectionStart).toBe(2);
+    expect(tab.querySelector(".burnup-chart")).toBeNull();
+    expect(tab.querySelector(".burnup-toggle")).toBeNull();
+    expect(tab.querySelector(".burnup-hint")!.textContent).toContain("Select cards to draw a burn-up.");
+    expect(reportRequests).toHaveLength(1);
+
+    idsInput.value = "abcdef01";
+    idsInput.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(document.activeElement).toBe(idsInput);
+    expect(tab.querySelector(".burnup-chart")).not.toBeNull();
+    expect(tab.querySelector(".burnup-toggle")).not.toBeNull();
+    expect(tab.querySelector(".burnup-hint")).toBeNull();
+    expect(reportRequests).toHaveLength(1);
     localStorage.removeItem(`harness:burnup:${PROJECT}`);
   });
 
@@ -2911,7 +3046,7 @@ describe("Report tab wiring", () => {
     rangeButton("7d").click();
     await settle();
     const p50Cell = () =>
-      [...$("report-view").querySelectorAll(".headline")].find((el) => (el.textContent || "").includes("p50 delivery time"))!;
+      [...$("report-view").querySelectorAll(".headline")].find((el) => (el.textContent || "").includes("p50 delivery"))!;
     expect(p50Cell().textContent).toContain(`1\u2009h`);
     expect(p50Cell().textContent).toContain("n = 5");
     expect($("report-view").querySelectorAll(".headline-pending").length).toBe(0);
@@ -2951,7 +3086,18 @@ describe("Report tab wiring", () => {
 
   test("flow node click scrolls retries and time-per-column to the clicked column", async () => {
     await resetReport();
-    reportPayload = (url) => cyclePayloadBody(url, 1);
+    reportPayload = (url) => {
+      const body = cyclePayloadBody(url, 1);
+      body.cards[0].runs.push({
+        column: "build",
+        step: "action",
+        kind: "agent",
+        attempt: 2,
+        started_at: body.cards[0].events[0].at,
+        outcome: "stuck",
+      } as never);
+      return body;
+    };
     await clickTab("report");
     rangeButton("7d").click();
     await settle();

@@ -23,6 +23,9 @@ import {
   changedChartWidths,
 } from "../src/report";
 import { cfdSeries } from "../src/cfd";
+import { reportInputs } from "../src/retries";
+import { cycleInputs } from "../src/cycletime";
+import { flowModel } from "../src/flow";
 
 const memory = () => {
   const entries = new Map<string, string>();
@@ -391,6 +394,57 @@ describe("headline model", () => {
     expect(headlineModel().cells).toHaveLength(4);
     expect(headlineModel({ throughput: { buckets: [{ count: 1 }], total: 1 }, previous: { total: 2 } }).prevN).toBe(2);
   });
+
+  test("headline strip gives all four tiles a sparkline and n in the label line", () => {
+    const now = local(2026, 12, 5, 12);
+    const range = rangeFor({ range: "7d" }, now);
+    const raw = {
+      columns: [
+        { id: "plan", title: "Plan", action: "human" },
+        { id: "build", title: "Build", action: "agent" },
+      ],
+      cards: [
+        {
+          id: "c1",
+          title: "One",
+          estimate: "s",
+          events: [
+            { kind: "transition", at: isoLocal(2026, 12, 2, 9), from: "draft", to: "plan", sub_column: "ready" },
+            { kind: "rework", at: isoLocal(2026, 12, 2, 11), column: "build", to: "build" },
+            { kind: "transition", at: isoLocal(2026, 12, 3, 9), from: "plan", to: "build", sub_column: "ready" },
+            { kind: "transition", at: isoLocal(2026, 12, 3, 12), from: "release", to: "deps" },
+            { kind: "transition", at: isoLocal(2026, 12, 4, 9), from: "build", to: "closed" },
+          ],
+        },
+      ],
+    };
+    const retries = reportInputs(raw, range);
+    const cycle = cycleInputs(raw, range);
+    const base = throughputSeries({ events: [{ at: isoLocal(2026, 12, 4, 9), to: "closed", kind: "transition" }] }, range);
+    const h = headlineModel({ throughput: base, retries, cycle, previous: base, compare: true });
+    const byKey = Object.fromEntries(h.cells.map((cell: any) => [cell.key, cell]));
+    expect(byKey.p50.label).toBe("p50 delivery");
+    expect(byKey.p50.n).toBe(1);
+    expect(byKey.p50.value).not.toBe("—");
+    expect(byKey.p50.spark.length).toBeGreaterThan(0);
+    expect(byKey.p50.deltaText).toBe("");
+    expect(byKey.retries.label).toBe("Retries per card");
+    expect(byKey.retries.n).toBe(1);
+    expect(byKey.retries.value).toBe("1");
+    expect(byKey.retries.spark.length).toBeGreaterThan(0);
+    expect(byKey.retries.deltaText).toBe("");
+    expect(byKey.rework.value).toBe("100%");
+    expect(byKey.rework.n).toBe(1);
+
+    const strip = headlineStripHTML(h);
+    expect(strip).toContain("Throughput · n = 1");
+    expect(strip).toContain("p50 delivery · n = 1");
+    expect(strip).toContain("Retries per card · n = 1");
+    expect(strip).toContain("Rework rate · n = 1");
+    expect((strip.match(/class="headline-spark"/g) || []).length).toBe(4);
+    expect(strip).not.toMatch(/class="headline-delta[^"]*">[^<]*n = /);
+    expect(strip).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/);
+  });
 });
 
 describe("report markup", () => {
@@ -409,6 +463,39 @@ describe("report markup", () => {
     markers: [],
   });
   const range = rangeFor({ range: "7d" }, local(2026, 12, 5, 12));
+  const editorialFixture = () => {
+    const history = historyFor();
+    const prefs = { range: "7d", custom: null, compare: false };
+    const raw = {
+      columns: [
+        { id: "plan", title: "Plan", action: "human" },
+        { id: "build", title: "Build", action: "agent" },
+      ],
+      cards: [
+        {
+          id: "c1",
+          title: "One",
+          estimate: "s",
+          events: [
+            { kind: "transition", at: isoLocal(2026, 12, 2, 9), from: "draft", to: "plan", sub_column: "ready" },
+            { kind: "rework", at: isoLocal(2026, 12, 2, 11), column: "build", to: "build" },
+            { kind: "transition", at: isoLocal(2026, 12, 3, 9), from: "plan", to: "build", sub_column: "ready" },
+            { kind: "transition", at: isoLocal(2026, 12, 3, 12), from: "release", to: "deps" },
+            { kind: "transition", at: isoLocal(2026, 12, 4, 9), from: "build", to: "closed" },
+          ],
+        },
+      ],
+    };
+    const retries = reportInputs(raw, range);
+    const cycle = cycleInputs(raw, range);
+    const flow = flowModel({ columns: history.columns, events: history.events, metrics: { retries, cycle } });
+    const model = reportPageModel({ history, range, prefs, retries, cycle, flow, burnupCards: raw.cards, clock: "delivery" });
+    const page = reportPageHTML({
+      ...model,
+      burnup: { selection: { mode: "all" }, match: { matched: ["c1"] }, days: [] },
+    });
+    return { raw, retries, cycle, flow, model, page };
+  };
 
   test("chart markup draws through charts primitives and contains no colour literals", () => {
     const history = historyFor();
@@ -655,8 +742,9 @@ describe("report markup", () => {
     expect(page).toContain('data-report-custom="to" value="2026-12-05"');
     expect(page).toContain('class="report-headline"');
     expect((page.match(/class="headline(?: headline-pending)?"/g) || []).length).toBe(4);
-    expect(page).toContain('<h3 class="report-section-title">Cumulative flow</h3>');
-    expect(page).toContain('<h3 class="report-section-title">Throughput</h3>');
+    expect(page).not.toContain("report-section-head");
+    expect(page).not.toContain("report-section-title");
+    expect(page).toContain('class="report-grid-2 report-flow-pair"');
     expect(page).toContain('data-chart="cfd"');
     expect(page).toContain('data-chart="throughput"');
     expect(page).toContain("View as table");
@@ -684,6 +772,55 @@ describe("report markup", () => {
     expect(reportPageModel().headline.cells).toHaveLength(4);
     expect(reportPageModel({ prefs: { range: "7d", custom: null, compare: true } }).previousRange.preset).toBe("7d");
   });
+
+  test("reportPageHTML composes headline, flow, paired charts, retries, cycle time and burn-up in order", () => {
+    const { raw, retries, cycle, flow, model, page } = editorialFixture();
+    expect(model.clock).toBe("delivery");
+    expect(model.retries).toBe(retries);
+    expect(model.cycle).toBe(cycle);
+    expect(model.flow).toBe(flow);
+    expect(model.burnupCards).toEqual(raw.cards);
+    const order = [
+      'class="report-headline"',
+      'data-report-section="flow"',
+      'data-report-section="cfd"',
+      'data-report-section="throughput"',
+      'data-report-section="retries"',
+      'data-report-section="cycle-time"',
+      'data-report-section="burnup"',
+    ];
+    let at = -1;
+    for (const token of order) {
+      const next = page.indexOf(token);
+      expect(next).toBeGreaterThan(at);
+      at = next;
+    }
+    expect(page).toContain('class="report-grid-2 report-flow-pair"');
+    expect(page).toContain('class="report-grid-2 report-cycle-top"');
+    expect(page).toContain('<span class="report-section-label">Cycle time</span>');
+    expect((page.match(/class="report-section-label"/g) || []).length).toBe(1);
+    expect(page).not.toContain("retries-small-multiples");
+    expect(page).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\(/);
+  });
+
+  test("report page has exactly one chart title per chart and no duplicate or adjacent headings", () => {
+    const { page } = editorialFixture();
+    expect(page).not.toContain("report-section-head");
+    expect(page).not.toContain("report-section-title");
+    expect(page).not.toContain("report-section-meta");
+    expect(page).not.toContain("<h2");
+    expect(page).not.toContain("<h3");
+    const charts = page.match(/class="(?:chart(?: chart-empty)?|flow(?: flow-empty)?)"/g) || [];
+    const titles = [...page.matchAll(/class="(?:chart-title|report-section-label)"[^>]*>([^<]+)</g)].map((m) => m[1]);
+    expect(charts.length).toBeGreaterThanOrEqual(6);
+    expect(page.match(/class="chart-title"/g)?.length).toBe(charts.length);
+    expect(new Set(titles).size).toBe(titles.length);
+    const subtitles = [...page.matchAll(/class="chart-subtitle"[^>]*>([^<]+)</g)].map((m) => m[1]);
+    expect(subtitles.length).toBeGreaterThanOrEqual(4);
+    expect(new Set(subtitles).size).toBe(subtitles.length);
+    expect(page).not.toMatch(/class="report-section-label"[^>]*>[^<]*Board flow/);
+  });
+
 });
 
 describe("Report docs", () => {
