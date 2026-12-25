@@ -358,6 +358,36 @@ describe("retry model", () => {
     expect(none.retries).toMatchObject({ value: 0, n: 0, delta: null, beforeValue: null, deltaText: "n = 0" });
   });
 
+
+  test("the two headline numbers are filled with deltas or a suppressed marker", () => {
+    const currentRange = range(T0);
+    const beforeRange = range(T0 - 7 * DAY);
+    const currentCards = [];
+    for (let i = 0; i < 5; i++) currentCards.push(entryCard(`hc${i}`, T0 + HOUR, "build"));
+    addRetry(currentCards[0], "build", T0 + 2 * HOUR);
+    currentCards[1].events.push(ev("rework", T0 + 3 * HOUR, { column: "review", to: "build", count: 1 }));
+    const beforeCards = [];
+    for (let i = 0; i < 5; i++) beforeCards.push(entryCard(`hb${i}`, beforeRange.from + HOUR, "build"));
+    const filled = retriesHeadlines(
+      reportInputs(rawReport(currentRange, currentCards, { columns: ["build"] }), currentRange, {
+        report: rawReport(beforeRange, beforeCards, { columns: ["build"] }),
+        range: beforeRange,
+      }),
+    );
+    expect(filled.retries.delta).toBeCloseTo(0.4);
+    expect(filled.retries.deltaText).toBe("↑ 0.4 vs previous");
+    expect(filled.rework.delta).toBeCloseTo(0.2);
+    expect(filled.rework.deltaText).toBe("↑ 20% vs previous");
+    expect(filled.retries.suppressed).toBe(false);
+    expect(filled.rework.suppressed).toBe(false);
+
+    const suppressed = retriesHeadlines(
+      reportInputs(rawReport(currentRange, [entryCard("hs1", T0 + HOUR, "build")], { columns: ["build"] }), currentRange),
+    );
+    expect(suppressed.retries).toMatchObject({ delta: null, suppressed: true, deltaText: "n = 1" });
+    expect(suppressed.rework).toMatchObject({ delta: null, suppressed: true, deltaText: "n = 1" });
+  });
+
   test("keeps pre-migration-10 stuck runs in stuck and flags the approximation before 2026-12-23", () => {
     const preRange = { from: Date.UTC(2026, 11, 20), to: Date.UTC(2026, 11, 27), days: 7 };
     const preCard = card(
@@ -448,7 +478,7 @@ describe("retries markup", () => {
     expect(html.match(/<g class="chart-marker/g)).toBeNull();
   });
 
-  test("compares current and before rates with both n and suppresses ratios under 5 cards", () => {
+  test("compare shows the ratio and both n or suppresses it under 5 cards", () => {
     const html = retriesSectionHTML(viewInput());
     expect(html).toContain('data-retries-compare');
     expect(html).toContain("Compare with previous period");

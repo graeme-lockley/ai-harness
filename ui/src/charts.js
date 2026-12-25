@@ -631,7 +631,7 @@ export function headlineHTML({ label, value, spark, delta, deltaBetter, pending 
     if (/^[↑↓]/.test(text)) {
       arrow = text[0];
       deltaText = text.slice(1).trim();
-    } else if (text === "no change") {
+    } else if (text === "no change" || text.startsWith("n = ")) {
       arrow = "";
       deltaText = text;
     } else {

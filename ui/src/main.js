@@ -46,7 +46,8 @@ import { sessionModels, sessionSeatState, sessionViewModel, streamEntry } from "
 import { contextFromMentions, mentionCandidates, mentionChipHTML, mentionToken, parseMentions } from "./mentions";
 import { harnessTouch, pulseClass, resolveTouch, touchesWithin } from "./pulse";
 import { crosshairHTML, seriesColour, tooltipHTML } from "./charts";
-import { fetchReport, loadReportPrefs, localCalendar, previousRange, rangeFor, reportPageHTML, reportPageModel, saveReportPrefs } from "./report";
+import { adaptReport, loadReportPrefs, localCalendar, previousRange, rangeFor, reportPageHTML, reportPageModel, saveReportPrefs } from "./report";
+import { reportInputs, retriesHeadlines, retriesSectionHTML } from "./retries";
 
 // Card bodies are agent-written and agents read steerable repo content, so Mermaid is loaded
 // only when a card has a diagram, from the fixed /mermaid.js chunk configured with strict
@@ -1367,11 +1368,56 @@ function animateReportGeometry(el, before) {
   }
 }
 
+function reportHistoryInput(history, previousHistory, range, previousWindow, compare) {
+  const report = history?.raw || history;
+  const before = compare && previousHistory ? { report: previousHistory.raw || previousHistory, range: previousWindow } : null;
+  return reportInputs(report, range, before);
+}
+
+function withRetryHeadlines(view) {
+  if (!view || !view.retries || view.loading || view.error) return view;
+  if (!view.headline || !Array.isArray(view.headline.cells)) return view;
+  const headlines = retriesHeadlines(view.retries);
+  const cells = view.headline.cells.map((cell) => {
+    if (cell.key !== "retries" && cell.key !== "rework") return cell;
+    const stats = headlines[cell.key];
+    if (!stats) return cell;
+    return {
+      ...cell,
+      value: stats.display,
+      pending: false,
+      spark: [],
+      delta: stats.suppressed ? stats.deltaText : stats.delta,
+      text: stats.deltaText,
+      better: stats.better,
+    };
+  });
+  return { ...view, headline: { ...view.headline, cells } };
+}
+
+function reportHTMLWithRetries(view) {
+  const prepared = withRetryHeadlines(view);
+  let html = reportPageHTML(prepared);
+  if (prepared.retries && !prepared.loading && !prepared.error) {
+    const section = retriesSectionHTML(prepared.retries);
+    const end = html.lastIndexOf("</div>");
+    html = end >= 0 ? `${html.slice(0, end)}${section}${html.slice(end)}` : `${html}${section}`;
+  }
+  return html;
+}
+
+async function fetchReportHistory(range) {
+  const payload = await reportApi(state.project, state.board, range);
+  const history = adaptReport(payload, state.data);
+  history.raw = payload;
+  return history;
+}
+
 function paintReport({ animate = false, from = null } = {}) {
   const el = $("report-tab");
   const view = state.report.view || reportPageModel({ prefs: state.report.prefs, loading: true });
   const before = animate ? from || captureReportGeometry(el) : null;
-  el.innerHTML = reportPageHTML(view);
+  el.innerHTML = reportHTMLWithRetries(view);
   if (before) animateReportGeometry(el, before);
 }
 
@@ -1380,7 +1426,7 @@ async function loadReportModel(rep, seq, key, prefs, now, requestRange, force) {
     const historyKey = reportWindowKey(requestRange);
     let history = rep.histories.get(historyKey);
     if (!history || force) {
-      history = await fetchReport(state.project, state.board, requestRange, { api: reportApi, snapshot: state.data });
+      history = await fetchReportHistory(requestRange);
       if (rep !== state.report || seq !== rep.seq) return;
       rep.histories.set(historyKey, history);
     }
@@ -1391,7 +1437,7 @@ async function loadReportModel(rep, seq, key, prefs, now, requestRange, force) {
       const prevKey = reportWindowKey(previousWindow);
       previousHistory = rep.histories.get(prevKey) || null;
       if (!previousHistory || force) {
-        previousHistory = await fetchReport(state.project, state.board, previousWindow, { api: reportApi, snapshot: state.data });
+        previousHistory = await fetchReportHistory(previousWindow);
         if (rep !== state.report || seq !== rep.seq) return;
         rep.histories.set(prevKey, previousHistory);
       }
@@ -1406,6 +1452,7 @@ async function loadReportModel(rep, seq, key, prefs, now, requestRange, force) {
       loading: false,
       error: "",
     });
+    model.retries = reportHistoryInput(history, previousHistory, resolvedRange, previousWindow, prefs.compare);
     rep.cache.set(key, model);
     rep.key = key;
     rep.range = resolvedRange;

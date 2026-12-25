@@ -89,6 +89,7 @@ const BOARD = {
 const requests: string[] = [];
 const reportRequests: string[] = [];
 let reportFailure: string | null = null;
+let reportPayload: ((url: URL) => unknown) | null = null;
 const modelRequests: { path: string; method: string; body: unknown }[] = [];
 let healthModels = ["fast", "reasoning"];
 let modelFailure: string | null = null;
@@ -301,6 +302,7 @@ beforeAll(async () => {
         return Response.json({ error: { code: "report_failed", message: reportFailure } }, { status: 500 });
       }
       const url = new URL(path, "http://localhost:8742");
+      if (reportPayload) return Response.json(reportPayload(url));
       return Response.json({
         from: url.searchParams.get("from"),
         to: url.searchParams.get("to"),
@@ -2514,6 +2516,7 @@ describe("Report tab wiring", () => {
   const resetReport = async () => {
     localStorage.removeItem(`harness:report:${PROJECT}`);
     reportFailure = null;
+    reportPayload = null;
     reportRequests.length = 0;
     const select = $("board-select") as HTMLSelectElement;
     select.value = "0";
@@ -2538,6 +2541,68 @@ describe("Report tab wiring", () => {
     expect($("report-tab").querySelector(".report-headline")).not.toBeNull();
     expect($("report-tab").querySelector('[data-report-section="cfd"]')).not.toBeNull();
     expect($("report-tab").querySelector('[data-report-section="throughput"]')).not.toBeNull();
+    expect($("report-tab").querySelector('[data-report-section="retries"]')).not.toBeNull();
+  });
+
+  test("report tab renders the retries section and fills both headline numbers", async () => {
+    await resetReport();
+    reportPayload = (url) => {
+      const from = Date.parse(url.searchParams.get("from")!);
+      const at = from + 60 * 60 * 1000;
+      const iso = (ms: number) => new Date(ms).toISOString();
+      const cards = Array.from({ length: 5 }, (_, i) => ({
+        id: `r${i}`,
+        title: `Retry ${i}`,
+        kind: "story",
+        estimate: "m",
+        priority: "normal",
+        column: "closed",
+        opening_column: "plan",
+        sub_column: "done",
+        created_at: iso(from),
+        events: [
+          { kind: "transition", at: iso(at + i * 1000), from: "plan", from_sub_column: "ready", to: "build", sub_column: "ready" },
+        ],
+        runs: [],
+      }));
+      cards[0].runs.push({ column: "build", step: "action", kind: "agent", attempt: 2, started_at: iso(at + 10000), outcome: "stuck" } as never);
+      cards[1].runs.push({ column: "build", step: "action", kind: "command", attempt: 2, started_at: iso(at + 11000), outcome: "failed" } as never);
+      cards[2].events.push({ kind: "rework", at: iso(at + 12000), column: "review", to: "build", count: 1 } as never);
+      return {
+        from: url.searchParams.get("from"),
+        to: url.searchParams.get("to"),
+        columns: ["build", "review", "closed"],
+        markers: [],
+        markers_error: "",
+        cards,
+      };
+    };
+    await clickTab("report");
+    rangeButton("7d").click();
+    await settle();
+    const tab = $("report-tab");
+    const section = tab.querySelector('[data-report-section="retries"]');
+    expect(section).not.toBeNull();
+    expect(section!.querySelectorAll("[data-retry-column]").length).toBe(2);
+    expect(section!.textContent).toContain("Retries by column");
+    const headlines = [...tab.querySelectorAll(".headline")].map((el) => el.textContent || "");
+    const retries = headlines.find((text) => text.includes("Retries per card"))!;
+    const rework = headlines.find((text) => text.includes("Rework rate"))!;
+    expect(retries).toContain("0.6");
+    expect(retries).toContain("n = 5");
+    expect(rework).toContain("20%");
+    expect(rework).toContain("n = 5");
+    expect(tab.querySelectorAll(".headline-pending").length).toBe(1);
+
+    ($("report-tab").querySelector(".chart-range-compare") as HTMLElement).click();
+    await settle();
+    const compare = $("report-tab").querySelector("[data-retries-compare]");
+    expect(compare).not.toBeNull();
+    expect(compare!.textContent).toContain("Compare with previous period");
+    expect(compare!.textContent).toContain("0.6 (n=5)");
+    const compared = [...$("report-tab").querySelectorAll(".headline")].map((el) => el.textContent || "");
+    expect(compared.find((text) => text.includes("Retries per card"))).toContain("no change");
+    expect(compared.find((text) => text.includes("Rework rate"))).toContain("no change");
   });
 
   test("changing the range or compare refetches once, persists prefs and never refetches on resize", async () => {

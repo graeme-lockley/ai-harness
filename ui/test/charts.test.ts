@@ -650,6 +650,7 @@ describe("composition and interaction", () => {
     expect(headlineHTML({ label: "None", value: "0" })).toContain('class="headline"');
     expect(headlineHTML({ label: "None", value: "0" })).not.toContain("headline-delta");
     expect(headlineHTML({ label: "Array", value: "0", spark: [1, 2], delta: 0 })).toContain("↑ 0");
+    expect(headlineHTML({ label: "Retries", value: "0.4", spark: [], delta: "n = 3" })).toContain('<div class="headline-delta neutral">n = 3</div>');
     const pending = headlineHTML({ label: "p50", value: "—", pending: true });
     expect(pending).toContain('class="headline headline-pending"');
     expect(pending).not.toContain("headline-spark");
