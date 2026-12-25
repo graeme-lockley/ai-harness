@@ -127,9 +127,13 @@ two-word command name (hyphenate it as `harness-server`) — a docs guard reject
 3. Add a row here; coverage gate requires 100% lines and functions.
 
 ### Change a prompt or skill
-1. Edit the prompt/skill, then check `internal/docsguard` — it pins sentences in prompts,
-   skills, templates and design docs. Add text, do not reword pinned sentences.
-2. Run `go test ./internal/docsguard -count=1`.
+1. Column prompts under `.ai-harness/prompts` are self-contained: each carries the rules its
+   column's agent needs. `.pi/skills` stays the session and human reference.
+2. Edit the prompt/skill, then check `internal/docsguard/docs_test.go` — it pins shared
+   sentences in both the column prompt and its skill, plus templates and design docs. Add
+   text, do not reword pinned sentences; if a shared sentence must change, update both files
+   and the guard.
+3. Run `go test ./internal/docsguard -count=1`.
 
 ## Traps
 
