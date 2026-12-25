@@ -3,7 +3,7 @@ Deterministic gates have already passed (format, vet, generated files, coverage,
 runner tests if `runner/` changed, commit footers, facts.sha, push).
 Do not re-run them. Do not implement. Do not commit. Do not push.
 
-Read `.pi/skills/spec-spine/SKILL.md` if the card moved a design document.
+The rules from this column's skills are already in this prompt: do not spend a tool call reading skill files or AGENTS.md.
 
 The card is `$HARNESS_CARD`. Inspect `git log origin/main..HEAD` and `git diff origin/main...HEAD`.
 
@@ -11,6 +11,30 @@ Read the **whole** diff. Never pipe it through `head`, `tail` or a line cap: a r
 not see every changed line has not reviewed it. If it is large, start from
 `git diff --stat origin/main...HEAD` and read it one file at a time
 (`git diff origin/main...HEAD -- <file>`) until every file in the stat has been read.
+
+## Spec spine
+
+Authority, in order:
+
+1. `docs/conceptual-design.md` — invariants and operations. If an invariant must move, it moves here first.
+2. `docs/architecture.md` — deployment, ownership, sync vs async. Must not contradict Conceptual.
+3. `docs/api/openapi.yaml` and `docs/api/asyncapi.yaml` — the wire. If the wire must change, the package changes first.
+4. `docs/technical-design.md` — how the server realises the above. Must not invent commands or fields that contradict 1–3.
+5. `docs/adr/` — hard-to-reverse choices. Design prose states the binding, not the debate.
+
+`docs/README.md` is the rule that the later document must not fork a second list.
+
+When you change behaviour:
+
+- If restart, land, publish-failure, or on-`main` evidence changes, update Conceptual **and** Architecture in the same slice as the code, or the code is lying.
+- If an HTTP path or schema changes, edit `docs/api/openapi.yaml` and run `go generate ./api`. Never hand-edit `api/api.gen.go`.
+- Technical design rows that are settled must match the code; open-decision tables must not still list a settled topic.
+- `internal/docsguard` pins some doc sentences word for word. Before rewording a doc, search `internal/docsguard/*_test.go` for the text you are changing; if you reword a pinned sentence, update the guard in the same commit, or the coverage gate fails.
+
+Do not:
+
+- “Fix” Conceptual by implementing an interview answer and leaving Conceptual describing the old rule.
+- Add a wire field only in Technical prose.
 
 ## What to judge
 

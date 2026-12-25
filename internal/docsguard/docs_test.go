@@ -558,6 +558,35 @@ func TestBuildPromptCarriesItsSkillRules(t *testing.T) {
 	}
 }
 
+func TestReviewPromptCarriesSpecSpine(t *testing.T) {
+	const rel = ".ai-harness/prompts/review.md"
+	const skill = ".pi/skills/spec-spine/SKILL.md"
+	assertContains(t, rel,
+		"The rules from this column's skills are already in this prompt: do not spend a tool call reading skill files or AGENTS.md.",
+		"1. `docs/conceptual-design.md` — invariants and operations. If an invariant must move, it moves here first.",
+		"`docs/README.md` is the rule that the later document must not fork a second list.",
+		"If restart, land, publish-failure, or on-`main` evidence changes, update Conceptual **and** Architecture in the same slice as the code, or the code is lying.",
+		"If an HTTP path or schema changes, edit `docs/api/openapi.yaml` and run `go generate ./api`. Never hand-edit `api/api.gen.go`.",
+		"pins some doc sentences word for word",
+		"“Fix” Conceptual by implementing an interview answer and leaving Conceptual describing the old rule.",
+		"Add a wire field only in Technical prose.",
+	)
+	assertAbsent(t, rel, "Read `.pi/skills", "SKILL.md")
+	shared := []string{
+		"If an invariant must move, it moves here first.",
+		"`docs/README.md` is the rule that the later document must not fork a second list.",
+		"If restart, land, publish-failure, or on-`main` evidence changes, update Conceptual **and** Architecture in the same slice as the code, or the code is lying.",
+		"If an HTTP path or schema changes, edit `docs/api/openapi.yaml` and run `go generate ./api`. Never hand-edit `api/api.gen.go`.",
+		"Technical design rows that are settled must match the code; open-decision tables must not still list a settled topic.",
+		"`internal/docsguard` pins some doc sentences word for word.",
+		"“Fix” Conceptual by implementing an interview answer and leaving Conceptual describing the old rule.",
+		"Add a wire field only in Technical prose.",
+	}
+	for _, sentence := range shared {
+		assertContains(t, skill, sentence)
+	}
+}
+
 func TestAgentsListsSessionSkill(t *testing.T) {
 	assertContains(t, "AGENTS.md", "harness-session")
 }
