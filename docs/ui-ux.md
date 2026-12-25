@@ -808,8 +808,12 @@ the UI gate.
   arrow keys pan while `#navigator` has focus without moving card focus. The zoom
   control's map toggle and the palette's `Toggle navigator` row hide/show it,
   persisted per project in the same `harness:zoom:<project>` record as
-  `{"zoom": n, "navigator": {"visible": bool}}`; it hides itself when the whole
-  board is already visible.
+  `{"zoom": n, "navigator": {"visible": bool, "pinned": bool}}` (`pinned` is
+  written only when true). A default navigator auto-hides when the whole board
+  fits; an explicit show persists as `"pinned": true` and overrides auto-hide,
+  and an explicit hide stays hidden even when the board overflows. The toggle's
+  label and `aria-pressed` reflect what is actually on screen, so an auto-hidden
+  navigator reads **Show navigator**.
 - **Tabs, not panes.** Everything in the panel is a tab:
   - **Chat** — permanent, cannot be closed (only the panel can). One
     conversation per project (`/new` discards it). Streaming replies, Stop,
