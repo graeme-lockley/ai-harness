@@ -38,6 +38,25 @@ describe("hidden", () => {
   });
 });
 
+describe("report view", () => {
+  test("report view centres 1280px content on canvas with card charts", () => {
+    expect(decl(".report-view", "background")).toBe("var(--canvas)");
+    expect(decl(".report-view", "overflow")).toBe("auto");
+    expect(decl(".report-view", "flex")).toBe("1");
+    expect(decl(".report-page", "max-width")).toBe("1280px");
+    expect(decl(".report-page", "margin-inline")).toBe("auto");
+    expect(decl(".report-page", "padding")).toBe("var(--space-4)");
+    expect(decl(".report-section", "background")).toBe("var(--card)");
+    expect(decl(".report-chart", "background")).toBe("var(--card)");
+    expect(decl(".flow", "background")).toBe("var(--card)");
+    const shell = indexHTML.slice(indexHTML.indexOf('<div id="board-shell">'), indexHTML.indexOf('<aside id="panel"'));
+    expect(shell).toContain('<main id="board"><div id="board-canvas"></div></main>');
+    expect(shell).toContain('id="report-view"');
+    expect(shell).toContain('data-action="back-to-board"');
+    expect(indexHTML).not.toContain('id="report-tab"');
+  });
+});
+
 describe("tokens", () => {
   test("the linen-and-pine palette is declared once on :root", () => {
     const root = rules.get(":root")!;

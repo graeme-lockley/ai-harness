@@ -410,9 +410,12 @@ kbd { padding: 1px 6px; font: 12px ui-monospace, SFMono-Regular, Menlo, monospac
 .closed-filter-input { width: 100%; padding: 4px 6px; font: inherit; font-size: 12px; border: 1px solid var(--hairline); border-radius: var(--r-ctl); background: var(--canvas); color: var(--ink); }
 .closed-body { flex: 1; min-height: 0; overflow: auto; padding: var(--space-3); }
 
-/* ---------- report tab ---------- */
-.report-tab-view { position: relative; display: flex; flex-direction: column; height: 100%; overflow: auto; background: var(--card); }
-.report-body { padding: var(--space-4); }
+/* ---------- report view ---------- */
+.report-view { position: relative; flex: 1; min-width: 0; overflow: auto; background: var(--canvas); }
+.report-page { width: 100%; max-width: 1280px; margin-inline: auto; padding: var(--space-4); }
+.report-topbar { display: flex; align-items: center; gap: var(--space-3); margin: 0 0 var(--space-4); }
+.report-back { display: inline-flex; align-items: center; gap: var(--space-1); }
+.report-body { padding: 0; }
 
 /* ---------- files tab, tree, marks, changes, file tabs ---------- */
 .files-tab-view { display: flex; flex-direction: column; height: 100%; overflow: hidden; background: var(--card); }
@@ -729,7 +732,7 @@ kbd { padding: 1px 6px; font: 12px ui-monospace, SFMono-Regular, Menlo, monospac
 .burnup-table { border-collapse: collapse; width: 100%; font-size: 12px; font-variant-numeric: tabular-nums; }
 .burnup-table th, .burnup-table td { text-align: left; padding: 4px 8px 4px 0; border-bottom: 1px solid var(--hairline); }
 
-.report-section { margin: 0 0 48px; }
+.report-section { margin: 0 0 48px; background: var(--card); padding: var(--space-4); border-radius: var(--r-card); }
 .report-section:last-child { margin-bottom: 0; }
 .report-section-head { display: flex; align-items: baseline; gap: var(--space-3); margin: 0 0 var(--space-3); }
 .report-section-title { margin: 0; font-size: 15px; font-weight: 600; color: var(--ink); }
@@ -749,7 +752,7 @@ kbd { padding: 1px 6px; font: 12px ui-monospace, SFMono-Regular, Menlo, monospac
 .chart-scatter:focus-visible { outline: 2px solid var(--pine); outline-offset: 2px; }
 
 /* Board flow: ribbons, rework arcs and node marks. Hover dims the rest without JS. */
-.flow { margin: 0 0 48px; }
+.flow { margin: 0 0 48px; background: var(--card); }
 .flow-plot { display: block; width: 100%; height: auto; }
 .flow:hover .flow-ribbon, .flow:hover .flow-rework { opacity: .25; }
 .flow .flow-ribbon:hover, .flow .flow-rework:hover { opacity: 1; }

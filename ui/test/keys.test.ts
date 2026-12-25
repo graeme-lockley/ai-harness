@@ -9,7 +9,7 @@ describe("shortcutMap", () => {
     for (const entry of map) {
       for (const binding of entry.bindings) {
         const event = ev(binding.key, binding.mod ? { metaKey: true } : {});
-        expect(keyAction(event)).toBe(entry.action);
+        expect(keyAction(event, { mode: binding.mode || "board" })).toBe(entry.action);
       }
     }
   });
@@ -33,6 +33,7 @@ describe("shortcutMap", () => {
       "prev-column",
       "open",
       "escape",
+      "close-report",
       "toggle-panel",
       "new-card",
       "zoom-in",
@@ -75,6 +76,15 @@ describe("shortcutMap", () => {
 });
 
 describe("modes", () => {
+  test("report view maps Escape to close-report and the overlay advertises closing the report", () => {
+    expect(keyAction(ev("Escape"), { mode: "report" })).toBe("close-report");
+    expect(keyAction(ev("Escape"), { mode: "board" })).toBe("escape");
+    expect(keyAction(ev("j"), { mode: "report" })).toBe("next");
+    const html = shortcutHTML();
+    expect(html).toContain("Close report");
+    expect(html).toContain("Escape");
+  });
+
   test("edit and dialog modes suppress keys except Escape", () => {
     expect(keyAction(ev("j"), { mode: "edit" })).toBeNull();
     expect(keyAction(ev("n"), { mode: "dialog" })).toBeNull();

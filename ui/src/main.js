@@ -27,6 +27,7 @@ import { entryHTML, exitCodeText, logBodyClass, nearBottom } from "./transcript"
 import { icon } from "./icons";
 import { clampWidth, defaultPanel, loadPanel, savePanel } from "./panel";
 import { anchoredScroll, clampZoom, fitZoom, loadZoom, saveZoom, stepZoom, wheelZoom, zoomHTML } from "./zoom";
+import { defaultView, enterReport, leaveReport, loadView, saveView } from "./view";
 import { NAV_SIZE, clickScroll, contentBounds, defaultNavigator, dragScroll, loadNavigator, navigatorSVG, navigatorShown, navigatorToggleHTML, panBy, saveNavigator, toggledNavigator, viewportRect, wholeBoardVisible } from "./navigator";
 import { CLOSED_ID, REPORT_ID, closeTab as closeTabModel, openTab, panelTabs, reorderTabs, restoreTabs, tabKind, tabModel, tabStripHTML, tabsToIds, touchMru } from "./tabs";
 import { closedBodyHTML, closedCount, closedShellHTML } from "./closed";
@@ -74,6 +75,7 @@ const state = {
   boardWS: null,
   panel: defaultPanel(), // { open, width, tabIds, active }
   zoom: 1,
+  view: defaultView(), // { mode: "board" | "report", scroll: { left, top } }
   navigator: defaultNavigator(), // { visible, pinned }
   navigatorShown: false, // last painted toggle state
   tabs: new Map(), // card id -> per-tab state
@@ -217,8 +219,16 @@ async function selectBoard({ project, board }) {
   state.activeTab = null;
   state.mru = [];
   state.tab = "plan";
-  state.panel = loadPanel(localStorage, project);
+  const savedPanel = loadPanel(localStorage, project);
+  const migratedReport = savedPanel.active === REPORT_ID;
+  if (migratedReport) savedPanel.active = "chat";
+  state.panel = savedPanel;
   state.navigator = loadNavigator(localStorage, project);
+  state.view = loadView(localStorage, project);
+  if (migratedReport && !isReportMode()) {
+    state.view = enterReport(state.view, state.view.scroll);
+    saveView(localStorage, project, state.view);
+  }
   applyZoom(loadZoom(localStorage, project), null, false);
   pendingRestore = { ids: state.panel.tabIds, active: state.panel.active };
   $("card-tab").hidden = true;
@@ -227,8 +237,7 @@ async function selectBoard({ project, board }) {
   $("chat-tab").hidden = true;
   $("closed-tab").hidden = true;
   $("closed-tab").innerHTML = "";
-  $("report-tab").hidden = true;
-  $("report-tab").innerHTML = "";
+  $("report-content").innerHTML = "";
   // Restore draft for this project
   const input = $("chat-input");
   if (input) input.value = loadDraft(project, localStorage);
@@ -236,6 +245,8 @@ async function selectBoard({ project, board }) {
   renderChatContextChips();
   renderStrip();
   syncPanelChrome();
+  applyViewMode({ restoreBoardScroll: true });
+  if (isReportMode()) renderReportTab();
   connectChatSocket();
   fetchModels();
   await snapshotAndStream();
@@ -799,10 +810,6 @@ function isFilesTab(id) {
   return id === "files";
 }
 
-function isReportTab(id) {
-  return id === REPORT_ID;
-}
-
 function isClosedTab(id) {
   return id === CLOSED_ID;
 }
@@ -835,8 +842,39 @@ function tabCues() {
   return cues;
 }
 
+function isReportMode() {
+  return state.view?.mode === "report";
+}
+
+function boardScrollPosition() {
+  const board = $("board");
+  return { left: board.scrollLeft || 0, top: board.scrollTop || 0 };
+}
+
 function renderStrip() {
-  $("tabstrip").innerHTML = tabStripHTML(tabModels(), state.activeTab, tabCues());
+  const active = isReportMode() ? REPORT_ID : state.activeTab;
+  $("tabstrip").innerHTML = tabStripHTML(tabModels(), active, tabCues());
+}
+
+function applyViewMode({ restoreBoardScroll = false } = {}) {
+  const report = isReportMode();
+  $("report-view").hidden = !report;
+  $("board").hidden = report;
+  $("zoom").hidden = report;
+  if (report) {
+    $("navigator").hidden = true;
+  } else {
+    $("navigator").hidden = !state.navigatorShown;
+    if (restoreBoardScroll) {
+      const board = $("board");
+      board.scrollLeft = state.view.scroll.left;
+      board.scrollTop = state.view.scroll.top;
+    }
+    const zoom = state.project ? loadZoom(localStorage, state.project) : state.zoom;
+    applyZoom(zoom, null, false);
+    scheduleNavigator(true);
+  }
+  renderStrip();
 }
 
 function applyPanelWidth() {
@@ -1093,17 +1131,9 @@ function renderActiveTab() {
   $("files-tab").hidden = true;
   $("file-tab").hidden = true;
   $("closed-tab").hidden = true;
-  $("report-tab").hidden = true;
 
   if (!activeId) {
     renderStrip();
-    return;
-  }
-
-  if (isReportTab(activeId)) {
-    $("report-tab").hidden = false;
-    renderStrip();
-    renderReportTab();
     return;
   }
 
@@ -1270,6 +1300,7 @@ function renderClosedTab() {
 // openClosedTab shows the pinned Closed tab in the panel without re-opening the board's
 // closed holding column.
 function openClosedTab() {
+  closeReport();
   state.panel.open = true;
   syncPanelChrome();
   activateTab(CLOSED_ID);
@@ -1485,7 +1516,7 @@ function burnupSectionHTML(view) {
 function paintBurnupParts() {
   const view = state.report.view;
   if (!view) return;
-  const root = $("report-tab").querySelector(".burnup");
+  const root = $("report-view").querySelector(".burnup");
   if (!root) return;
   const temp = document.createElement("div");
   temp.innerHTML = burnupHTML(burnupViewData(view));
@@ -1539,11 +1570,11 @@ async function fetchReportHistory(range) {
 }
 
 function paintReport({ animate = false, from = null } = {}) {
-  const el = $("report-tab");
+  const el = $("report-content");
   const view = state.report.view || reportPageModel({ prefs: state.report.prefs, loading: true });
-  const before = animate ? from || captureReportGeometry(el) : null;
+  const before = animate ? from || captureReportGeometry($("report-view")) : null;
   el.innerHTML = reportHTMLWithSections(view, state.report.clock);
-  if (before) animateReportGeometry(el, before);
+  if (before) animateReportGeometry($("report-view"), before);
 }
 
 async function loadReportModel(rep, seq, key, prefs, now, requestRange, force) {
@@ -1622,7 +1653,7 @@ function ensureReport({ force = false, animate = false, from = null } = {}) {
       rep.inflightKey = null;
       rep.view = cached;
       const morph = animate || rep.pendingAnimate;
-      const fromGeometry = animate ? from || captureReportGeometry($("report-tab")) : rep.morphFrom;
+      const fromGeometry = animate ? from || captureReportGeometry($("report-view")) : rep.morphFrom;
       rep.pendingAnimate = false;
       rep.morphFrom = null;
       paintReport({ animate: morph, from: fromGeometry });
@@ -1632,7 +1663,7 @@ function ensureReport({ force = false, animate = false, from = null } = {}) {
   if (!force && rep.loading && rep.inflightKey === key) {
     if (animate) {
       rep.pendingAnimate = true;
-      rep.morphFrom = from || captureReportGeometry($("report-tab"));
+      rep.morphFrom = from || captureReportGeometry($("report-view"));
     }
     paintReport();
     return;
@@ -1644,7 +1675,7 @@ function ensureReport({ force = false, animate = false, from = null } = {}) {
   rep.lastRequest = { key, now, requestRange };
   if (animate) {
     rep.pendingAnimate = true;
-    rep.morphFrom = from || captureReportGeometry($("report-tab"));
+    rep.morphFrom = from || captureReportGeometry($("report-view"));
   }
   rep.key = key;
   rep.range = requestRange;
@@ -1661,15 +1692,26 @@ function renderReportTab(opts = {}) {
 }
 
 function openReportTab() {
-  state.panel.open = true;
-  syncPanelChrome();
-  activateTab(REPORT_ID);
+  if (!isReportMode()) {
+    state.view = enterReport(state.view, boardScrollPosition());
+    if (state.project) saveView(localStorage, state.project, state.view);
+    applyViewMode();
+  }
+  renderReportTab();
+}
+
+function closeReport() {
+  if (!isReportMode()) return;
+  state.view = leaveReport(state.view);
+  if (state.project) saveView(localStorage, state.project, state.view);
+  hideReportTooltip();
+  applyViewMode({ restoreBoardScroll: true });
 }
 
 function setReportPrefs(next, opts = {}) {
   if (!state.project) return;
   state.report.prefs = saveReportPrefs(localStorage, state.project, next);
-  if (state.activeTab === REPORT_ID) renderReportTab({ animate: true, ...opts });
+  if (isReportMode()) renderReportTab({ animate: true, ...opts });
 }
 
 // Report chart hover/focus: main only locates the index and positions the charts.js tooltip.
@@ -1702,7 +1744,7 @@ function reportTooltipAt(plot, clientX, clientY) {
   }
   const viewX = ((clientX - rect.left) / rect.width) * 640;
   const localX = Math.max(0, Math.min(500, viewX - 44));
-  const el = $("report-tab");
+  const el = $("report-view");
   const box = el.getBoundingClientRect ? el.getBoundingClientRect() : { left: 0, top: 0 };
   let title = "";
   let rows = [];
@@ -1758,7 +1800,7 @@ function reportTooltipAt(plot, clientX, clientY) {
 }
 
 function hideReportTooltip() {
-  const el = $("report-tab");
+  const el = $("report-view");
   if (!el) return;
   const anchor = el.querySelector(".report-tooltip-anchor");
   if (anchor) anchor.remove();
@@ -1767,7 +1809,7 @@ function hideReportTooltip() {
 
 function focusReportColumn(id) {
   if (!id) return;
-  const el = $("report-tab");
+  const el = $("report-view");
   const anchor = flowAnchor(id);
   for (const old of el.querySelectorAll("[data-report-col].focus")) old.classList.remove("focus");
   for (const target of el.querySelectorAll("[data-report-col]")) {
@@ -1777,7 +1819,12 @@ function focusReportColumn(id) {
   }
 }
 
-$("report-tab").addEventListener("click", (e) => {
+$("report-view").addEventListener("click", (e) => {
+  const back = e.target.closest("[data-action='back-to-board']");
+  if (back) {
+    closeReport();
+    return;
+  }
   const retry = e.target.closest("[data-action='report-retry']");
   if (retry) {
     ensureReport({ force: true });
@@ -1838,7 +1885,7 @@ function onReportCustomInput(e) {
   setReportPrefs({ ...current, range: "custom", custom: { ...base, [which]: input.value } });
 }
 
-$("report-tab").addEventListener("keydown", (e) => {
+$("report-view").addEventListener("keydown", (e) => {
   if (e.key !== "Enter") return;
   const flowNode = e.target.closest ? e.target.closest("[data-flow-col]") : null;
   if (!flowNode) return;
@@ -1856,26 +1903,27 @@ function onBurnupInput(e) {
   paintBurnupParts();
 }
 
-$("report-tab").addEventListener("input", onReportCustomInput);
-$("report-tab").addEventListener("change", onReportCustomInput);
-$("report-tab").addEventListener("input", onBurnupInput);
-$("report-tab").addEventListener("change", onBurnupInput);
-$("report-tab").addEventListener("pointermove", (e) => {
+$("report-view").addEventListener("input", onReportCustomInput);
+$("report-view").addEventListener("change", onReportCustomInput);
+$("report-view").addEventListener("input", onBurnupInput);
+$("report-view").addEventListener("change", onBurnupInput);
+$("report-view").addEventListener("pointermove", (e) => {
   const plot = e.target.closest ? e.target.closest(".chart-plot") : null;
   if (plot) reportTooltipAt(plot, e.clientX, e.clientY);
   else hideReportTooltip();
 });
-$("report-tab").addEventListener("pointerleave", hideReportTooltip);
-$("report-tab").addEventListener("mouseleave", hideReportTooltip);
-$("report-tab").addEventListener("focusin", (e) => {
+$("report-view").addEventListener("pointerleave", hideReportTooltip);
+$("report-view").addEventListener("mouseleave", hideReportTooltip);
+$("report-view").addEventListener("focusin", (e) => {
   const plot = e.target.closest ? e.target.closest(".chart-plot") : null;
   if (!plot) return;
   const rect = plot.getBoundingClientRect ? plot.getBoundingClientRect() : null;
   if (rect && rect.width) reportTooltipAt(plot, rect.right - 52, rect.top + 32);
 });
-$("report-tab").addEventListener("focusout", hideReportTooltip);
+$("report-view").addEventListener("focusout", hideReportTooltip);
 
 async function openFilesTab() {
+  closeReport();
   state.panel.open = true;
   if (!state.panel.tabIds.includes("files")) {
     state.panel.tabIds.push("files");
@@ -1922,6 +1970,7 @@ async function openDirTab(dirPath) {
 }
 
 async function openFileTab(filePath) {
+  closeReport();
   if (!filePath) return;
   state.panel.open = true;
   if (!state.fileTabs.has(filePath)) {
@@ -2237,6 +2286,7 @@ function togglePanel() {
 
 async function openCard(id, sub) {
   if (!id) return;
+  closeReport();
   if (sub) state.tab = sub;
   state.panel.open = true;
   state.panel.tabIds = tabsToIds(tabModels());
@@ -3009,6 +3059,7 @@ $("d-log").addEventListener("scroll", () => {
 });
 
 function focusChat() {
+  closeReport();
   state.panel.open = true;
   syncPanelChrome();
   activateTab("chat");
@@ -3903,7 +3954,7 @@ document.addEventListener("keydown", async (e) => {
   if (document.querySelector("dialog[open]")) return;
   const target = e.target;
   const inField = !!(target && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)));
-  const mode = state.paletteOpen ? "palette" : inField ? "edit" : "board";
+  const mode = state.paletteOpen ? "palette" : isReportMode() ? "report" : inField ? "edit" : "board";
   const action = keyAction(e, { mode });
   if (!action) return;
 
@@ -3960,10 +4011,28 @@ document.addEventListener("keydown", async (e) => {
     } else if (action === "open" || e.key === "Enter") {
       e.preventDefault();
       await chooseQuickopenHit(state.quickopenHits[state.quickopenActive]);
-    } else if (action === "escape" || e.key === "Escape") {
+    } else if (action === "escape" || action === "close-report" || e.key === "Escape") {
       e.preventDefault();
       closeQuickopen();
     }
+    return;
+  }
+
+  if (action === "close-report") {
+    if (state.openInfo) {
+      closeColumnInfo({ focus: true });
+      return;
+    }
+    if (!$("keys").hidden) {
+      $("keys").hidden = true;
+      return;
+    }
+    if ($("run-switch").open) {
+      $("run-switch").open = false;
+      return;
+    }
+    e.preventDefault();
+    closeReport();
     return;
   }
 
@@ -3993,7 +4062,8 @@ document.addEventListener("keydown", async (e) => {
     return;
   }
 
-  if (mode !== "board") return;
+  if (mode === "report" && ["next", "prev", "next-column", "prev-column", "open"].includes(action)) return;
+  if (mode === "edit") return;
   switch (action) {
     case "next":
       e.preventDefault();

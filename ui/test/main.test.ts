@@ -273,7 +273,7 @@ const settle = async () => {
 };
 const $ = (id: string) => document.getElementById(id)!;
 const selected = () => [...document.querySelectorAll("#tabstrip .tab-item")].filter((t) => t.getAttribute("aria-selected") === "true").map((t) => (t as HTMLElement).dataset.id);
-const shown = () => ["chat-tab", "card-tab", "files-tab", "file-tab", "closed-tab", "report-tab"].filter((id) => !$(id).hidden);
+const shown = () => ["chat-tab", "card-tab", "files-tab", "file-tab", "closed-tab", "report-view"].filter((id) => !$(id).hidden);
 const clickTab = async (id: string) => {
   (document.querySelector(`#tabstrip .tab-item[data-id="${id}"]`) as HTMLElement).click();
   await settle();
@@ -2524,7 +2524,14 @@ describe("Report tab wiring", () => {
     await settle();
   };
   const rangeButton = (range: string) =>
-    [...$("report-tab").querySelectorAll(".chart-range-option")].find((el) => (el as HTMLElement).dataset.range === range) as HTMLElement;
+    [...$("report-view").querySelectorAll(".chart-range-option")].find((el) => (el as HTMLElement).dataset.range === range) as HTMLElement;
+  const backButton = () => $("report-view").querySelector("[data-action='back-to-board']") as HTMLElement;
+  const showBoard = async () => {
+    if (!$("report-view").hidden) {
+      backButton().click();
+      await settle();
+    }
+  };
   const cyclePayloadBody = (url: URL, deliveryHours: number, ids = ["c0", "c1", "c2", "c3", "c4"]) => {
     const from = Date.parse(url.searchParams.get("from")!);
     const iso = (ms: number) => new Date(ms).toISOString();
@@ -2568,18 +2575,115 @@ describe("Report tab wiring", () => {
     await resetReport();
     await clickTab("report");
     expect(selected()).toEqual(["report"]);
-    expect(shown()).toEqual(["report-tab"]);
+    expect(shown()).toContain("report-view");
+    expect($("board").hidden).toBe(true);
+    expect($("panel").hidden).toBe(false);
     expect(reportRequests).toHaveLength(1);
     const q = new URLSearchParams(reportRequests[0].split("?")[1]);
     expect(q.get("project")).toBe(PROJECT);
     expect(q.get("board")).toBe("build");
     expect(q.get("from")).toMatch(/Z$/);
     expect(q.get("to")).toMatch(/Z$/);
-    expect($("report-tab").querySelector(".report-body")).not.toBeNull();
-    expect($("report-tab").querySelector(".report-headline")).not.toBeNull();
-    expect($("report-tab").querySelector('[data-report-section="cfd"]')).not.toBeNull();
-    expect($("report-tab").querySelector('[data-report-section="throughput"]')).not.toBeNull();
-    expect($("report-tab").querySelector('[data-report-section="retries"]')).not.toBeNull();
+    expect($("report-view").querySelector(".report-body")).not.toBeNull();
+    expect($("report-view").querySelector(".report-headline")).not.toBeNull();
+    expect($("report-view").querySelector('[data-report-section="cfd"]')).not.toBeNull();
+    expect($("report-view").querySelector('[data-report-section="throughput"]')).not.toBeNull();
+    expect($("report-view").querySelector('[data-report-section="retries"]')).not.toBeNull();
+  });
+
+  test("report opens full width beside the panel and hides the board", async () => {
+    await resetReport();
+    await showBoard();
+    if ($("panel").hidden) $("panel-toggle").click();
+    await clickTab("chat");
+    expect(selected()).toEqual(["chat"]);
+    await clickTab("report");
+    expect(selected()).toEqual(["report"]);
+    expect($("report-view").hidden).toBe(false);
+    expect($("report-view").querySelector(".report-page")).not.toBeNull();
+    expect($("board").hidden).toBe(true);
+    expect($("navigator").hidden).toBe(true);
+    expect($("zoom").hidden).toBe(true);
+    expect($("panel").hidden).toBe(false);
+    expect($("chat-tab").hidden).toBe(false);
+    expect(shown()).toEqual(["chat-tab", "report-view"]);
+    expect(reportRequests.length).toBeGreaterThanOrEqual(1);
+  });
+
+  test("Back to board and Escape restore saved scroll and zoom", async () => {
+    localStorage.setItem(`harness:zoom:${PROJECT}`, JSON.stringify({ zoom: 1.25 }));
+    await resetReport();
+    await showBoard();
+    expect($("board").hidden).toBe(false);
+    expect($("board").style.getPropertyValue("--board-zoom")).toBe("1.25");
+    $("board").scrollLeft = 140;
+    $("board").scrollTop = 320;
+    await clickTab("report");
+    expect($("board").hidden).toBe(true);
+    backButton().click();
+    await settle();
+    expect($("board").hidden).toBe(false);
+    expect($("report-view").hidden).toBe(true);
+    expect($("zoom").hidden).toBe(false);
+    expect($("board").scrollLeft).toBe(140);
+    expect($("board").scrollTop).toBe(320);
+    expect($("board").style.getPropertyValue("--board-zoom")).toBe("1.25");
+    $("board").scrollLeft = 55;
+    $("board").scrollTop = 66;
+    await clickTab("report");
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await settle();
+    expect($("board").hidden).toBe(false);
+    expect($("report-view").hidden).toBe(true);
+    expect($("board").scrollLeft).toBe(55);
+    expect($("board").scrollTop).toBe(66);
+    expect($("board").style.getPropertyValue("--board-zoom")).toBe("1.25");
+    expect(JSON.parse(localStorage.getItem(`harness:view:${PROJECT}`) || "null")).toEqual({
+      mode: "board",
+      scroll: { left: 55, top: 66 },
+    });
+  });
+
+  test("reloading in report view restores board scroll on return", async () => {
+    await resetReport();
+    await showBoard();
+    localStorage.setItem(`harness:view:${PROJECT}`, JSON.stringify({ mode: "report", scroll: { left: 180, top: 420 } }));
+    localStorage.setItem(`harness:zoom:${PROJECT}`, JSON.stringify({ zoom: 1.25 }));
+    const select = $("board-select") as HTMLSelectElement;
+    select.value = "0";
+    select.dispatchEvent(new Event("change"));
+    await settle();
+    expect($("report-view").hidden).toBe(false);
+    expect($("board").hidden).toBe(true);
+    expect($("report-view").querySelector(".report-body")).not.toBeNull();
+    backButton().click();
+    await settle();
+    expect($("board").hidden).toBe(false);
+    expect($("report-view").hidden).toBe(true);
+    expect($("board").scrollLeft).toBe(180);
+    expect($("board").scrollTop).toBe(420);
+    expect($("board").style.getPropertyValue("--board-zoom")).toBe("1.25");
+    expect(JSON.parse(localStorage.getItem(`harness:view:${PROJECT}`) || "null")).toEqual({
+      mode: "board",
+      scroll: { left: 180, top: 420 },
+    });
+  });
+
+  test("a saved panel active report migrates to report view", async () => {
+    const originalPanel = localStorage.getItem(`harness:panel:${PROJECT}`);
+    localStorage.removeItem(`harness:view:${PROJECT}`);
+    localStorage.setItem(`harness:panel:${PROJECT}`, JSON.stringify({ open: true, width: null, tabIds: ["chat", "report"], active: "report" }));
+    const select = $("board-select") as HTMLSelectElement;
+    select.value = "0";
+    select.dispatchEvent(new Event("change"));
+    await settle();
+    expect($("report-view").hidden).toBe(false);
+    expect($("board").hidden).toBe(true);
+    expect(selected()).toEqual(["report"]);
+    expect($("chat-tab").hidden).toBe(false);
+    expect(JSON.parse(localStorage.getItem(`harness:view:${PROJECT}`) || "null").mode).toBe("report");
+    await showBoard();
+    if (originalPanel) localStorage.setItem(`harness:panel:${PROJECT}`, originalPanel);
   });
 
   test("report tab renders the retries section and fills both headline numbers", async () => {
@@ -2618,7 +2722,7 @@ describe("Report tab wiring", () => {
     await clickTab("report");
     rangeButton("7d").click();
     await settle();
-    const tab = $("report-tab");
+    const tab = $("report-view");
     const section = tab.querySelector('[data-report-section="retries"]');
     expect(section).not.toBeNull();
     expect(section!.querySelectorAll("[data-retry-column]").length).toBe(2);
@@ -2632,13 +2736,13 @@ describe("Report tab wiring", () => {
     expect(rework).toContain("n = 5");
     expect(tab.querySelectorAll(".headline-pending").length).toBe(0);
 
-    ($("report-tab").querySelector(".chart-range-compare") as HTMLElement).click();
+    ($("report-view").querySelector(".chart-range-compare") as HTMLElement).click();
     await settle();
-    const compare = $("report-tab").querySelector("[data-retries-compare]");
+    const compare = $("report-view").querySelector("[data-retries-compare]");
     expect(compare).not.toBeNull();
     expect(compare!.textContent).toContain("Compare with previous period");
     expect(compare!.textContent).toContain("0.6 (n=5)");
-    const compared = [...$("report-tab").querySelectorAll(".headline")].map((el) => el.textContent || "");
+    const compared = [...$("report-view").querySelectorAll(".headline")].map((el) => el.textContent || "");
     expect(compared.find((text) => text.includes("Retries per card"))).toContain("no change");
     expect(compared.find((text) => text.includes("Rework rate"))).toContain("no change");
   });
@@ -2687,7 +2791,7 @@ describe("Report tab wiring", () => {
     select.dispatchEvent(new Event("change"));
     await settle();
     await clickTab("report");
-    const tab = $("report-tab");
+    const tab = $("report-view");
     const section = tab.querySelector('[data-report-section="burnup"]');
     expect(section).not.toBeNull();
     const before = section!.querySelector(".burnup-chart .chart-plot") as SVGElement;
@@ -2755,12 +2859,12 @@ describe("Report tab wiring", () => {
     rangeButton("7d").click();
     await settle();
     const p50Cell = () =>
-      [...$("report-tab").querySelectorAll(".headline")].find((el) => (el.textContent || "").includes("p50 delivery time"))!;
+      [...$("report-view").querySelectorAll(".headline")].find((el) => (el.textContent || "").includes("p50 delivery time"))!;
     expect(p50Cell().textContent).toContain(`1\u2009h`);
     expect(p50Cell().textContent).toContain("n = 5");
-    expect($("report-tab").querySelectorAll(".headline-pending").length).toBe(0);
+    expect($("report-view").querySelectorAll(".headline-pending").length).toBe(0);
 
-    ($("report-tab").querySelector(".chart-range-compare") as HTMLElement).click();
+    ($("report-view").querySelector(".chart-range-compare") as HTMLElement).click();
     await settle();
     expect(p50Cell().textContent).toContain(`1\u2009h`);
     expect(p50Cell().textContent).toContain(`↓ 1\u2009h vs previous`);
@@ -2772,7 +2876,7 @@ describe("Report tab wiring", () => {
     await clickTab("report");
     rangeButton("7d").click();
     await settle();
-    const tab = $("report-tab");
+    const tab = $("report-view");
     const section = tab.querySelector('[data-report-section="cycle-time"]');
     expect(section).not.toBeNull();
     expect(section!.querySelectorAll("[data-percentile]").length).toBe(3);
@@ -2799,7 +2903,7 @@ describe("Report tab wiring", () => {
     await clickTab("report");
     rangeButton("7d").click();
     await settle();
-    const tab = $("report-tab");
+    const tab = $("report-view");
     expect(tab.querySelector('[data-report-section="flow"]')).not.toBeNull();
     const node = tab.querySelector('[data-report-section="flow"] [data-flow-col="build"]') as Element;
     expect(node).not.toBeNull();
@@ -2845,11 +2949,11 @@ describe("Report tab wiring", () => {
     expect(reportPrefs().range).toBe("7d");
 
     reportRequests.length = 0;
-    ($("report-tab").querySelector(".chart-range-compare") as HTMLElement).click();
+    ($("report-view").querySelector(".chart-range-compare") as HTMLElement).click();
     await settle();
     expect(reportRequests).toHaveLength(1);
     expect(reportPrefs().compare).toBe(true);
-    expect($("report-tab").querySelector(".chart-bar-compare, .chart-area-compare")).not.toBeNull();
+    expect($("report-view").querySelector(".chart-bar-compare, .chart-area-compare")).not.toBeNull();
 
     reportRequests.length = 0;
     window.dispatchEvent(new Event("resize"));
@@ -2867,19 +2971,19 @@ describe("Report tab wiring", () => {
     await settle();
     const failedRequest = reportRequests.at(-1)!;
     const failedQuery = new URLSearchParams(failedRequest.split("?")[1]);
-    expect($("report-tab").querySelector(".report-error")!.textContent).toContain("report offline");
+    expect($("report-view").querySelector(".report-error")!.textContent).toContain("report offline");
     expect(reportPrefs().range).toBe("7d");
 
     reportRequests.length = 0;
     reportFailure = null;
-    ($("report-tab").querySelector(".report-retry") as HTMLElement).click();
+    ($("report-view").querySelector(".report-retry") as HTMLElement).click();
     await settle();
     expect(reportRequests).toHaveLength(1);
     const retryQuery = new URLSearchParams(reportRequests[0].split("?")[1]);
     expect(retryQuery.get("from")).toBe(failedQuery.get("from"));
     expect(retryQuery.get("to")).toBe(failedQuery.get("to"));
-    expect($("report-tab").querySelector(".report-error")).toBeNull();
-    expect($("report-tab").querySelector(".report-headline")).not.toBeNull();
+    expect($("report-view").querySelector(".report-error")).toBeNull();
+    expect($("report-view").querySelector(".report-headline")).not.toBeNull();
   });
 });
 
