@@ -932,3 +932,57 @@ func TestRuns(t *testing.T) {
 		t.Error("a closed store must fail the list")
 	}
 }
+
+// mergeBoard has a command action, a command gate and a land publish so one card can see a
+// gate result's facts merge and then land's later sha overwrite.
+const mergeBoard = `id: build
+version: 1
+entry: intake
+columns:
+  - id: intake
+    wip: unlimited
+    action: { type: human }
+  - id: ship
+    wip: 1
+    action: { type: command, run: make, timeout: 1m }
+    gates:
+      - { id: unit, type: command, run: go test }
+    publish: { type: land, timeout: 2m }
+`
+
+func TestComplete_CommandGateFactsMergeKeepsBranchAndLandRewritesSHA(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.useBoard(t, mergeBoard)
+	f.defs.d.Remote = "remote"
+	f.svc.SetWorkspaces(Workspaces{Agents: 1, Dir: "/ws", RunLogs: "/runs"})
+	id := f.at(t, "ship")
+	f.exec(t, `UPDATE cards SET facts = '{"branch":"card-9"}' WHERE id = ?`, id)
+	must(t, f.svc.Start(ctx, id))
+
+	job := f.dispatch(t, id)
+	f.complete(t, execute.Result{RunID: job.RunID, Outcome: execute.OK, ExitCode: 0})
+
+	job = f.dispatch(t, id)
+	if job.Step != "unit" {
+		t.Fatalf("second dispatch step = %q, want unit", job.Step)
+	}
+	firstSHA := strings.Repeat("a", 40)
+	f.complete(t, execute.Result{RunID: job.RunID, Outcome: execute.OK, ExitCode: 0, Facts: map[string]any{"sha": firstSHA}})
+	c := f.position(t, id)
+	if !reflect.DeepEqual(c.Facts, map[string]any{"branch": "card-9", "sha": firstSHA}) {
+		t.Fatalf("after command gate facts = %v, want branch kept and sha merged", c.Facts)
+	}
+
+	f.exec(t, `UPDATE cards SET sub_column = 'done' WHERE id = ?`, id)
+	job = f.dispatch(t, id)
+	if job.Kind != execute.KindLand || job.Step != "publish" {
+		t.Fatalf("publish job = %+v, want land", job)
+	}
+	landSHA := strings.Repeat("b", 40)
+	f.complete(t, execute.Result{RunID: job.RunID, Outcome: execute.OK, ExitCode: 0, Summary: "landed", Facts: map[string]any{"sha": landSHA}})
+	c = f.position(t, id)
+	if !reflect.DeepEqual(c.Facts, map[string]any{"branch": "card-9", "sha": landSHA}) {
+		t.Errorf("after land facts = %v, want branch kept and sha rewritten", c.Facts)
+	}
+}
