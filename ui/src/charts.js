@@ -449,6 +449,16 @@ export function bars(items, { band, yScale } = {}) {
   return out;
 }
 
+function hatchDefs(items, idPrefix) {
+  let defs = "";
+  for (const item of items) {
+    if (!item.hatch) continue;
+    const colour = colourToken(item.colour);
+    defs += `<pattern id="${esc(`${idPrefix}-hatch-${item.key}`)}" patternUnits="userSpaceOnUse" width="6" height="6" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="${colour}" stroke-width="1.5"/></pattern>`;
+  }
+  return defs;
+}
+
 // stackedBars draws cause segments for each bucket on a shared band and y scale, hatching
 // marked series through a token-coloured pattern and never emitting a hex literal.
 export function stackedBars(buckets, { band, yScale, series, idPrefix = "stack" } = {}) {
@@ -457,12 +467,7 @@ export function stackedBars(buckets, { band, yScale, series, idPrefix = "stack" 
   if (!Number.isFinite(baseline) || !Number.isFinite(band.band) || band.band <= 0) return "";
   const items = series.filter((item) => item && typeof item === "object");
   if (!items.length) return "";
-  let defs = "";
-  for (const item of items) {
-    if (!item.hatch) continue;
-    const colour = colourToken(item.colour);
-    defs += `<pattern id="${esc(`${idPrefix}-hatch-${item.key}`)}" patternUnits="userSpaceOnUse" width="6" height="6" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="${colour}" stroke-width="1.5"/></pattern>`;
-  }
+  const defs = hatchDefs(items, idPrefix);
   let marks = "";
   for (const bucket of buckets) {
     if (!bucket || typeof bucket !== "object") continue;
@@ -489,6 +494,19 @@ export function stackedBars(buckets, { band, yScale, series, idPrefix = "stack" 
   return `<g class="chart-stack">${defs ? `<defs>${defs}</defs>` : ""}${marks}</g>`;
 }
 
+const ROW_ATTRS = Object.freeze(["id", "data-report-col", "data-flow-anchor", "data-compare-row"]);
+
+function rowAttrs(row) {
+  if (!row.attrs || typeof row.attrs !== "object") return "";
+  let out = "";
+  for (const name of ROW_ATTRS) {
+    const value = row.attrs[name];
+    if (value === undefined || value === null || value === "") continue;
+    out += ` ${name}="${esc(value)}"`;
+  }
+  return out;
+}
+
 // horizontalStackedBars draws one stacked row per item in board order, with optional row
 // labels, a token-coloured compare ghost and directly labelled segment durations.
 export function horizontalStackedBars(
@@ -511,14 +529,16 @@ export function horizontalStackedBars(
   }
   const plotLeft = left + (finiteNumber(labelWidth) && labelWidth > 0 ? labelWidth : 0);
   const xScale = linearScale([0, maxTotal > 0 ? maxTotal : 1], [plotLeft, plotLeft + width]);
+  const defs = hatchDefs(items, idPrefix);
   let out = "";
   let index = 0;
   for (const row of rows) {
     if (!row || typeof row !== "object") continue;
     const y = top + index * (rowHeight + rowGap);
     index++;
+    let inner = "";
     if (row.label !== undefined && row.label !== null && row.label !== "") {
-      out += `<text class="chart-label" x="${coord(plotLeft - 8)}" y="${coord(y + rowHeight / 2)}" text-anchor="end" dominant-baseline="middle" fill="var(--muted)">${esc(row.label)}</text>`;
+      inner += `<text class="chart-label" x="${coord(plotLeft - 8)}" y="${coord(y + rowHeight / 2)}" text-anchor="end" dominant-baseline="middle" fill="var(--muted)">${esc(row.label)}</text>`;
     }
     let running = 0;
     let marks = "";
@@ -539,7 +559,8 @@ export function horizontalStackedBars(
       const yTop = coord(y);
       const yBottom = coord(y + rowHeight);
       const path = `M ${xStart} ${yTop} L ${coord(x0 + segWidth - radius)} ${yTop} Q ${right} ${yTop} ${right} ${coord(y + radius)} L ${right} ${coord(y + rowHeight - radius)} Q ${right} ${yBottom} ${coord(x0 + segWidth - radius)} ${yBottom} L ${xStart} ${yBottom} Z`;
-      marks += `<path class="chart-bar chart-bar-cause" data-cause="${esc(item.key)}" d="${path}" fill="${colourToken(item.colour)}"${opacityAttr}/>`;
+      const fill = item.hatch ? `url(#${esc(`${idPrefix}-hatch-${item.key}`)})` : colourToken(item.colour);
+      marks += `<path class="chart-bar chart-bar-cause" data-cause="${esc(item.key)}" d="${path}" fill="${fill}"${opacityAttr}/>`;
       if (typeof format === "function") {
         const label = format(value, item.key);
         if (label && inlineLabelWidth(label) + 6 <= segWidth) {
@@ -550,9 +571,11 @@ export function horizontalStackedBars(
     if (!marks && row.note) {
       marks = `<text class="chart-label" x="${coord(plotLeft)}" y="${coord(y + rowHeight / 2)}" dominant-baseline="middle" fill="var(--muted)">${esc(row.note)}</text>`;
     }
-    out += marks;
+    inner += marks;
+    const keyAttr = row.key !== undefined && row.key !== null && row.key !== "" ? ` data-row="${esc(row.key)}"` : "";
+    out += `<g class="chart-hrow"${keyAttr}${rowAttrs(row)}>${inner}</g>`;
   }
-  return out ? `<g class="chart-hstack" data-id="${esc(idPrefix)}">${out}</g>` : "";
+  return out ? `<g class="chart-hstack" data-id="${esc(idPrefix)}">${defs ? `<defs>${defs}</defs>` : ""}${out}</g>` : "";
 }
 
 const SCATTER_RADII = [2.5, 4, 5.5];
@@ -767,7 +790,8 @@ function sparklineSVG(spark) {
   return `<svg class="headline-spark" viewBox="0 0 64 24" width="64" height="24" aria-hidden="true"><path d="${d}" fill="none" stroke="var(--chart-pine-1)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 }
 
-export function headlineHTML({ label, value, spark, delta, deltaBetter, pending = false } = {}) {
+export function headlineHTML({ label, n = null, value, spark, delta, deltaBetter, pending = false } = {}) {
+  const labelText = n !== null && finiteNumber(Number(n)) ? `${label} · n = ${formatCount(n)}` : String(label ?? "");
   const text = String(delta ?? "").trim();
   let deltaHtml = "";
   if (text) {
@@ -787,7 +811,7 @@ export function headlineHTML({ label, value, spark, delta, deltaBetter, pending 
     deltaHtml = `<div class="headline-delta ${deltaClass}">${arrow ? `${arrow} ` : ""}${esc(deltaText)}</div>`;
   }
   const cls = `headline${pending ? " headline-pending" : ""}`;
-  return `<div class="${cls}"><div class="headline-label">${esc(label)}</div><div class="headline-value">${esc(value)}</div>${pending ? "" : sparklineSVG(spark)}${deltaHtml}</div>`;
+  return `<div class="${cls}"><div class="headline-label">${esc(labelText)}</div><div class="headline-value">${esc(value)}</div>${pending ? "" : sparklineSVG(spark)}${deltaHtml}</div>`;
 }
 
 export function emptyHTML(message = "No cards closed in this range") {

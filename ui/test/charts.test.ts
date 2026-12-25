@@ -674,6 +674,8 @@ describe("composition and interaction", () => {
     expect(single).toContain("↑ 3");
     expect(headlineHTML({ label: "None", value: "0" })).toContain('class="headline"');
     expect(headlineHTML({ label: "None", value: "0" })).not.toContain("headline-delta");
+    expect(headlineHTML({ label: "Throughput", n: 12, value: "12" })).toContain('<div class="headline-label">Throughput · n = 12</div>');
+    expect(headlineHTML({ label: "Zero", n: 0, value: "0" })).toContain('<div class="headline-label">Zero · n = 0</div>');
     expect(headlineHTML({ label: "Array", value: "0", spark: [1, 2], delta: 0 })).toContain("↑ 0");
     expect(headlineHTML({ label: "Retries", value: "0.4", spark: [], delta: "n = 3" })).toContain('<div class="headline-delta neutral">n = 3</div>');
     const pending = headlineHTML({ label: "p50", value: "—", pending: true });
@@ -869,6 +871,47 @@ describe("horizontal stacked bars", () => {
     const minimal = horizontalStackedBars([{ values: { a: 1 } }], { width: 100, series: [{ key: "a", colour: "var(--muted)" }] });
     expect(minimal).toContain("chart-bar-cause");
     expect(minimal).not.toContain("chart-direct-label");
+  });
+
+  test("horizontalStackedBars tags row groups and shares one scale across rows", () => {
+    const series = [{ key: "a", colour: "var(--chart-pine-1)" }];
+    const html = horizontalStackedBars(
+      [
+        { label: "Small", key: "small", attrs: { id: "row-<x>", "data-report-col": "build&qc", "data-flow-anchor": "flow-col-build", "data-compare-row": "ghost", onclick: "drop()" }, values: { a: 2 } },
+        { label: "Large", key: "large", values: { a: 4 } },
+      ],
+      { width: 100, rowHeight: 20, rowGap: 0, series, idPrefix: "shared" },
+    );
+    expect((html.match(/class="chart-hrow"/g) || []).length).toBe(2);
+    expect(html).toContain('data-row="small"');
+    expect(html).toContain('id="row-&lt;x&gt;"');
+    expect(html).toContain('data-report-col="build&amp;qc"');
+    expect(html).toContain('data-flow-anchor="flow-col-build"');
+    expect(html).toContain('data-compare-row="ghost"');
+    expect(html).not.toContain("onclick");
+    expect(html).toContain('data-row="large"');
+    const paths = html.match(/<path class="chart-bar chart-bar-cause"[^>]*d="([^"]+)"/g) || [];
+    expect(paths.length).toBe(2);
+    expect(paths[0]).toContain("Q 50 0 50 2 L 50 18");
+    expect(paths[1]).toContain("Q 100 20 100 22 L 100 38");
+  });
+
+  test("horizontalStackedBars hatches series items with token patterns", () => {
+    const series = [
+      { key: "plain", colour: "var(--moss)" },
+      { key: "rework", colour: "var(--rust)", hatch: true, opacity: 0.8 },
+    ];
+    const html = horizontalStackedBars(
+      [{ label: "Build", key: "build", attrs: { "data-report-col": "build" }, values: { plain: 2, rework: 1 } }],
+      { width: 200, series, idPrefix: "cause" },
+    );
+    expect(html).toContain("<defs>");
+    expect(html).toContain('<pattern id="cause-hatch-rework"');
+    expect(html).toContain('stroke="var(--rust)"');
+    expect(html).toContain('fill="url(#cause-hatch-rework)"');
+    expect(html).toContain('fill="var(--moss)"');
+    expect(html).toContain('fill-opacity="0.8"');
+    expect(html).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
   });
 });
 
