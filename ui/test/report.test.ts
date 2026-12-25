@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import {
   RANGES,
   loadReportPrefs,
@@ -624,5 +625,26 @@ describe("report markup", () => {
     expect(headlineStripHTML(undefined)).toBe('<section class="report-headline" aria-label="Headline figures"></section>');
     expect(reportPageModel().headline.cells).toHaveLength(4);
     expect(reportPageModel({ prefs: { range: "7d", custom: null, compare: true } }).previousRange.preset).toBe("7d");
+  });
+});
+
+describe("Report docs", () => {
+  test("docs/ui-ux.md documents the Report page and defers its visual rules to Charts", () => {
+    const doc = readFileSync(new URL("../../docs/ui-ux.md", import.meta.url), "utf8");
+    const start = doc.indexOf("### Report");
+    const end = doc.indexOf("### Pi's output");
+    expect(start).toBeGreaterThan(doc.indexOf("### Project panel"));
+    expect(end).toBeGreaterThan(start);
+    const section = doc.slice(start, end);
+    expect(section).toContain("pinned project-panel tab");
+    expect(section).toContain("Compare with previous period");
+    expect(section).toContain("7d, 30d, 90d, All and Custom");
+    expect(section).toContain("p50 delivery time, retries per card and rework rate");
+    expect(section).toContain("Cumulative flow");
+    expect(section).toContain("Throughput");
+    expect(section).toContain("**Charts**");
+    expect(section).toContain("adds no new visual rules");
+    expect(section).toContain("ui/src/charts.js");
+    expect(doc).toContain("Chat · Closed <n> · Files · Report");
   });
 });

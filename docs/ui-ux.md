@@ -815,24 +815,26 @@ cards. Closing it gives the board that width back. Binding of the session itself
 Conceptual invariant 20 and [ADR-0009](adr/0009-project-sessions.md); this
 section is presentation only.
 
-**Shipped: the shell, the permanent Chat, Closed and Files tabs, card tabs, file tabs
+**Shipped: the shell, the permanent Chat, Closed, Files and Report tabs, card tabs, file tabs
 and code views.** The docked, resizable, closable panel, per-project persistence (a
 restored panel with no live tab opens on Chat), full-size board with zoom controls,
 tab strip (icon + label, close, middle-click close, drag reorder, overflow), the Chat
 tab, the pinned Closed tab (live count, filter, on-demand list), card tabs, the pinned
 Files tab (Tree with git marks and a filter, Changes with diffs, quick open; its tree
-and status load on first selection), file tabs
+and status load on first selection), the pinned Report tab (range controls, headline strip,
+Cumulative flow and Throughput charts), file tabs
 (formatted rendered markdown or read-only syntax-highlighted CodeMirror for source files,
 image/binary, raw, diff, and CodeMirror 6 edit with Save)
 are live. The logic lives in `ui/src/panel.js`, `ui/src/tabs.js`, `ui/src/closed.js`,
 `ui/src/chat.js`, `ui/src/session.js`, `ui/src/files.js`, `ui/src/filetab.js`,
-`ui/src/languages.js`, `ui/src/codemirror-languages.js`, `ui/src/quickopen.js` and
+`ui/src/languages.js`, `ui/src/codemirror-languages.js`, `ui/src/quickopen.js`,
+`ui/src/report.js`, `ui/src/cfd.js`, `ui/src/charts.js` and
 `ui/src/editor.js` while `main.js` stays wiring;
 `ui/test/main.test.ts` drives that wiring against `index.html` so a broken merge fails
 the UI gate.
 
 ```
-  [ board, always visible ]   │  [ tabs: Chat · Closed <n> · Files · foo.ts · card title ]
+  [ board, always visible ]   │  [ tabs: Chat · Closed <n> · Files · Report · foo.ts · card title ]
                               │  [ active tab body ]
 ```
 
@@ -918,6 +920,14 @@ the UI gate.
     fetched lazily on first selection, not on board or project switch. It shows the
     session workspace tree with dirty marks from git status. Opening a file opens
     another tab.
+  - **Report** — permanent and pinned beside Chat, Closed and Files, cannot be closed
+    (only the panel can). Selecting it keeps the board visible and opens the report page
+    for the current board: a persisted range control (7d, 30d, 90d, All, Custom local date
+    inputs) and **Compare with previous period**, a headline strip with Throughput computed
+    and p50 delivery time, retries per card and rework rate as em dashes until their cards
+    land, then **Cumulative flow** with its finding title and direct band labels and
+    **Throughput** day/week bars. Loading, inline error with Retry keeping the last range,
+    empty and small-n states are all rendered in the tab.
   - **File tabs** — one per open file. Formatted (markdown, mermaid,
     syntax-highlighted code), raw, diff of uncommitted changes, and edit.
     Binary files render by kind: raster images inline, binary PDFs as a
@@ -953,6 +963,23 @@ the UI gate.
 - **State** is remembered per project: open/closed, width, tabs, active tab.
 - **Session seat and header mark.** See **Agent pool**. Two browser tabs on
   the same project share the session; either may send.
+
+### Report
+
+The Report page is a pinned project-panel tab beside Chat, Closed and Files: it cannot be
+closed, and the board stays visible beside the panel. Its layout runs top to bottom: range
+and **Compare with previous period** controls (the 7d, 30d, 90d, All and Custom local-date
+range is persisted per project), the headline strip with four fixed figures (Throughput
+computed, p50 delivery time, retries per card and rework rate showing their em dashes until
+their cards land), **Cumulative flow** with its finding title, direct band labels and
+per-column occupancy, and **Throughput** as day or week bars with its own `n` and, when
+comparing, the previous period's `n`. A failed fetch renders inline with Retry keeping the
+last range.
+
+Every visual rule for this page — palette, marks, ghost compare, direct labels, gridlines,
+small-n and empty states, formatters, interaction, motion and accessibility — is the
+**Charts** section. This page adds no new visual rules; it composes only primitives from
+`ui/src/charts.js`.
 
 ### Pi's output (north star)
 
