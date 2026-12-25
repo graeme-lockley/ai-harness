@@ -24,10 +24,13 @@ import {
   monotonePath,
   niceTicks,
   outcomeColour,
+  plotHTML,
   rangeControlHTML,
   referenceLine,
   scatter,
+  sharedScale,
   stackedArea,
+  stackedBars,
   stepPath,
   tableHTML,
   tooltipHTML,
@@ -753,4 +756,129 @@ test("no string returned by charts contains a hex colour", () => {
     rangeControlHTML({ options: ["7d", "30d"], active: "7d", compare: true }),
   ];
   for (const out of outputs) expect(String(out)).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+});
+
+
+describe("retry chart primitives", () => {
+  test("sharedScale pins one y max and tick set across columns", () => {
+    const empty = sharedScale([], [100, 0]);
+    expect(empty.max).toBe(1);
+    expect(empty.scale.at(0)).toBe(100);
+    expect(empty.scale.at(1)).toBe(0);
+    expect(empty.ticks).toEqual([0, 0.5, 1]);
+    const scaled = sharedScale([0, 0.4, 0.8, NaN, -1, Infinity], [160, 0]);
+    expect(scaled.max).toBe(0.8);
+    expect(scaled.scale.at(0.4)).toBe(80);
+    expect(scaled.ticks).toEqual([0, 0.5]);
+    const defaults = sharedScale([2]);
+    expect(defaults.max).toBe(2);
+    expect(defaults.scale.at(0)).toBe(1);
+    expect(defaults.scale.at(2)).toBe(0);
+    expect(sharedScale(null).max).toBe(1);
+  });
+
+  test("stackedBars stacks causes with token fills, opacity and hatch patterns", () => {
+    const band = bandScale(["a", "b"], [0, 200]);
+    const yScale = linearScale([0, 10], [100, 0]);
+    const series = [
+      { key: "stuck", colour: "var(--rust)" },
+      { key: "gate", colour: "var(--rust)", opacity: 0.6 },
+      { key: "rework", colour: "#bad", hatch: true },
+    ];
+    const buckets = [
+      { label: "a", values: { stuck: 2, gate: 1, rework: 1 } },
+      { label: "b", values: { stuck: 0, gate: 0 } },
+    ];
+    const html = stackedBars(buckets, { band, yScale, series, idPrefix: "r" });
+    expect(html).toContain("<defs>");
+    expect(html).toContain('<pattern id="r-hatch-rework"');
+    expect(html).toContain('stroke="var(--muted)"');
+    expect(html).toContain('fill="url(#r-hatch-rework)"');
+    expect(html).toContain('fill="var(--rust)"');
+    expect(html).toContain('fill-opacity="0.6"');
+    expect((html.match(/class="chart-bar chart-bar-cause"/g) || []).length).toBe(3);
+
+    const plain = stackedBars([{ label: "a", values: { stuck: 1 } }], { band, yScale, series: [{ key: "stuck", colour: "var(--rust)" }] });
+    expect(plain).not.toContain("<defs>");
+    expect(plain).toContain('fill="var(--rust)"');
+
+    expect(stackedBars([], { band, yScale, series })).toBe("");
+    expect(stackedBars(buckets, { band: null, yScale, series })).toBe("");
+    expect(stackedBars(buckets, { band, yScale: null, series })).toBe("");
+    expect(stackedBars(buckets, { band, yScale, series: [] })).toBe("");
+    expect(stackedBars(buckets, { band, yScale, series: [null, "bad"] })).toBe("");
+    expect(stackedBars(buckets, { band, yScale: { at: () => NaN }, series })).toBe("");
+    expect(stackedBars(buckets, { band: { band: 0, at: () => 0 }, yScale, series })).toBe("");
+    expect(stackedBars([null, { label: "a" }, { label: "b", values: null }, { label: "c", values: { stuck: 1 } }], {
+      band: { band: 50, at: (label) => (label === "a" ? NaN : label === "b" ? 10 : label === "c" ? 20 : NaN) },
+      yScale: { at: (value) => (value === 0 ? 100 : 100) },
+      series: [{ key: "stuck", colour: "var(--rust)" }],
+    })).toBe("");
+  });
+
+  test("plotHTML assembles grid axis marks annotations and x labels", () => {
+    const yScale = linearScale([0, 10], [100, 0]);
+    const xScale = linearScale([0, 10], [0, 180]);
+    const html = plotHTML({
+      left: 20,
+      top: 10,
+      width: 180,
+      height: 100,
+      yTicks: [0, 5, 10],
+      yScale,
+      marks: '<rect class="mark"/>',
+      annotations: [{ x: 5, label: "M", detail: "d" }],
+      xScale,
+      latestX: 5,
+      xLabels: [
+        { x: 20, label: "Start", anchor: "start" },
+        { x: 100, label: "Mid" },
+        { x: 180, label: "End", anchor: "end" },
+      ],
+    });
+    expect(html).toContain('transform="translate(20 10)"');
+    expect(html).toContain('class="chart-grid"');
+    expect(html).toContain('x="-8"');
+    expect(html).toContain(">10</text>");
+    expect(html).toContain('<rect class="mark"/>');
+    expect(html).toContain('class="chart-marker shown"');
+    expect(html).toContain('text-anchor="start"');
+    expect(html).toContain('text-anchor="middle"');
+    expect(html).toContain('text-anchor="end"');
+    expect(html).toContain(">Start</text>");
+
+    const filtered = plotHTML({
+      width: 100,
+      height: 50,
+      yTicks: [0],
+      yScale,
+      marks: null,
+      annotations: [{ x: 1, label: "A" }],
+      xScale: linearScale([0, 2], [0, 100]),
+      xLabels: [null, { x: NaN, label: "bad" }, { x: 10, label: 4 }, { x: 10, label: "ok" }],
+    });
+    expect(filtered).toContain(">ok</text>");
+    expect(filtered).not.toContain(">bad</text>");
+    expect(plotHTML({ width: 100, height: 50, yTicks: [0], yScale })).toContain('transform="translate(0 0)"');
+    expect(plotHTML()).toBe("");
+    expect(plotHTML({ width: 0, height: 50, yTicks: [], yScale })).toBe("");
+    expect(plotHTML({ width: 100, height: 0, yTicks: [], yScale })).toBe("");
+    expect(plotHTML({ width: 100, height: 50, yTicks: [], yScale: null })).toBe("");
+    expect(plotHTML({ width: NaN, height: 50, yTicks: [], yScale })).toBe("");
+  });
+
+  test("legend always mode and hatch or opacity swatches keep tokens", () => {
+    const html = legendHTML(
+      [
+        { key: "a", label: "Agent stuck", colour: "var(--rust)" },
+        { key: "b", label: "Gate", colour: "var(--rust)", opacity: 0.6 },
+        { key: "c", label: "Rework", colour: "var(--rust)", hatch: true },
+      ],
+      { always: true },
+    );
+    expect(html).toContain("Agent stuck");
+    expect(html).toContain("background:var(--rust);opacity:0.6");
+    expect(html).toContain("repeating-linear-gradient(45deg, var(--rust) 0 1.5px, transparent 1.5px 5px)");
+    expect(legendHTML([], { always: true })).toBe('<div class="chart-legend"></div>');
+  });
 });

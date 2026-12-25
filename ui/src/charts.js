@@ -154,6 +154,18 @@ export function linearScale([d0, d1], [r0, r1]) {
   };
 }
 
+// sharedScale builds one y scale and tick set across small multiples so every column chart
+// reads against the same retry-rate max.
+export function sharedScale(values, [r0, r1] = [1, 0]) {
+  let max = 0;
+  for (const value of Array.isArray(values) ? values : []) {
+    if (finiteNumber(value) && value > max) max = value;
+  }
+  const top = max > 0 ? max : 1;
+  const scale = linearScale([0, top], [r0, r1]);
+  return { max: top, scale, ticks: scale.ticks(4) };
+}
+
 const TIME_STEPS = [
   1,
   10,
@@ -368,6 +380,46 @@ export function bars(items, { band, yScale } = {}) {
   return out;
 }
 
+// stackedBars draws cause segments for each bucket on a shared band and y scale, hatching
+// marked series through a token-coloured pattern and never emitting a hex literal.
+export function stackedBars(buckets, { band, yScale, series, idPrefix = "stack" } = {}) {
+  if (!Array.isArray(buckets) || !buckets.length || !band || !yScale || !Array.isArray(series) || !series.length) return "";
+  const baseline = yScale.at(0);
+  if (!Number.isFinite(baseline) || !Number.isFinite(band.band) || band.band <= 0) return "";
+  const items = series.filter((item) => item && typeof item === "object");
+  if (!items.length) return "";
+  let defs = "";
+  for (const item of items) {
+    if (!item.hatch) continue;
+    const colour = colourToken(item.colour);
+    defs += `<pattern id="${esc(`${idPrefix}-hatch-${item.key}`)}" patternUnits="userSpaceOnUse" width="6" height="6" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="${colour}" stroke-width="1.5"/></pattern>`;
+  }
+  let marks = "";
+  for (const bucket of buckets) {
+    if (!bucket || typeof bucket !== "object") continue;
+    const x = band.at(bucket.label);
+    if (!Number.isFinite(x)) continue;
+    let running = 0;
+    for (const item of items) {
+      const values = bucket.values && typeof bucket.values === "object" ? bucket.values : null;
+      const raw = values ? values[item.key] : undefined;
+      const value = Number(raw);
+      if (!(value > 0)) continue;
+      const bottom = yScale.at(running);
+      running += value;
+      const top = yScale.at(running);
+      const y = Math.min(top, bottom);
+      const height = Math.abs(bottom - top);
+      if (!Number.isFinite(y) || height <= 0) continue;
+      const fill = item.hatch ? `url(#${esc(`${idPrefix}-hatch-${item.key}`)})` : colourToken(item.colour);
+      const opacity = finiteNumber(item.opacity) ? ` fill-opacity="${item.opacity}"` : "";
+      marks += `<rect class="chart-bar chart-bar-cause" data-cause="${esc(item.key)}" x="${coord(x)}" y="${coord(y)}" width="${coord(band.band)}" height="${coord(height)}" fill="${fill}"${opacity}/>`;
+    }
+  }
+  if (!marks) return "";
+  return `<g class="chart-stack">${defs ? `<defs>${defs}</defs>` : ""}${marks}</g>`;
+}
+
 const SCATTER_RADII = [2.5, 4, 5.5];
 
 export function scatter(points, { xScale, yScale } = {}) {
@@ -430,9 +482,39 @@ export function markers(annotations, { xScale, height, latestX } = {}) {
   for (let i = 0; i < entries.length; i++) {
     const { ann, x } = entries[i];
     const cls = i === shown ? "chart-marker shown" : "chart-marker";
-    out += `<g class="${cls}" tabindex="0"><line x1="${coord(x)}" y1="0" x2="${coord(x)}" y2="${coord(height)}" stroke="var(--pine)" stroke-opacity="0.5" stroke-width="1"/><path class="chart-marker-diamond" d="M ${coord(x)} 1 L ${coord(x + 3)} 4 L ${coord(x)} 7 L ${coord(x - 3)} 4 Z" fill="var(--pine)"/><text class="chart-marker-label" x="${coord(x + 6)}" y="12" fill="var(--ink)">${esc(ann.label)}</text><text class="chart-marker-detail" x="${coord(x + 6)}" y="24" fill="var(--muted)">${esc(ann.detail)}</text></g>`;
+    const hover = `${esc(ann.label)}${ann.detail ? ` · ${esc(ann.detail)}` : ""}`;
+    out += `<g class="${cls}" tabindex="0"><title>${hover}</title><line x1="${coord(x)}" y1="0" x2="${coord(x)}" y2="${coord(height)}" stroke="var(--pine)" stroke-opacity="0.5" stroke-width="1"/><path class="chart-marker-diamond" d="M ${coord(x)} 1 L ${coord(x + 3)} 4 L ${coord(x)} 7 L ${coord(x - 3)} 4 Z" fill="var(--pine)"/><text class="chart-marker-label" x="${coord(x + 6)}" y="12" fill="var(--ink)">${esc(ann.label)}</text><text class="chart-marker-detail" x="${coord(x + 6)}" y="24" fill="var(--muted)">${esc(ann.detail)}</text></g>`;
   }
   return out;
+}
+
+// plotHTML assembles a translated plot group from the chart primitives: grid, y axis,
+// marks, optional annotation layer and x labels, for single charts and small multiples.
+export function plotHTML({
+  left = 0,
+  top = 0,
+  width,
+  height,
+  yTicks,
+  yScale,
+  marks = "",
+  annotations = null,
+  xScale = null,
+  latestX,
+  xLabels = null,
+} = {}) {
+  if (!finiteNumber(width) || width <= 0 || !finiteNumber(height) || height <= 0 || !yScale) return "";
+  const grid = gridHTML(yTicks, yScale, { width });
+  const axis = axisHTML(yTicks, yScale, { width });
+  let labels = "";
+  for (const item of Array.isArray(xLabels) ? xLabels : []) {
+    if (!item || !finiteNumber(item.x) || typeof item.label !== "string") continue;
+    const anchor = item.anchor === "start" || item.anchor === "end" ? item.anchor : "middle";
+    labels += `<text class="chart-label" x="${coord(item.x)}" y="${coord(height + 20)}" text-anchor="${anchor}" fill="var(--muted)">${esc(item.label)}</text>`;
+  }
+  const overlay = Array.isArray(annotations) && xScale ? markers(annotations, { xScale, height, latestX }) : "";
+  const body = `${grid}${axis}${marks ?? ""}${overlay}${labels}`;
+  return `<g transform="translate(${coord(left)} ${coord(top)})">${body}</g>`;
 }
 
 export function directLabels(labels, { height, minGap = 14, right } = {}) {
@@ -509,13 +591,16 @@ export function tooltipHTML({ x, y, title, rows } = {}) {
   return `<div class="chart-tooltip" role="tooltip" style="left:${safeCoord(x)}px;top:${safeCoord(y)}px"><div class="chart-tooltip-title">${esc(title)}</div>${rowHtml}</div>`;
 }
 
-export function legendHTML(series, { stacked = false } = {}) {
+export function legendHTML(series, { stacked = false, always = false } = {}) {
   const list = Array.isArray(series) ? series : [];
-  if (!stacked || list.length <= 5) return "";
+  if (!always && (!stacked || list.length <= 5)) return "";
   const items = list
     .map((item) => {
       const colour = colourToken(item && item.colour);
-      return `<span class="chart-legend-item"><span class="chart-swatch" style="background:${colour}"></span>${esc(item && (item.label ?? item.key))}</span>`;
+      let style = `background:${colour}`;
+      if (item && item.hatch) style = `background:repeating-linear-gradient(45deg, ${colour} 0 1.5px, transparent 1.5px 5px)`;
+      else if (item && finiteNumber(item.opacity)) style = `background:${colour};opacity:${item.opacity}`;
+      return `<span class="chart-legend-item"><span class="chart-swatch" style="${style}"></span>${esc(item && (item.label ?? item.key))}</span>`;
     })
     .join("");
   return `<div class="chart-legend">${items}</div>`;

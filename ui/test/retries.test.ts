@@ -5,7 +5,10 @@ import {
   reportInputs,
   retriesByColumn,
   retriesCompare,
+  retriesCompareHTML,
   retriesHeadlines,
+  retriesSectionHTML,
+  retriesSmallMultiplesHTML,
 } from "../src/retries";
 
 const DAY = 86400000;
@@ -378,5 +381,142 @@ describe("retry model", () => {
     const postInput = reportInputs(rawReport(postRange, [postCard], { columns: ["build"] }), postRange);
     expect(postInput.approximateBefore).toBeNull();
     expect(retriesByColumn(postInput)[0].causes).toEqual({ stuck: 1, gate: 0, rework: 0, unavailable: 0 });
+  });
+});
+
+
+function viewInput({ markers = [], markers_error = "", withBefore = true, r = range(T0) } = {}) {
+  const cards = [];
+  for (let i = 0; i < 5; i++) cards.push(entryCard(`c${i}`, r.from + (i + 1) * HOUR, "build"));
+  cards.push(entryCard("c5", r.from + HOUR, "review"));
+  addRetry(cards[0], "build", r.from + 10 * HOUR, "agent", "stuck");
+  addRetry(cards[1], "build", r.from + 11 * HOUR, "gate", "failed");
+  addRetry(cards[3], "build", r.from + 12 * HOUR, "agent", "unavailable");
+  cards[2].events.push(ev("rework", r.from + 13 * HOUR, { column: "review", to: "build", count: 1 }));
+  cards[3].events.push(ev("restart", r.from + 14 * HOUR, { column: "build", from_sub_column: "done", to: "publish" }));
+  cards[4].events.push(ev("transition", r.from + 15 * HOUR, { from: "build", from_sub_column: "ready", to: "stranded", sub_column: "" }));
+  addRetry(cards[5], "review", r.from + 10 * HOUR, "agent", "stuck");
+  const raw = rawReport(r, cards, { columns: ["build", "review"], markers, markers_error });
+  let before = null;
+  if (withBefore) {
+    const br = range(r.from - 7 * DAY);
+    const beforeCards = [];
+    for (let i = 0; i < 5; i++) beforeCards.push(entryCard(`b${i}`, br.from + HOUR, "build"));
+    addRetry(beforeCards[0], "build", br.from + 2 * HOUR);
+    for (let i = 0; i < 5; i++) beforeCards.push(entryCard(`r${i}`, br.from + HOUR, "review"));
+    addRetry(beforeCards[5], "review", br.from + 2 * HOUR);
+    before = { report: rawReport(br, beforeCards, { columns: ["build", "review"] }), range: br };
+  }
+  return reportInputs(raw, r, before);
+}
+
+describe("retries markup", () => {
+  test("markers render through the chart annotation primitive on every mini chart", () => {
+    const input = viewInput({ markers: [{ at: iso(T0 + DAY), subject: "Board change", paths: [".ai-harness"] }] });
+    const html = retriesSectionHTML(input);
+    expect(html.match(/class="report-retries-chart"/g)?.length).toBe(2);
+    expect(html.match(/<g class="chart-marker/g)?.length).toBe(2);
+    expect(html.match(/<g class="chart-marker[^"]*" tabindex="0"/g)?.length).toBe(2);
+    expect(html).toContain("<title>Board change · .ai-harness/</title>");
+    const chunks = html.split('class="report-retries-chart"').slice(1);
+    expect(chunks.every((chunk) => chunk.includes("Board change"))).toBe(true);
+  });
+
+  test("markers outside the range do not render", () => {
+    const input = viewInput({
+      markers: [
+        { at: iso(T0 - 1), subject: "Before range", paths: ["AGENTS.md"] },
+        { at: iso(T0 + 7 * DAY), subject: "After range", paths: [".pi/skills"] },
+      ],
+    });
+    const html = retriesSectionHTML(input);
+    expect(html).toContain("report-retries-chart");
+    expect(html).not.toContain("Before range");
+    expect(html).not.toContain("After range");
+    expect(html.match(/<g class="chart-marker/g)).toBeNull();
+  });
+
+  test("a markers_error shows a quiet notice and the charts still render", () => {
+    const input = viewInput({
+      markers: [{ at: iso(T0 + DAY), subject: "Board change", paths: [".ai-harness"] }],
+      markers_error: "store <offline>",
+    });
+    const html = retriesSectionHTML(input);
+    expect(html).toContain('<p class="report-retries-markers-error" role="status">Markers unavailable · store &lt;offline&gt;</p>');
+    expect(html.match(/class="report-retries-chart"/g)?.length).toBe(2);
+    expect(html).toContain('class="chart"');
+    expect(html.match(/<g class="chart-marker/g)).toBeNull();
+  });
+
+  test("compares current and before rates with both n and suppresses ratios under 5 cards", () => {
+    const html = retriesSectionHTML(viewInput());
+    expect(html).toContain('data-retries-compare');
+    expect(html).toContain("Compare with previous period");
+    expect(html).toContain(">4×<");
+    expect(html).toContain(">0.8 (n=5)<");
+    expect(html).toContain(">0.2 (n=5)<");
+    expect(html).toContain(">1 (n=1)<");
+    expect(html).toContain(">—<");
+    expect(retriesCompareHTML(viewInput({ withBefore: false }))).toBe("");
+    expect(retriesCompareHTML(null)).toBe("");
+    const empty = reportInputs(rawReport(range(T0), [], { columns: [] }), range(T0), rawReport(range(T0 - 7 * DAY), [], { columns: [] }));
+    expect(retriesCompareHTML(empty)).toBe("");
+  });
+
+  test("small multiples share one y scale across columns", () => {
+    const html = retriesSmallMultiplesHTML(viewInput());
+    const scales = [...html.matchAll(/data-y-max="([^"]+)"/g)].map((match) => match[1]);
+    expect(scales).toEqual(["1", "1"]);
+    expect(html.match(/class="chart-grid"/g)?.length).toBe(6);
+  });
+
+  test("causes use charts outcome colours and hatching with no hex literals", () => {
+    const html = retriesSectionHTML(viewInput());
+    expect(html).toContain('fill="var(--rust)"');
+    expect(html).toContain('fill="var(--faint)"');
+    expect(html).toContain('fill-opacity="0.6"');
+    expect(html).toContain("<pattern ");
+    expect(html).toContain('stroke="var(--rust)"');
+    expect(html).toContain('fill="url(#retries-build-hatch-rework)"');
+    expect(html).toContain("repeating-linear-gradient(45deg, var(--rust) 0 1.5px, transparent 1.5px 5px)");
+    expect(html).toContain("background:var(--rust);opacity:0.6");
+    expect(html).not.toMatch(/#[0-9a-fA-F]{3,8}(?![0-9a-zA-Z_-])/);
+    expect(html).not.toMatch(/rgba\(|hsla\(/i);
+    expect(html).toContain("Agent stuck");
+    expect(html).toContain("Gate failure");
+    expect(html).toContain("Rework");
+    expect(html).toContain("Unavailable");
+  });
+
+  test("each mini chart has a finding aria-label and a table view", () => {
+    const html = retriesSectionHTML(viewInput());
+    expect(html).toContain('role="img" aria-label="Build · 0.8 retries per card, up from 0.2"');
+    expect(html).toContain('role="img" aria-label="Review · 1 retries per card (n=1)"');
+    expect(html.match(/<details class="chart-table-details"><summary>View as table<\/summary>/g)?.length).toBe(2);
+    expect(html.match(/<table/g)?.length).toBe(3);
+    const chunks = html.split('class="report-retries-chart"').slice(1);
+    expect(chunks.every((chunk) => chunk.includes("View as table"))).toBe(true);
+    expect(html).toContain("<th>Bucket</th>");
+    expect(html).toContain("Restarts 1 · Strands 1");
+  });
+
+  test("the approximation footnote appears only when the range starts before 2026-12-23", () => {
+    const pre = { from: Date.UTC(2026, 11, 20), to: Date.UTC(2026, 11, 27), days: 7, preset: "custom", label: "Custom" };
+    const preHtml = retriesSectionHTML(viewInput({ r: pre, withBefore: false }));
+    expect(preHtml).toContain('<p class="report-retries-footnote">Before 2026-12-23 gateway failures were recorded as agent stuck.</p>');
+    const postHtml = retriesSectionHTML(viewInput({ withBefore: false }));
+    expect(postHtml).not.toContain("Before 2026-12-23 gateway failures were recorded as agent stuck.");
+    expect(retriesSectionHTML(null)).not.toContain("report-retries-footnote");
+  });
+
+  test("handles short ranges, weekly ranges and empty columns", () => {
+    const short = retriesSectionHTML(viewInput({ r: range(T0, 2), withBefore: false }));
+    expect(short).toContain("daily, trailing 7 days");
+    expect(short.match(/class="chart-label" x="[^"]+" y="180"/g)?.length).toBe(4);
+    const weekly = retriesSectionHTML(viewInput({ r: range(T0, 91), withBefore: false }));
+    expect(weekly).toContain("weekly, trailing 7 days");
+    const empty = retriesSmallMultiplesHTML(reportInputs(rawReport(range(T0), [], { columns: [] }), range(T0)));
+    expect(empty).toContain("No columns in this range");
+    expect(retriesSmallMultiplesHTML(null)).toContain("No columns in this range");
   });
 });
