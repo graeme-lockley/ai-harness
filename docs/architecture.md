@@ -262,7 +262,7 @@ Each card workspace is a full clone. Board agents may use any branch, push, or o
 human would on the same remote. The session agent is another actor on that remote. Concurrent
 pushes and merges are ordinary git contention
 (rejected push, conflict). The harness records failure evidence and retries per the board; it
-does not invent a project-wide mutex so only one agent can integrate at a time.
+does not invent a project-wide mutex so only one agent can integrate at a time. A deterministic `rebase` column between `build` and `review` rebases and pushes the card branch immediately before review starts, and on a conflict aborts the rebase and sends the card back to `build` through `rework` naming the conflicted files.
 
 ### How product reaches `main`
 

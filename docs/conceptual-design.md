@@ -708,9 +708,7 @@ Rules:
   harvested into the store. Agents collide like people: concurrent integration is ordinary git
   contention. A branch that no longer rebases onto `main` is caught before land: build's first
   step rebases the card branch onto `origin/main` and pushes it with a lease, so the agent
-  resolves the conflict with the card's context, and a deterministic gate in `review` and `pr`
-  sends a later conflict back to `build` through `rework` naming the conflicted files. Only if
-  a conflict appears after that check does `land` surface it in the run summary: the card fails
+  resolves the conflict with the card's context: a deterministic `rebase` column between `build` and `review` rebases and pushes immediately before review starts; on a conflict it aborts the rebase and sends the card back to `build` through `rework` naming the conflicted files. `review` and `pr` keep a deterministic `conflict-free` gate, so a conflict that appears after the pre-review rebase goes back to `build` through `rework`. Only if a conflict appears after that check does `land` surface it in the run summary: the card fails
   in `done`, and a human fixes the branch and runs `restart`. Before moving `main`, `land` loads
   the branch head's `.ai-harness/` (boards and templates) with the running server's own loaders:
   if any served board or template there would be invalid, `land` refuses — `main` is untouched,
@@ -1305,7 +1303,7 @@ space cannot take every child, the emit is held until it can. It is not applied 
 | `card` gate fails | Retry the action, with the list of unmet requirements appended |
 | `card` gate waits on `closed` dependencies | The card stays in place: no attempt is counted, it is not `failed`, and it binds no workspace or agent slot. Dependencies hold a card only at this gate, nowhere else on the board. The coordinator re-checks it on later passes and it moves on once every dependency is `closed`; an unknown, ambiguous or cyclic dependency is shown as the waiting reason |
 | `command` gate fails | Retry the action, with the gate output appended to the prompt |
-| Branch no longer rebases onto `main` | Build's first step rebases the card branch onto `origin/main` and pushes it with a lease, so the agent resolves the conflict with the card's context. `review` and `pr` check it as a deterministic gate, so a later conflict fails there and goes back to `build` through `rework` naming the conflicted files instead of failing the card in `done` |
+| Branch no longer rebases onto `main` | Build's first step rebases the card branch onto `origin/main` and pushes it with a lease, so the agent resolves the conflict with the card's context. A deterministic `rebase` column between `build` and `review` rebases and pushes immediately before review starts; on a conflict it aborts the rebase and sends the card back to `build` through `rework` naming the conflicted files. `review` and `pr` keep `conflict-free` as a deterministic gate, so a later conflict fails there and goes back to `build` through `rework` instead of failing the card in `done` |
 | `llm` gate returns `fail` | Retry the action, with the verdict and reasons appended |
 | `human` gate returns `fail` | Retry the action, with the human's note appended |
 | Publish fails | Mark the card `failed` in `done`, keeping its workspace and branch (its agent slot was released on entering `done`). `restart` retries only the publish, or `--to-action` sends the card back to the column's action; `land` surfaces a git conflict by naming the conflicted files in the run summary — rare, since review and pr already refused a branch that conflicts |

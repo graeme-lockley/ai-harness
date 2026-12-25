@@ -24,6 +24,9 @@ a path: `echo "$HARNESS_FACTS"`, never `cat` it. You are already on
    seam updates `docs/codebase-map.md` in that same commit.
    If the card was sent back from `review`, read the Review and the unmet list in
    `## Sent back from review`, and add commits to `origin/<facts.branch>` to address them.
+   If the card was sent back from `rebase`, the conflicted paths are in
+   `## Sent back from rebase`; step 2's rebase reports them again. Resolve the conflict,
+   push via `git rebase --continue` then the script again, and record it in Work log.
    Only `branch rebase` may rewrite the pushed branch; never run `git rebase` or
    `git push --force` yourself.
 4. Record what you did in **Work log** (commit SHAs, files, anything a gate will not see).

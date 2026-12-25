@@ -81,6 +81,35 @@ func TestBoardReadmeListsEveryGateAndRework(t *testing.T) {
 	}
 }
 
+func TestPreReviewRebaseDocs(t *testing.T) {
+	assertContains(t, "docs/conceptual-design.md",
+		"a deterministic `rebase` column between `build` and `review`",
+		"aborts the rebase and sends the card back to `build` through `rework`",
+	)
+	assertContains(t, "docs/architecture.md",
+		"A deterministic `rebase` column between `build` and `review`",
+	)
+	assertContains(t, "docs/technical-design.md",
+		"`rebase-before-review.sh`",
+		"`git rebase --abort`",
+	)
+	assertContains(t, ".ai-harness/README.md",
+		"| `rebase` | command |",
+		"rework `rebase → build`",
+		"`rebase-before-review.sh`",
+	)
+	assertContains(t, ".ai-harness/prompts/build.md",
+		"sent back from `rebase`",
+	)
+	assertContains(t, ".ai-harness/prompts/review.md",
+		"Do not implement. Do not commit. Do not push.",
+	)
+	assertAbsent(t, ".ai-harness/prompts/review.md",
+		"resolve conflicts",
+		"git rebase",
+	)
+}
+
 func TestBuildBoardRunsFixupBeforeCheckGates(t *testing.T) {
 	var build board.Column
 	found := false
