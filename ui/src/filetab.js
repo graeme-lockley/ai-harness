@@ -318,7 +318,7 @@ export function fileTabHTML(state = defaultTabState(), project = "") {
     case "formatted":
     default: {
       if (MARKDOWN_EXTS.has(ext)) {
-        bodyHTML = `<div class="filetab-markdown-view prose markdown-body" data-markdown="true">${renderMarkdown(f.content || "")}</div>`;
+        bodyHTML = `<div class="filetab-markdown-view prose markdown-body" data-markdown="true">${renderMarkdown(f.content || "", { basePath: f.path, headingIds: true })}</div>`;
       } else {
         bodyHTML = `<div class="filetab-code-view" data-lang="${esc(lang)}"><pre><code>${esc(f.content || "")}</code></pre></div>`;
       }

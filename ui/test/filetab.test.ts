@@ -280,8 +280,26 @@ describe("fileTabHTML", () => {
     };
     const html = fileTabHTML(s, "owner/repo");
     expect(html).toContain('data-markdown="true"');
-    expect(html).toContain('<div class="filetab-markdown-view prose markdown-body" data-markdown="true"><h1>Title</h1>');
+    expect(html).toContain('<div class="filetab-markdown-view prose markdown-body" data-markdown="true"><h1 id="title">Title</h1>');
     expect(html).not.toContain("# Title");
+  });
+
+  test("markdown file tab resolves links and heading ids against its own path", () => {
+    const s = {
+      ...defaultTabState("docs/README.md"),
+      file: {
+        path: "docs/README.md",
+        size: 200,
+        binary: false,
+        content: "# Docs\n\n[adr](adr/0009-project-sessions.md) [ux](../ui-ux.md) [api](api/) [web](https://example.com/a.md)\n",
+      },
+    };
+    const html = fileTabHTML(s, "owner/repo");
+    expect(html).toContain('<h1 id="docs">Docs</h1>');
+    expect(html).toContain('href="#file/docs/adr/0009-project-sessions.md"');
+    expect(html).toContain('href="#file/ui-ux.md"');
+    expect(html).toContain('href="#dir/docs/api"');
+    expect(html).toContain('href="https://example.com/a.md"');
   });
 
   test("markdown file tab renders gfm tables and fenced code", () => {

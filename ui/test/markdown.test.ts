@@ -48,4 +48,66 @@ describe("renderMarkdown", () => {
     expect(renderMarkdown("")).toBe("");
     expect(renderMarkdown(undefined)).toBe("");
   });
+
+  test("default renderMarkdown keeps headings and relative hrefs unchanged", () => {
+    const out = renderMarkdown("# Title\n\n[docs](api/README.md)\n\n[up](../README.md)");
+    expect(out).toContain("<h1>Title</h1>");
+    expect(out).not.toContain("id=");
+    expect(out).toContain('<a href="api/README.md">docs</a>');
+    expect(out).toContain('<a href="../README.md">up</a>');
+  });
+
+  test("file render rewrites relative file and directory links and carries the anchor", () => {
+    const out = renderMarkdown(
+      "[adr](adr/0009-project-sessions.md) [api](api/README.md \"API readme\") " +
+        "[sec](README.md#where-the-api-is-designed) [runner](../runner/) [root](../)",
+      { basePath: "docs/README.md" },
+    );
+    expect(out).toContain('<a href="#file/docs/adr/0009-project-sessions.md">adr</a>');
+    expect(out).toContain('<a href="#file/docs/api/README.md" title="API readme">api</a>');
+    expect(out).toContain('<a href="#file/docs/README.md" data-anchor="where-the-api-is-designed">sec</a>');
+    expect(out).toContain('<a href="#dir/runner">runner</a>');
+    expect(out).toContain('<a href="#dir/">root</a>');
+
+    const dirTitle = renderMarkdown("[d](api/ \"Docs\")", { basePath: "docs/README.md" });
+    expect(dirTitle).toContain('<a href="#dir/docs/api" title="Docs">d</a>');
+  });
+
+  test("invalid relative links render as plain text and keep external links", () => {
+    const out = renderMarkdown(
+      "[escape](../../../etc/passwd) [ext](https://example.com/a.md) [mail](mailto:a@b.c) " +
+        "[hash](#local) [js](javascript:alert(1)) [abs](/etc/passwd)",
+      { basePath: "docs/README.md" },
+    );
+    expect(out).toContain("escape");
+    expect(out).not.toContain("etc/passwd");
+    expect(out).toContain('<a href="https://example.com/a.md">ext</a>');
+    expect(out).toContain('<a href="mailto:a@b.c">mail</a>');
+    expect(out).toContain('<a href="#local">hash</a>');
+    expect(out).not.toContain("javascript:");
+    expect(out).not.toContain("/etc/passwd");
+  });
+
+  test("heading ids are only emitted when requested and duplicates get unique ids", () => {
+    const md = "# Title\n\n## Title\n\n## Title";
+    const plain = renderMarkdown(md);
+    expect(plain).toContain("<h1>Title</h1>");
+    expect(plain).not.toContain("id=");
+    const withIds = renderMarkdown(md, { headingIds: true });
+    expect(withIds).toContain('<h1 id="title">Title</h1>');
+    expect(withIds).toContain('<h2 id="title-1">Title</h2>');
+    expect(withIds).toContain('<h2 id="title-2">Title</h2>');
+  });
+
+  test("sanitises data-anchor and javascript links in file render", () => {
+    const out = renderMarkdown(
+      "[x](README.md#Title \"a \\\"b\\\"\") [q](README.md#%22%20onmouseover%3D%22x) [js](javascript:alert(1))",
+      { basePath: "docs/README.md" },
+    );
+    expect(out).toContain('data-anchor="title"');
+    expect(out).toContain('title="a &quot;b&quot;"');
+    expect(out).not.toContain("\"onmouseover=");
+    expect(out).toContain('data-anchor="onmouseoverx"');
+    expect(out).not.toContain("javascript:");
+  });
 });
