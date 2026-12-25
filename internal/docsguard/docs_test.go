@@ -86,6 +86,30 @@ func TestUIUXChartsStatesTheChartLanguage(t *testing.T) {
 	)
 }
 
+func TestUIUXReportFullWidthView(t *testing.T) {
+	text := strings.Join(strings.Fields(read(t, "docs/ui-ux.md")), " ")
+	needles := []string{
+		"The Report is the one work-area view that replaces the board: it takes the board's full width while the panel stays independently open or closed, so report and board never share width. **Back to board** or Escape returns to the board with its scroll and zoom restored exactly.",
+		"The pinned Report entry in the tab strip opens the report as a full-width work-area view replacing the board, not a panel body; the panel may remain open beside it, and **Back to board** or Escape restores the board's scroll and zoom.",
+		"The Report entry is the pinned project-panel tab beside Chat, Closed and Files: it cannot be closed, and selecting it opens the Report page as a full-width work-area view that replaces the board.",
+		"The view scrolls on `--canvas`; its content is `max-width: 1280px`, centred with canvas side margins, and chart figures and sections sit on `--card` paper.",
+		"In the full-width Report view, charts sit on `--card` paper inside the 1280px centred page with canvas side margins; no card-in-card, no shadows and no plot borders.",
+		"**Real-pixel chart sizing** — every chart renders at the measured pixel width of its container rather than scaling a fixed-width drawing. The chart's `viewBox` width equals the rendered container width, so the SVG scale is 1 and 11px labels stay 11 CSS pixels at 480, 960 and 1280 wide containers.",
+		"A debounced `ResizeObserver` measures the chart containers, repaints only when a width changed, and never replays the range-change morph.",
+	}
+	for _, needle := range needles {
+		if !strings.Contains(text, needle) {
+			t.Errorf("docs/ui-ux.md: missing %q", needle)
+		}
+	}
+	assertAbsent(t, "docs/ui-ux.md",
+		"the board stays visible beside the panel",
+		"Selecting it keeps the board visible",
+		"The board is always available and full size.",
+		"inside the panel/view",
+	)
+}
+
 func TestBoardReadmeListsEveryGateAndRework(t *testing.T) {
 	b := boardDef(t)
 	rel := ".ai-harness/README.md"

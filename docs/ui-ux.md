@@ -175,7 +175,10 @@ red danger, and the issue-page drawer.
   with unsaved edits runs the discard guard (`#dlg-confirm`). Opening the panel
   never compacts the board: columns keep their 296px width and full contents
   (empty columns stay shown) while `main#board` scrolls horizontally beneath
-  the floating `#zoom` control. Each card tab holds the card face: header (title with `.prio`
+  the floating `#zoom` control. The pinned Report entry in the tab strip opens
+  the report as a full-width work-area view replacing the board, not a panel
+  body; the panel may remain open beside it, and **Back to board** or Escape
+  restores the board's scroll and zoom. Each card tab holds the card face: header (title with `.prio`
   ochre dot iff high, a receding `Column · Subcolumn · template` meta line
   with the sub-column state icon and a copyable full id, and icon actions
   with `title`/`aria-label`: submit `send`, delete `trash-2`, restart
@@ -423,11 +426,15 @@ cannot unsee.
 9. **The view is derived.** Column and card faces are computed from the
    snapshot. No special-case paint for `plan` vs `build`. A new board
    definition gets a correct-looking board for free.
-10. **The board is always available and full size.** The project panel is to
-    the right of the board, not a second product. It closes in one chord and
-    restores exactly, and opening it never compacts the board. Chrome in the
-    panel recedes the same way the header does; live work (Pi speaking, a
-    dirty file) is allowed to compete.
+10. **The board is one step away at full size.** The project panel is to the
+    right of the board, not a second product. It closes in one chord and
+    restores exactly, and opening it never compacts the board. The Report is
+    the one work-area view that replaces the board: it takes the board's full
+    width while the panel stays independently open or closed, so report and
+    board never share width. **Back to board** or Escape returns to the board
+    with its scroll and zoom restored exactly. Chrome in the panel recedes the
+    same way the header does; live work (Pi speaking, a dirty file) is allowed
+    to compete.
 
 ### Colour
 
@@ -601,9 +608,18 @@ light theme only and every colour names a token from **Colour** above.
   Grotesk 500 tabular value, an 11px muted label above it, a 24px-high sparkline below it and
   change versus compare as an arrow plus text in moss (better) or rust (worse), never a
   coloured pill. Then one section per chart, separated by 48px whitespace and a 12px muted
-  section label, not boxes. Charts sit on `--card` paper inside the panel/view with no
-  card-in-card, no shadows and no plot borders. Use an 8px spacing grid, fluid plot widths and
-  small multiples that share axes and scales in a regular grid.
+  section label, not boxes. In the full-width Report view, charts sit on `--card` paper
+  inside the 1280px centred page with canvas side margins; no card-in-card, no shadows and
+  no plot borders. Use an 8px spacing grid, fluid plot widths and small multiples that share
+  axes and scales in a regular grid.
+- **Real-pixel chart sizing** — every chart renders at the measured pixel width of its
+  container rather than scaling a fixed-width drawing. The chart's `viewBox` width equals the
+  rendered container width, so the SVG scale is 1 and 11px labels stay 11 CSS pixels at 480,
+  960 and 1280 wide containers. Layout uses the actual width: long labels wrap inside the
+  frame or flow node well without losing characters, tick labels thin out, and inline bar
+  labels appear only where they fit. CSS keeps `.chart-plot` and `.flow-plot` at
+  `width: 100%; height: auto`. A debounced `ResizeObserver` measures the chart containers,
+  repaints only when a width changed, and never replays the range-change morph.
 - **Titles say the finding** — a 15px weight 600 sentence about the data when one can be
   computed ("Build retries fell 62% since 18 Dec"), else a plain name ("Retries by column").
   A 12px muted subtitle carries the definition and `n`.
@@ -814,9 +830,9 @@ The pool is the heartbeat. It is a presence strip, not a GitHub label row.
 
 ### Project panel
 
-The board stays on the left at full size. A resizable panel on the right holds
-**everything that is not the board**: the project session, files, and open
-cards. Closing it gives the board that width back. Binding of the session itself is
+The board stays on the left at full size, except while the full-width Report view is open. A
+resizable panel on the right holds **everything that is not the board or the Report**: the
+project session, files, and open cards. Closing it gives the board that width back. Binding of the session itself is
 Conceptual invariant 20 and [ADR-0009](adr/0009-project-sessions.md); this
 section is presentation only.
 
@@ -826,8 +842,8 @@ restored panel with no live tab opens on Chat), full-size board with zoom contro
 tab strip (icon + label, close, middle-click close, drag reorder, overflow), the Chat
 tab, the pinned Closed tab (live count, filter, on-demand list), card tabs, the pinned
 Files tab (Tree with git marks and a filter, Changes with diffs, quick open; its tree
-and status load on first selection), the pinned Report tab (range controls, headline strip,
-Cumulative flow and Throughput charts), file tabs
+and status load on first selection), the pinned Report entry (which opens the Report view
+replacing the board, with range controls, headline strip and its measured-width charts), file tabs
 (formatted rendered markdown or read-only syntax-highlighted CodeMirror for source files,
 image/binary, raw, diff, and CodeMirror 6 edit with Save)
 are live. The logic lives in `ui/src/panel.js`, `ui/src/tabs.js`, `ui/src/closed.js`,
@@ -839,8 +855,8 @@ are live. The logic lives in `ui/src/panel.js`, `ui/src/tabs.js`, `ui/src/closed
 the UI gate.
 
 ```
-  [ board, always visible ]   │  [ tabs: Chat · Closed <n> · Files · Report · foo.ts · card title ]
-                              │  [ active tab body ]
+  [ board, or full-width report view ] │ [ tabs: Chat · Closed <n> · Files · Report · foo.ts · card title ]
+                                       │ [ active tab body ]
 ```
 
 - **Toggle.** A header button, `⌘\` / `Ctrl-\`, or the command palette closes
@@ -926,13 +942,14 @@ the UI gate.
     session workspace tree with dirty marks from git status. Opening a file opens
     another tab.
   - **Report** — permanent and pinned beside Chat, Closed and Files, cannot be closed
-    (only the panel can). Selecting it keeps the board visible and opens the report page
-    for the current board: a persisted range control (7d, 30d, 90d, All, Custom local date
+    (only the panel can). Selecting it opens the report page for the current board as a
+    full-width work-area view replacing the board, with **Back to board** and Escape returning
+    to the board: a persisted range control (7d, 30d, 90d, All, Custom local date
     inputs) and **Compare with previous period**, a headline strip with Throughput computed
     and p50 delivery time, retries per card and rework rate as em dashes until their cards
-    land, then **Cumulative flow** with its finding title and direct band labels and
-    **Throughput** day/week bars. Loading, inline error with Retry keeping the last range,
-    empty and small-n states are all rendered in the tab.
+    land, then **Cumulative flow** with its finding title and direct band labels,
+    **Throughput** day/week bars, retries, cycle time and burn-up. Loading, inline error with
+    Retry keeping the last range, empty and small-n states are all rendered in the view.
   - **File tabs** — one per open file. Formatted (markdown, mermaid,
     syntax-highlighted code), raw, diff of uncommitted changes, and edit.
     Binary files render by kind: raster images inline, binary PDFs as a
@@ -971,10 +988,16 @@ the UI gate.
 
 ### Report
 
-The Report page is a pinned project-panel tab beside Chat, Closed and Files: it cannot be
-closed, and the board stays visible beside the panel. Its layout runs top to bottom: range
-and **Compare with previous period** controls (the 7d, 30d, 90d, All and Custom local-date
-range is persisted per project), the headline strip with four fixed figures (Throughput
+The Report entry is the pinned project-panel tab beside Chat, Closed and Files: it cannot
+be closed, and selecting it opens the Report page as a full-width work-area view that
+replaces the board. The panel may stay open beside it, but report and board never share
+width: the view takes the board's full flex area, hides the board and its navigator and zoom
+controls, and carries a visible **Back to board** button in its top bar. **Back to board** or
+Escape closes the view and restores the board's exact scroll position and persisted zoom.
+The view scrolls on `--canvas`; its content is `max-width: 1280px`, centred with canvas side
+margins, and chart figures and sections sit on `--card` paper. Its layout runs top to bottom:
+range and **Compare with previous period** controls (the 7d, 30d, 90d, All and Custom
+local-date range is persisted per project), the headline strip with four fixed figures (Throughput
 computed, p50 delivery time, retries per card and rework rate — p50 delivery time, retries
 per card and rework rate filled with their current value and a delta against the previous
 period, or `n = N` when the comparison is suppressed), **Board flow** with its forwarding
@@ -1048,10 +1071,11 @@ to and title — is stored per project at `harness:burnup:<project>`, normalisin
 values and swallowing storage errors; the table disclosure lists date, scope, closed and
 remaining.
 
-Every visual rule for this page — palette, marks, ghost compare, direct labels, gridlines,
-small-n and empty states, formatters, interaction, motion and accessibility — is the
-**Charts** section. This page adds no new visual rules; it composes only primitives from
-`ui/src/charts.js`.
+Every chart on the page renders at its measured container width in real pixels and reflows
+when its container resizes, as **Charts** requires. Every visual rule for this page —
+palette, marks, ghost compare, direct labels, gridlines, small-n and empty states,
+formatters, interaction, motion and accessibility — is the **Charts** section.
+This page adds no new visual rules; it composes only primitives from `ui/src/charts.js`.
 
 ### Pi's output (north star)
 
