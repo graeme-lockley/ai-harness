@@ -18,6 +18,8 @@ and run `go generate ./api` rather than editing `api/api.gen.go`.
 2. `./scripts/check-coverage.sh` must print `coverage: 100% of statements`.
 3. Do not leave error paths, CLI flags, or `cmd/*` branches “for later.”
 
+Humans, session agents and CI run the gate suites. The build agent does **not** run `./scripts/check-coverage.sh`, `go test ./...`, `go test -race`, or the full `bun test` / `bun run test` in `ui/` or `runner/`; it runs only the focused one-package test for the code it changed.
+
 ## Patterns
 
 - `cmd/*/main.go`: thin `main` → `run(...) int` with injected seams.

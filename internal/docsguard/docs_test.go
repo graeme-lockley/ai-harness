@@ -560,6 +560,30 @@ func TestTechnicalDesignCardTextFieldsAndDependencies(t *testing.T) {
 	)
 }
 
+func TestBuildPromptNamesForbiddenGateSuites(t *testing.T) {
+	const build = ".ai-harness/prompts/build.md"
+	assertContains(t, build,
+		"Do **not** run the gate suites in this column",
+		"`./scripts/check-coverage.sh`",
+		"`go test ./...`",
+		"`go test -race`",
+		"`bun test` / `bun run test` in `ui/` or `runner/`",
+		"`(. .ai-harness/gates/harness-env.sh; go test ./internal/<pkg>/ -count=1)`",
+		"`(cd ui && bun test test/<file>.test.ts)`",
+		"`(cd runner && bun test test/<file>.test.ts)`",
+	)
+	assertAbsent(t, build, ".pi/skills", "SKILL.md")
+	assertContains(t, ".pi/skills/go-coverage/SKILL.md",
+		"Humans, session agents and CI run the gate suites. The build agent does **not** run `./scripts/check-coverage.sh`, `go test ./...`, `go test -race`, or the full `bun test` / `bun run test` in `ui/` or `runner/`; it runs only the focused one-package test for the code it changed.",
+	)
+	assertContains(t, "AGENTS.md",
+		"Gates after build are exhaustive; the build prompt names the gate suites a build agent must not run.",
+		"Humans, session agents and CI run `./scripts/check-coverage.sh`; the build agent prompt forbids the full suites and allows only a focused one-package test.",
+		"Run `./scripts/check-coverage.sh`",
+		"The build board's `coverage` gate sets `SKIP_RUNNER=1` (Go only), and its `runner-test` and `ui-test` gates run `bun install --frozen-lockfile` before testing when their tree changed.",
+	)
+}
+
 func TestBuildPromptCarriesItsSkillRules(t *testing.T) {
 	const rel = ".ai-harness/prompts/build.md"
 	assertContains(t, rel,

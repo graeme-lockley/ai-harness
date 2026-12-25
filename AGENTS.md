@@ -24,10 +24,11 @@ the matching `SKILL.md`:
 
 The delivery board is `.ai-harness/boards/build.board.yaml`: plan (reasoning) → human
 release → deps (wait for `depends_on` cards to be `closed`) → branch → build+QC (fast) →
-review (reasoning) → pr → land. Agents must not do a later column's job. Gates after build
-are exhaustive; do not treat a local `go test` as the gate.
+review (reasoning) → pr → land. Agents must not do a later column's job. Gates after build are exhaustive; the build prompt names the gate suites a build agent must not run.
 
 ## Test coverage (mandatory)
+
+Humans, session agents and CI run `./scripts/check-coverage.sh`; the build agent prompt forbids the full suites and allows only a focused one-package test.
 
 Every change that touches Go code must leave **100% statement coverage** across all
 packages that have statements. Generated `*.gen.go` files (`api/api.gen.go`, from
