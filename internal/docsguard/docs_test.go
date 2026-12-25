@@ -616,6 +616,29 @@ func TestReviewPromptCarriesSpecSpine(t *testing.T) {
 	}
 }
 
+func TestReviewPromptCapsReviewAndReadsDiffPerFile(t *testing.T) {
+	const rel = ".ai-harness/prompts/review.md"
+	assertContains(t, rel,
+		"at most one short paragraph per box",
+		"`{box, verdict, evidence}`",
+		"Every verdict names **evidence**",
+		".harness/commits.txt",
+		".harness/diff.patch",
+		"If `.harness/diff.patch` is absent",
+		"`git diff --stat origin/main...HEAD`",
+		"`git diff origin/main...HEAD -- <file>`",
+		"Never `cat` the whole patch into one tool result",
+		"A review that did not see every changed line has not reviewed it.",
+		"An unticked box is a fail of the quality gate",
+		"is the only override",
+		"Do not re-run them.",
+	)
+	assertAbsent(t, rel,
+		"Write **Review** as a short report:",
+		"Never pipe it through `head`, `tail` or a line cap",
+	)
+}
+
 func TestAgentsDescribesSkillAutoDiscovery(t *testing.T) {
 	const rel = "AGENTS.md"
 	assertContains(t, rel,
