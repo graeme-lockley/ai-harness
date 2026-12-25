@@ -17,6 +17,41 @@ import (
 // LogTail is how much of a stuck run's log a retry prompt carries.
 const LogTail = 4096
 
+// Columns of the delivery board that pick prompt wording.
+const (
+	buildColumn  = "build"
+	reviewColumn = "review"
+)
+
+// buildCardSections are the card sections the build column's prompt carries.
+var buildCardSections = []string{
+	"Solution", "Task graph", "Tasks", "Acceptance criteria",
+	"Work log", "Review", "Sent back from review", "Sent back from rebase",
+}
+
+// cardText is the card content an agent prompt carries: the whole card file except in the
+// build column, which gets its working sections, or the whole file when it has none of them.
+func cardText(colID, file string) string {
+	if colID != buildColumn {
+		return strings.TrimRight(file, "\n")
+	}
+	var b strings.Builder
+	for _, heading := range buildCardSections {
+		body := requirements.Section(file, heading)
+		if body == "" {
+			continue
+		}
+		fmt.Fprintf(&b, "## %s\n\n%s\n\n", heading, body)
+	}
+	if b.Len() == 0 {
+		return strings.TrimRight(file, "\n")
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+// cardNote tells the agent the card is below and not to re-read the harness variables.
+const cardNote = "The card is below; do not `cat` `$HARNESS_CARD` and do not `echo` `$HARNESS_*` variables. The one exception is `echo \"$HARNESS_FACTS\"`, which build.md relies on."
+
 // SetServerConfig gives the models agent steps resolve their model names through; until it is
 // called only Pi's default model is known.
 func (s *Service) SetServerConfig(cfg serverconfig.Config) { s.cfg = cfg }
@@ -52,6 +87,7 @@ func (s *Service) appendix(ctx context.Context, col board.Column, c Card, d proj
 		return "", err
 	}
 	b.WriteString(deps)
+	b.WriteString("## The card\n\n" + cardNote + "\n\n" + cardText(col.ID, c.File) + "\n\n")
 	b.WriteString(contract)
 	return b.String(), nil
 }

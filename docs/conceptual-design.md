@@ -129,7 +129,7 @@ do not guess paths.
 |---|---|
 | **`$PROJECT_HOME`** | Root of the clone the process is running in — the card workspace, or the session workspace for a session agent. |
 | **`$SYSTEM_HOME`** | Harness root (e.g. `~/.ai-harness`). Exported on purpose; an agent that needs the harness root must not invent it. |
-| **`$HARNESS_CARD`** | Path to the materialized card file (gitignored under the workspace; not a product path). |
+| **`$HARNESS_CARD`** | Path to the materialized card file (gitignored under the workspace; not a product path). The agent prompt carries the card and says not to `cat` it. |
 | **`$HARNESS_FACTS`** | The card's facts as JSON. |
 | **`$HARNESS_REQUIREMENTS`** | Path to the current column's `card` gate requirements and the template's guidance, as JSON. Absent when the column has no `card` gate. |
 | **`$HARNESS_OUTPUT`** | Path where a command (or wrapper collection) may write structured `{ "summary", "facts" }` (and emit/verdict shapes as applicable). |

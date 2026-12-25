@@ -33,6 +33,12 @@ columns:
   - id: fix
     wip: unlimited
     action: { type: agent, prompt: prompts/fix.md, escalation: [{ model: missing }] }
+  - id: plan
+    wip: unlimited
+    action: { type: agent, prompt: prompts/plan.md }
+  - id: review
+    wip: unlimited
+    action: { type: agent, prompt: prompts/review.md }
 `
 
 func promptFixture(t *testing.T) *fixture {
@@ -86,8 +92,9 @@ func TestDispatch_AgentJob(t *testing.T) {
 	if fix.Model != "" || fix.ModelError != `model "missing" is not defined in server.yaml` || fix.Timeout != 30*time.Minute {
 		t.Errorf("unknown model job = %+v", fix)
 	}
-	if strings.Contains(fix.Appendix, "Card requirements") || !strings.HasPrefix(fix.Appendix, "## Harness contract") {
-		t.Errorf("a column without card gates has no requirements:\n%s", fix.Appendix)
+	if strings.Contains(fix.Appendix, "Card requirements") || !strings.Contains(fix.Appendix, "## The card") ||
+		!strings.Contains(fix.Appendix, "## Harness contract") {
+		t.Errorf("a column without card gates has no requirements but carries the card:\n%s", fix.Appendix)
 	}
 
 	ghost := f.doing(t, "build", 0)
@@ -375,4 +382,41 @@ func TestAppendix_NoDependencies(t *testing.T) {
 	if !strings.Contains(appendix, "## Harness contract") {
 		t.Errorf("appendix lacks the contract:\n%s", appendix)
 	}
+}
+
+func TestAppendix_CardInPrompt(t *testing.T) {
+	f := promptFixture(t)
+	// Every agent column carries the whole card file except build, whose subset is below.
+	for _, col := range []string{"plan", "review", "fix"} {
+		id := f.doing(t, col, 0)
+		f.exec(t, `UPDATE cards SET body = ? WHERE id = ?`, "## Scope\n\nWhole card scope.\n\n## Risks\n\nWhole card risk.\n", id)
+		got := f.dispatch(t, id).Appendix
+		contains(t, col+" card", got, "## The card\n\n", "id: "+id, "## Scope\n\nWhole card scope.", "## Risks\n\nWhole card risk.",
+			"do not `cat` `$HARNESS_CARD`", "do not `echo` `$HARNESS_*`", `echo "$HARNESS_FACTS"`,
+			"## Harness contract")
+		if strings.Index(got, "## The card") > strings.Index(got, "## Harness contract") {
+			t.Errorf("%s: The card must come before Harness contract:\n%s", col, got)
+		}
+	}
+
+	body := "## Context\n\nctx\n\n## Solution\n\nsol\n\n## Task graph\n\ngraph\n\n" +
+		"## Tasks\n\n- [ ] task\n\n## Acceptance criteria\n\nacc\n\n## Work log\n\nlog\n\n" +
+		"## Review\n\nrev\n\n## Sent back from review\n\nsb-review\n\n## Sent back from rebase\n\nsb-rebase\n\n## Risks\n\nrisk\n"
+	id := f.doing(t, "build", 0)
+	f.exec(t, `UPDATE cards SET body = ? WHERE id = ?`, body, id)
+	got := f.dispatch(t, id).Appendix
+	contains(t, "build card", got,
+		"## The card\n\n",
+		"## Solution\n\nsol\n", "## Task graph\n\ngraph\n", "## Tasks\n\n- [ ] task\n",
+		"## Acceptance criteria\n\nacc\n", "## Work log\n\nlog\n", "## Review\n\nrev\n",
+		"## Sent back from review\n\nsb-review\n", "## Sent back from rebase\n\nsb-rebase\n",
+		"do not `cat` `$HARNESS_CARD`", "do not `echo` `$HARNESS_*`", `echo "$HARNESS_FACTS"`)
+	if strings.Contains(got, "## Context") || strings.Contains(got, "ctx") || strings.Contains(got, "## Risks") || strings.Contains(got, "risk") {
+		t.Errorf("build card carried sections outside its subset:\n%s", got)
+	}
+
+	fallback := f.doing(t, "build", 0)
+	f.exec(t, `UPDATE cards SET body = ? WHERE id = ?`, "## Context\n\nctx only.\n\n## Risks\n\nrisk only.\n", fallback)
+	got = f.dispatch(t, fallback).Appendix
+	contains(t, "build fallback", got, "## The card\n\n", "id: "+fallback, "## Context\n\nctx only.", "## Risks\n\nrisk only.")
 }
