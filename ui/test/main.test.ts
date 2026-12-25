@@ -2686,6 +2686,58 @@ describe("Report tab wiring", () => {
     if (originalPanel) localStorage.setItem(`harness:panel:${PROJECT}`, originalPanel);
   });
 
+  test("ResizeObserver debounces width changes and repaints without morphing", async () => {
+    const savedRO = (globalThis as any).ResizeObserver;
+    const savedRAF = (globalThis as any).requestAnimationFrame;
+    const callbacks: Array<(entries: unknown[]) => void> = [];
+    let observes = 0;
+    let disconnects = 0;
+    let rafCalls = 0;
+    class FakeResizeObserver {
+      constructor(cb: (entries: unknown[]) => void) {
+        callbacks.push(cb);
+      }
+      observe() {
+        observes++;
+      }
+      disconnect() {
+        disconnects++;
+      }
+    }
+    try {
+      await resetReport();
+      await showBoard();
+      (globalThis as any).ResizeObserver = FakeResizeObserver;
+      (globalThis as any).requestAnimationFrame = () => {
+        rafCalls++;
+        return 1;
+      };
+      await clickTab("report");
+      const chart = $("report-view").querySelector('[data-chart-measure="cfd"]') as HTMLElement;
+      expect(chart).not.toBeNull();
+      expect(chart.querySelector("svg")!.getAttribute("viewBox")).toBe("0 0 640 220");
+      expect(observes).toBeGreaterThan(0);
+      expect(callbacks.length).toBeGreaterThan(0);
+      const callback = callbacks[callbacks.length - 1];
+      const beforeDisconnects = disconnects;
+      callback([{ target: chart, contentRect: { width: 900 } }]);
+      callback([{ target: chart, contentRect: { width: 880 } }]);
+      await new Promise((r) => setTimeout(r, 50));
+      await settle();
+      expect(disconnects - beforeDisconnects).toBe(1);
+      const repainted = $("report-view").querySelector('[data-chart-measure="cfd"]') as HTMLElement;
+      expect(repainted).not.toBe(chart);
+      expect(repainted.querySelector("svg")!.getAttribute("viewBox")).toBe("0 0 880 220");
+      expect(rafCalls).toBe(0);
+    } finally {
+      if (savedRO === undefined) delete (globalThis as any).ResizeObserver;
+      else (globalThis as any).ResizeObserver = savedRO;
+      if (savedRAF === undefined) delete (globalThis as any).requestAnimationFrame;
+      else (globalThis as any).requestAnimationFrame = savedRAF;
+      await showBoard();
+    }
+  });
+
   test("report tab renders the retries section and fills both headline numbers", async () => {
     await resetReport();
     reportPayload = (url) => {

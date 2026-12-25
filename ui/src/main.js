@@ -47,7 +47,7 @@ import { sessionModels, sessionSeatState, sessionViewModel, streamEntry } from "
 import { contextFromMentions, mentionCandidates, mentionChipHTML, mentionToken, parseMentions } from "./mentions";
 import { harnessTouch, pulseClass, resolveTouch, touchesWithin } from "./pulse";
 import { crosshairHTML, seriesColour, tooltipHTML } from "./charts";
-import { adaptReport, loadReportPrefs, localCalendar, previousRange, rangeFor, reportPageHTML, reportPageModel, saveReportPrefs } from "./report";
+import { adaptReport, changedChartWidths, loadReportPrefs, localCalendar, previousRange, rangeFor, reportPageHTML, reportPageModel, saveReportPrefs } from "./report";
 import { reportInputs, retriesHeadlines, retriesSectionHTML } from "./retries";
 import { cycleHeadline, cycleInputs, cycleSectionHTML } from "./cycletime";
 import { flowAnchor, flowModel, flowSVG } from "./flow";
@@ -237,6 +237,7 @@ async function selectBoard({ project, board }) {
   $("chat-tab").hidden = true;
   $("closed-tab").hidden = true;
   $("closed-tab").innerHTML = "";
+  stopReportResize();
   $("report-content").innerHTML = "";
   // Restore draft for this project
   const input = $("chat-input");
@@ -1324,6 +1325,7 @@ function freshReportState(project) {
     morphFrom: null,
     lastRequest: null,
     clock: "lead",
+    widths: {},
   };
 }
 
@@ -1508,9 +1510,10 @@ function burnupViewData(view) {
   return { days, forecast: burnupForecast(days), selection, match, view: state.burnupView };
 }
 
-function burnupSectionHTML(view) {
+function burnupSectionHTML(view, widths = null) {
   const data = burnupViewData(view);
-  return `<section class="report-section" data-report-section="burnup"><div class="report-section-head"><h3 class="report-section-title">Burn-up</h3><span class="report-section-meta">Selected cards by UTC day</span></div>${burnupHTML(data)}</section>`;
+  const width = widths && typeof widths === "object" ? widths.burnup : widths;
+  return `<section class="report-section" data-report-section="burnup"><div class="report-section-head"><h3 class="report-section-title">Burn-up</h3><span class="report-section-meta">Selected cards by UTC day</span></div>${burnupHTML(data, width ?? null)}</section>`;
 }
 
 function paintBurnupParts() {
@@ -1519,7 +1522,7 @@ function paintBurnupParts() {
   const root = $("report-view").querySelector(".burnup");
   if (!root) return;
   const temp = document.createElement("div");
-  temp.innerHTML = burnupHTML(burnupViewData(view));
+  temp.innerHTML = burnupHTML(burnupViewData(view), state.report.widths?.burnup ?? null);
   const next = temp.querySelector(".burnup");
   if (!next) return;
   const editor = root.querySelector(".burnup-editor");
@@ -1538,25 +1541,27 @@ function paintBurnupParts() {
   const chart = root.querySelector(".burnup-chart");
   const nextChart = next.querySelector(".burnup-chart");
   if (chart && nextChart) chart.replaceWith(nextChart);
+  observeReportCharts();
 }
 
-function reportHTMLWithSections(view, clock = "lead") {
+function reportHTMLWithSections(view, clock = "lead", widths = null) {
   const prepared = withReportHeadlines(view);
-  let html = reportPageHTML(prepared);
+  const widthMap = widths && typeof widths === "object" ? widths : null;
+  let html = reportPageHTML(prepared, widthMap);
   if (prepared.flow && !prepared.loading && !prepared.error) {
     html = appendReportSection(
       html,
-      `<section class="report-section" data-report-section="flow"><div class="report-section-head"><h3 class="report-section-title">Board flow</h3><span class="report-section-meta">Forward moves and rework by board column</span></div>${flowSVG(prepared.flow)}</section>`,
+      `<section class="report-section" data-report-section="flow"><div class="report-section-head"><h3 class="report-section-title">Board flow</h3><span class="report-section-meta">Forward moves and rework by board column</span></div>${flowSVG(prepared.flow, widthMap?.flow ?? null)}</section>`,
     );
   }
   if (prepared.retries && !prepared.loading && !prepared.error) {
-    html = appendReportSection(html, retriesSectionHTML(prepared.retries));
+    html = appendReportSection(html, retriesSectionHTML(prepared.retries, widthMap));
   }
   if (prepared.cycle && !prepared.loading && !prepared.error) {
-    html = appendReportSection(html, cycleSectionHTML(prepared.cycle, { clock }));
+    html = appendReportSection(html, cycleSectionHTML(prepared.cycle, { clock, widths: widthMap }, widthMap));
   }
   if (prepared.burnupCards && !prepared.loading && !prepared.error) {
-    html = appendReportSection(html, burnupSectionHTML(prepared));
+    html = appendReportSection(html, burnupSectionHTML(prepared, widthMap));
   }
   return html;
 }
@@ -1569,12 +1574,70 @@ async function fetchReportHistory(range) {
   return history;
 }
 
+let reportResizeObserver = null;
+let reportResizeTimer = null;
+let reportResizePending = null;
+const REPORT_RESIZE_DEBOUNCE_MS = 20;
+
+function stopReportResize() {
+  if (reportResizeObserver) reportResizeObserver.disconnect();
+  reportResizeObserver = null;
+  clearTimeout(reportResizeTimer);
+  reportResizeTimer = null;
+  reportResizePending = null;
+}
+
+function chartElementWidth(el, entry = null) {
+  const fromEntry = entry?.contentRect?.width;
+  if (typeof fromEntry === "number" && Number.isFinite(fromEntry) && fromEntry > 0) return fromEntry;
+  const rect = typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect() : null;
+  const width = rect && Number.isFinite(rect.width) ? rect.width : el.clientWidth;
+  return typeof width === "number" && Number.isFinite(width) && width > 0 ? width : 0;
+}
+
+function onReportChartsResized(entries = []) {
+  const root = $("report-view");
+  if (!root || root.hidden) return;
+  const byTarget = new Map((entries || []).map((entry) => [entry.target, entry]));
+  const measured = { ...state.report.widths };
+  for (const el of root.querySelectorAll("[data-chart-measure]")) {
+    const key = el.dataset.chartMeasure;
+    if (!key) continue;
+    const width = chartElementWidth(el, byTarget.get(el));
+    if (width > 0) measured[key] = width;
+  }
+  if (!Object.keys(changedChartWidths(state.report.widths, measured)).length) return;
+  reportResizePending = measured;
+  clearTimeout(reportResizeTimer);
+  reportResizeTimer = setTimeout(() => {
+    reportResizeTimer = null;
+    const widths = reportResizePending;
+    reportResizePending = null;
+    if (!widths || !isReportMode()) return;
+    state.report.widths = widths;
+    paintReport({ animate: false });
+  }, REPORT_RESIZE_DEBOUNCE_MS);
+}
+
+function observeReportCharts() {
+  if (typeof ResizeObserver === "undefined") return;
+  if (!reportResizeObserver) {
+    reportResizeObserver = new ResizeObserver((entries) => onReportChartsResized(entries));
+  } else {
+    reportResizeObserver.disconnect();
+  }
+  const root = $("report-view");
+  if (!root || root.hidden) return;
+  for (const el of root.querySelectorAll("[data-chart-measure]")) reportResizeObserver.observe(el);
+}
+
 function paintReport({ animate = false, from = null } = {}) {
   const el = $("report-content");
   const view = state.report.view || reportPageModel({ prefs: state.report.prefs, loading: true });
   const before = animate ? from || captureReportGeometry($("report-view")) : null;
-  el.innerHTML = reportHTMLWithSections(view, state.report.clock);
+  el.innerHTML = reportHTMLWithSections(view, state.report.clock, state.report.widths);
   if (before) animateReportGeometry($("report-view"), before);
+  observeReportCharts();
 }
 
 async function loadReportModel(rep, seq, key, prefs, now, requestRange, force) {
@@ -1705,6 +1768,7 @@ function closeReport() {
   state.view = leaveReport(state.view);
   if (state.project) saveView(localStorage, state.project, state.view);
   hideReportTooltip();
+  stopReportResize();
   applyViewMode({ restoreBoardScroll: true });
 }
 
