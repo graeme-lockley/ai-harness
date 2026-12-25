@@ -1,0 +1,478 @@
+// Pure retry model for the Report tab: normalises report history, counts entries and retries
+// per column with trailing 7-day windows, filters change markers and builds retry headlines.
+// All time arithmetic is UTC from explicit range boundaries; there is no DOM or host clock.
+import { crossesYear, formatDate, formatPercent } from "./charts";
+import { displayName } from "./column";
+
+const DAY_MS = 86400000;
+const MIN_COMPARE_N = 5;
+const MIGRATION_10 = "2026-12-23";
+const MIGRATION_10_MS = Date.parse(`${MIGRATION_10}T00:00:00Z`);
+const HOLDING_COLUMNS = new Set(["draft", "closed", "stranded"]);
+const CAUSE_KEYS = Object.freeze(["stuck", "gate", "rework", "unavailable"]);
+const CHANGE_AREAS = Object.freeze([".ai-harness/", ".pi/skills/", "AGENTS.md"]);
+
+function emptyCauses() {
+  return { stuck: 0, gate: 0, rework: 0, unavailable: 0 };
+}
+
+function addCause(causes, key) {
+  causes[key] += 1;
+}
+
+function msOf(value) {
+  if (typeof value === "number") return Number.isFinite(value) ? value : NaN;
+  if (value instanceof Date) return value.getTime();
+  if (typeof value === "string" && value.trim()) {
+    const ms = Date.parse(value);
+    return Number.isFinite(ms) ? ms : NaN;
+  }
+  return NaN;
+}
+
+function normaliseRange(range) {
+  const raw = range && typeof range === "object" ? range : {};
+  let from = msOf(raw.from);
+  let to = msOf(raw.to);
+  let days = Number(raw.days);
+  if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) {
+    from = 0;
+    to = DAY_MS;
+    days = 1;
+  } else if (!Number.isFinite(days) || days <= 0) {
+    days = Math.max(1, Math.round((to - from) / DAY_MS));
+  }
+  return {
+    ...raw,
+    preset: typeof raw.preset === "string" ? raw.preset : "",
+    from,
+    to,
+    days,
+    label: typeof raw.label === "string" ? raw.label : "",
+  };
+}
+
+function normaliseRunKind(kind) {
+  const value = typeof kind === "string" ? kind.toLowerCase() : "";
+  if (value === "action") return "agent";
+  if (value === "publish") return "command";
+  return value;
+}
+
+function eventDetail(event) {
+  if (event && event.detail && typeof event.detail === "object") return event.detail;
+  const detail = {};
+  if (!event || typeof event !== "object") return detail;
+  for (const key of ["from", "from_sub_column", "to", "sub_column", "column", "step", "outcome", "note", "count", "pass"]) {
+    if (event[key] !== undefined) detail[key] = event[key];
+  }
+  return detail;
+}
+
+function normaliseEvent(event) {
+  if (!event || typeof event !== "object") return null;
+  return {
+    at: event.at,
+    kind: typeof event.kind === "string" ? event.kind : "",
+    detail: eventDetail(event),
+  };
+}
+
+function normaliseRun(run) {
+  if (!run || typeof run !== "object") return null;
+  return {
+    column: typeof run.column === "string" ? run.column : "",
+    step: typeof run.step === "string" ? run.step : "",
+    kind: normaliseRunKind(run.kind),
+    attempt: Number(run.attempt) || 0,
+    started_at: run.started_at ?? "",
+    outcome: typeof run.outcome === "string" ? run.outcome : "",
+  };
+}
+
+function normaliseCards(cards) {
+  const out = [];
+  for (const card of Array.isArray(cards) ? cards : []) {
+    if (!card || typeof card !== "object") continue;
+    out.push({
+      id: typeof card.id === "string" ? card.id : String(card.id ?? ""),
+      runs: (Array.isArray(card.runs) ? card.runs : []).map(normaliseRun).filter(Boolean),
+      events: (Array.isArray(card.events) ? card.events : []).map(normaliseEvent).filter(Boolean),
+    });
+  }
+  return out;
+}
+
+function normaliseColumns(columns) {
+  const out = [];
+  const seen = new Set();
+  for (const col of Array.isArray(columns) ? columns : []) {
+    if (typeof col === "string") {
+      if (col && !seen.has(col)) {
+        seen.add(col);
+        out.push({ id: col, title: displayName(col) });
+      }
+    } else if (col && typeof col === "object" && typeof col.id === "string" && col.id && !seen.has(col.id)) {
+      seen.add(col.id);
+      out.push({ id: col.id, title: col.title || col.label || displayName(col.id) });
+    }
+  }
+  return out;
+}
+
+function reportColumns(report, cards) {
+  const out = [];
+  const seen = new Set();
+  const add = (id, title) => {
+    if (typeof id !== "string" || !id || HOLDING_COLUMNS.has(id) || seen.has(id)) return;
+    seen.add(id);
+    out.push({ id, title: title || displayName(id) });
+  };
+  for (const col of Array.isArray(report.columns) ? report.columns : []) {
+    if (typeof col === "string") add(col);
+    else if (col && typeof col === "object") add(col.id, col.title || col.label);
+  }
+  for (const card of cards) {
+    for (const run of card.runs) add(run.column);
+    for (const event of card.events) {
+      const detail = event.detail;
+      if (event.kind === "transition" || event.kind === "rework") add(detail.to);
+      else if (event.kind === "restart") add(detail.column);
+    }
+  }
+  return out;
+}
+
+function normaliseArea(area) {
+  if (typeof area !== "string") return null;
+  const value = area.trim();
+  if (value === ".ai-harness" || value === ".ai-harness/") return ".ai-harness/";
+  if (value === ".pi/skills" || value === ".pi/skills/") return ".pi/skills/";
+  if (value === "AGENTS.md") return "AGENTS.md";
+  return null;
+}
+
+function markerAreas(marker) {
+  const raw = Array.isArray(marker.areas) ? marker.areas : Array.isArray(marker.paths) ? marker.paths : [];
+  const seen = new Set();
+  for (const area of raw) {
+    const normal = normaliseArea(area);
+    if (normal) seen.add(normal);
+  }
+  return CHANGE_AREAS.filter((area) => seen.has(area));
+}
+
+// markersInRange keeps only commits inside the half-open range that touch one of the three
+// change areas, canonicalising store paths to the trailing-slash areas used by the view.
+export function markersInRange(markers, range) {
+  const r = normaliseRange(range);
+  const out = [];
+  for (const marker of Array.isArray(markers) ? markers : []) {
+    if (!marker || typeof marker !== "object") continue;
+    const atMs = msOf(marker.at);
+    if (!Number.isFinite(atMs) || atMs < r.from || atMs >= r.to) continue;
+    const areas = markerAreas(marker);
+    if (!areas.length) continue;
+    out.push({
+      at: marker.at,
+      subject: typeof marker.subject === "string" ? marker.subject : "",
+      areas,
+    });
+  }
+  return out;
+}
+
+function normaliseBefore(before, current) {
+  if (!before || typeof before !== "object") return null;
+  const source = before.report && typeof before.report === "object" ? before.report : before;
+  const candidate = before.range && typeof before.range === "object" ? before.range : source;
+  const fromMs = msOf(candidate.from);
+  const toMs = msOf(candidate.to);
+  const range =
+    Number.isFinite(fromMs) && Number.isFinite(toMs) && toMs > fromMs
+      ? normaliseRange({ ...candidate, days: candidate.days || current.days })
+      : normaliseRange({
+          from: current.from - current.days * DAY_MS,
+          to: current.from,
+          days: current.days,
+          preset: current.preset,
+          label: "",
+        });
+  return { range, cards: normaliseCards(source.cards) };
+}
+
+// reportInputs normalises the wire report, the explicit range and an optional previous
+// period into the card/run/event shapes consumed by the retry model and view.
+export function reportInputs(report, range, before = null) {
+  const source = report && typeof report === "object" ? report : {};
+  const candidateRange =
+    range && typeof range === "object" ? range : source.from || source.to ? { from: source.from, to: source.to } : range;
+  const normalRange = normaliseRange(candidateRange);
+  const cards = normaliseCards(source.cards);
+  const columns = reportColumns(source, cards);
+  const markers = markersInRange(Array.isArray(source.markers) ? source.markers : [], normalRange);
+  const snakeError = typeof source.markers_error === "string" ? source.markers_error : "";
+  const camelError = typeof source.markersError === "string" ? source.markersError : "";
+  const markersError = snakeError || camelError;
+  return {
+    range: normalRange,
+    columns,
+    cards,
+    markers,
+    markersError,
+    before: normaliseBefore(before, normalRange),
+    approximateBefore: normalRange.from < MIGRATION_10_MS ? MIGRATION_10 : null,
+  };
+}
+
+function retryRunCause(run, kind) {
+  if (kind !== "agent" && kind !== "command" && kind !== "gate") return null;
+  if (run.step === "publish") return null;
+  if (!(Number(run.attempt) > 1)) return null;
+  if (run.outcome === "ok") return null;
+  if (run.outcome === "unavailable") return "unavailable";
+  if (kind === "agent" && run.outcome === "stuck") return "stuck";
+  return "gate";
+}
+
+function scanCards(cards) {
+  const entries = [];
+  const retries = [];
+  const restarts = [];
+  const strands = [];
+  for (const card of cards) {
+    for (const event of card.events) {
+      const at = msOf(event.at);
+      if (!Number.isFinite(at)) continue;
+      const detail = event.detail;
+      if (event.kind === "transition" && detail.to && detail.sub_column === "ready") {
+        entries.push({ card: card.id, column: detail.to, at });
+      }
+      if (event.kind === "rework" && detail.to) {
+        retries.push({ card: card.id, column: detail.to, at, cause: "rework" });
+      }
+      if (event.kind === "restart") {
+        restarts.push({ card: card.id, column: typeof detail.column === "string" ? detail.column : "", at });
+      }
+      if (event.kind === "transition" && detail.to === "stranded") {
+        strands.push({ card: card.id, column: typeof detail.from === "string" ? detail.from : "", at });
+      }
+    }
+    for (const run of card.runs) {
+      const kind = normaliseRunKind(run.kind);
+      const cause = retryRunCause(run, kind);
+      if (!cause) continue;
+      const at = msOf(run.started_at);
+      if (!Number.isFinite(at)) continue;
+      retries.push({ card: card.id, column: run.column, at, cause });
+    }
+  }
+  return { entries, retries, restarts, strands };
+}
+
+function emptyColumnCounts() {
+  return { entries: 0, retries: 0, causes: emptyCauses(), restarts: 0, strands: 0 };
+}
+
+function inRange(at, range) {
+  return at >= range.from && at < range.to;
+}
+
+function summariseItems(items, columns, range) {
+  const byCol = new Map(columns.map((col) => [col.id, emptyColumnCounts()]));
+  const global = { entries: 0, retries: 0, causes: emptyCauses(), restarts: 0, strands: 0, enteringCards: new Set() };
+  for (const entry of items.entries) {
+    if (!inRange(entry.at, range)) continue;
+    global.entries += 1;
+    global.enteringCards.add(entry.card);
+    const col = byCol.get(entry.column);
+    if (col) col.entries += 1;
+  }
+  for (const retry of items.retries) {
+    if (!inRange(retry.at, range)) continue;
+    global.retries += 1;
+    addCause(global.causes, retry.cause);
+    const col = byCol.get(retry.column);
+    if (col) {
+      col.retries += 1;
+      addCause(col.causes, retry.cause);
+    }
+  }
+  for (const restart of items.restarts) {
+    if (!inRange(restart.at, range)) continue;
+    global.restarts += 1;
+    const col = byCol.get(restart.column);
+    if (col) col.restarts += 1;
+  }
+  for (const strand of items.strands) {
+    if (!inRange(strand.at, range)) continue;
+    global.strands += 1;
+    const col = byCol.get(strand.column);
+    if (col) col.strands += 1;
+  }
+  return { byCol, global };
+}
+
+function summariseCards(cards, columns, range) {
+  return summariseItems(scanCards(cards), columns, range);
+}
+
+function rateOf(retries, entries) {
+  return entries > 0 ? retries / entries : 0;
+}
+
+function bucketWindows(range) {
+  const weekly = range.days > 90;
+  const stepDays = weekly ? 7 : 1;
+  const count = weekly ? Math.ceil(range.days / 7) : range.days;
+  const year = crossesYear(range.from, range.to - 1);
+  const frames = [];
+  for (let i = 0; i < count; i++) {
+    const sampleEnd = i === count - 1 ? range.to : range.from + (i + 1) * stepDays * DAY_MS;
+    const to = Math.min(range.to, sampleEnd);
+    frames.push({ from: to - 7 * DAY_MS, to, label: formatDate(to - 1, { year }) });
+  }
+  return frames;
+}
+
+// retriesByColumn returns one model per column with trailing 7-day bucket rates and cause
+// counts, plus range totals; restarts and strands stay outside retries as separate counts.
+export function retriesByColumn(input) {
+  const data = input && typeof input === "object" ? input : {};
+  const range = normaliseRange(data.range);
+  const columns = normaliseColumns(data.columns);
+  const items = scanCards(Array.isArray(data.cards) ? data.cards : []);
+  const summary = summariseItems(items, columns, range);
+  const frames = bucketWindows(range);
+  return columns.map((col) => {
+    const stats = summary.byCol.get(col.id) || emptyColumnCounts();
+    const colEntries = items.entries.filter((entry) => entry.column === col.id);
+    const colRetries = items.retries.filter((retry) => retry.column === col.id);
+    const buckets = frames.map((frame) => {
+      let entries = 0;
+      for (const entry of colEntries) if (entry.at >= frame.from && entry.at < frame.to) entries += 1;
+      let retries = 0;
+      const causes = emptyCauses();
+      for (const retry of colRetries) {
+        if (retry.at < frame.from || retry.at >= frame.to) continue;
+        retries += 1;
+        addCause(causes, retry.cause);
+      }
+      return {
+        from: frame.from,
+        to: frame.to,
+        label: frame.label,
+        entries,
+        n: entries,
+        retries,
+        rate: rateOf(retries, entries),
+        causes,
+      };
+    });
+    return {
+      column: col.id,
+      title: col.title || displayName(col.id),
+      entries: stats.entries,
+      n: stats.entries,
+      buckets,
+      causes: { ...stats.causes },
+      totals: {
+        entries: stats.entries,
+        retries: stats.retries,
+        rate: rateOf(stats.retries, stats.entries),
+        restarts: stats.restarts,
+        strands: stats.strands,
+      },
+      restarts: stats.restarts,
+      strands: stats.strands,
+    };
+  });
+}
+
+// retriesCompare compares current and previous-period rates per column; ratio is emitted only
+// when both sides have at least five entering cards and the previous rate is positive.
+export function retriesCompare(input) {
+  const data = input && typeof input === "object" ? input : {};
+  const range = normaliseRange(data.range);
+  const columns = normaliseColumns(data.columns);
+  const current = summariseCards(Array.isArray(data.cards) ? data.cards : [], columns, range);
+  const before = data.before ? summariseCards(Array.isArray(data.before.cards) ? data.before.cards : [], columns, normaliseRange(data.before.range)) : null;
+  return columns.map((col) => {
+    const cur = current.byCol.get(col.id) || emptyColumnCounts();
+    const prev = before ? before.byCol.get(col.id) || emptyColumnCounts() : emptyColumnCounts();
+    const currentRate = rateOf(cur.retries, cur.entries);
+    const beforeRate = rateOf(prev.retries, prev.entries);
+    let ratio = null;
+    if (before && cur.entries >= MIN_COMPARE_N && prev.entries >= MIN_COMPARE_N && beforeRate > 0) {
+      ratio = currentRate / beforeRate;
+    }
+    return {
+      column: col.id,
+      title: col.title || displayName(col.id),
+      current: { rate: currentRate, n: cur.entries },
+      before: { rate: beforeRate, n: prev.entries },
+      ratio,
+    };
+  });
+}
+
+function formatRate(value) {
+  if (!Number.isFinite(value) || value <= 0) return "0";
+  return String(Number(value.toFixed(2)));
+}
+
+function headlineEntry(value, beforeValue, n, beforeN, hasBefore, kind) {
+  const suppressed = !hasBefore || n < MIN_COMPARE_N || beforeN < MIN_COMPARE_N;
+  const delta = suppressed ? null : value - beforeValue;
+  const display = kind === "rework" ? formatPercent(value) : formatRate(value);
+  let deltaText = `n = ${n}`;
+  let better = null;
+  if (delta !== null) {
+    if (delta === 0) {
+      deltaText = "no change";
+    } else {
+      const absolute = kind === "rework" ? formatPercent(Math.abs(delta)) : formatRate(Math.abs(delta));
+      deltaText = `${delta > 0 ? "↑" : "↓"} ${absolute} vs previous`;
+      better = delta < 0;
+    }
+  }
+  return {
+    value,
+    delta,
+    n,
+    beforeValue: hasBefore ? beforeValue : null,
+    beforeN,
+    suppressed,
+    display,
+    deltaText,
+    better,
+  };
+}
+
+// retriesHeadlines returns the two headline metrics: retries per entering card and rework
+// rate per entering card. Deltas are suppressed when either side has fewer than five cards.
+export function retriesHeadlines(input) {
+  const data = input && typeof input === "object" ? input : {};
+  const range = normaliseRange(data.range);
+  const columns = normaliseColumns(data.columns);
+  const current = summariseCards(Array.isArray(data.cards) ? data.cards : [], columns, range);
+  const before = data.before
+    ? summariseCards(Array.isArray(data.before.cards) ? data.before.cards : [], columns, normaliseRange(data.before.range))
+    : null;
+  const n = current.global.enteringCards.size;
+  const rework = current.global.causes.rework;
+  const retries = current.global.retries;
+  const beforeN = before ? before.global.enteringCards.size : 0;
+  const beforeRetries = before ? before.global.retries : 0;
+  const beforeRework = before ? before.global.causes.rework : 0;
+  const retriesValue = rateOf(retries, n);
+  const reworkValue = rateOf(rework, n);
+  const beforeRetriesValue = rateOf(beforeRetries, beforeN);
+  const beforeReworkValue = rateOf(beforeRework, beforeN);
+  return {
+    retries: headlineEntry(retriesValue, beforeRetriesValue, n, beforeN, !!before, "retries"),
+    rework: headlineEntry(reworkValue, beforeReworkValue, n, beforeN, !!before, "rework"),
+  };
+}
+
+export { CAUSE_KEYS };
