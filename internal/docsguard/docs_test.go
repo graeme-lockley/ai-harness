@@ -481,6 +481,17 @@ func TestPlanPromptDoesNotRunTheTestSuite(t *testing.T) {
 	)
 }
 
+func TestPlanningSkillCarriesThePlanPromptRules(t *testing.T) {
+	assertContains(t, ".pi/skills/harness-planning/SKILL.md",
+		"For every Acceptance bullet, name the exact `Test…` or `test(…)` that locks it, never \"add tests\" or a manual check.",
+		"Example: `TestPlanPromptCarriesItsSkillRules` or `test(\"resolves relative file links against the containing file directory\")`.",
+		"Never `echo` a `$HARNESS_*` variable, never `cat $HARNESS_CARD`, and never `cat` or `sed` a file over ~200 lines (`docs/*.md`, `docs/api/openapi.yaml`, `api/api.gen.go`); use `read` with offset/limit or `rg`.",
+		"The codebase map is one row, not the whole file: `rg` the owner row you need.",
+		"Spec spine applies only when the card moves behaviour, restart, land, evidence, or a wire field; deep-modules only when a seam is added or moved.",
+		"Plan does not run the test suite: no `./scripts/check-coverage.sh`, `go test ./...`, `go test -race` or `bun test`.",
+	)
+}
+
 func TestPlanningSkillScopesDependsOnToCardIds(t *testing.T) {
 	const rel = ".pi/skills/harness-planning/SKILL.md"
 	assertContains(t, rel,

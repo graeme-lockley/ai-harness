@@ -18,7 +18,7 @@ only if they would paste this into Cursor as the plan.
 | Scope | One problem, explicit out of scope, `Builds on:` |
 | Context | Paths, function names, the invariant or decision |
 | Solution | Chosen design, files, seams, what is true after |
-| Approach | Staging, tests that lock it, rejected alternatives (one line each), `Dependencies:` when the planner changes the author's list |
+| Approach | Staging, the exact `Test…` / `test(…)` names that lock each Acceptance bullet (see Named tests), rejected alternatives (one line each), `Dependencies:` when the planner changes the author's list |
 | Task graph | mermaid `flowchart TD`; nodes = commits; edges = dependencies. Replace the `…` skeleton. |
 | Tasks | Same nodes as a checklist, **unticked**. A lone `- [ ] …` is empty to the gate. |
 | Acceptance | Observable; 100% coverage if Go/runner changes |
@@ -47,6 +47,21 @@ Set `estimate` (`s`/`m`/`l`), keep `kind` (`defect`/`refactor`/`gap`/`improvemen
 write `pr_title`: a Conventional Commits title ≤80 chars, type from `kind`
 (`fix`/`refactor`/`feat`/`docs`/…), scope the main package. The `pr` column opens the PR with it.
 
+## Named tests
+
+For every Acceptance bullet, name the exact `Test…` or `test(…)` that locks it, never "add tests" or a manual check.
+Example: `TestPlanPromptCarriesItsSkillRules` or `test("resolves relative file links against the containing file directory")`.
+The examples live in `internal/docsguard/docs_test.go` and `ui/test/mdlinks.test.ts`.
+
+## Conditional rules
+
+Spec spine applies only when the card moves behaviour, restart, land, evidence, or a wire field; deep-modules only when a seam is added or moved.
+
+## Read cheaply
+
+Never `echo` a `$HARNESS_*` variable, never `cat $HARNESS_CARD`, and never `cat` or `sed` a file over ~200 lines (`docs/*.md`, `docs/api/openapi.yaml`, `api/api.gen.go`); use `read` with offset/limit or `rg`.
+The codebase map is one row, not the whole file: `rg` the owner row you need.
+
 ## Dependencies
 
 Fill `depends_on` as a frontmatter list of **card ids or unique id prefixes only** —
@@ -71,3 +86,4 @@ Do not implement, commit, branch, push, land, tick Tasks, or tick Quality. Gates
 columns own those. You do not need the build skills (`go-coverage`, `conventional-commits`,
 `incremental-commits`) to plan: the Task graph rules above and the 100% coverage rule in
 `AGENTS.md` are enough.
+Plan does not run the test suite: no `./scripts/check-coverage.sh`, `go test ./...`, `go test -race` or `bun test`.
