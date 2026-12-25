@@ -715,6 +715,19 @@ kbd { padding: 1px 6px; font: 12px ui-monospace, SFMono-Regular, Menlo, monospac
 .chart-table { border-collapse: collapse; width: 100%; font-size: 12px; font-variant-numeric: tabular-nums; }
 .chart-table th, .chart-table td { text-align: left; padding: 4px 8px 4px 0; border-bottom: 1px solid var(--hairline); }
 .chart-table caption { text-align: left; color: var(--muted); padding: 0 0 4px; }
+.burnup { display: flex; flex-direction: column; gap: var(--space-3); }
+.burnup-controls { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--space-3); }
+.burnup-editor { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-2) var(--space-3); }
+.burnup-field { display: inline-flex; flex-direction: column; gap: var(--space-1); font-size: 11px; color: var(--muted); }
+.burnup-field input { font: inherit; font-size: 12px; color: var(--ink); background: var(--card); border: 1px solid var(--hairline); border-radius: var(--r-ctl); padding: var(--space-1) var(--space-2); }
+.burnup-field input:focus-visible { outline: 2px solid var(--pine); outline-offset: 2px; }
+.burnup-matches { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-2); margin: 0; padding: 0; list-style: none; font-size: 12px; color: var(--muted); }
+.burnup-matches code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ink); }
+.burnup-warn { margin: 0; font-size: 12px; color: var(--rust); }
+.burnup-toggle { margin-left: auto; }
+.burnup-chart { margin: 0; }
+.burnup-table { border-collapse: collapse; width: 100%; font-size: 12px; font-variant-numeric: tabular-nums; }
+.burnup-table th, .burnup-table td { text-align: left; padding: 4px 8px 4px 0; border-bottom: 1px solid var(--hairline); }
 
 .report-section { margin: 0 0 48px; }
 .report-section:last-child { margin-bottom: 0; }

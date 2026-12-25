@@ -1127,3 +1127,24 @@ describe("charts", () => {
     expect(withoutRoot(raw).match(/#[0-9a-fA-F]{3,8}\b/g)).toBeNull();
   });
 });
+
+describe("burn-up editor and table", () => {
+  test("the selection editor, warnings and table use chart tokens", () => {
+    expect(decl(".burnup", "display")).toBe("flex");
+    expect(decl(".burnup", "flex-direction")).toBe("column");
+    expect(decl(".burnup-controls", "display")).toBe("flex");
+    expect(decl(".burnup-controls", "justify-content")).toBe("space-between");
+    expect(decl(".burnup-editor", "display")).toBe("flex");
+    expect(decl(".burnup-field", "flex-direction")).toBe("column");
+    expect(decl(".burnup-field", "color")).toBe("var(--muted)");
+    expect(decl(".burnup-field input", "background")).toBe("var(--card)");
+    expect(decl(".burnup-field input", "border")).toBe("1px solid var(--hairline)");
+    expect(decl(".burnup-field input", "border-radius")).toBe("var(--r-ctl)");
+    expect(decl(".burnup-field input:focus-visible", "outline")).toBe("2px solid var(--pine)");
+    expect(decl(".burnup-matches", "list-style")).toBe("none");
+    expect(decl(".burnup-matches code", "font-family")).toBe("ui-monospace, SFMono-Regular, Menlo, monospace");
+    expect(decl(".burnup-warn", "color")).toBe("var(--rust)");
+    expect(decl(".burnup-table", "font-variant-numeric")).toBe("tabular-nums");
+    expect(withoutRoot(raw).match(/#[0-9a-fA-F]{3,8}\b/g)).toBeNull();
+  });
+});
