@@ -73,6 +73,7 @@ export function saveZoom(storage, project, zoom) {
   }
   if (prev && typeof prev === "object" && !Array.isArray(prev) && prev.navigator && typeof prev.navigator === "object" && !Array.isArray(prev.navigator)) {
     next.navigator = { visible: prev.navigator.visible !== false };
+    if (prev.navigator.pinned === true) next.navigator.pinned = true;
   }
   storage.setItem(zoomKey(project), JSON.stringify(next));
 }

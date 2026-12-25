@@ -10,10 +10,12 @@ import {
   loadNavigator,
   markClass,
   navigatorSVG,
+  navigatorShown,
   navigatorToggleHTML,
   panBy,
   projectRect,
   saveNavigator,
+  toggledNavigator,
   viewportRect,
   wholeBoardVisible,
 } from "../src/navigator";
@@ -32,15 +34,15 @@ const memory = () => {
 };
 
 describe("navigator persistence", () => {
-  test("defaultNavigator starts visible and fresh", () => {
-    expect(defaultNavigator()).toEqual({ visible: true });
+  test("defaultNavigator starts visible, unpinned and fresh", () => {
+    expect(defaultNavigator()).toEqual({ visible: true, pinned: false });
     expect(defaultNavigator()).not.toBe(defaultNavigator());
   });
 
   test("loadNavigator falls back to visible for malformed, legacy and non-object records", () => {
     const storage = memory();
     const key = "harness:zoom:owner/repo";
-    expect(loadNavigator(storage, "owner/repo")).toEqual({ visible: true });
+    expect(loadNavigator(storage, "owner/repo")).toEqual({ visible: true, pinned: false });
     for (const raw of [
       "{oops",
       "null",
@@ -56,17 +58,23 @@ describe("navigator persistence", () => {
       '{"navigator":{"visible":"no"}}',
     ]) {
       storage.setItem(key, raw);
-      expect(loadNavigator(storage, "owner/repo")).toEqual({ visible: true });
+      expect(loadNavigator(storage, "owner/repo")).toEqual({ visible: true, pinned: false });
     }
   });
 
-  test("loadNavigator honours a boolean visible in the shared zoom record", () => {
+  test("loadNavigator honours visible and pinned in the shared zoom record", () => {
     const storage = memory();
     const key = "harness:zoom:owner/repo";
     storage.setItem(key, '{"zoom":1.25,"navigator":{"visible":false}}');
-    expect(loadNavigator(storage, "owner/repo")).toEqual({ visible: false });
+    expect(loadNavigator(storage, "owner/repo")).toEqual({ visible: false, pinned: false });
     storage.setItem(key, '{"zoom":1.25,"navigator":{"visible":true}}');
-    expect(loadNavigator(storage, "owner/repo")).toEqual({ visible: true });
+    expect(loadNavigator(storage, "owner/repo")).toEqual({ visible: true, pinned: false });
+    storage.setItem(key, '{"zoom":1.25,"navigator":{"visible":true,"pinned":true}}');
+    expect(loadNavigator(storage, "owner/repo")).toEqual({ visible: true, pinned: true });
+    for (const pinned of [false, "true", 1, null, {}]) {
+      storage.setItem(key, JSON.stringify({ zoom: 1.25, navigator: { visible: true, pinned } }));
+      expect(loadNavigator(storage, "owner/repo")).toEqual({ visible: true, pinned: false });
+    }
   });
 
   test("saveNavigator preserves the zoom level and coerces visible", () => {
@@ -74,13 +82,63 @@ describe("navigator persistence", () => {
     saveZoom(storage, "p", 1.25);
     saveNavigator(storage, "p", { visible: false });
     expect(storage.entries.get("harness:zoom:p")).toBe('{"zoom":1.25,"navigator":{"visible":false}}');
-    expect(loadNavigator(storage, "p")).toEqual({ visible: false });
+    expect(loadNavigator(storage, "p")).toEqual({ visible: false, pinned: false });
     saveNavigator(storage, "p", { visible: true });
     expect(storage.entries.get("harness:zoom:p")).toBe('{"zoom":1.25,"navigator":{"visible":true}}');
     saveNavigator(storage, "q", {});
     expect(storage.entries.get("harness:zoom:q")).toBe('{"zoom":1,"navigator":{"visible":false}}');
     saveNavigator(storage, "q", undefined);
     expect(storage.entries.get("harness:zoom:q")).toBe('{"zoom":1,"navigator":{"visible":false}}');
+  });
+
+  test("saveNavigator writes pinned only when explicitly true", () => {
+    const storage = memory();
+    saveNavigator(storage, "p", { visible: true, pinned: true });
+    expect(storage.entries.get("harness:zoom:p")).toBe('{"zoom":1,"navigator":{"visible":true,"pinned":true}}');
+    expect(loadNavigator(storage, "p")).toEqual({ visible: true, pinned: true });
+    saveNavigator(storage, "p", { visible: true, pinned: false });
+    expect(storage.entries.get("harness:zoom:p")).toBe('{"zoom":1,"navigator":{"visible":true}}');
+    saveNavigator(storage, "p", { visible: false, pinned: true });
+    expect(storage.entries.get("harness:zoom:p")).toBe('{"zoom":1,"navigator":{"visible":false,"pinned":true}}');
+  });
+});
+
+describe("navigator visibility decision", () => {
+  test("navigatorShown resolves default auto-hide, explicit show, hide and missing data", () => {
+    expect(navigatorShown({ visible: true, pinned: false }, { wholeVisible: true })).toBe(false);
+    expect(navigatorShown({ visible: true, pinned: false }, { wholeVisible: false })).toBe(true);
+    expect(navigatorShown({ visible: true, pinned: false })).toBe(true);
+    expect(navigatorShown({ visible: true, pinned: true }, { wholeVisible: true })).toBe(true);
+    expect(navigatorShown({ visible: false, pinned: false }, { wholeVisible: false })).toBe(false);
+    expect(navigatorShown({ visible: false, pinned: true }, { wholeVisible: false })).toBe(false);
+    expect(navigatorShown({ visible: true, pinned: false }, { hasData: false, wholeVisible: false })).toBe(false);
+    expect(navigatorShown({ visible: true, pinned: true }, { hasData: false, wholeVisible: false })).toBe(false);
+    expect(navigatorShown(null, { wholeVisible: false })).toBe(false);
+    expect(navigatorShown(undefined)).toBe(false);
+    expect(navigatorShown({ visible: "yes", pinned: true })).toBe(false);
+  });
+
+  test("toggledNavigator shows an auto-hidden or hidden navigator and hides a shown one", () => {
+    expect(toggledNavigator({ visible: true, pinned: false }, { wholeVisible: true })).toEqual({
+      visible: true,
+      pinned: true,
+    });
+    expect(toggledNavigator({ visible: true, pinned: true }, { wholeVisible: true })).toEqual({
+      visible: false,
+      pinned: false,
+    });
+    expect(toggledNavigator({ visible: true, pinned: false }, { wholeVisible: false })).toEqual({
+      visible: false,
+      pinned: false,
+    });
+    expect(toggledNavigator({ visible: false, pinned: false }, { wholeVisible: false })).toEqual({
+      visible: true,
+      pinned: true,
+    });
+    expect(toggledNavigator({ visible: false, pinned: false }, { hasData: false })).toEqual({
+      visible: true,
+      pinned: true,
+    });
   });
 });
 

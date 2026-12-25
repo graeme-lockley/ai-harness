@@ -6,7 +6,7 @@ import { loadZoom, zoomKey } from "./zoom";
 
 export const NAV_SIZE = Object.freeze({ width: 200, height: 140 });
 
-export const defaultNavigator = () => ({ visible: true });
+export const defaultNavigator = () => ({ visible: true, pinned: false });
 
 export function loadNavigator(storage, project) {
   let parsed;
@@ -20,17 +20,29 @@ export function loadNavigator(storage, project) {
   if (!nav || typeof nav !== "object" || Array.isArray(nav) || typeof nav.visible !== "boolean") {
     return defaultNavigator();
   }
-  return { visible: nav.visible };
+  return { visible: nav.visible, pinned: nav.pinned === true };
 }
 
 export function saveNavigator(storage, project, nav) {
+  const navigator = { visible: Boolean(nav?.visible) };
+  if (nav?.pinned === true) navigator.pinned = true;
   storage.setItem(
     zoomKey(project),
     JSON.stringify({
       zoom: loadZoom(storage, project),
-      navigator: { visible: Boolean(nav?.visible) },
+      navigator,
     }),
   );
+}
+
+export function navigatorShown(nav, { hasData = true, wholeVisible = false } = {}) {
+  if (!hasData || !nav || nav.visible !== true) return false;
+  return nav.pinned === true || !wholeVisible;
+}
+
+export function toggledNavigator(nav, context) {
+  if (navigatorShown(nav, context)) return { visible: false, pinned: false };
+  return { visible: true, pinned: true };
 }
 
 export function contentBounds(size) {

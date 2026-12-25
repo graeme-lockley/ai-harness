@@ -130,6 +130,15 @@ describe("persistence", () => {
     storage.setItem(key, JSON.stringify({ zoom: 1, navigator: {} }));
     saveZoom(storage, "owner/repo", 0.5);
     expect(storage.entries.get(key)).toBe('{"zoom":0.5,"navigator":{"visible":true}}');
+    storage.setItem(key, JSON.stringify({ zoom: 1, navigator: { visible: true, pinned: false } }));
+    saveZoom(storage, "owner/repo", 1.25);
+    expect(storage.entries.get(key)).toBe('{"zoom":1.25,"navigator":{"visible":true}}');
+    storage.setItem(key, JSON.stringify({ zoom: 1, navigator: { visible: true, pinned: true } }));
+    saveZoom(storage, "owner/repo", 1.25);
+    expect(storage.entries.get(key)).toBe('{"zoom":1.25,"navigator":{"visible":true,"pinned":true}}');
+    storage.setItem(key, JSON.stringify({ zoom: 1, navigator: { visible: false, pinned: "yes" } }));
+    saveZoom(storage, "owner/repo", 0.5);
+    expect(storage.entries.get(key)).toBe('{"zoom":0.5,"navigator":{"visible":false}}');
     for (const raw of [
       "{oops",
       "null",
