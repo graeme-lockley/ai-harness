@@ -586,6 +586,73 @@ shape). Unknown keys still render.
 Do not invent fact keys in the UI. The coordinator writes them; the view
 only knows how to *show* them.
 
+### Charts
+
+The report screens are editorial pages, not a BI dashboard. The chart language is binding
+presentation law; later report cards import the primitives from `ui/src/charts.js` and the
+classes from `ui/public/style.css` rather than choosing a library or a palette. This is the
+light theme only and every colour names a token from **Colour** above.
+
+- **Stance** — ink on linen: editorial, quiet, confident (FT / Linear Insights, not a BI
+  dashboard). Every element earns its ink; richness comes from data shape, direct labels and
+  annotation, never chrome.
+- **Page composition** — the article flow. A headline strip carries four figures: throughput,
+  p50 delivery time, retries per card and rework rate. Each figure has a 32px Schibsted
+  Grotesk 500 tabular value, an 11px muted label above it, a 24px-high sparkline below it and
+  change versus compare as an arrow plus text in moss (better) or rust (worse), never a
+  coloured pill. Then one section per chart, separated by 48px whitespace and a 12px muted
+  section label, not boxes. Charts sit on `--card` paper inside the panel/view with no
+  card-in-card, no shadows and no plot borders. Use an 8px spacing grid, fluid plot widths and
+  small multiples that share axes and scales in a regular grid.
+- **Titles say the finding** — a 15px weight 600 sentence about the data when one can be
+  computed ("Build retries fell 62% since 18 Dec"), else a plain name ("Retries by column").
+  A 12px muted subtitle carries the definition and `n`.
+- **Data-ink** — No outer frame, no plot background, no 3D, no gradients as decoration, no drop shadows, no default legend box.
+  Horizontal gridlines only, at most four, --hairline 1px; no vertical gridlines.
+  The baseline is the only axis line (1px `--ink` at 40%). Omit axis ticks; tick labels sit
+  outside the plot in 11px `--muted` tabular figures. Direct labelling is the default:
+  Each series is named directly at its right end in its own colour with collision avoidance.
+  A legend row is allowed only for a stacked composition with more than five bands; a legend box is never drawn.
+  A rare legend is an inline row of label plus an 8px swatch above the plot.
+- **Colour means pipeline** — Colour means pipeline: column series take agent pine, command fjord, human ochre and coordinator-only stone; no purple, no Primer blue, no rainbow categorical palette, and every colour is a CSS custom property, never a hex literal in JS.
+  Human ochre stays scarce (the Josef Frank rule) and coordinator-only series use stone
+  (`--muted`). Several columns of one type step through a generated OKLCH lightness ramp of
+  that hue. Outcomes are moss for closed/passed, rust for agent stuck, rust at 60% for gate
+  failure, rust hatched (45°, 1px) for rework and `--faint` for unavailable.
+  The compare range is a ghost of the current series: same hue at 35% opacity, dashed 4/3 for lines, never a second hue.
+- **Line, area and mark craft** — trend lines are monotone cubic at 1.5px with round caps and
+  joins; a focused series is 2px with a 3px dot at its last point; cumulative and count
+  series that change in steps use steps. Stacked areas use 85% fill with a 1px `--card`
+  separator. Bars have 2px top radius and a gap of 30% of band width, never outlined.
+  Scatter marks are 5px circles at 70% opacity with a 1px `--card` ring, size capped at three
+  discrete values. Reference lines are 1px dashed `--muted` with an inline right-end label
+  ("p85 · 3.2 d").
+- **Annotation** — change markers are hairline vertical rules in `--pine` at 50% with a 6px
+  pine diamond at the top. Labels (commit subject, areas touched) appear on hover/focus, and
+  the one nearest the latest data point is labelled by default. Annotations are first-class
+  storytelling, not decoration.
+- **Numbers and units** — tabular lining figures everywhere. Durations are humanised to two
+  significant figures with a thin space ("3.2 d", "45 min", "6 h"). Dates read "18 Dec",
+  adding the year only when the range crosses one. Percentages drop decimals above 10%,
+  thousands use a thin space, and `NaN`, `Infinity`, `undefined` and raw ISO strings never
+  reach the screen.
+- **Interaction** — hover/focus shows a crosshair (1px `--ink` at 25%) and one tooltip on the
+  overlay plane (`--card`, `0 8px 24px` from **Surfaces and elevation**, radius 8, 12px text,
+  tabular values, series named in their colour); other series dim to 25%. Every plot is
+  focusable, arrow keys move the crosshair between data points, and Enter on a card-backed
+  mark opens the card's tab. The range control is a segmented row of text options (7d, 30d,
+  90d, All, Custom) with the active option in `--ink` weight 600 and a 2px pine underline,
+  plus a "Compare with previous period" toggle, never a preset dropdown.
+- **Motion** — a range change morphs marks over 220ms ease-out (paths interpolated, not
+  redrawn from zero); no draw-on, looping or bounce. `prefers-reduced-motion` changes
+  instantly.
+- **Honest empty and small states** — fewer than five cards shows the value and "n = 3" with
+  no trend sentence. When there are none, one quiet `--faint` line ("No cards closed in this
+  range") replaces the plot, never an empty axis or a zero line.
+- **Accessibility** — colour is never the only cue (compare dashes, rework hatching, outcomes
+  differ in position and label); graphical objects hold 3:1 contrast against `--card`.
+  Each chart SVG is `role="img"` with an `aria-label` summarising the finding, and a "View as table" toggle renders the same data as a plain table.
+
 ### Card anatomy (north star)
 
 Density follows sub-column. Same object, three faces.
