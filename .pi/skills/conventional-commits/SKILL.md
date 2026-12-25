@@ -22,3 +22,5 @@ Types: `feat`, `fix`, `docs`, `refactor`, `test`, `perf`, `build`, `ci`, `chore`
 - Do not `git commit --amend` a commit that has been pushed.
 - Do not skip hooks.
 - One graph node, one commit. Split mixed work.
+
+A missing `Card: <id>` footer on a commit this branch carries after `rebase-onto-main.sh` is the build agent's to fix on this branch, not a stuck gate outside the card.

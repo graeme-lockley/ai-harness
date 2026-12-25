@@ -576,6 +576,26 @@ func TestBuildPromptRequiresQualityWalkBeforeOutput(t *testing.T) {
 	}
 }
 
+func TestBuildPromptTreatsPostRebaseLeftoversAsInScope(t *testing.T) {
+	const build = ".ai-harness/prompts/build.md"
+	assertContains(t, build,
+		"`card-commits` or dirty-tree failure",
+		"after `rebase-onto-main.sh`",
+		"retitle",
+		"Card: <id>",
+		"drop a foreign commit",
+		"Do not write stuck for it",
+		"If a gate fails for a reason **outside the Task graph**",
+		"a test in a package the card does not",
+	)
+	assertContains(t, ".pi/skills/incremental-commits/SKILL.md",
+		"A `card-commits` or dirty-tree failure caused by a commit this branch carries after `rebase-onto-main.sh` is inside the card's scope: retitle it, add its missing `Card: <id>` footer, or drop a foreign commit from `facts.branch` rather than writing stuck.",
+	)
+	assertContains(t, ".pi/skills/conventional-commits/SKILL.md",
+		"A missing `Card: <id>` footer on a commit this branch carries after `rebase-onto-main.sh` is the build agent's to fix on this branch, not a stuck gate outside the card.",
+	)
+}
+
 func TestBuildPromptNamesForbiddenGateSuites(t *testing.T) {
 	const build = ".ai-harness/prompts/build.md"
 	assertContains(t, build,

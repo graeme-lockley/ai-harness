@@ -101,6 +101,8 @@ touch, the environment, the harness itself, a flaky tool — do **not** fix it h
 this branch is extra scope; the review column will fail the card for it, and the human cannot
 send it back to you.
 
+A `card-commits` or dirty-tree failure caused by a commit this branch carries after `rebase-onto-main.sh` is inside this card's scope: retitle a non-conventional subject, add the missing `Card: <id>` footer, or drop a foreign commit from `facts.branch`, then record it in Work log. Do not write stuck for it. Only a failure in a package this card does not touch, the environment, the harness itself, or a flaky tool stays stuck.
+
 ## Commits
 
 Conventional Commits. Body says why. Footer:

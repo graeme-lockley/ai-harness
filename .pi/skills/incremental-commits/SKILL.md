@@ -19,6 +19,6 @@ The **Task graph** on the card is the program. You are the interpreter.
 
 If a node is blocked by a missing fact in the plan, stop with stuck naming the node. If a gate
 fails outside the graph (another package, the environment, the harness), stop with stuck and
-the evidence — do not add an off-graph commit. Do not
+the evidence — do not add an off-graph commit. A `card-commits` or dirty-tree failure caused by a commit this branch carries after `rebase-onto-main.sh` is inside the card's scope: retitle it, add its missing `Card: <id>` footer, or drop a foreign commit from `facts.branch` rather than writing stuck. Do not
 invent a twelfth commit the graph does not have. Do not push `main`. Do not push the card
 branch (a gate does).
