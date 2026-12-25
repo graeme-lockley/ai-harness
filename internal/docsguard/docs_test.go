@@ -146,6 +146,73 @@ func TestBuildBoardRunsFixupBeforeCheckGates(t *testing.T) {
 	}
 }
 
+func TestBuildBoardFoldsRaceIntoCoverage(t *testing.T) {
+	b := boardDef(t)
+	byID := map[string]board.Column{}
+	for _, c := range b.Columns {
+		byID[c.ID] = c
+	}
+	plan := byID["plan"]
+	var planIDs []string
+	var named board.Gate
+	for _, g := range plan.Gates {
+		planIDs = append(planIDs, g.ID)
+		if g.ID == "named-tests" {
+			named = g
+		}
+	}
+	if len(planIDs) != 3 || planIDs[0] != "shape" || planIDs[1] != "task-graph" || planIDs[2] != "named-tests" {
+		t.Errorf("plan gates = %v, want [shape task-graph named-tests]", planIDs)
+	}
+	if named.Type != "command" || named.Run != "bash .ai-harness/gates/named-tests.sh" || named.Timeout != "30s" {
+		t.Errorf("named-tests gate = %+v, want command 30s running named-tests.sh", named)
+	}
+
+	build := byID["build"]
+	foundCoverage := false
+	for _, g := range build.Gates {
+		if g.ID == "race" {
+			t.Error("build still has a race gate; race belongs inside coverage")
+		}
+		if g.ID == "coverage" {
+			foundCoverage = true
+			if g.Timeout != "30m" {
+				t.Errorf("coverage timeout = %q, want 30m", g.Timeout)
+			}
+			if g.Run != "bash .ai-harness/gates/coverage.sh" {
+				t.Errorf("coverage run = %q", g.Run)
+			}
+		}
+	}
+	if !foundCoverage {
+		t.Fatal("build coverage gate missing")
+	}
+
+	for _, rel := range []string{".ai-harness/gates/named-tests.sh", ".ai-harness/gates/coverage.sh"} {
+		if _, err := os.Stat(filepath.Join("..", "..", rel)); err != nil {
+			t.Errorf("%s missing: %v", rel, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join("..", "..", ".ai-harness/gates/race.sh")); !os.IsNotExist(err) {
+		t.Errorf("race.sh should be deleted, stat err = %v", err)
+	}
+	assertContains(t, ".ai-harness/gates/coverage.sh", "GO_RACE=1 SKIP_RUNNER=1 ./scripts/check-coverage.sh")
+	assertContains(t, "scripts/check-coverage.sh", "${GO_RACE:+-race}")
+	assertContains(t, ".ai-harness/README.md", "`named-tests`")
+	assertAbsent(t, ".ai-harness/README.md", "`race`")
+	assertContains(t, ".pi/skills/harness-gates/SKILL.md",
+		"`named-tests`",
+		"`Test…`/`it(`/`test(`",
+		"coverage (runs the Go suite under the",
+	)
+	assertAbsent(t, ".pi/skills/harness-gates/SKILL.md", "coverage, race,")
+	assertContains(t, "docs/codebase-map.md", "named-tests.sh", "race-in-coverage")
+	assertContains(t, "docs/technical-design.md",
+		"The `coverage` gate sets `GO_RACE=1` so the same `go test ./...` pass runs under the race detector with no separate `race` gate, and CI's `go` job sets `GO_RACE=1` too.",
+	)
+	assertContains(t, ".github/workflows/ci.yml", `GO_RACE: "1"`)
+}
+
 func TestBuildBoardDescribesEveryRule(t *testing.T) {
 	b := boardDef(t)
 	for _, c := range b.Columns {
