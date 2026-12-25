@@ -110,6 +110,15 @@ func TestParseBoard_DescriptionErrors(t *testing.T) {
 	}
 }
 
+func readBoard(t *testing.T) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "..", ".ai-harness", "boards", "build.board.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
 func TestParseBoard_ThisRepo(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join("..", "..", ".ai-harness", "boards", "build.board.yaml"))
 	if err != nil {
@@ -123,7 +132,7 @@ func TestParseBoard_ThisRepo(t *testing.T) {
 	for _, c := range b.Columns {
 		ids = append(ids, c.ID)
 	}
-	if !reflect.DeepEqual(ids, []string{"plan", "release", "deps", "branch", "build", "review", "pr", "land"}) {
+	if !reflect.DeepEqual(ids, []string{"plan", "release", "deps", "branch", "build", "rebase", "review", "pr", "land"}) {
 		t.Errorf("columns = %v", ids)
 	}
 	if b.Entry != "plan" {
@@ -147,9 +156,61 @@ func TestParseBoard_ThisRepo(t *testing.T) {
 			to    string
 			limit int
 			ok    bool
-		}{"release": {"plan", 1, true}, "review": {"build", 1, true}}[c.ID]
+		}{"release": {"plan", 1, true}, "rebase": {"build", 2, true}, "review": {"build", 2, true}}[c.ID]
 		if to != want.to || limit != want.limit || ok != want.ok {
 			t.Errorf("column %q rework = %q %d %v, want %+v", c.ID, to, limit, ok, want)
+		}
+	}
+}
+
+func TestBuildBoardPutsRebaseBeforeReview(t *testing.T) {
+	b, errs := ParseBoard("build", []byte(readBoard(t)))
+	if len(errs) != 0 {
+		t.Fatalf("this repo's build board is invalid: %v", errs)
+	}
+	index := map[string]int{}
+	byID := map[string]Column{}
+	for i, c := range b.Columns {
+		index[c.ID] = i
+		byID[c.ID] = c
+	}
+	for _, id := range []string{"build", "rebase", "review", "pr"} {
+		if _, ok := index[id]; !ok {
+			t.Fatalf("column %q missing", id)
+		}
+	}
+	if !(index["build"] < index["rebase"] && index["rebase"] < index["review"] && index["review"] < index["pr"]) {
+		t.Errorf("column order build=%d rebase=%d review=%d pr=%d", index["build"], index["rebase"], index["review"], index["pr"])
+	}
+	rebase := byID["rebase"]
+	if rebase.Action == nil || rebase.Action.Type != "command" ||
+		rebase.Action.Run != "bash .ai-harness/gates/rebase-before-review.sh" || rebase.Action.Timeout != "2m" {
+		t.Errorf("rebase action = %+v", rebase.Action)
+	}
+	if len(rebase.Gates) != 0 {
+		t.Errorf("rebase gates = %+v, want none", rebase.Gates)
+	}
+	if rebase.Publish == nil || rebase.Publish.Type != "keep" {
+		t.Errorf("rebase publish = %+v", rebase.Publish)
+	}
+	if !rebase.Workable() || !rebase.NeedsWorkspace() {
+		t.Errorf("rebase workable=%v needsWorkspace=%v, want both true", rebase.Workable(), rebase.NeedsWorkspace())
+	}
+	if to, limit, ok := rebase.ReworkTarget(); !ok || to != "build" || limit != 2 {
+		t.Errorf("rebase rework = %q %d %v, want build 2 true", to, limit, ok)
+	}
+	review := byID["review"]
+	if to, limit, ok := review.ReworkTarget(); !ok || to != "build" || limit != 2 {
+		t.Errorf("review rework = %q %d %v, want build 2 true", to, limit, ok)
+	}
+	if review.Action == nil || review.Action.Prompt != ".ai-harness/prompts/review.md" {
+		t.Errorf("review action prompt = %+v", review.Action)
+	}
+	for _, id := range []string{"review", "pr"} {
+		c := byID[id]
+		if len(c.Gates) == 0 || c.Gates[0].ID != "conflict-free" ||
+			!strings.Contains(c.Gates[0].Run, "conflict-free.sh") {
+			t.Errorf("%s first gate = %+v, want conflict-free with conflict-free.sh", id, c.Gates)
 		}
 	}
 }

@@ -179,6 +179,32 @@ func TestAppendix_CarriesReworkEvidence(t *testing.T) {
 	}
 }
 
+func TestAppendix_CarriesReworkedRebaseEvidence(t *testing.T) {
+	ctx := context.Background()
+	f := reworkFixture(t)
+	f.svc.SetWorkspaces(Workspaces{Agents: 3, Dir: "/ws", RunLogs: t.TempDir()})
+	id := f.at(t, "rebase")
+	must(t, f.svc.Start(ctx, id))
+	job := f.dispatch(t, id)
+	must(t, os.MkdirAll(filepath.Dir(job.Log), 0o755))
+	must(t, os.WriteFile(job.Log, []byte("rebase of card onto origin/main conflicts in: docs/ui-ux.md\n"), 0o644))
+	f.complete(t, execute.Result{RunID: job.RunID, Outcome: execute.Stuck, Summary: "rebase failed"})
+	c := f.position(t, id)
+	if c.Position != (Position{"build", Ready}) || c.Failed {
+		t.Fatalf("reworked card = %+v", c)
+	}
+	if c.Facts["rework_from"] != "rebase" || c.Facts["rework_count"] != float64(1) {
+		t.Errorf("facts = %v", c.Facts)
+	}
+	must(t, f.svc.Start(ctx, id))
+	next := f.dispatch(t, id)
+	contains(t, "rebase rework evidence", next.Appendix,
+		"## Sent back from rebase",
+		"The end of its log:",
+		"rebase of card onto origin/main conflicts in: docs/ui-ux.md",
+	)
+}
+
 func TestAppendix_ReworkEvidenceMissing(t *testing.T) {
 	ctx := context.Background()
 	f := reworkFixture(t)

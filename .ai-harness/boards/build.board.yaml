@@ -1,4 +1,4 @@
-# Delivery board: plan → human release → deps → branch → build+QC → review → pr → land.
+# Delivery board: plan → human release → deps → branch → build+QC → rebase → review → pr → land.
 # Models: `reasoning` (design/review) and `fast` (build). Map them in $SYSTEM_HOME/server.yaml,
 # e.g. reasoning: litellm/reasoning  and  fast: litellm/fast.
 id: build
@@ -171,6 +171,19 @@ columns:
       type: keep
       description: "Keep: the card moves to `published` and nothing is landed."
 
+  - id: rebase
+    description: "Rebase the card branch onto origin/main and push it before review starts."
+    wip: 3
+    action:
+      type: command
+      description: "The rebase command updates the card branch before review, aborting a conflict so it reworks to build."
+      run: bash .ai-harness/gates/rebase-before-review.sh
+      timeout: 2m
+    rework: { column: build, limit: 2 }
+    publish:
+      type: keep
+      description: "Keep: the card moves to `published` and nothing is landed."
+
   - id: review
     description: "Review the branch for quality and conformance to the plan."
     wip: 3
@@ -182,7 +195,7 @@ columns:
       escalation:
         - { attempts: 1, model: fast, description: "One attempt on the fast model: review cannot change the branch, so a retry sees the same diff." }
         - { attempts: 1, model: reasoning, description: "One reasoning attempt for a fresh read of the same diff." }
-    rework: { column: build }
+    rework: { column: build, limit: 2 }
     gates:
       - id: conflict-free
         type: command

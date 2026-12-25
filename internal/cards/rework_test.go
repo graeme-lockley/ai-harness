@@ -25,8 +25,12 @@ columns:
     rework: { column: plan }
   - id: build
     wip: unlimited
-    action: { type: command, run: make, attempts: 2 }
+    action: { type: agent, prompt: prompts/build.md, attempts: 2 }
     rework: { column: plan }
+  - id: rebase
+    wip: unlimited
+    action: { type: command, run: make }
+    rework: { column: build, limit: 2 }
   - id: review
     wip: unlimited
     action: { type: agent, prompt: prompts/review.md }
