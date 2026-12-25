@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 
 	"github.com/graeme-lockley/ai-harness/internal/board"
+	"github.com/graeme-lockley/ai-harness/internal/depends"
 	"github.com/graeme-lockley/ai-harness/internal/project"
 	"github.com/graeme-lockley/ai-harness/internal/requirements"
 	"github.com/graeme-lockley/ai-harness/internal/serverconfig"
@@ -21,6 +23,7 @@ const LogTail = 4096
 const (
 	buildColumn  = "build"
 	reviewColumn = "review"
+	planColumn   = "plan"
 )
 
 // buildCardSections are the card sections the build column's prompt carries.
@@ -82,11 +85,22 @@ func (s *Service) appendix(ctx context.Context, col board.Column, c Card, d proj
 			b.WriteString("## Sent back from " + from + "\n\n" + evidence + "\n")
 		}
 	}
+	var others string
+	if col.ID == planColumn {
+		var err error
+		others, err = s.otherOpenCards(ctx, c)
+		if err != nil {
+			return "", err
+		}
+	}
 	deps, err := s.dependencies(ctx, c)
 	if err != nil {
 		return "", err
 	}
 	b.WriteString(deps)
+	if col.ID == planColumn {
+		b.WriteString(others)
+	}
 	b.WriteString("## The card\n\n" + cardNote + "\n\n" + cardText(col.ID, c.File) + "\n\n")
 	if col.ID == reviewColumn {
 		b.WriteString(reviewEvidence)
@@ -128,6 +142,33 @@ func (s *Service) dependencies(ctx context.Context, c Card) (string, error) {
 			l.Title, l.ID, label(Position{Column: l.Column, SubColumn: l.Sub}), state,
 			requirements.Section(body, "Solution"), requirements.Section(body, "Task graph"))
 	}
+	return b.String(), nil
+}
+
+// otherOpenCards lists the other non-closed cards on c's board for the plan appendix, by id,
+// with only their title, id and column; it returns "" when there are none.
+func (s *Service) otherOpenCards(ctx context.Context, c Card) (string, error) {
+	all, err := s.boardCards(ctx, c.ProjectID, c.Board)
+	if err != nil {
+		return "", err
+	}
+	var open []depends.Card
+	for _, d := range all {
+		if d.ID == c.ID || d.Column == Closed {
+			continue
+		}
+		open = append(open, d)
+	}
+	if len(open) == 0 {
+		return "", nil
+	}
+	sort.Slice(open, func(i, j int) bool { return open[i].ID < open[j].ID })
+	var b strings.Builder
+	b.WriteString("## Other open cards\n\n")
+	for _, d := range open {
+		fmt.Fprintf(&b, "- %s (`%s`) · %s\n", d.Title, d.ID, d.Column)
+	}
+	b.WriteString("\n")
 	return b.String(), nil
 }
 

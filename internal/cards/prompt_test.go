@@ -179,6 +179,53 @@ func TestDispatch_RetryEvidence(t *testing.T) {
 	}
 }
 
+func TestAppendix_OtherOpenCards(t *testing.T) {
+	ctx := context.Background()
+	f := promptFixture(t)
+	closed := f.planDep(t, "Closed card", "closed", "", "## Scope\n\nclosed body secret\n")
+	other := f.planDep(t, "Zeta review card", "review", "ready", "## Scope\n\nother body secret\n")
+	id := f.doing(t, "plan", 0)
+	f.exec(t, `UPDATE cards SET body = ? WHERE id = ?`, "## Scope\n\ncurrent body secret\n", id)
+	alpha := f.planDep(t, "Alpha build card", "build", "ready", "## Scope\n\nalpha body secret\n")
+	appendix := f.dispatch(t, id).Appendix
+	contains(t, "other open cards", appendix,
+		"## Other open cards\n\n",
+		"- Zeta review card (`"+other+"`) · review\n",
+		"- Alpha build card (`"+alpha+"`) · build\n",
+		"## The card")
+	start := strings.Index(appendix, "## Other open cards")
+	end := strings.Index(appendix, "## The card")
+	if start < 0 || end < start {
+		t.Fatalf("Other open cards must precede The card:\n%s", appendix)
+	}
+	section := appendix[start:end]
+	for _, unwanted := range []string{closed, id, "Closed card", "body secret", "SCOPE"} {
+		if strings.Contains(section, unwanted) {
+			t.Errorf("Other open cards leaks %q:\n%s", unwanted, section)
+		}
+	}
+	// Only the plan column carries the section.
+	for _, col := range []string{"build", "review", "fix"} {
+		if got := f.dispatch(t, f.doing(t, col, 0)).Appendix; strings.Contains(got, "## Other open cards") {
+			t.Errorf("%s appendix must not carry Other open cards:\n%s", col, got)
+		}
+	}
+	// A board with only this card renders nothing.
+	only := promptFixture(t)
+	one := only.doing(t, "plan", 0)
+	if got, err := only.svc.otherOpenCards(ctx, only.position(t, one)); err != nil || got != "" {
+		t.Errorf("otherOpenCards alone = %q, %v; want empty nil", got, err)
+	}
+	// A board read error fails the plan dispatch from otherOpenCards.
+	broken := promptFixture(t)
+	plan := broken.doing(t, "plan", 0)
+	bad := broken.planDep(t, "Bad fields", "build", "ready", "## Scope\n\nBad.\n")
+	broken.exec(t, `UPDATE cards SET fields = 'nope' WHERE id = ?`, bad)
+	if _, err := broken.svc.Dispatch(ctx, plan); err == nil || !strings.Contains(err.Error(), "fields") {
+		t.Errorf("corrupt fields error = %v", err)
+	}
+}
+
 func TestAppendix_CarriesReworkEvidence(t *testing.T) {
 	ctx := context.Background()
 	f := reworkFixture(t)
