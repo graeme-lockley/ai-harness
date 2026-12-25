@@ -91,7 +91,14 @@ and **`GET /logs?card=|slot=|run=[&limit=][&format=]`** (the end of a card's cur
 run log, or one run's log by id, at most 1 MiB; `format=transcript` returns an agent run's
 `entries` with `format: "transcript"`, rebuilding an ended run's missing transcript from its saved
 Pi events on first read and caching it on the run, and falls back to the text log with
-`format: "text"` on a command, gate or land run), **`GET /session?project=`** (a served project's
+`format: "text"` on a command, gate or land run), **`GET /report?project=&board=&from=&to=`**
+(a read-only board card history for `[from, to)`: `project` and `board` are required, `from` and
+`to` are RFC 3339 and default to the 30 days ending now, and `from` must be before `to`; the
+reply carries the echoed UTC window, the board's column ids, and each included card's reportable
+events (`transition`, `rework`, `failed`, `restart`, `answer`) and runs started in the window,
+never card bodies, summaries, logs or transcripts; 400 `invalid_request`, 404 `unknown_project` or
+`unknown_board`, 409 `ambiguous_board` or `invalid_board`, 503 `store_unavailable`),
+**`GET /session?project=`** (a served project's
 session: `live`, `busy`, model, branch, commit, ahead/behind, porcelain `files`, optional
 `context` and timestamps; `live: false` and no git fields for a never-used project),
 **`POST /session/messages`** (send `text` with mode `prompt`, `steer` or `follow_up`),
