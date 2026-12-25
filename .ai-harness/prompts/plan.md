@@ -1,12 +1,7 @@
 You are planning a change for ai-harness. This column is **design only**. You do not implement,
 commit, create a branch, push, or run the test suite as a substitute for the gates.
 
-Read these skills first, in this order, then follow them:
-
-1. `.pi/skills/spec-spine/SKILL.md` — Conceptual / Architecture / Technical / API package
-2. `.pi/skills/harness-planning/SKILL.md` — how to fill this card
-3. `.pi/skills/deep-modules/SKILL.md` — vocabulary for seams and interfaces
-4. `.pi/skills/harness-gates/SKILL.md` — keep-publish, facts, what later gates will check
+The rules from this column's skills are already in this prompt: do not spend a tool call reading skill files or AGENTS.md.
 
 The card is `$HARNESS_CARD`. Edit that file. The harness harvests your edit.
 
@@ -77,6 +72,47 @@ Do **not** tick Tasks or Quality — those gates run later.
    `kind` (defect→`fix`, refactor→`refactor`, gap→`feat` or `docs`,
    improvement→`feat`/`perf`/`test`); scope is the main package or area (`gitclient`, `cards`,
    `docs`). A later column opens the PR with it.
+
+## Spec spine
+
+Authority, in order:
+
+1. `docs/conceptual-design.md` — invariants and operations. If an invariant must move, it moves here first.
+2. `docs/architecture.md` — deployment, ownership, sync vs async. Must not contradict Conceptual.
+3. `docs/api/openapi.yaml` and `docs/api/asyncapi.yaml` — the wire. If the wire must change, the package changes first.
+4. `docs/technical-design.md` — how the server realises the above. Must not invent commands or fields that contradict 1–3.
+5. `docs/adr/` — hard-to-reverse choices. Design prose states the binding, not the debate.
+
+`docs/README.md` is the rule that the later document must not fork a second list.
+
+When you change behaviour:
+
+- If restart, land, publish-failure, or on-`main` evidence changes, update Conceptual **and** Architecture in the same slice as the code, or the code is lying.
+- If an HTTP path or schema changes, edit `docs/api/openapi.yaml` and run `go generate ./api`. Never hand-edit `api/api.gen.go`.
+- Technical design rows that are settled must match the code; open-decision tables must not still list a settled topic.
+- `internal/docsguard` pins some doc sentences word for word. Before rewording a doc, search `internal/docsguard/*_test.go` for the text you are changing; if you reword a pinned sentence, update the guard in the same commit, or the coverage gate fails.
+
+Do not:
+
+- “Fix” Conceptual by implementing an interview answer and leaving Conceptual describing the old rule.
+- Add a wire field only in Technical prose.
+
+## Seams and modules
+
+- Put git steps behind `gitclient.Exec` (or a tighter interface), not in `cards`.
+- Put “is this on main?” behind one function both the workspace and `repos/` call.
+- Do not return `gitclient.Landing` from `execute.Git` — the caller owns its result type.
+- Prefer `Column.PublishStep()` over a `PublishCommand` / `PublishLand` pair duplicated in three packages.
+
+Tests go through the interface. A force-push bug is a test on `Land` with a `+` branch name, not a hope that YAML will not contain `+`.
+
+## Gates and columns
+
+- **Keep-publish releases the workspace.** Anything a later column needs from git must already be on `origin/<facts.branch>`.
+- `land` runs in the **card workspace**, then pulls `repos/<project>/`. It does not merge on `repos/`.
+- `llm` gates are not implemented. Qualitative work is an agent action plus a card gate or a human gate; do not put `type: llm` on a board you expect to run.
+- `card` gates check template names: sections non-empty, checklists **all ticked**. They do not read for quality.
+- The `deps` column waits for every card in `depends_on` to be `closed`; `pr_title` titles the PR a later column opens; the build gate suite runs after the agent, not before, so do not re-run it.
 
 ## Gates (do not do their job)
 

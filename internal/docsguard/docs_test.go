@@ -390,6 +390,37 @@ func TestPlanPromptScopesDependsOnToCardIds(t *testing.T) {
 	assertAbsent(t, rel, "every card named in Scope's `Builds on:`, plus")
 }
 
+func TestPlanPromptCarriesItsSkillRules(t *testing.T) {
+	const rel = ".ai-harness/prompts/plan.md"
+	assertContains(t, rel,
+		"The rules from this column's skills are already in this prompt: do not spend a tool call reading skill files or AGENTS.md.",
+		"If an invariant must move, it moves here first.",
+		"If restart, land, publish-failure, or on-`main` evidence changes, update Conceptual **and** Architecture in the same slice as the code, or the code is lying.",
+		"If an HTTP path or schema changes, edit `docs/api/openapi.yaml` and run `go generate ./api`. Never hand-edit `api/api.gen.go`.",
+		"`docs/README.md` is the rule that the later document must not fork a second list.",
+		"Put git steps behind `gitclient.Exec` (or a tighter interface), not in `cards`.",
+		"Do not return `gitclient.Landing` from `execute.Git` — the caller owns its result type.",
+		"Tests go through the interface.",
+		"**Keep-publish releases the workspace.**",
+		"`llm` gates are not implemented.",
+	)
+	assertAbsent(t, rel, "Read these skills first", ".pi/skills", "SKILL.md")
+	shared := []struct{ skill, sentence string }{
+		{".pi/skills/spec-spine/SKILL.md", "If an invariant must move, it moves here first."},
+		{".pi/skills/spec-spine/SKILL.md", "If restart, land, publish-failure, or on-`main` evidence changes, update Conceptual **and** Architecture in the same slice as the code, or the code is lying."},
+		{".pi/skills/spec-spine/SKILL.md", "If an HTTP path or schema changes, edit `docs/api/openapi.yaml` and run `go generate ./api`. Never hand-edit `api/api.gen.go`."},
+		{".pi/skills/spec-spine/SKILL.md", "`docs/README.md` is the rule that the later document must not fork a second list."},
+		{".pi/skills/deep-modules/SKILL.md", "Put git steps behind `gitclient.Exec` (or a tighter interface), not in `cards`."},
+		{".pi/skills/deep-modules/SKILL.md", "Do not return `gitclient.Landing` from `execute.Git` — the caller owns its result type."},
+		{".pi/skills/deep-modules/SKILL.md", "Tests go through the interface."},
+		{".pi/skills/harness-gates/SKILL.md", "**Keep-publish releases the workspace.**"},
+		{".pi/skills/harness-gates/SKILL.md", "`llm` gates are not implemented."},
+	}
+	for _, s := range shared {
+		assertContains(t, s.skill, s.sentence)
+	}
+}
+
 func TestPlanningSkillScopesDependsOnToCardIds(t *testing.T) {
 	const rel = ".pi/skills/harness-planning/SKILL.md"
 	assertContains(t, rel,
