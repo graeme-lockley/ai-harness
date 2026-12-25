@@ -897,9 +897,10 @@ keeps the rest of the supplied content as written; with no content, the body sta
 template's body. The `id` is the one in the supplied frontmatter if no card has it, otherwise a
 new GUID; supplying an id that already exists is refused as already existing, which makes
 loading seed cards safe to repeat. Only addressing errors, an existing id, and frontmatter that
-is not valid YAML refuse `card new`; an addressing error means a project or board that is not
-served, so the card has nowhere to live. A draft is the author's: it is outside the flow,
-counts against no WIP, and `harness card edit` may change it at any time.
+is not valid YAML apart from the unquoted `pr_title` recovery refuse `card new`; an addressing
+error means a project or board that is not served, so the card has nowhere to live. A draft is
+the author's: it is outside the flow, counts against no WIP, and `harness card edit` may change
+it at any time.
 
 `harness card submit <card>` is the author saying the card is finished. It moves the card from
 `draft` to the bottom of the entry column's `ready`, and from there the card travels like any
