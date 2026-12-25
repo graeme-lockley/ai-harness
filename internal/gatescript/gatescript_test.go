@@ -47,9 +47,30 @@ exit 0
 `
 
 // gitStub logs the call and lists the changed paths named by FAKE_GIT_CHANGED.
+// It also answers the generated and facts-sha verifier calls.
 const gitStub = `#!/usr/bin/env bash
 printf 'git %s: %s\n' "$(basename "$PWD")" "$*" >> "$FAKE_LOG"
+if [ "${1:-}" = "rev-parse" ] && [ "${2:-}" = "HEAD" ]; then
+  printf '%s\n' "${FAKE_GIT_HEAD:-}"
+  exit 0
+fi
 if [ "${1:-}" = "diff" ]; then
+  case "${2:-}" in
+    --name-only)
+      printf '%s\n' "${FAKE_GIT_CHANGED:-}"
+      exit 0
+      ;;
+    --quiet)
+      if [ "${FAKE_GIT_GEN_DIRTY:-}" = "1" ]; then
+        exit 1
+      fi
+      exit 0
+      ;;
+  esac
+  if [ "$*" = "diff origin/main...HEAD -- *.gen.go" ]; then
+    printf '%s\n' "${FAKE_GIT_GEN_DIFF:-}"
+    exit 0
+  fi
   printf '%s\n' "${FAKE_GIT_CHANGED:-}"
 fi
 exit 0
@@ -75,6 +96,9 @@ func newFixture(t *testing.T) fixture {
 		".ai-harness/gates/coverage.sh",
 		".ai-harness/gates/runner-test.sh",
 		".ai-harness/gates/ui-test.sh",
+		".ai-harness/gates/gofmt.sh",
+		".ai-harness/gates/generated.sh",
+		".ai-harness/gates/facts-sha.sh",
 		".ai-harness/gates/harness-env.sh",
 		"scripts/check-coverage.sh",
 	} {
@@ -278,6 +302,98 @@ func TestRunnerTestStopsWhenInstallFails(t *testing.T) {
 	want := []string{"runner: install --frozen-lockfile"}
 	if got := f.calls(t, "bun"); !equal(got, want) {
 		t.Fatalf("bun calls = %v, want %v (install failure must stop before test)", got, want)
+	}
+}
+
+func newVerifierFixture(t *testing.T) fixture {
+	t.Helper()
+	f := newFixture(t)
+	write(t, filepath.Join(f.bin, "gofmt"), gofmtStub, 0o755)
+	return f
+}
+
+func TestGofmtGateStillFailsUnformattedGo(t *testing.T) {
+	t.Run("unformatted", func(t *testing.T) {
+		f := newVerifierFixture(t)
+		stdout, stderr, exit := f.run(t, ".ai-harness/gates/gofmt.sh", "FAKE_GOFMT_LIST=./bad.go\n")
+		if exit != 1 {
+			t.Fatalf("exit = %d, want 1; stdout:\n%s\nstderr:\n%s", exit, stdout, stderr)
+		}
+		if !strings.Contains(stderr, "gofmt needed:") || !strings.Contains(stderr, "./bad.go") {
+			t.Errorf("stderr missing gofmt failure:\n%s", stderr)
+		}
+	})
+	t.Run("clean", func(t *testing.T) {
+		f := newVerifierFixture(t)
+		stdout, stderr, exit := f.run(t, ".ai-harness/gates/gofmt.sh")
+		if exit != 0 {
+			t.Fatalf("exit = %d, want 0; stdout:\n%s\nstderr:\n%s", exit, stdout, stderr)
+		}
+		if !strings.Contains(stdout, "gofmt clean") {
+			t.Errorf("stdout missing clean line:\n%s", stdout)
+		}
+	})
+}
+
+func TestGeneratedGateStillFailsStaleOrHandEdited(t *testing.T) {
+	t.Run("stale api.gen.go after openapi change", func(t *testing.T) {
+		f := newVerifierFixture(t)
+		stdout, stderr, exit := f.run(t, ".ai-harness/gates/generated.sh",
+			"FAKE_GIT_CHANGED=docs/api/openapi.yaml", "FAKE_GIT_GEN_DIRTY=1")
+		if exit != 1 {
+			t.Fatalf("exit = %d, want 1; stdout:\n%s\nstderr:\n%s", exit, stdout, stderr)
+		}
+		if !strings.Contains(stderr, "api/api.gen.go is out of date with docs/api/openapi.yaml") {
+			t.Errorf("stderr missing stale generated warning:\n%s", stderr)
+		}
+		if got := f.calls(t, "go"); len(got) == 0 || !strings.Contains(got[0], ": generate ./api") {
+			t.Errorf("go calls = %v, want generate ./api", got)
+		}
+	})
+	t.Run("hand-edited gen file without openapi change", func(t *testing.T) {
+		f := newVerifierFixture(t)
+		stdout, stderr, exit := f.run(t, ".ai-harness/gates/generated.sh",
+			"FAKE_GIT_CHANGED=", "FAKE_GIT_GEN_DIFF=api/api.gen.go")
+		if exit != 1 {
+			t.Fatalf("exit = %d, want 1; stdout:\n%s\nstderr:\n%s", exit, stdout, stderr)
+		}
+		if !strings.Contains(stderr, "generated files changed without docs/api/openapi.yaml; do not hand-edit *.gen.go") {
+			t.Errorf("stderr missing hand-edit warning:\n%s", stderr)
+		}
+		if got := f.calls(t, "go"); len(got) != 0 {
+			t.Errorf("go calls = %v, want none", got)
+		}
+	})
+}
+
+func TestFactsSHAGateStillFailsEmptyShortOrMismatched(t *testing.T) {
+	const head = "0123456789abcdef0123456789abcdef01234567"
+	const other = "fedcba9876543210fedcba9876543210fedcba98"
+	cases := []struct {
+		name  string
+		facts string
+		want  int
+		msg   string
+	}{
+		{"unset", `{}`, 1, "facts.sha is not set"},
+		{"empty", `{"sha":""}`, 1, "facts.sha is not set"},
+		{"short", `{"sha":"0123456"}`, 1, "facts.sha is 0123456, HEAD is " + head},
+		{"mismatched", `{"sha":"` + other + `"}`, 1, "facts.sha is " + other + ", HEAD is " + head},
+		{"matching", `{"sha":"` + head + `"}`, 0, "facts.sha is HEAD"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newVerifierFixture(t)
+			stdout, stderr, exit := f.run(t, ".ai-harness/gates/facts-sha.sh",
+				"FAKE_GIT_HEAD="+head, "HARNESS_FACTS="+tc.facts)
+			if exit != tc.want {
+				t.Fatalf("exit = %d, want %d; stdout:\n%s\nstderr:\n%s", exit, tc.want, stdout, stderr)
+			}
+			combined := stdout + stderr
+			if !strings.Contains(combined, tc.msg) {
+				t.Errorf("output missing %q:\n%s", tc.msg, combined)
+			}
+		})
 	}
 }
 
