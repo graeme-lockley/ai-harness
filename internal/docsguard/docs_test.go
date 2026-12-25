@@ -193,10 +193,9 @@ func TestBuildBoardFoldsRaceIntoCoverage(t *testing.T) {
 			t.Errorf("%s missing: %v", rel, err)
 		}
 	}
-	if _, err := os.Stat(filepath.Join("..", "..", ".ai-harness/gates/race.sh")); err != nil {
-		t.Errorf("race.sh must stay until the new board is loaded: %v", err)
+	if _, err := os.Stat(filepath.Join("..", "..", ".ai-harness/gates/race.sh")); !os.IsNotExist(err) {
+		t.Errorf("race.sh should be deleted, stat err = %v", err)
 	}
-	assertContains(t, ".ai-harness/gates/race.sh", "go test -race ./internal/... ./cmd/...")
 	assertContains(t, ".ai-harness/gates/coverage.sh", "GO_RACE=1 SKIP_RUNNER=1 ./scripts/check-coverage.sh")
 	assertContains(t, "scripts/check-coverage.sh", "${GO_RACE:+-race}")
 	assertContains(t, ".ai-harness/README.md", "`named-tests`")
