@@ -2693,6 +2693,47 @@ describe("Report tab wiring", () => {
     expect(shown()).toContain("card-tab");
   });
 
+  test("flow node click scrolls retries and time-per-column to the clicked column", async () => {
+    await resetReport();
+    reportPayload = (url) => cyclePayloadBody(url, 1);
+    await clickTab("report");
+    rangeButton("7d").click();
+    await settle();
+    const tab = $("report-tab");
+    expect(tab.querySelector('[data-report-section="flow"]')).not.toBeNull();
+    const node = tab.querySelector('[data-report-section="flow"] [data-flow-col="build"]') as Element;
+    expect(node).not.toBeNull();
+    const scrolled: { col?: string; block?: string }[] = [];
+    const proto = Element.prototype as any;
+    const original = proto.scrollIntoView;
+    proto.scrollIntoView = function (this: HTMLElement, opts?: { block?: string }) {
+      scrolled.push({ col: this.getAttribute("data-report-col") || undefined, block: opts?.block });
+    };
+    try {
+      node.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      await settle();
+      const retries = tab.querySelector('[data-report-section="retries"] [data-report-col="build"]');
+      const time = tab.querySelector('[data-report-section="cycle-time"] [data-report-col="build"]');
+      expect(retries).not.toBeNull();
+      expect(time).not.toBeNull();
+      expect(retries!.classList.contains("focus")).toBe(true);
+      expect(time!.classList.contains("focus")).toBe(true);
+      expect(scrolled.filter((s) => s.col === "build" && s.block === "nearest")).toHaveLength(2);
+
+      retries!.classList.remove("focus");
+      time!.classList.remove("focus");
+      scrolled.length = 0;
+      node.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      await settle();
+      expect(retries!.classList.contains("focus")).toBe(true);
+      expect(time!.classList.contains("focus")).toBe(true);
+      expect(scrolled.filter((s) => s.col === "build" && s.block === "nearest")).toHaveLength(2);
+    } finally {
+      if (original === undefined) delete proto.scrollIntoView;
+      else proto.scrollIntoView = original;
+    }
+  });
+
   test("changing the range or compare refetches once, persists prefs and never refetches on resize", async () => {
     await resetReport();
     await clickTab("report");

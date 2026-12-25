@@ -735,6 +735,24 @@ kbd { padding: 1px 6px; font: 12px ui-monospace, SFMono-Regular, Menlo, monospac
 .chart-scatter[data-card] { cursor: pointer; }
 .chart-scatter:focus-visible { outline: 2px solid var(--pine); outline-offset: 2px; }
 
+/* Board flow: ribbons, rework arcs and node marks. Hover dims the rest without JS. */
+.flow { margin: 0 0 48px; }
+.flow-plot { display: block; width: 100%; height: auto; }
+.flow:hover .flow-ribbon, .flow:hover .flow-rework { opacity: .25; }
+.flow .flow-ribbon:hover, .flow .flow-rework:hover { opacity: 1; }
+.flow-rework { fill: none; stroke: var(--rust); stroke-width: 2; stroke-linecap: round; }
+.flow-node { cursor: pointer; }
+.flow-node-removed { opacity: .45; }
+.flow-node-well { fill: var(--well); stroke: var(--hairline); }
+.flow-node-name { fill: var(--ink); font-size: 11px; font-weight: 600; }
+.flow-node-figure { fill: var(--muted); font-size: 10px; font-variant-numeric: tabular-nums; }
+.flow-delta.moss { fill: var(--moss); font-size: 10px; }
+.flow-delta.rust { fill: var(--rust); font-size: 10px; }
+.flow-table { margin-top: var(--space-2); font-size: 12px; color: var(--muted); }
+.flow-table summary { cursor: pointer; font-size: 12px; color: var(--muted); }
+.flow-table[open] summary { margin-bottom: var(--space-2); }
+.report-retries-chart.focus, .report-cycle-column.focus { outline: 2px solid var(--pine); outline-offset: 2px; }
+
 .report-tooltip-anchor {
   position: absolute;
   inset: 0;

@@ -18,6 +18,7 @@ import {
 } from "./charts";
 import { displayName } from "./column";
 import { esc } from "./html";
+import { flowAnchor } from "./flow";
 
 const DAY_MS = 86400000;
 const MIN_COMPARE_N = 5;
@@ -631,7 +632,7 @@ function retriesMiniHTML(col, input, shared, compareRow, markers) {
     String(bucket.causes.unavailable),
   ]);
   const table = chartTableHTML(["Bucket", "Entries", "Retries", "Stuck", "Gate", "Rework", "Unavailable"], rows, title);
-  return `<div class="report-retries-chart" data-retry-column="${esc(col.column)}" data-y-max="${shared.max}">${frame}${table}</div>`;
+  return `<div class="report-retries-chart" id="${esc(flowAnchor(col.column))}-retries" data-report-col="${esc(col.column)}" data-flow-anchor="${esc(flowAnchor(col.column))}" data-retry-column="${esc(col.column)}" data-y-max="${shared.max}">${frame}${table}</div>`;
 }
 
 // retriesSmallMultiplesHTML renders one mini chart per column on a shared y scale, with

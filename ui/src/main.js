@@ -49,6 +49,7 @@ import { crosshairHTML, seriesColour, tooltipHTML } from "./charts";
 import { adaptReport, loadReportPrefs, localCalendar, previousRange, rangeFor, reportPageHTML, reportPageModel, saveReportPrefs } from "./report";
 import { reportInputs, retriesHeadlines, retriesSectionHTML } from "./retries";
 import { cycleHeadline, cycleInputs, cycleSectionHTML } from "./cycletime";
+import { flowAnchor, flowModel, flowSVG } from "./flow";
 
 // Card bodies are agent-written and agents read steerable repo content, so Mermaid is loaded
 // only when a card has a diagram, from the fixed /mermaid.js chunk configured with strict
@@ -1383,6 +1384,31 @@ function reportCycleInput(history, previousHistory, range, previousWindow, compa
   return cycleInputs(report, range, before);
 }
 
+function reportFlowInput(history, previousHistory, range, previousWindow, compare) {
+  const report = history?.raw || history;
+  const before = compare && previousHistory ? { report: previousHistory.raw || previousHistory, range: previousWindow } : null;
+  const events = Array.isArray(history?.events)
+    ? history.events.map((event) => ({
+        card: event.card,
+        seq: event.seq,
+        at: event.at,
+        kind: event.kind,
+        from: event.from,
+        to: event.to,
+        sub: event.sub,
+        fromSub: event.fromSub,
+      }))
+    : [];
+  return {
+    columns: Array.isArray(history?.columns) ? history.columns : [],
+    events,
+    metrics: { retries: reportInputs(report, range), cycle: cycleInputs(report, range) },
+    compare: before
+      ? { retries: reportInputs(before.report, before.range), cycle: cycleInputs(before.report, before.range) }
+      : null,
+  };
+}
+
 function withReportHeadlines(view) {
   if (!view || view.loading || view.error) return view;
   if (!view.headline || !Array.isArray(view.headline.cells)) return view;
@@ -1431,6 +1457,12 @@ function appendReportSection(html, section) {
 function reportHTMLWithSections(view, clock = "lead") {
   const prepared = withReportHeadlines(view);
   let html = reportPageHTML(prepared);
+  if (prepared.flow && !prepared.loading && !prepared.error) {
+    html = appendReportSection(
+      html,
+      `<section class="report-section" data-report-section="flow"><div class="report-section-head"><h3 class="report-section-title">Board flow</h3><span class="report-section-meta">Forward moves and rework by board column</span></div>${flowSVG(prepared.flow)}</section>`,
+    );
+  }
   if (prepared.retries && !prepared.loading && !prepared.error) {
     html = appendReportSection(html, retriesSectionHTML(prepared.retries));
   }
@@ -1488,6 +1520,7 @@ async function loadReportModel(rep, seq, key, prefs, now, requestRange, force) {
     });
     model.retries = reportHistoryInput(history, previousHistory, resolvedRange, previousWindow, prefs.compare);
     model.cycle = reportCycleInput(history, previousHistory, resolvedRange, previousWindow, prefs.compare);
+    model.flow = flowModel(reportFlowInput(history, previousHistory, resolvedRange, previousWindow, prefs.compare));
     rep.cache.set(key, model);
     rep.key = key;
     rep.range = resolvedRange;
@@ -1672,6 +1705,18 @@ function hideReportTooltip() {
   for (const layer of el.querySelectorAll(".report-crosshair-layer")) layer.remove();
 }
 
+function focusReportColumn(id) {
+  if (!id) return;
+  const el = $("report-tab");
+  const anchor = flowAnchor(id);
+  for (const old of el.querySelectorAll("[data-report-col].focus")) old.classList.remove("focus");
+  for (const target of el.querySelectorAll("[data-report-col]")) {
+    if (target.getAttribute("data-flow-anchor") !== anchor && target.getAttribute("data-report-col") !== id) continue;
+    target.classList.add("focus");
+    target.scrollIntoView({ block: "nearest" });
+  }
+}
+
 $("report-tab").addEventListener("click", (e) => {
   const retry = e.target.closest("[data-action='report-retry']");
   if (retry) {
@@ -1699,6 +1744,11 @@ $("report-tab").addEventListener("click", (e) => {
     paintReport();
     return;
   }
+  const flowNode = e.target.closest("[data-flow-col]");
+  if (flowNode) {
+    focusReportColumn(flowNode.getAttribute("data-flow-col") || "");
+    return;
+  }
   const point = e.target.closest("[data-card]");
   if (point) {
     const id = point.getAttribute("data-card") || point.getAttribute("data-card-id") || "";
@@ -1718,6 +1768,14 @@ function onReportCustomInput(e) {
   };
   setReportPrefs({ ...current, range: "custom", custom: { ...base, [which]: input.value } });
 }
+
+$("report-tab").addEventListener("keydown", (e) => {
+  if (e.key !== "Enter") return;
+  const flowNode = e.target.closest ? e.target.closest("[data-flow-col]") : null;
+  if (!flowNode) return;
+  e.preventDefault();
+  focusReportColumn(flowNode.getAttribute("data-flow-col") || "");
+});
 
 $("report-tab").addEventListener("input", onReportCustomInput);
 $("report-tab").addEventListener("change", onReportCustomInput);

@@ -1114,4 +1114,16 @@ describe("charts", () => {
     expect(withoutRoot(raw).match(/\brgba?\(/g)).toBeNull();
     expect(withoutRoot(raw).match(/\bhsla?\(/g)).toBeNull();
   });
+
+  test("flow hover dims other ribbons to 25% using palette tokens", () => {
+    expect(decl(".flow:hover .flow-ribbon", "opacity")).toBe(".25");
+    expect(decl(".flow:hover .flow-rework", "opacity")).toBe(".25");
+    expect(decl(".flow .flow-ribbon:hover", "opacity")).toBe("1");
+    expect(decl(".flow .flow-rework:hover", "opacity")).toBe("1");
+    expect(decl(".flow-rework", "stroke")).toBe("var(--rust)");
+    expect(decl(".flow-node-well", "fill")).toBe("var(--well)");
+    expect(decl(".flow-delta.moss", "fill")).toBe("var(--moss)");
+    expect(decl(".flow-delta.rust", "fill")).toBe("var(--rust)");
+    expect(withoutRoot(raw).match(/#[0-9a-fA-F]{3,8}\b/g)).toBeNull();
+  });
 });

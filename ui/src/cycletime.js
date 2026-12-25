@@ -20,6 +20,7 @@ import {
 import { displayName } from "./column";
 import { esc } from "./html";
 import { cardRetries } from "./retries";
+import { flowAnchor } from "./flow";
 
 const DAY_MS = 86400000;
 const MIN_COMPARE_N = 5;
@@ -771,7 +772,9 @@ export function timeByColumnHTML(input) {
     const finding = "Where the time went · no closed cards · n = 0";
     return `<div class="report-chart" data-chart="cycle-columns" role="group" aria-label="${esc(finding)}">${emptyHTML("no closed cards")}</div>`;
   }
-  const charts = rows.map((row) => timeColumnChartHTML(row, compare)).join("");
+  const charts = rows
+    .map((row) => `<div class="report-cycle-column" id="${esc(flowAnchor(row.id))}-time" data-report-col="${esc(row.id)}" data-flow-anchor="${esc(flowAnchor(row.id))}">${timeColumnChartHTML(row, compare)}</div>`)
+    .join("");
   const columns = ["Column", ...SEGMENT_KEYS.map((key) => SEGMENT_LABELS[key]), "n"];
   const beforeColumns = compare
     ? [`Prev ${SEGMENT_LABELS.queue}`, `Prev ${SEGMENT_LABELS.working}`, `Prev ${SEGMENT_LABELS.gate}`, `Prev ${SEGMENT_LABELS.publish}`, `Prev ${SEGMENT_LABELS.human}`]
