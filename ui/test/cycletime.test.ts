@@ -1,0 +1,777 @@
+import { describe, expect, test } from "bun:test";
+import { formatDuration } from "../src/charts";
+import {
+  cycleHeadline,
+  cycleInputs,
+  cyclePercentiles,
+  percentiles,
+  scatterPoints,
+  timeByColumn,
+} from "../src/cycletime";
+
+const HOUR = 3600000;
+const DAY = 24 * HOUR;
+const T0 = Date.UTC(2027, 0, 10, 0, 0, 0);
+const iso = (ms: number) => new Date(ms).toISOString();
+
+function trans(at: number, from: string, fromSub: string, to: string, sub: string) {
+  return { kind: "transition", at: iso(at), from, from_sub_column: fromSub, to, sub_column: sub };
+}
+
+function reportFixture() {
+  const columns = ["build", { id: "review", title: "Review", action: { type: "Agent" } }, { id: "release", action: "command" }, "deps"];
+  const c1 = {
+    id: "c1",
+    title: "First",
+    estimate: "m",
+    events: [
+      { kind: "answer", at: iso(T0 + 10 * HOUR), column: "release", pass: true },
+      trans(T0 + 48 * HOUR, "release", "ready", "closed", ""),
+      trans(T0 + 9 * HOUR, "review", "done", "release", "ready"),
+      trans(T0 + 8 * HOUR, "review", "doing", "review", "done"),
+      trans(T0 + 6 * HOUR, "review", "ready", "review", "doing"),
+      trans(T0 + 4 * HOUR, "build", "doing", "review", "ready"),
+      trans(T0 + 2 * HOUR, "build", "ready", "build", "doing"),
+      trans(T0, "draft", "ready", "build", "ready"),
+    ],
+    runs: [
+      { column: "review", kind: "gate", started_at: iso(T0 + 6 * HOUR), ended_at: iso(T0 + 6 * HOUR + 40 * 60000) },
+      { column: "review", kind: "gate", started_at: iso(T0 + 6 * HOUR + 20 * 60000), ended_at: iso(T0 + 6 * HOUR + 50 * 60000) },
+      { column: "review", kind: "gate", started_at: iso(T0 + 5 * HOUR), ended_at: iso(T0 + 6 * HOUR + 20 * 60000) },
+      { column: "review", kind: "gate", started_at: iso(T0 + 7 * HOUR + 10 * 60000), ended_at: iso(T0 + 7 * HOUR + 30 * 60000) },
+      { column: "review", kind: "action", attempt: 2, outcome: "stuck", started_at: iso(T0 + 6 * HOUR + 10 * 60000), ended_at: iso(T0 + 6 * HOUR + 15 * 60000) },
+    ],
+  };
+  const c2 = {
+    id: "c2",
+    title: "Second",
+    estimate: "s",
+    events: [
+      trans(T0 + 36 * HOUR, "deps", "ready", "closed", ""),
+      trans(T0 + 18 * HOUR, "release", "ready", "deps", "ready"),
+      trans(T0 + 17 * HOUR, "build", "done", "release", "ready"),
+      trans(T0 + 16 * HOUR, "build", "doing", "build", "done"),
+      trans(T0 + 14 * HOUR, "build", "ready", "build", "doing"),
+      trans(T0 + 12 * HOUR, "draft", "ready", "build", "ready"),
+    ],
+    runs: [
+      { column: "build", kind: "publish", started_at: iso(T0 + 16 * HOUR), ended_at: iso(T0 + 17 * HOUR) },
+      { column: "build", kind: "agent", attempt: 1, outcome: "ok", started_at: iso(T0 + 14 * HOUR), ended_at: iso(T0 + 16 * HOUR) },
+      { column: "build", kind: "agent", started_at: "not-a-time" },
+    ],
+  };
+  const c3 = {
+    id: "c3",
+    title: "Open",
+    estimate: "l",
+    events: [trans(T0 + 2 * DAY, "draft", "ready", "build", "ready")],
+  };
+  const c4 = {
+    id: "c4",
+    title: "Previous",
+    estimate: "S",
+    closed_at: new Date(T0 - 2 * DAY),
+    events: [
+      trans(T0 - 3 * DAY, "draft", "ready", "build", "ready"),
+      trans(T0 - 3 * DAY + HOUR, "build", "ready", "build", "doing"),
+      { kind: "failed", at: iso(T0 - 3 * DAY + 2 * HOUR), column: "build" },
+      null,
+      { kind: "transition", at: "bad-time", from: "build", to: "closed" },
+    ],
+  };
+  const c5 = {
+    id: "c5",
+    title: "No lead start",
+    estimate: "unknown",
+    events: [trans(T0 + 20 * HOUR, "build", "doing", "closed", "")],
+  };
+  const raw = { columns, cards: [c1, c2, c3, c4, c5, null, { id: 7 }] };
+  const before = {
+    range: { from: T0 - 7 * DAY, to: T0 },
+    report: {
+      columns,
+      cards: [
+        {
+          id: "p1",
+          title: "Before",
+          estimate: "l",
+          events: [
+            trans(T0 - 5 * DAY, "draft", "ready", "build", "ready"),
+            trans(T0 - 5 * DAY + HOUR, "build", "ready", "build", "doing"),
+            trans(T0 - 4 * DAY, "build", "doing", "closed", ""),
+          ],
+        },
+      ],
+    },
+  };
+  return { raw, before, range: { from: T0, to: T0 + 7 * DAY } };
+}
+
+const range = { from: T0, to: T0 + 7 * DAY };
+
+function leadCard(id: string, startMs: number, closeMs: number, estimate = "m", extraEvents: any[] = []) {
+  return {
+    id,
+    title: `Card ${id}`,
+    estimate,
+    events: [
+      trans(startMs, "draft", "ready", "build", "ready"),
+      ...extraEvents,
+      trans(closeMs, "build", "doing", "closed", ""),
+    ],
+  };
+}
+
+function deliveryCard(id: string, startMs: number, releaseMs: number, closeMs: number, estimate = "m") {
+  return {
+    id,
+    title: `Card ${id}`,
+    estimate,
+    events: [
+      trans(startMs, "draft", "ready", "build", "ready"),
+      trans(releaseMs - HOUR, "build", "doing", "release", "ready"),
+      { kind: "answer", at: iso(releaseMs), column: "release", pass: true },
+      trans(closeMs, "release", "ready", "closed", ""),
+    ],
+  };
+}
+
+function monthCards(durationsHours: number[], releaseLeadHours = 2, baseMs = T0) {
+  const cards = durationsHours.map((hours, i) => {
+    const close = baseMs + (i + 2) * DAY;
+    const release = close - hours * HOUR;
+    return deliveryCard(`d${i}`, release - releaseLeadHours * HOUR, release, close);
+  });
+  return { columns: ["build", "release"], cards };
+}
+
+describe("cycle-time percentiles and clocks", () => {
+  test("nearest-rank percentiles match hand-computed p50, p85 and p95 for n = 1, n = 0 and a fixture set", () => {
+    expect(percentiles([42])).toEqual({ p50: 42, p85: 42, p95: 42, n: 1 });
+    expect(percentiles([])).toEqual({ p50: null, p85: null, p95: null, n: 0 });
+    expect(percentiles(null as any)).toEqual({ p50: null, p85: null, p95: null, n: 0 });
+    expect(percentiles([10, 20, 30, 40, 50, 60, 70, 80, 90, 100])).toEqual({
+      p50: 50,
+      p85: 90,
+      p95: 100,
+      n: 10,
+    });
+    const twenty = Array.from({ length: 20 }, (_, i) => i * 10);
+    expect(percentiles(twenty)).toEqual({ p50: 90, p85: 160, p95: 180, n: 20 });
+    expect(percentiles([NaN, -1, "x" as any, Infinity, 10])).toEqual({ p50: 10, p85: 10, p95: 10, n: 1 });
+  });
+
+  test("cycleInputs normalises UTC ranges, board order, lead and delivery starts, and retries", () => {
+    const { raw, before, range: current } = reportFixture();
+    const input = cycleInputs(raw, current, before);
+
+    expect(input.range).toEqual({
+      from: "2027-01-10T00:00:00.000Z",
+      to: "2027-01-16T23:59:59.999Z",
+      fromMs: T0,
+      toMs: T0 + 7 * DAY - 1,
+      days: 7,
+    });
+    expect(input.columns.map((c: any) => [c.id, c.title, c.action, c.order])).toEqual([
+      ["build", "Build", null, 0],
+      ["review", "Review", "agent", 1],
+      ["release", "Release", "human", 2],
+      ["deps", "Deps", null, 3],
+    ]);
+    expect(input.cards.map((c: any) => c.id)).toEqual(["c1", "c2", "c3", "c4", "c5", "7"]);
+    const c1 = input.cards.find((c: any) => c.id === "c1");
+    const c2 = input.cards.find((c: any) => c.id === "c2");
+    const c4 = input.cards.find((c: any) => c.id === "c4");
+    const c5 = input.cards.find((c: any) => c.id === "c5");
+    expect(c1.estimate).toBe("m");
+    expect(c1.closedAt).toBe(T0 + 48 * HOUR);
+    expect(c1.releasedAt).toBe(T0 + 10 * HOUR);
+    expect(c1.transitions.map((t: any) => t.at)).toEqual([...c1.transitions.map((t: any) => t.at)].sort((a: number, b: number) => a - b));
+    expect(c1.runs.map((r: any) => r.kind)).toContain("agent");
+    expect(c2.runs.map((r: any) => r.kind)).toContain("command");
+    expect(c2.releasedAt).toBe(T0 + 18 * HOUR);
+    expect(c2.closedAt).toBe(T0 + 36 * HOUR);
+    expect(c4.estimate).toBe("s");
+    expect(c4.closedAt).toBe(T0 - 2 * DAY);
+    expect(c5.estimate).toBe("unknown");
+    expect(input.retries).toEqual({ c1: 1, c2: 0, c3: 0, c4: 0, c5: 0, "7": 0 });
+    expect(input.before.from).toBe("2027-01-03T00:00:00.000Z");
+    expect(input.before.to).toBe("2027-01-09T23:59:59.999Z");
+    expect(input.before.cards.map((c: any) => c.id)).toEqual(["p1"]);
+    expect(input.clock).toBe("lead");
+  });
+
+  test("cycleInputs covers string ranges, RFC dates, invalid days, source ranges, previous fallback and empty input", () => {
+    const stringRange = cycleInputs({ cards: [] }, { from: "2027-01-10", to: "2027-01-16" });
+    expect(stringRange.range.days).toBe(7);
+    expect(stringRange.range.fromMs).toBe(Date.UTC(2027, 0, 10));
+
+    const rfcRange = cycleInputs({ from: "2027-01-10T12:30:00Z", to: "2027-01-11T01:00:00Z", cards: [] }, null);
+    expect(rfcRange.range.fromMs).toBe(Date.UTC(2027, 0, 10));
+    expect(rfcRange.range.toMs).toBe(Date.UTC(2027, 0, 11, 23, 59, 59, 999));
+
+    const invalid = cycleInputs({ cards: [] }, { from: "2027-02-30", to: "2027-02-31" });
+    expect(invalid.range.fromMs).toBe(0);
+    expect(invalid.range.toMs).toBe(DAY - 1);
+
+    const reverse = cycleInputs({ cards: [] }, { from: 20, to: 10 });
+    expect(reverse.range.fromMs).toBe(0);
+
+    const noColumns = cycleInputs(
+      {
+        cards: [
+          {
+            id: "z",
+            events: [
+              trans(T0, "draft", "ready", "mystery", "ready"),
+              trans(T0 + HOUR, "mystery", "ready", "build", "awaiting"),
+              trans(T0 + 2 * HOUR, "build", "awaiting", "closed", ""),
+            ],
+            runs: [{ column: "run-col", kind: "whatever", started_at: iso(T0) }],
+          },
+        ],
+      },
+      { from: T0, to: T0 + DAY },
+      null,
+      { clock: "delivery" },
+    );
+    expect(noColumns.clock).toBe("delivery");
+    expect(noColumns.columns.map((c: any) => c.id)).toEqual(["mystery", "build", "run-col"]);
+    expect(noColumns.columns[0].title).toBe("Mystery");
+
+    const beforeFallback = cycleInputs(
+      { columns: ["build"], cards: [] },
+      { from: T0, to: T0 + 2 * DAY },
+      { cards: [leadCard("old", T0 - 5 * DAY, T0 - 3 * DAY)] },
+      { clock: "other" },
+    );
+    expect(beforeFallback.clock).toBe("lead");
+    expect(beforeFallback.before.fromMs).toBe(T0 - 2 * DAY);
+    expect(beforeFallback.before.toMs).toBe(T0 - 1);
+
+    const empty = cycleInputs(null, null);
+    expect(empty.columns).toEqual([]);
+    expect(empty.cards).toEqual([]);
+    expect(empty.before).toBe(null);
+
+    const beforeRaw = cycleInputs(
+      { columns: ["build"], cards: [] },
+      { from: "2027-01-10", to: "2027-01-16" },
+      { from: "2027-01-03", to: "2027-01-09", cards: [] },
+    );
+    expect(beforeRaw.before.fromMs).toBe(Date.UTC(2027, 0, 3));
+    expect(beforeRaw.before.toMs).toBe(Date.UTC(2027, 0, 9, 23, 59, 59, 999));
+
+    const rework = cycleInputs(
+      {
+        columns: ["build"],
+        cards: [
+          {
+            id: "r",
+            events: [
+              trans(T0, "draft", "ready", "build", "ready"),
+              { kind: "rework", at: iso(T0 + HOUR), column: "build", to: "build" },
+              { kind: "answer", at: iso(T0 + 2 * HOUR), column: "release", pass: false },
+              { kind: "answer", at: iso(T0 + 3 * HOUR), column: "release", outcome: "fail" },
+              trans(T0 + 4 * HOUR, "build", "ready", "closed", ""),
+            ],
+          },
+        ],
+      },
+      { from: "2027-01-10", to: "2027-01-16" },
+    );
+    expect(rework.cards[0].transitions.find((t: any) => t.kind === "rework")).toMatchObject({
+      from: "build",
+      to: "build",
+      sub: "ready",
+    });
+    expect(rework.cards[0].releasedAt).toBe(null);
+    expect(rework.cards[0].answers.map((a: any) => a.pass)).toEqual([false, false]);
+  });
+
+  test("cyclePercentiles computes lead and delivery clocks, excludes open cards and suppresses small or empty compare", () => {
+    const { raw, before, range: current } = reportFixture();
+    const input = cycleInputs(raw, current, before);
+
+    const lead = cyclePercentiles(input, "lead");
+    expect(lead.clock).toBe("lead");
+    expect(lead.current).toEqual({ p50: 24 * HOUR, p85: 48 * HOUR, p95: 48 * HOUR, n: 2 });
+    expect(lead.before).toEqual({ p50: 24 * HOUR, p85: 24 * HOUR, p95: 24 * HOUR, n: 1 });
+    expect(lead.compare).toBe(true);
+    expect(lead.suppressed).toBe(true);
+    expect(lead.delta).toEqual({ p50: null, p85: null, p95: null });
+
+    const delivery = cyclePercentiles(input, "delivery");
+    expect(delivery.clock).toBe("delivery");
+    expect(delivery.current).toEqual({ p50: 18 * HOUR, p85: 38 * HOUR, p95: 38 * HOUR, n: 2 });
+
+    const noBefore = cycleInputs(raw, current);
+    const noCompare = cyclePercentiles(noBefore, "nonsense");
+    expect(noCompare.clock).toBe("lead");
+    expect(noCompare.before).toBe(null);
+    expect(noCompare.compare).toBe(false);
+    expect(noCompare.suppressed).toBe(true);
+
+    const emptyCurrent = cycleInputs({ columns: ["build"], cards: [] }, current, before);
+    expect(cyclePercentiles(emptyCurrent, "lead").suppressed).toBe(true);
+
+    const emptyBefore = cycleInputs(raw, current, { range: { from: T0 - 7 * DAY, to: T0 }, report: { columns: ["build"], cards: [] } });
+    expect(cyclePercentiles(emptyBefore, "lead").before.n).toBe(0);
+    expect(cyclePercentiles(emptyBefore, "lead").suppressed).toBe(true);
+
+    expect(cyclePercentiles(null as any, "delivery").current.n).toBe(0);
+  });
+
+  test("cyclePercentiles emits deltas when both periods have at least five closed cards", () => {
+    const currentReport = monthCards([10, 20, 30, 40, 50]);
+    const beforeReport = monthCards([20, 30, 40, 50, 60], 2, T0 - 7 * DAY);
+    const input = cycleInputs(currentReport, range, { range: { from: T0 - 7 * DAY, to: T0 }, report: beforeReport });
+    const stats = cyclePercentiles(input, "delivery");
+    expect(stats.current).toEqual({ p50: 30 * HOUR, p85: 50 * HOUR, p95: 50 * HOUR, n: 5 });
+    expect(stats.before).toEqual({ p50: 40 * HOUR, p85: 60 * HOUR, p95: 60 * HOUR, n: 5 });
+    expect(stats.suppressed).toBe(false);
+    expect(stats.delta).toEqual({ p50: -10 * HOUR, p85: -10 * HOUR, p95: -10 * HOUR });
+
+    const small = cycleInputs(monthCards([10, 20, 30, 40]), range, { range: { from: T0 - 7 * DAY, to: T0 }, report: beforeReport });
+    expect(cyclePercentiles(small, "delivery").suppressed).toBe(true);
+  });
+});
+
+describe("cycle-time column segments", () => {
+  test("column segments classify queueing, working, gates, publish and human wait in board order", () => {
+    const { raw, before, range: current } = reportFixture();
+    const input = cycleInputs(raw, current, before);
+    const rows = timeByColumn(input);
+    expect(rows.map((r: any) => r.id)).toEqual(["build", "review", "release", "deps"]);
+
+    const build = rows[0];
+    expect(build.current).toEqual({
+      n: 2,
+      queue: 2 * HOUR,
+      working: 2 * HOUR,
+      gate: 0,
+      publish: 0,
+      human: 0,
+    });
+    expect(build.before).toEqual({
+      n: 1,
+      queue: HOUR,
+      working: 23 * HOUR,
+      gate: 0,
+      publish: 0,
+      human: 0,
+    });
+
+    const review = rows[1];
+    expect(review.current).toEqual({
+      n: 1,
+      queue: 2 * HOUR,
+      working: 50 * 60000,
+      gate: 70 * 60000,
+      publish: HOUR,
+      human: 0,
+    });
+
+    const release = rows[2];
+    expect(release.current).toEqual({
+      n: 2,
+      queue: 0,
+      working: 0,
+      gate: 0,
+      publish: 0,
+      human: HOUR,
+    });
+
+    const deps = rows[3];
+    expect(deps.current).toEqual({
+      n: 1,
+      queue: 18 * HOUR,
+      working: 0,
+      gate: 0,
+      publish: 0,
+      human: 0,
+    });
+
+    for (const card of input.cards.filter((c: any) => c.id === "c1" || c.id === "c2")) {
+      const total = rows.reduce((sum: number, row: any) => {
+        const keys = ["queue", "working", "gate", "publish", "human"];
+        return sum + keys.reduce((s: number, key: string) => s + (row.id === "review" || row.id === "deps" || row.id === "release" || row.id === "build" ? row.current[key] || 0 : 0), 0);
+      }, 0);
+      expect(total).toBeGreaterThan(0);
+      void card;
+    }
+  });
+
+  test("timeByColumn handles no before period, empty columns, open-ended gates and every sub-column state", () => {
+    const noBefore = cycleInputs({ columns: ["build"], cards: [] }, range);
+    const emptyRows = timeByColumn(noBefore);
+    expect(emptyRows).toEqual([
+      {
+        id: "build",
+        title: "Build",
+        action: null,
+        order: 0,
+        current: { n: 0, queue: null, working: null, gate: null, publish: null, human: null },
+        before: { n: 0, queue: null, working: null, gate: null, publish: null, human: null },
+      },
+    ]);
+
+    const card = {
+      id: "states",
+      title: "All states",
+      estimate: "l",
+      events: [
+        trans(T0, "draft", "ready", "build", "ready"),
+        trans(T0 + 30 * 60000, "build", "ready", "build", "published"),
+        trans(T0 + HOUR, "build", "published", "build", "doing"),
+        trans(T0 + 2 * HOUR, "build", "doing", "build", "done"),
+        trans(T0 + 3 * HOUR, "build", "done", "review", "ready"),
+        trans(T0 + 4 * HOUR, "review", "ready", "review", "awaiting"),
+        trans(T0 + 5 * HOUR, "review", "awaiting", "review", "mystery"),
+        trans(T0 + 6 * HOUR, "review", "mystery", "review", "awaiting"),
+        trans(T0 + 7 * HOUR, "review", "awaiting", "release", "ready"),
+        trans(T0 + 8 * HOUR, "release", "ready", "closed", ""),
+        trans(T0 + 8 * HOUR, "release", "ready", "closed", ""),
+      ],
+      runs: [
+        { column: "build", kind: "gate", started_at: iso(T0 + HOUR), ended_at: iso(T0 + HOUR + 10 * 60000) },
+        { column: "build", kind: "gate", started_at: iso(T0 + HOUR + 5 * 60000), ended_at: iso(T0 + HOUR + 20 * 60000) },
+        { column: "build", kind: "gate", started_at: iso(T0 + HOUR + 10 * 60000), ended_at: iso(T0 + HOUR + 10 * 60000) },
+      ],
+    };
+    const input = cycleInputs({ columns: ["build", { id: "review" }, "release"], cards: [card] }, range);
+    const rows = timeByColumn(input);
+    expect(rows.map((r: any) => r.id)).toEqual(["build", "review", "release"]);
+    expect(rows[0].current).toEqual({
+      n: 1,
+      queue: HOUR,
+      working: 40 * 60000,
+      gate: 20 * 60000,
+      publish: HOUR,
+      human: 0,
+    });
+    expect(rows[1].current).toEqual({
+      n: 1,
+      queue: 2 * HOUR,
+      working: 0,
+      gate: 0,
+      publish: 0,
+      human: 2 * HOUR,
+    });
+    expect(rows[2].current).toEqual({
+      n: 1,
+      queue: 0,
+      working: 0,
+      gate: 0,
+      publish: 0,
+      human: HOUR,
+    });
+
+    const openGate = cycleInputs(
+      {
+        columns: ["build"],
+        cards: [
+          {
+            id: "open-gate",
+            events: [
+              trans(T0, "draft", "ready", "build", "ready"),
+              trans(T0 + HOUR, "build", "ready", "build", "doing"),
+              trans(T0 + 2 * HOUR, "build", "doing", "closed", ""),
+            ],
+            runs: [{ column: "build", kind: "gate", started_at: iso(T0 + HOUR), ended_at: "" }],
+          },
+        ],
+      },
+      range,
+    );
+    expect(timeByColumn(openGate)[0].current).toMatchObject({ gate: HOUR, working: 0 });
+
+    const manual = timeByColumn({
+      columns: [{ id: "build", title: "Build", action: null, order: 0 }],
+      cards: [
+        {
+          id: "x",
+          title: "X",
+          estimate: "m",
+          transitions: [
+            { at: T0, from: "draft", fromSub: "ready", to: "short", sub: "ready", kind: "transition" },
+            { at: T0, from: "short", fromSub: "ready", to: "short", sub: "ready", kind: "transition" },
+            { at: T0 + 2 * HOUR, from: "short", fromSub: "ready", to: "closed", sub: "", kind: "transition" },
+          ],
+          runs: [],
+          answers: [],
+          releasedAt: null,
+          closedAt: T0 + 2 * HOUR,
+        },
+      ],
+      range: { from: T0, to: T0 + DAY },
+    });
+    expect(manual[0].current.n).toBe(0);
+
+    const malformed = timeByColumn({ columns: [null, { id: "build" }], cards: "bad", range: null } as any);
+    expect(malformed.length).toBe(2);
+    expect(malformed[1].title).toBe("Build");
+    expect(timeByColumn(null as any)).toEqual([]);
+  });
+});
+
+describe("cycle-time scatter and headline", () => {
+  test("scatterPoints maps closed cards to UTC close date, cycle time, estimate and retries with p50/p85 lines", () => {
+    const { raw, before, range: current } = reportFixture();
+    const input = cycleInputs(raw, current, before);
+    const lead = scatterPoints(input, "lead");
+    expect(lead.clock).toBe("lead");
+    expect(lead.n).toBe(2);
+    expect(lead.points.map((p: any) => [p.id, p.closeDate, p.estimate, p.retries, p.size])).toEqual([
+      ["c2", "2027-01-11", "s", 0, 0],
+      ["c1", "2027-01-12", "m", 1, 1],
+    ]);
+    expect(lead.points[0].xMs).toBe(Date.UTC(2027, 0, 11));
+    expect(lead.points[0].yMs).toBe(24 * HOUR);
+    expect(lead.references).toEqual([
+      { key: "p50", label: `p50 · ${formatDuration((24 * HOUR) / 1000)}`, yMs: 24 * HOUR },
+      { key: "p85", label: `p85 · ${formatDuration((48 * HOUR) / 1000)}`, yMs: 48 * HOUR },
+    ]);
+
+    const delivery = scatterPoints(input, "delivery");
+    expect(delivery.clock).toBe("delivery");
+    expect(delivery.points.map((p: any) => [p.id, p.yMs])).toEqual([
+      ["c2", 18 * HOUR],
+      ["c1", 38 * HOUR],
+    ]);
+
+    const empty = scatterPoints(cycleInputs({ columns: ["build"], cards: [] }, current), "lead");
+    expect(empty).toEqual({ clock: "lead", n: 0, points: [], references: [], p50: null, p85: null });
+    expect(scatterPoints(null as any).n).toBe(0);
+    expect(scatterPoints({ cards: [], range: { from: "2027-01-10", to: "2027-01-16" } }, "lead").n).toBe(0);
+  });
+
+  test("scatterPoints skips closed cards with no valid duration, unknown retries and no estimate", () => {
+    const report = {
+      columns: ["build", "release"],
+      cards: [
+        {
+          id: "no-start",
+          title: "No start",
+          events: [trans(T0 + 2 * HOUR, "build", "doing", "closed", "")],
+        },
+        deliveryCard("no-answer", T0, T0 + 20 * HOUR, T0 + 30 * HOUR),
+        {
+          id: "no-title",
+          events: [
+            trans(T0, "draft", "ready", "build", "ready"),
+            trans(T0 + HOUR, "build", "ready", "release", "ready"),
+            { kind: "answer", at: iso(T0 + HOUR), column: "release", outcome: "pass" },
+            trans(T0 + 2 * HOUR, "release", "ready", "closed", ""),
+          ],
+        },
+        {
+          id: "closes-after",
+          events: [trans(T0, "draft", "ready", "build", "ready"), trans(T0 + 8 * DAY, "build", "ready", "closed", "")],
+        },
+      ],
+    };
+    const input = cycleInputs(report, range);
+    const scatter = scatterPoints(input, "delivery");
+    expect(scatter.points.map((p: any) => [p.id, p.retries, p.estimate])).toEqual([
+      ["no-title", 0, "unknown"],
+      ["no-answer", 0, "m"],
+    ]);
+    expect(scatter.points[0].title).toBe("");
+  });
+
+  test("cycleHeadline reports p50 delivery with direction, no-change and suppression to n only", () => {
+    const current = monthCards([10, 20, 30, 40, 50]);
+    const before = monthCards([20, 30, 40, 50, 60], 2, T0 - 7 * DAY);
+    const beforeOpt = { range: { from: T0 - 7 * DAY, to: T0 }, report: before };
+    const input = cycleInputs(current, range, beforeOpt);
+    const better = cycleHeadline(input);
+    expect(better).toMatchObject({
+      value: 30 * HOUR,
+      beforeValue: 40 * HOUR,
+      n: 5,
+      beforeN: 5,
+      delta: -10 * HOUR,
+      suppressed: false,
+      display: formatDuration((30 * HOUR) / 1000),
+      deltaText: `↓ ${formatDuration((10 * HOUR) / 1000)} vs previous`,
+      better: true,
+    });
+
+    const same = cycleHeadline(cycleInputs(current, range, { range: { from: T0 - 7 * DAY, to: T0 }, report: monthCards([10, 20, 30, 40, 50], 2, T0 - 7 * DAY) }));
+    expect(same.delta).toBe(0);
+    expect(same.deltaText).toBe("no change");
+    expect(same.better).toBe(null);
+
+    const worse = cycleHeadline(
+      cycleInputs(monthCards([20, 30, 40, 50, 60]), range, { range: { from: T0 - 7 * DAY, to: T0 }, report: monthCards([10, 20, 30, 40, 50], 2, T0 - 7 * DAY) }),
+    );
+    expect(worse.delta).toBe(10 * HOUR);
+    expect(worse.deltaText).toBe(`↑ ${formatDuration((10 * HOUR) / 1000)} vs previous`);
+    expect(worse.better).toBe(false);
+
+    const noCompare = cycleHeadline(cycleInputs(current, range));
+    expect(noCompare.suppressed).toBe(true);
+    expect(noCompare.deltaText).toBe("n = 5");
+    expect(noCompare.beforeValue).toBe(null);
+
+    const small = cycleHeadline(cycleInputs(monthCards([10, 20, 30, 40]), range, beforeOpt));
+    expect(small.suppressed).toBe(true);
+    expect(small.deltaText).toBe("n = 4");
+
+    const emptyBefore = cycleHeadline(
+      cycleInputs(current, range, { range: { from: T0 - 7 * DAY, to: T0 }, report: { columns: ["build", "release"], cards: [] } }),
+    );
+    expect(emptyBefore.suppressed).toBe(true);
+    expect(emptyBefore.beforeN).toBe(0);
+    expect(emptyBefore.deltaText).toBe("n = 5");
+
+    const noDelivery = cycleHeadline(
+      cycleInputs(
+        {
+          columns: ["build"],
+          cards: [leadCard("a", T0, T0 + DAY), leadCard("b", T0, T0 + DAY)],
+        },
+        range,
+      ),
+    );
+    expect(noDelivery.value).toBe(null);
+    expect(noDelivery.display).toBe("—");
+    expect(noDelivery.suppressed).toBe(true);
+    expect(noDelivery.deltaText).toBe("n = 0");
+
+    const nullInput = cycleHeadline(null as any);
+    expect(nullInput.display).toBe("—");
+    expect(nullInput.deltaText).toBe("n = 0");
+  });
+
+describe("cycle-time acceptance definitions", () => {
+  test("lead time starts at draft to entry ready and delivery time starts at the release pass with the release to deps fallback", () => {
+    const report = {
+      columns: ["build", "release", "deps"],
+      cards: [
+        {
+          id: "passed",
+          events: [
+            trans(T0, "draft", "ready", "build", "ready"),
+            trans(T0 + 2 * HOUR, "build", "doing", "release", "ready"),
+            { kind: "answer", at: iso(T0 + 3 * HOUR), column: "release", pass: true },
+            trans(T0 + 5 * HOUR, "release", "ready", "closed", ""),
+          ],
+        },
+        {
+          id: "fallback",
+          events: [
+            trans(T0, "draft", "ready", "build", "ready"),
+            trans(T0 + HOUR, "build", "ready", "release", "ready"),
+            trans(T0 + 4 * HOUR, "release", "ready", "deps", "ready"),
+            trans(T0 + 6 * HOUR, "deps", "ready", "closed", ""),
+          ],
+        },
+      ],
+    };
+    const input = cycleInputs(report, range);
+    const passed = input.cards.find((c: any) => c.id === "passed");
+    const fallback = input.cards.find((c: any) => c.id === "fallback");
+    expect(passed.releasedAt).toBe(T0 + 3 * HOUR);
+    expect(fallback.releasedAt).toBe(T0 + 4 * HOUR);
+    const delivery = cyclePercentiles(input, "delivery");
+    expect(delivery.current.p50).toBe(2 * HOUR);
+    expect(delivery.current.n).toBe(2);
+    const lead = cyclePercentiles(input, "lead");
+    expect(lead.current.p50).toBe(5 * HOUR);
+  });
+
+  test("open cards are excluded from cycle-time percentiles and n counts closed cards only", () => {
+    const report = {
+      columns: ["build", "release"],
+      cards: [
+        {
+          id: "closed",
+          events: [
+            trans(T0, "draft", "ready", "build", "ready"),
+            trans(T0 + HOUR, "build", "ready", "release", "ready"),
+            { kind: "answer", at: iso(T0 + 2 * HOUR), column: "release", pass: true },
+            trans(T0 + 3 * HOUR, "release", "ready", "closed", ""),
+          ],
+        },
+        {
+          id: "open",
+          events: [trans(T0, "draft", "ready", "build", "ready")],
+        },
+      ],
+    };
+    const input = cycleInputs(report, range);
+    expect(cyclePercentiles(input, "lead").current.n).toBe(1);
+    expect(cyclePercentiles(input, "delivery").current.n).toBe(1);
+    expect(scatterPoints(input, "lead").n).toBe(1);
+    expect(timeByColumn(input)[0].current.n).toBe(1);
+  });
+
+  test("time-per-column segments sum to lead time for a fixture with a rework and a human wait", () => {
+    const report = {
+      columns: ["build", "review", "release"],
+      cards: [
+        {
+          id: "reworked",
+          events: [
+            trans(T0, "draft", "ready", "build", "ready"),
+            trans(T0 + HOUR, "build", "ready", "build", "doing"),
+            { kind: "rework", at: iso(T0 + 2 * HOUR), column: "build", to: "build" },
+            trans(T0 + 3 * HOUR, "build", "ready", "review", "awaiting"),
+            trans(T0 + 4 * HOUR, "review", "awaiting", "release", "ready"),
+            { kind: "answer", at: iso(T0 + 4 * HOUR + 30 * 60000), column: "release", pass: true },
+            trans(T0 + 5 * HOUR, "release", "ready", "closed", ""),
+          ],
+        },
+      ],
+    };
+    const input = cycleInputs(report, range);
+    const lead = cyclePercentiles(input, "lead").current.p50;
+    const rows = timeByColumn(input);
+    const keys = ["queue", "working", "gate", "publish", "human"];
+    const total = rows.reduce(
+      (sum: number, row: any) => sum + keys.reduce((rowSum: number, key: string) => rowSum + (row.current[key] || 0), 0),
+      0,
+    );
+    expect(lead).toBe(5 * HOUR);
+    expect(total).toBe(lead);
+    expect(rows[0].current).toMatchObject({ queue: 2 * HOUR, working: HOUR, gate: 0, publish: 0, human: 0 });
+    expect(rows[1].current).toMatchObject({ human: HOUR });
+    expect(rows[2].current).toMatchObject({ human: HOUR });
+  });
+
+  test("percentile compare shows the before range n and suppresses delta when before has no closed cards", () => {
+    const input = cycleInputs(monthCards([10, 20, 30, 40, 50]), range, {
+      range: { from: T0 - 7 * DAY, to: T0 },
+      report: { columns: ["build", "release"], cards: [] },
+    });
+    const stats = cyclePercentiles(input, "delivery");
+    expect(stats.before).toEqual({ p50: null, p85: null, p95: null, n: 0 });
+    expect(stats.compare).toBe(true);
+    expect(stats.suppressed).toBe(true);
+    expect(stats.delta).toEqual({ p50: null, p85: null, p95: null });
+  });
+
+  test("a card closed before or after the selected range is excluded and range boundaries use UTC dates", () => {
+    const startOfRange = Date.UTC(2027, 0, 10);
+    const endOfRange = Date.UTC(2027, 0, 16, 23, 59, 59, 999);
+    const report = {
+      columns: ["build", "release"],
+      cards: [
+        leadCard("before", startOfRange - 2 * HOUR, startOfRange - 1),
+        leadCard("at-start", startOfRange - HOUR, startOfRange),
+        leadCard("at-end", endOfRange - HOUR, endOfRange),
+        leadCard("after", endOfRange + HOUR, endOfRange + 1),
+      ],
+    };
+    const input = cycleInputs(report, { from: "2027-01-10", to: "2027-01-16" });
+    const scatter = scatterPoints(input, "lead");
+    expect(scatter.points.map((p: any) => [p.id, p.closeDate])).toEqual([
+      ["at-start", "2027-01-10"],
+      ["at-end", "2027-01-16"],
+    ]);
+    expect(cyclePercentiles(input, "lead").current.n).toBe(2);
+  });
+});
+});
