@@ -732,17 +732,24 @@ kbd { padding: 1px 6px; font: 12px ui-monospace, SFMono-Regular, Menlo, monospac
 .burnup-table { border-collapse: collapse; width: 100%; font-size: 12px; font-variant-numeric: tabular-nums; }
 .burnup-table th, .burnup-table td { text-align: left; padding: 4px 8px 4px 0; border-bottom: 1px solid var(--hairline); }
 
+.report-headline { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-4); margin: 0 0 48px; }
+.report-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); margin: 0 0 48px; }
+.report-grid-2 > * { min-width: 0; }
+.report-grid-2 > .report-section, .report-grid-2 > .report-chart { margin-bottom: 0; }
+.report-flow { grid-column: 1 / -1; }
 .report-section { margin: 0 0 48px; background: var(--card); padding: var(--space-4); border-radius: var(--r-card); }
 .report-section:last-child { margin-bottom: 0; }
-.report-section-head { display: flex; align-items: baseline; gap: var(--space-3); margin: 0 0 var(--space-3); }
-.report-section-title { margin: 0; font-size: 15px; font-weight: 600; color: var(--ink); }
-.report-section-meta { font-size: 12px; color: var(--muted); }
+.report-section-label-row { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); margin: 0 0 var(--space-3); }
+.report-section-label { font-size: 12px; color: var(--muted); }
 .report-section > .chart-range { margin-bottom: var(--space-3); }
 .report-chart { background: var(--card); margin: 0 0 48px; }
 .report-chart:last-child { margin-bottom: 0; }
 .report-chart .chart { margin-bottom: 0; }
 .report-cycle-figures { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-4); }
-.report-cycle-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: var(--space-4); }
+.report-retries-main { display: grid; grid-template-columns: minmax(0, 1fr) 220px; gap: var(--space-4); align-items: start; }
+.report-retries-cause { margin: 0; }
+.chart-cause-label { margin: 0 0 var(--space-2); font-size: 12px; color: var(--muted); }
+.report-retries-idle { margin: var(--space-3) 0 0; font-size: 12px; color: var(--muted); }
 .chart-table-details { margin-top: var(--space-2); font-size: 12px; color: var(--muted); }
 .chart-table-details summary { cursor: pointer; font-size: 12px; color: var(--muted); }
 .chart-table-details[open] summary { margin-bottom: var(--space-2); }
@@ -767,10 +774,21 @@ kbd { padding: 1px 6px; font: 12px ui-monospace, SFMono-Regular, Menlo, monospac
 .flow-table { margin-top: var(--space-2); font-size: 12px; color: var(--muted); }
 .flow-table summary { cursor: pointer; font-size: 12px; color: var(--muted); }
 .flow-table[open] summary { margin-bottom: var(--space-2); }
-.report-retries-chart.focus, .report-cycle-column.focus { outline: 2px solid var(--pine); outline-offset: 2px; }
+.chart-hrow.focus { outline: 2px solid var(--pine); outline-offset: 2px; }
+.chart-hrow.focus .chart-bar { stroke: var(--pine); stroke-width: 2px; }
+.chart-series.selected { outline: 2px solid var(--pine); outline-offset: 2px; }
+.chart-series.selected .chart-line:not(.chart-line-compare) { stroke: var(--pine); stroke-width: 2; }
 
 .report-tooltip-anchor {
   position: absolute;
   inset: 0;
   pointer-events: none;
+}
+
+@media (max-width: 960px) {
+  .report-page .report-grid-2 { grid-template-columns: minmax(0, 1fr); }
+  .report-page .report-retries-main { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 720px) {
+  .report-page .report-headline { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

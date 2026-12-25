@@ -1103,12 +1103,8 @@ describe("charts", () => {
     expect(decl(".chart-table", "font-variant-numeric")).toBe("tabular-nums");
     expect(decl(".report-section", "margin")).toBe("0 0 48px");
     expect(decl(".report-section:last-child", "margin-bottom")).toBe("0");
-    expect(decl(".report-section-head", "display")).toBe("flex");
-    expect(decl(".report-section-title", "font-size")).toBe("15px");
-    expect(decl(".report-section-title", "font-weight")).toBe("600");
-    expect(decl(".report-section-title", "color")).toBe("var(--ink)");
-    expect(decl(".report-section-meta", "font-size")).toBe("12px");
-    expect(decl(".report-section-meta", "color")).toBe("var(--muted)");
+    expect(decl(".report-section-label", "font-size")).toBe("12px");
+    expect(decl(".report-section-label", "color")).toBe("var(--muted)");
     expect(decl(".report-section > .chart-range", "margin-bottom")).toBe("var(--space-3)");
     expect(decl(".report-chart", "background")).toBe("var(--card)");
     expect(decl(".report-chart", "margin")).toBe("0 0 48px");
@@ -1117,9 +1113,12 @@ describe("charts", () => {
     expect(decl(".report-cycle-figures", "display")).toBe("grid");
     expect(decl(".report-cycle-figures", "grid-template-columns")).toBe("repeat(3, minmax(0, 1fr))");
     expect(decl(".report-cycle-figures", "gap")).toBe("var(--space-4)");
-    expect(decl(".report-cycle-columns", "display")).toBe("grid");
-    expect(decl(".report-cycle-columns", "grid-template-columns")).toBe("repeat(auto-fit, minmax(300px, 1fr))");
-    expect(decl(".report-cycle-columns", "gap")).toBe("var(--space-4)");
+    expect(decl(".report-retries-main", "display")).toBe("grid");
+    expect(decl(".report-retries-main", "grid-template-columns")).toBe("minmax(0, 1fr) 220px");
+    expect(decl(".report-retries-main", "gap")).toBe("var(--space-4)");
+    expect(decl(".chart-cause-label", "font-size")).toBe("12px");
+    expect(decl(".chart-cause-label", "color")).toBe("var(--muted)");
+    expect(decl(".report-retries-idle", "color")).toBe("var(--muted)");
     expect(decl(".chart-table-details", "margin-top")).toBe("var(--space-2)");
     expect(decl(".chart-table-details", "font-size")).toBe("12px");
     expect(decl(".chart-table-details", "color")).toBe("var(--muted)");
@@ -1165,5 +1164,47 @@ describe("burn-up editor and table", () => {
     expect(decl(".burnup-warn", "color")).toBe("var(--rust)");
     expect(decl(".burnup-table", "font-variant-numeric")).toBe("tabular-nums");
     expect(withoutRoot(raw).match(/#[0-9a-fA-F]{3,8}\b/g)).toBeNull();
+  });
+});
+
+describe("report grid and editorial breakpoints", () => {
+  test("report layout uses equal headline tiles and the 720 and 960 breakpoints", () => {
+    expect(decl(".report-headline", "display")).toBe("grid");
+    expect(decl(".report-headline", "grid-template-columns")).toBe("repeat(4, minmax(0, 1fr))");
+    expect(decl(".report-headline", "gap")).toBe("var(--space-4)");
+    expect(decl(".report-grid-2", "display")).toBe("grid");
+    expect(decl(".report-grid-2", "grid-template-columns")).toBe("repeat(2, minmax(0, 1fr))");
+    expect(decl(".report-grid-2", "gap")).toBe("var(--space-4)");
+    expect(decl(".report-grid-2 > *", "min-width")).toBe("0");
+    expect(decl(".report-flow", "grid-column")).toBe("1 / -1");
+    expect(decl(".report-section-label-row", "display")).toBe("flex");
+    expect(decl(".report-section-label-row", "align-items")).toBe("baseline");
+    expect(css).not.toContain(".report-section-head");
+    expect(css).not.toContain(".report-section-title");
+    expect(css).not.toContain(".report-section-meta");
+    expect(css).not.toContain(".report-cycle-columns");
+    expect(decl(".headline-label", "font-size")).toBe("11px");
+    expect(decl(".headline-label", "color")).toBe("var(--muted)");
+    expect(decl(".headline-value", "font-size")).toBe("32px");
+
+    const narrow = parseCSS(atRule(raw, "@media (max-width: 960px)"));
+    expect(narrow.get(".report-page .report-grid-2")?.get("grid-template-columns")).toBe("minmax(0, 1fr)");
+    expect(narrow.get(".report-page .report-retries-main")?.get("grid-template-columns")).toBe("minmax(0, 1fr)");
+    const phone = parseCSS(atRule(raw, "@media (max-width: 720px)"));
+    expect(phone.get(".report-page .report-headline")?.get("grid-template-columns")).toBe("repeat(2, minmax(0, 1fr))");
+    expect(atRule(raw, "@media (max-width: 720px)")).not.toContain(".report-grid-2");
+  });
+
+  test("focused chart rows use the pine outline", () => {
+    expect(decl(".chart-hrow.focus", "outline")).toBe("2px solid var(--pine)");
+    expect(decl(".chart-hrow.focus", "outline-offset")).toBe("2px");
+    expect(decl(".chart-hrow.focus .chart-bar", "stroke")).toBe("var(--pine)");
+    expect(decl(".chart-hrow.focus .chart-bar", "stroke-width")).toBe("2px");
+    expect(decl(".chart-series.selected", "outline")).toBe("2px solid var(--pine)");
+    expect(decl(".chart-series.selected", "outline-offset")).toBe("2px");
+    expect(decl(".chart-series.selected .chart-line:not(.chart-line-compare)", "stroke")).toBe("var(--pine)");
+    expect(decl(".chart-series.selected .chart-line:not(.chart-line-compare)", "stroke-width")).toBe("2");
+    expect(css).not.toContain(".report-retries-chart.focus");
+    expect(css).not.toContain(".report-cycle-column.focus");
   });
 });
