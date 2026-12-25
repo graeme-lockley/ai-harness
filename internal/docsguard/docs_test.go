@@ -488,6 +488,14 @@ func TestADR0002UsesPooledWorkspacePath(t *testing.T) {
 	assertAbsent(t, rel, "workspaces/<project>/<card>/")
 }
 
+func TestTechnicalDesignDescribesBoardSkillsAndAppendix(t *testing.T) {
+	assertContains(t, "docs/technical-design.md",
+		"**Other open cards** (in the `plan` column only",
+		"each directory under the workspace's `.pi/skills` explicitly with `--skill .pi/skills/<name>` in name order, except `harness-session`",
+		"board agents must not run the `harness` CLI",
+	)
+}
+
 func TestPlanPromptScopesDependsOnToCardIds(t *testing.T) {
 	const rel = ".ai-harness/prompts/plan.md"
 	assertContains(t, rel,
