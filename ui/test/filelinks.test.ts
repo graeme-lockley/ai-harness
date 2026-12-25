@@ -1,11 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import {
   boardFilePath,
+  dirHref,
+  dirPathFromHref,
   fileHref,
   filePathFromHref,
   linkifyPaths,
   linkifyProsePaths,
   pathLinkHTML,
+  workspaceDir,
   workspacePath,
 } from "../src/filelinks";
 
@@ -39,6 +42,37 @@ describe("filelinks", () => {
     ];
     for (const bad of invalid) expect(workspacePath(bad)).toBeNull();
     expect(workspacePath(null as unknown as string)).toBeNull();
+  });
+
+  test("accepts root-level file paths and round-trips them through fileHref", () => {
+    expect(workspacePath("README.md")).toBe("README.md");
+    expect(fileHref("README.md")).toBe("#file/README.md");
+    expect(filePathFromHref("#file/README.md")).toBe("README.md");
+    expect(workspacePath("README")).toBeNull();
+    expect(workspacePath(".gitignore")).toBeNull();
+  });
+
+  test("builds and parses encoded #dir/ hrefs and rejects traversal, absolute and malformed ones", () => {
+    expect(workspaceDir("")).toBe("");
+    expect(workspaceDir("runner")).toBe("runner");
+    expect(workspaceDir("docs/api")).toBe("docs/api");
+    for (const bad of ["docs/", "/docs", "~/docs", "https://x/y", "../x", "a/../b", "a//b", "a/./b", "a b", "a\\b", null] as unknown as string[]) {
+      expect(workspaceDir(bad)).toBeNull();
+    }
+    expect(dirHref("")).toBe("#dir/");
+    expect(dirHref("runner")).toBe("#dir/runner");
+    expect(dirHref("docs/@scope/a+b")).toBe("#dir/docs/%40scope/a%2Bb");
+    expect(dirHref("docs/")).toBeNull();
+    expect(dirHref("../secrets")).toBeNull();
+    expect(dirPathFromHref("#dir/")).toBe("");
+    expect(dirPathFromHref("#dir/docs/%40scope/a%2Bb")).toBe("docs/@scope/a+b");
+    expect(dirPathFromHref("#dir/..%2Fsecrets")).toBeNull();
+    expect(dirPathFromHref("#dir/%2E%2E/x")).toBeNull();
+    expect(dirPathFromHref("#dir/a/%2E%2E")).toBeNull();
+    expect(dirPathFromHref("#dir/%E0%A4%A")).toBeNull();
+    expect(dirPathFromHref("dir/x")).toBeNull();
+    expect(dirPathFromHref("#file/README.md")).toBeNull();
+    expect(dirPathFromHref(null as unknown as string)).toBeNull();
   });
 
   test("encodes each segment in the #file/ href and round-trips it", () => {

@@ -19,7 +19,6 @@ export function workspacePath(raw) {
   if (BAD_CHARS.test(raw)) return null;
   if (raw.startsWith("/") || raw.startsWith("~")) return null;
   if (SCHEME.test(raw)) return null;
-  if (!raw.includes("/")) return null;
   const segments = raw.split("/");
   for (const segment of segments) {
     if (!segment || segment === "." || segment === "..") return null;
@@ -30,10 +29,49 @@ export function workspacePath(raw) {
   return raw;
 }
 
+// workspaceDir validates a workspace-relative directory path (including the root "").
+export function workspaceDir(raw) {
+  if (typeof raw !== "string") return null;
+  if (raw === "") return "";
+  if (raw !== raw.trim()) return null;
+  if (BAD_CHARS.test(raw)) return null;
+  if (raw.startsWith("/") || raw.startsWith("~")) return null;
+  if (SCHEME.test(raw)) return null;
+  if (raw.endsWith("/")) return null;
+  const segments = raw.split("/");
+  for (const segment of segments) {
+    if (!segment || segment === "." || segment === "..") return null;
+    if (!SEGMENT.test(segment)) return null;
+  }
+  return raw;
+}
+
 export function fileHref(path) {
   const valid = workspacePath(path);
   if (!valid) return null;
   return `#file/${valid.split("/").map(encodeURIComponent).join("/")}`;
+}
+
+export function dirHref(path) {
+  const valid = workspaceDir(path);
+  if (valid === null) return null;
+  if (valid === "") return "#dir/";
+  return `#dir/${valid.split("/").map(encodeURIComponent).join("/")}`;
+}
+
+export function dirPathFromHref(href) {
+  if (typeof href !== "string" || !href.startsWith("#dir/")) return null;
+  const rest = href.slice("#dir/".length);
+  if (rest === "") return workspaceDir("");
+  const decoded = [];
+  for (const part of rest.split("/")) {
+    try {
+      decoded.push(decodeURIComponent(part));
+    } catch {
+      return null;
+    }
+  }
+  return workspaceDir(decoded.join("/"));
 }
 
 export function filePathFromHref(href) {
