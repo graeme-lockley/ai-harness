@@ -467,6 +467,14 @@ func TestPlanPromptForbidsEnvEchoAndWholeFileCat(t *testing.T) {
 	)
 }
 
+func TestPlanPromptScopesSpineAndSeamsToBehaviourChange(t *testing.T) {
+	assertContains(t, ".ai-harness/prompts/plan.md",
+		"Spec spine applies only when the card moves behaviour, restart, land, evidence, or a wire field; deep-modules only when a seam is added or moved.",
+		"Applies only when the card moves behaviour, restart, land, evidence, or a wire field.",
+		"Applies only when the card adds or moves a seam.",
+	)
+}
+
 func TestPlanningSkillScopesDependsOnToCardIds(t *testing.T) {
 	const rel = ".pi/skills/harness-planning/SKILL.md"
 	assertContains(t, rel,
