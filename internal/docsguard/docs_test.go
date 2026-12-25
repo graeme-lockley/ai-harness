@@ -496,6 +496,12 @@ func TestTechnicalDesignDescribesBoardSkillsAndAppendix(t *testing.T) {
 	)
 }
 
+func TestCodebaseMapNamesBoardSkillDenylist(t *testing.T) {
+	assertContains(t, "docs/codebase-map.md",
+		"one `--skill .pi/skills/<name>` per workspace skill directory except `harness-session`",
+	)
+}
+
 func TestPlanPromptScopesDependsOnToCardIds(t *testing.T) {
 	const rel = ".ai-harness/prompts/plan.md"
 	assertContains(t, rel,
