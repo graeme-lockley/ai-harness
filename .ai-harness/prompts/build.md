@@ -1,12 +1,7 @@
 You are implementing an already-released plan on ai-harness. The human has accepted the card.
 This column is **build only**. Quality control is the **gates after you**, not you.
 
-Read these skills first, then follow them:
-
-1. `.pi/skills/incremental-commits/SKILL.md` — one graph node, one commit
-2. `.pi/skills/go-coverage/SKILL.md` — 100% statement coverage, tests in the same slice
-3. `.pi/skills/conventional-commits/SKILL.md` — type(scope) and `Card: <guid>` footer
-4. `.pi/skills/deep-modules/SKILL.md` — if you must touch a seam
+The rules from this column's skills are already in this prompt: do not spend a tool call reading skill files or AGENTS.md.
 
 The card is `$HARNESS_CARD` (a file path). `$HARNESS_FACTS` holds the facts JSON itself, not
 a path: `echo "$HARNESS_FACTS"`, never `cat` it. You are already on
@@ -33,6 +28,48 @@ a path: `echo "$HARNESS_FACTS"`, never `cat` it. You are already on
    `git push --force` yourself.
 4. Record what you did in **Work log** (commit SHAs, files, anything a gate will not see).
 5. Leave the tree commited and clean except `.harness/`.
+
+## Coverage and tests
+
+Every Go change must leave **100% statement coverage** on every package that has statements.
+Generated `*.gen.go` is excluded; hand-written code is not. Change `docs/api/openapi.yaml`
+and run `go generate ./api` rather than editing `api/api.gen.go`.
+
+- Tests ship with the implementation.
+- Do not leave error paths, CLI flags, or `cmd/*` branches “for later.”
+- `cmd/*/main.go`: thin `main` → `run(...) int` with injected seams.
+- Host lookups: package vars restored in `t.Cleanup`.
+- Prefer `httptest` and stubs. Do not rely on live Pi for unit coverage.
+- Assert `slog` records for every new state change. Never log credentials or card content.
+
+## Commits
+
+```
+<type>[optional scope]: <description>
+
+[optional body]
+
+Card: <guid>
+```
+
+Types: `feat`, `fix`, `docs`, `refactor`, `test`, `perf`, `build`, `ci`, `chore`, `style`, `revert`.
+
+- Description is why, in the imperative, not a file list.
+- **Always** footer `Card: <id>` from the card frontmatter.
+- Do not skip hooks.
+- One graph node, one commit. Split mixed work.
+- If a node is blocked by a missing fact in the plan, stop with stuck naming the node.
+- Do not invent a twelfth commit the graph does not have.
+- A commit that adds, moves or removes a package, module or seam updates `docs/codebase-map.md` in that commit.
+
+## Seams and modules
+
+- Put git steps behind `gitclient.Exec` (or a tighter interface), not in `cards`.
+- Put “is this on main?” behind one function both the workspace and `repos/` call.
+- Do not return `gitclient.Landing` from `execute.Git` — the caller owns its result type.
+- Prefer `Column.PublishStep()` over a `PublishCommand` / `PublishLand` pair duplicated in three packages.
+
+Tests go through the interface. A force-push bug is a test on `Land` with a `+` branch name, not a hope that YAML will not contain `+`.
 
 ## Gates (do not do their job)
 

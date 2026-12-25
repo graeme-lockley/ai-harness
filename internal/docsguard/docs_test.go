@@ -531,6 +531,33 @@ func TestTechnicalDesignCardTextFieldsAndDependencies(t *testing.T) {
 	)
 }
 
+func TestBuildPromptCarriesItsSkillRules(t *testing.T) {
+	const rel = ".ai-harness/prompts/build.md"
+	assertContains(t, rel,
+		"The rules from this column's skills are already in this prompt: do not spend a tool call reading skill files or AGENTS.md.",
+		"Every Go change must leave **100% statement coverage** on every package that has statements.",
+		"Tests ship with the implementation.",
+		"Assert `slog` records for every new state change. Never log credentials or card content.",
+		"Description is why, in the imperative, not a file list.",
+		"Do not skip hooks.",
+		"If a node is blocked by a missing fact in the plan, stop with stuck naming the node.",
+		"Put git steps behind `gitclient.Exec` (or a tighter interface), not in `cards`.",
+	)
+	assertAbsent(t, rel, "Read these skills first", ".pi/skills", "SKILL.md")
+	shared := []struct{ skill, sentence string }{
+		{".pi/skills/go-coverage/SKILL.md", "Every Go change must leave **100% statement coverage** on every package that has statements."},
+		{".pi/skills/go-coverage/SKILL.md", "Tests ship with the implementation."},
+		{".pi/skills/go-coverage/SKILL.md", "Assert `slog` records for every new state change. Never log credentials or card content."},
+		{".pi/skills/conventional-commits/SKILL.md", "Description is why, in the imperative, not a file list."},
+		{".pi/skills/conventional-commits/SKILL.md", "Do not skip hooks."},
+		{".pi/skills/incremental-commits/SKILL.md", "If a node is blocked by a missing fact in the plan, stop with stuck naming the node."},
+		{".pi/skills/deep-modules/SKILL.md", "Put git steps behind `gitclient.Exec` (or a tighter interface), not in `cards`."},
+	}
+	for _, s := range shared {
+		assertContains(t, s.skill, s.sentence)
+	}
+}
+
 func TestAgentsListsSessionSkill(t *testing.T) {
 	assertContains(t, "AGENTS.md", "harness-session")
 }
