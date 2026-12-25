@@ -198,8 +198,8 @@ func New(cfg Config) *Service {
 		entries:    map[string]*entry{},
 		subs:       map[string]map[*subscriber]struct{}{},
 	}
-	if models.Defines("reasoning") {
-		s.defaultModel = "reasoning"
+	if models.Defines("fast") {
+		s.defaultModel = "fast"
 	}
 	return s
 }

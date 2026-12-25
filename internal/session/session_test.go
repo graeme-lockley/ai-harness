@@ -138,7 +138,7 @@ type fakeModels struct {
 }
 
 func newFakeModels() *fakeModels {
-	return &fakeModels{values: map[string]string{"reasoning": "prov/reasoning"}}
+	return &fakeModels{values: map[string]string{"fast": "prov/fast", "reasoning": "prov/reasoning"}}
 }
 
 func (m *fakeModels) Defines(name string) bool {
@@ -466,10 +466,10 @@ func TestNewDefaults(t *testing.T) {
 		t.Errorf("default idle = %v, want %v", svc.idle, DefaultIdle)
 	}
 	if svc.defaultModel != "" {
-		t.Errorf("default model = %q, want empty without reasoning", svc.defaultModel)
+		t.Errorf("default model = %q, want empty without fast", svc.defaultModel)
 	}
-	if svc.models.Defines("reasoning") {
-		t.Error("noModels.Defines(reasoning) = true")
+	if svc.models.Defines("fast") {
+		t.Error("noModels.Defines(fast) = true")
 	}
 	if got, err := svc.models.Model(""); err != nil || got != "" {
 		t.Errorf("noModels.Model(\"\") = %q, %v", got, err)
@@ -493,7 +493,7 @@ func TestStatus_NeverUsedAndLookupErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if status.Project != "acme/tools" || status.Model != "reasoning" || status.Live || status.Busy ||
+	if status.Project != "acme/tools" || status.Model != "fast" || status.Live || status.Busy ||
 		status.Branch != "" || status.Commit != "" || status.Files == nil || len(status.Files) != 0 ||
 		status.Context != nil || status.StartedAt != "" || status.LastActivity != "" {
 		t.Errorf("never-used status = %+v", status)
@@ -539,7 +539,7 @@ func TestStatus_LiveGitLifecycleUsageAndHealth(t *testing.T) {
 
 	fs := h.start(t, "acme/tools")
 	spec := fs.spec
-	if spec.Project != "acme/tools" || spec.Dir != h.ws.Dir() || spec.Model != "prov/reasoning" ||
+	if spec.Project != "acme/tools" || spec.Dir != h.ws.Dir() || spec.Model != "prov/fast" ||
 		spec.SessionDir != filepath.Join(h.sessionDir("acme/tools"), "pi") ||
 		spec.Resume || spec.AppendPrompt != "" || spec.Log == nil || spec.Transcript == nil ||
 		spec.Events != filepath.Join(h.sessionDir("acme/tools"), "session.events.jsonl") ||
@@ -558,7 +558,7 @@ func TestStatus_LiveGitLifecycleUsageAndHealth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !status.Live || !status.Busy || status.Model != "reasoning" || status.Project != "acme/tools" ||
+	if !status.Live || !status.Busy || status.Model != "fast" || status.Project != "acme/tools" ||
 		status.Branch != "main" || status.Commit != "abc123" || status.Ahead != 1 || status.Behind != 2 ||
 		status.Dirty != 2 || len(status.Files) != 2 ||
 		status.Files[1].Path != "b.go" || status.Files[1].Xy != "R " || status.Files[1].RenamedFrom != "old.go" ||
@@ -568,7 +568,7 @@ func TestStatus_LiveGitLifecycleUsageAndHealth(t *testing.T) {
 	}
 
 	health := h.svc.Health()
-	if len(health) != 1 || health[0].Project != "acme/tools" || health[0].Model != "reasoning" ||
+	if len(health) != 1 || health[0].Project != "acme/tools" || health[0].Model != "fast" ||
 		!health[0].Busy || !health[0].StartedAt.Equal(fixed) || !health[0].LastActivity.Equal(fixed) {
 		t.Errorf("health = %+v", health)
 	}
@@ -661,10 +661,9 @@ func TestStatus_WorkspaceErrors(t *testing.T) {
 	h.ws.mu.Lock()
 	h.ws.status = sessionws.Status{Branch: "main"}
 	h.ws.mu.Unlock()
-	if _, err := h.svc.SetModel(ctx, "acme/tools", "fast"); !errors.Is(err, ErrUnknownModel) {
+	if _, err := h.svc.SetModel(ctx, "acme/tools", "nope"); !errors.Is(err, ErrUnknownModel) {
 		t.Fatalf("set model = %v, want ErrUnknownModel", err)
 	}
-	h.models.values["fast"] = "prov/fast"
 	if _, err := h.svc.SetModel(ctx, "acme/tools", "fast"); err != nil {
 		t.Fatalf("SetModel: %v", err)
 	}

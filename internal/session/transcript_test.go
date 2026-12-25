@@ -70,7 +70,7 @@ func TestWatch_NeverUsedAndSlowSubscriber(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snap.Status.Project != "acme/tools" || snap.Status.Live || snap.Status.Model != "reasoning" ||
+	if snap.Status.Project != "acme/tools" || snap.Status.Live || snap.Status.Model != "fast" ||
 		len(snap.Entries) != 0 || snap.Truncated {
 		t.Errorf("never-used snapshot = %+v", snap)
 	}

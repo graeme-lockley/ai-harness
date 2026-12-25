@@ -45,7 +45,7 @@ tree.
   the same for `origin/<branch>`. The UI confirms when there is something to lose.
 - **`/new` discards the conversation.** Only the current conversation exists; there
   is no archive. The workspace is untouched. `/compact` shrinks context; `/model`
-  switches the server-defined model (default `reasoning`).
+  switches the server-defined model (default `fast`).
 - **Files stay inside that clone.** Tree, read, write, status and diff are confined
   to the session workspace (no path traversal, no symlink escape). Write refuses
   when the file has changed since the client last read it.

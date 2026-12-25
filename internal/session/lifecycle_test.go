@@ -215,7 +215,7 @@ func TestSend_StartErrors(t *testing.T) {
 	})
 	t.Run("model resolution error", func(t *testing.T) {
 		h := newHarness(t)
-		h.models.modelErr = map[string]error{"reasoning": errors.New("boom")}
+		h.models.modelErr = map[string]error{"fast": errors.New("boom")}
 		if err := h.svc.Send(ctx, "acme/tools", MessageRequest{Text: "hi"}); !errors.Is(err, ErrUnknownModel) {
 			t.Errorf("err = %v, want ErrUnknownModel", err)
 		}
@@ -534,7 +534,7 @@ func TestIdleExitAndResume(t *testing.T) {
 		t.Errorf("health = %+v, want empty", health)
 	}
 	if !strings.Contains(h.logs.String(), "msg=\"session idle\"") || !strings.Contains(h.logs.String(), "project=acme/tools") ||
-		!strings.Contains(h.logs.String(), "model=prov/reasoning") {
+		!strings.Contains(h.logs.String(), "model=prov/fast") {
 		t.Errorf("missing idle log:\n%s", h.logs.String())
 	}
 	// A later stale callback for an old live handle is ignored.
@@ -1057,8 +1057,8 @@ func TestSetModel(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if st.Model != "reasoning" {
-			t.Errorf("model after failed command = %q, want reasoning", st.Model)
+		if st.Model != "fast" {
+			t.Errorf("model after failed command = %q, want fast", st.Model)
 		}
 		fs.mu.Lock()
 		fs.commandFn = func(name string, _ map[string]any) (runner.CommandResult, error) {

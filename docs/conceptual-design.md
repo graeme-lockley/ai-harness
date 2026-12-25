@@ -1003,7 +1003,7 @@ an allocation, and not a column. Binding: [ADR-0009](adr/0009-project-sessions.m
 - **Pi is not the session.** Closing a client, an idle exit, `pause`, and a process crash that
   recovery restarts do not discard the conversation or the tree. `stop` / `terminate` kill Pi;
   the session file and workspace remain. The next message resumes Pi from the session file.
-  Default model is the server-defined `reasoning`; `/model` switches.
+  Default model is the server-defined `fast`; `/model` switches.
 - **`/new`** discards the conversation and starts empty. The workspace is untouched. There is no
   archive.
 - **`/reset`** always fetches, then discards every uncommitted change and untracked file, and
