@@ -970,11 +970,27 @@ The Report page is a pinned project-panel tab beside Chat, Closed and Files: it 
 closed, and the board stays visible beside the panel. Its layout runs top to bottom: range
 and **Compare with previous period** controls (the 7d, 30d, 90d, All and Custom local-date
 range is persisted per project), the headline strip with four fixed figures (Throughput
-computed, p50 delivery time, retries per card and rework rate showing their em dashes until
-their cards land), **Cumulative flow** with its finding title, direct band labels and
-per-column occupancy, and **Throughput** as day or week bars with its own `n` and, when
-comparing, the previous period's `n`. A failed fetch renders inline with Retry keeping the
-last range.
+computed, p50 delivery time, retries per card and rework rate — the latter two filled with
+their current value and a delta against the previous period, or `n = N` when the comparison
+is suppressed), **Cumulative flow** with its finding title, direct band labels and
+per-column occupancy, **Throughput** as day or week bars with its own `n` and, when
+comparing, the previous period's `n`, and **Retries by column**. A failed fetch renders
+inline with Retry keeping the last range.
+
+**Retries by column** is a regular grid of small multiples, one per column, sharing one y
+scale. Each mini chart is titled with its column display name and finding sentence (also
+its `aria-label`), shows the trailing 7-day retry rate per card entering that column (daily
+samples up to 90 days, weekly buckets beyond), and carries an equivalent table view.
+Retries are split into four stacked causes in the Charts outcome colours: agent `stuck`
+rust, gate failure rust at 60% opacity, rework rust hatch, and gateway `unavailable` in
+`--faint`; human restarts and strands are separate counts in the section footer, never in
+the retry rate or cause stack. Change markers for `.ai-harness/`, `.pi/skills/` and
+`AGENTS.md` render as vertical annotation rules with the commit subject and touched areas on
+hover; a `markers_error` shows a quiet `Markers unavailable · <error>` notice while the
+charts still render. When compare is on, the compare strip lists each column's current and
+previous rates with both `n` and shows a ratio only when both sides have at least five
+cards. When the selected range starts before 2026-12-23 the section shows the quiet
+approximation footnote "Before 2026-12-23 gateway failures were recorded as agent stuck."
 
 Every visual rule for this page — palette, marks, ghost compare, direct labels, gridlines,
 small-n and empty states, formatters, interaction, motion and accessibility — is the
