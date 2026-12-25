@@ -26,6 +26,18 @@
   --shadow-overlay: 0 8px 24px rgba(31,28,24,.12);
   --header-h: 44px;
   --scrim: rgba(31,28,24,.42);
+  --chart-pine-1: var(--pine);
+  --chart-pine-2: color-mix(in oklch, var(--pine) 78%, var(--card));
+  --chart-pine-3: color-mix(in oklch, var(--pine) 58%, var(--card));
+  --chart-pine-4: color-mix(in oklch, var(--pine) 42%, var(--card));
+  --chart-fjord-1: var(--fjord);
+  --chart-fjord-2: color-mix(in oklch, var(--fjord) 78%, var(--card));
+  --chart-fjord-3: color-mix(in oklch, var(--fjord) 58%, var(--card));
+  --chart-fjord-4: color-mix(in oklch, var(--fjord) 42%, var(--card));
+  --chart-ochre-1: var(--ochre);
+  --chart-ochre-2: color-mix(in oklch, var(--ochre) 78%, var(--card));
+  --chart-ochre-3: color-mix(in oklch, var(--ochre) 58%, var(--card));
+  --chart-ochre-4: color-mix(in oklch, var(--ochre) 42%, var(--card));
 }
 /* Any author display rule would otherwise beat the user-agent [hidden] rule and keep a hidden
    view in the layout. */
@@ -660,3 +672,42 @@ kbd { padding: 1px 6px; font: 12px ui-monospace, SFMono-Regular, Menlo, monospac
 .ci-file-link:focus-visible { outline: 2px solid var(--pine); outline-offset: 2px; }
 .cinfo { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0; border: 0; background: transparent; color: var(--faint); cursor: pointer; }
 .cinfo:hover, .cinfo:focus { color: var(--ink); background: transparent; }
+
+/* Chart primitives: report charts sit on --card paper with no frame or shadow. */
+.chart { background: var(--card); margin: 0 0 48px; border: 0; box-shadow: none; }
+.chart-title { margin: 0; font-size: 15px; font-weight: 600; color: var(--ink); }
+.chart-subtitle { margin: 0; font-size: 12px; color: var(--muted); }
+.chart-plot { display: block; width: 100%; outline: none; }
+.chart-plot:focus-visible { outline: 2px solid var(--pine); outline-offset: 2px; }
+.chart-grid { stroke: var(--hairline); stroke-width: 1; }
+.chart-baseline { stroke: var(--ink); stroke-opacity: .4; stroke-width: 1; }
+.chart-label { font-size: 11px; fill: var(--muted); font-variant-numeric: tabular-nums; }
+.chart-direct-label { font-weight: 500; }
+.chart-tooltip { background: var(--card); box-shadow: var(--shadow-overlay); border-radius: 8px; font-size: 12px; font-variant-numeric: tabular-nums; padding: 8px 10px; }
+.chart-tooltip-title { color: var(--muted); margin-bottom: 4px; }
+.chart-tooltip-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.chart-tooltip-name { font-weight: 500; }
+.chart-tooltip-value { color: var(--ink); }
+.chart-crosshair { stroke: var(--ink); stroke-opacity: .25; stroke-width: 1; }
+.chart-marker { stroke: var(--pine); stroke-opacity: .5; stroke-width: 1; }
+.chart-marker .chart-marker-label { display: none; }
+.chart-marker.shown .chart-marker-label, .chart-marker:hover .chart-marker-label, .chart-marker:focus-visible .chart-marker-label { display: block; }
+.chart-legend { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-size: 11px; color: var(--muted); }
+.chart-legend-item { display: inline-flex; align-items: center; gap: 4px; }
+.chart-swatch { display: inline-block; width: 8px; height: 8px; }
+.chart-range { display: inline-flex; align-items: center; gap: var(--space-3); }
+.chart-range-option { background: transparent; border: 0; border-bottom: 2px solid transparent; border-radius: 0; padding: 4px 0; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
+.chart-range-option.active { color: var(--ink); font-weight: 600; border-bottom: 2px solid var(--pine); }
+.chart-range-compare { background: transparent; border: 0; padding: 4px 0; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
+.chart-range-compare.active { color: var(--ink); font-weight: 600; }
+.headline { display: grid; grid-template-columns: auto auto; align-items: baseline; gap: var(--space-1) var(--space-3); }
+.headline-label { font-size: 11px; color: var(--muted); }
+.headline-value { font-size: 32px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--ink); }
+.headline-spark { display: block; height: 24px; }
+.headline-delta { font-size: 12px; }
+.headline-delta.better { color: var(--moss); }
+.headline-delta.worse { color: var(--rust); }
+.chart-empty { font-size: 12px; color: var(--faint); }
+.chart-table { border-collapse: collapse; width: 100%; font-size: 12px; font-variant-numeric: tabular-nums; }
+.chart-table th, .chart-table td { text-align: left; padding: 4px 8px 4px 0; border-bottom: 1px solid var(--hairline); }
+.chart-table caption { text-align: left; color: var(--muted); padding: 0 0 4px; }
