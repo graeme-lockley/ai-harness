@@ -48,6 +48,7 @@ import { harnessTouch, pulseClass, resolveTouch, touchesWithin } from "./pulse";
 import { crosshairHTML, seriesColour, tooltipHTML } from "./charts";
 import { adaptReport, loadReportPrefs, localCalendar, previousRange, rangeFor, reportPageHTML, reportPageModel, saveReportPrefs } from "./report";
 import { reportInputs, retriesHeadlines, retriesSectionHTML } from "./retries";
+import { cycleHeadline, cycleInputs, cycleSectionHTML } from "./cycletime";
 
 // Card bodies are agent-written and agents read steerable repo content, so Mermaid is loaded
 // only when a card has a diagram, from the fixed /mermaid.js chunk configured with strict
@@ -140,6 +141,7 @@ const state = {
     pendingAnimate: false,
     morphFrom: null,
     lastRequest: null,
+    clock: "lead",
   },
 };
 
@@ -1284,6 +1286,7 @@ function freshReportState(project) {
     pendingAnimate: false,
     morphFrom: null,
     lastRequest: null,
+    clock: "lead",
   };
 }
 
@@ -1374,34 +1377,65 @@ function reportHistoryInput(history, previousHistory, range, previousWindow, com
   return reportInputs(report, range, before);
 }
 
-function withRetryHeadlines(view) {
-  if (!view || !view.retries || view.loading || view.error) return view;
+function reportCycleInput(history, previousHistory, range, previousWindow, compare) {
+  const report = history?.raw || history;
+  const before = compare && previousHistory ? { report: previousHistory.raw || previousHistory, range: previousWindow } : null;
+  return cycleInputs(report, range, before);
+}
+
+function withReportHeadlines(view) {
+  if (!view || view.loading || view.error) return view;
   if (!view.headline || !Array.isArray(view.headline.cells)) return view;
-  const headlines = retriesHeadlines(view.retries);
-  const cells = view.headline.cells.map((cell) => {
-    if (cell.key !== "retries" && cell.key !== "rework") return cell;
-    const stats = headlines[cell.key];
-    if (!stats) return cell;
-    return {
-      ...cell,
-      value: stats.display,
-      pending: false,
-      spark: [],
-      delta: stats.suppressed ? stats.deltaText : stats.delta,
-      text: stats.deltaText,
-      better: stats.better,
-    };
-  });
+  let cells = view.headline.cells;
+  if (view.cycle) {
+    const stats = cycleHeadline(view.cycle);
+    cells = cells.map((cell) =>
+      cell.key !== "p50"
+        ? cell
+        : {
+            ...cell,
+            value: stats.display,
+            pending: false,
+            spark: [],
+            delta: stats.suppressed ? stats.deltaText : stats.delta,
+            text: stats.deltaText,
+            better: stats.better,
+          },
+    );
+  }
+  if (view.retries) {
+    const headlines = retriesHeadlines(view.retries);
+    cells = cells.map((cell) => {
+      if (cell.key !== "retries" && cell.key !== "rework") return cell;
+      const stats = headlines[cell.key];
+      if (!stats) return cell;
+      return {
+        ...cell,
+        value: stats.display,
+        pending: false,
+        spark: [],
+        delta: stats.suppressed ? stats.deltaText : stats.delta,
+        text: stats.deltaText,
+        better: stats.better,
+      };
+    });
+  }
   return { ...view, headline: { ...view.headline, cells } };
 }
 
-function reportHTMLWithRetries(view) {
-  const prepared = withRetryHeadlines(view);
+function appendReportSection(html, section) {
+  const end = html.lastIndexOf("</div>");
+  return end >= 0 ? `${html.slice(0, end)}${section}${html.slice(end)}` : `${html}${section}`;
+}
+
+function reportHTMLWithSections(view, clock = "lead") {
+  const prepared = withReportHeadlines(view);
   let html = reportPageHTML(prepared);
   if (prepared.retries && !prepared.loading && !prepared.error) {
-    const section = retriesSectionHTML(prepared.retries);
-    const end = html.lastIndexOf("</div>");
-    html = end >= 0 ? `${html.slice(0, end)}${section}${html.slice(end)}` : `${html}${section}`;
+    html = appendReportSection(html, retriesSectionHTML(prepared.retries));
+  }
+  if (prepared.cycle && !prepared.loading && !prepared.error) {
+    html = appendReportSection(html, cycleSectionHTML(prepared.cycle, { clock }));
   }
   return html;
 }
@@ -1417,7 +1451,7 @@ function paintReport({ animate = false, from = null } = {}) {
   const el = $("report-tab");
   const view = state.report.view || reportPageModel({ prefs: state.report.prefs, loading: true });
   const before = animate ? from || captureReportGeometry(el) : null;
-  el.innerHTML = reportHTMLWithRetries(view);
+  el.innerHTML = reportHTMLWithSections(view, state.report.clock);
   if (before) animateReportGeometry(el, before);
 }
 
@@ -1453,6 +1487,7 @@ async function loadReportModel(rep, seq, key, prefs, now, requestRange, force) {
       error: "",
     });
     model.retries = reportHistoryInput(history, previousHistory, resolvedRange, previousWindow, prefs.compare);
+    model.cycle = reportCycleInput(history, previousHistory, resolvedRange, previousWindow, prefs.compare);
     rep.cache.set(key, model);
     rep.key = key;
     rep.range = resolvedRange;
@@ -1653,6 +1688,21 @@ $("report-tab").addEventListener("click", (e) => {
   const compare = e.target.closest(".chart-range-compare");
   if (compare) {
     setReportPrefs({ ...state.report.prefs, compare: !state.report.prefs.compare });
+    return;
+  }
+  const clockButton = e.target.closest("[data-clock]");
+  if (clockButton) {
+    const clock = clockButton.dataset.clock === "delivery" ? "delivery" : "lead";
+    if (state.report.clock === clock) return;
+    state.report.clock = clock;
+    hideReportTooltip();
+    paintReport();
+    return;
+  }
+  const point = e.target.closest("[data-card]");
+  if (point) {
+    const id = point.getAttribute("data-card") || point.getAttribute("data-card-id") || "";
+    if (id) openCard(id);
   }
 });
 

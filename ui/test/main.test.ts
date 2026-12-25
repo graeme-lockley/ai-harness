@@ -2525,6 +2525,44 @@ describe("Report tab wiring", () => {
   };
   const rangeButton = (range: string) =>
     [...$("report-tab").querySelectorAll(".chart-range-option")].find((el) => (el as HTMLElement).dataset.range === range) as HTMLElement;
+  const cyclePayloadBody = (url: URL, deliveryHours: number, ids = ["c0", "c1", "c2", "c3", "c4"]) => {
+    const from = Date.parse(url.searchParams.get("from")!);
+    const iso = (ms: number) => new Date(ms).toISOString();
+    const cards = ids.map((id, i) => {
+      const base = from + i * 60000;
+      const at = (minutes: number) => iso(base + minutes * 60000);
+      const deliveryMinutes = deliveryHours * 60;
+      return {
+        id,
+        title: `Cycle ${i}`,
+        kind: "story",
+        estimate: ["s", "m", "l", "m", "s"][i % 5],
+        priority: "normal",
+        column: "closed",
+        opening_column: "draft",
+        sub_column: "done",
+        created_at: at(0),
+        events: [
+          { kind: "transition", at: at(0), from: "draft", from_sub_column: "", to: "build", sub_column: "ready" },
+          { kind: "transition", at: at(60), from: "build", from_sub_column: "ready", to: "build", sub_column: "doing" },
+          { kind: "transition", at: at(120), from: "build", from_sub_column: "doing", to: "review", sub_column: "ready" },
+          { kind: "transition", at: at(180), from: "review", from_sub_column: "ready", to: "review", sub_column: "doing" },
+          { kind: "transition", at: at(240), from: "review", from_sub_column: "doing", to: "release", sub_column: "ready" },
+          { kind: "answer", at: at(420 - deliveryMinutes), column: "release", pass: true },
+          { kind: "transition", at: at(420), from: "release", from_sub_column: "ready", to: "closed", sub_column: "done" },
+        ],
+        runs: [],
+      };
+    });
+    return {
+      from: url.searchParams.get("from"),
+      to: url.searchParams.get("to"),
+      columns: ["build", "review", "release", "closed"],
+      markers: [],
+      markers_error: "",
+      cards,
+    };
+  };
 
   test("clicking Report opens the Report tab and fetches the range once", async () => {
     await resetReport();
@@ -2592,7 +2630,7 @@ describe("Report tab wiring", () => {
     expect(retries).toContain("n = 5");
     expect(rework).toContain("20%");
     expect(rework).toContain("n = 5");
-    expect(tab.querySelectorAll(".headline-pending").length).toBe(1);
+    expect(tab.querySelectorAll(".headline-pending").length).toBe(0);
 
     ($("report-tab").querySelector(".chart-range-compare") as HTMLElement).click();
     await settle();
@@ -2603,6 +2641,56 @@ describe("Report tab wiring", () => {
     const compared = [...$("report-tab").querySelectorAll(".headline")].map((el) => el.textContent || "");
     expect(compared.find((text) => text.includes("Retries per card"))).toContain("no change");
     expect(compared.find((text) => text.includes("Rework rate"))).toContain("no change");
+  });
+
+  test("the Report fills the p50 delivery headline with its value and delta", async () => {
+    await resetReport();
+    let currentFrom: number | null = null;
+    reportPayload = (url) => {
+      const from = Date.parse(url.searchParams.get("from")!);
+      if (currentFrom === null) currentFrom = from;
+      return cyclePayloadBody(url, from < currentFrom ? 2 : 1);
+    };
+    await clickTab("report");
+    rangeButton("7d").click();
+    await settle();
+    const p50Cell = () =>
+      [...$("report-tab").querySelectorAll(".headline")].find((el) => (el.textContent || "").includes("p50 delivery time"))!;
+    expect(p50Cell().textContent).toContain(`1\u2009h`);
+    expect(p50Cell().textContent).toContain("n = 5");
+    expect($("report-tab").querySelectorAll(".headline-pending").length).toBe(0);
+
+    ($("report-tab").querySelector(".chart-range-compare") as HTMLElement).click();
+    await settle();
+    expect(p50Cell().textContent).toContain(`1\u2009h`);
+    expect(p50Cell().textContent).toContain(`↓ 1\u2009h vs previous`);
+  });
+
+  test("the Report renders cycle-time percentiles, column time and scatter and clicking a scatter point opens its card tab", async () => {
+    await resetReport();
+    reportPayload = (url) => cyclePayloadBody(url, 1, [ID, "c1", "c2", "c3", "c4"]);
+    await clickTab("report");
+    rangeButton("7d").click();
+    await settle();
+    const tab = $("report-tab");
+    const section = tab.querySelector('[data-report-section="cycle-time"]');
+    expect(section).not.toBeNull();
+    expect(section!.querySelectorAll("[data-percentile]").length).toBe(3);
+    expect(section!.querySelector('[data-chart="cycle-columns"] .chart-bar[data-cause]')).not.toBeNull();
+    const point = section!.querySelector(".chart-scatter[data-card]") as SVGElement;
+    expect(point).not.toBeNull();
+    expect(point.getAttribute("data-card")).toBe(ID);
+
+    (section!.querySelector('[data-clock="delivery"]') as HTMLElement).click();
+    await settle();
+    expect(tab.querySelector('[data-clock="delivery"]')!.getAttribute("aria-pressed")).toBe("true");
+    expect(tab.querySelector('[data-chart="cycle-scatter"]')!.getAttribute("data-clock-view")).toBe("delivery");
+    const deliveryPoint = tab.querySelector(".chart-scatter[data-card]") as SVGElement;
+    expect(deliveryPoint).not.toBeNull();
+    deliveryPoint.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await settle();
+    expect(selected()).toContain(ID);
+    expect(shown()).toContain("card-tab");
   });
 
   test("changing the range or compare refetches once, persists prefs and never refetches on resize", async () => {
