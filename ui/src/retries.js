@@ -22,6 +22,7 @@ import {
 import { displayName } from "./column";
 import { esc } from "./html";
 import { flowAnchor } from "./flow";
+import { localCalendar } from "./report";
 
 const DAY_MS = 86400000;
 const MIN_COMPARE_N = 5;
@@ -39,9 +40,10 @@ const CHANGE_AREAS = Object.freeze([".ai-harness/", ".pi/skills/", "AGENTS.md"])
 const CHART_WIDTH = 720;
 const CHART_HEIGHT = 240;
 const CHART_LEFT = 52;
-const CHART_TOP = 24;
+const CHART_TOP = 32;
 const CHART_PLOT_WIDTH = 572;
 const CHART_PLOT_HEIGHT = 180;
+const MARKER_TRACK_Y = -12;
 const CAUSE_WIDTH = 200;
 const CAUSE_HEIGHT = 20;
 
@@ -581,13 +583,56 @@ function markerScale(buckets, band) {
   return { at };
 }
 
+// mergeMarkersByDay groups filtered markers by local day, preserving commit order within
+// each day (sorted by timestamp, stable) and returning end-of-day x positions sorted by day.
+export function mergeMarkersByDay(markers, calendar = localCalendar) {
+  const cal = calendar || localCalendar;
+  const grouped = new Map();
+  const sorted = (Array.isArray(markers) ? markers : [])
+    .map((marker, index) => ({ marker, index, at: msOf(marker?.at) }))
+    .filter((entry) => entry.marker && typeof entry.marker === "object" && Number.isFinite(entry.at))
+    .sort((a, b) => a.at - b.at || a.index - b.index);
+  for (const { marker, at } of sorted) {
+    const dayStart = cal.startOfDay(at);
+    const day = cal.dayKey(dayStart);
+    if (!grouped.has(day)) grouped.set(day, { day, dayStart, items: [] });
+    grouped.get(day).items.push({
+      subject: typeof marker.subject === "string" ? marker.subject : "",
+      areas: Array.isArray(marker.areas) ? marker.areas.slice() : [],
+    });
+  }
+  return [...grouped.values()]
+    .sort((a, b) => a.day.localeCompare(b.day))
+    .map((group) => ({
+      day: group.day,
+      x: cal.dayEnd(group.dayStart),
+      count: group.items.length,
+      items: group.items,
+    }));
+}
+
+function truncateSubject(subject) {
+  const text = String(subject ?? "").trim() || "Change";
+  return text.length > 18 ? `${text.slice(0, 18)}…` : text;
+}
+
 function markerOverlay(markers, buckets, band) {
   const xScale = markerScale(buckets, band);
-  const annotations = markers.map((marker) => ({
-    x: msOf(marker.at),
-    label: marker.subject || "Change",
-    detail: marker.areas.join(", "),
-  }));
+  const days = mergeMarkersByDay(markers);
+  const latest = days.length - 1;
+  const annotations = days.map((entry, index) => {
+    const annotation = {
+      x: entry.x,
+      day: formatDate(`${entry.day}T00:00:00Z`),
+      count: entry.count,
+      details: entry.items,
+    };
+    if (index === latest) {
+      const last = entry.items[entry.items.length - 1];
+      annotation.label = truncateSubject(last.subject);
+    }
+    return annotation;
+  });
   return { annotations, xScale };
 }
 
@@ -756,6 +801,7 @@ export function retriesChartHTML(input) {
     marks,
     annotations: overlay.annotations,
     xScale: overlay.xScale,
+    markerTrackY: MARKER_TRACK_Y,
     xLabels,
   });
   const frame = chartFrame({

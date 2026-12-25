@@ -1,8 +1,9 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import {
   CAUSE_KEYS,
   cardRetries,
   markersInRange,
+  mergeMarkersByDay,
   reportInputs,
   retriesByColumn,
   retriesCauseBarHTML,
@@ -13,6 +14,14 @@ import {
   retriesSectionHTML,
   retriesSpark,
 } from "../src/retries";
+import { localCalendar } from "../src/report";
+
+const previousTZ = process.env.TZ;
+process.env.TZ = "UTC";
+afterAll(() => {
+  if (previousTZ === undefined) delete process.env.TZ;
+  else process.env.TZ = previousTZ;
+});
 
 const DAY = 86400000;
 const HOUR = 3600000;
@@ -640,26 +649,119 @@ describe("retries markup", () => {
     expect(retriesCauseBarHTML(tied)).toContain("Causes · Build");
   });
 
-  test("markers render once on the single retries chart and align with bucket centres", () => {
+  test("markers align with local day bucket centres on the retries track", () => {
     const input = viewInput({
       markers: [
         { at: iso(T0 + DAY), subject: "Edge", paths: [".ai-harness"] },
         { at: iso(T0 + 3 * DAY), subject: "Middle", paths: [".pi/skills"] },
-        { at: iso(T0 - 1), subject: "Before range", paths: ["AGENTS.md"] },
-        { at: iso(T0 + 7 * DAY), subject: "After range", paths: [".pi/skills"] },
       ],
     });
     const html = retriesChartHTML(input);
     expect((html.match(/<svg class="chart-plot" role="img" aria-label="Retries by column"/g) || []).length).toBe(1);
     expect((html.match(/<g class="chart-marker/g) || []).length).toBe(2);
-    expect(html).not.toContain("Before range");
-    expect(html).not.toContain("After range");
-    const markerXs = [...html.matchAll(/<line x1="([^"]+)" y1="0" x2="[^"]+" y2="180" stroke="var\(--pine\)"/g)].map((match) => Number(match[1]));
+    const markerXs = [...html.matchAll(/x1="([^"]+)" y1="-12" x2="[^"]+" y2="180" stroke="var\(--pine\)"/g)].map((match) => Number(match[1]));
     expect(markerXs.length).toBe(2);
     const step = 572 / 7;
     const centre = (index: number) => step * index + step / 2;
-    expect(Math.abs(markerXs[0] - centre(0))).toBeLessThan(0.05);
-    expect(Math.abs(markerXs[1] - centre(2))).toBeLessThan(0.05);
+    expect(Math.abs(markerXs[0] - centre(1))).toBeLessThan(0.05);
+    expect(Math.abs(markerXs[1] - centre(3))).toBeLessThan(0.05);
+  });
+
+  test("markers outside the range do not render", () => {
+    const html = retriesChartHTML(
+      viewInput({
+        markers: [
+          { at: iso(T0 - 1), subject: "Before range", paths: ["AGENTS.md"] },
+          { at: iso(T0 + 7 * DAY), subject: "After range", paths: [".pi/skills"] },
+        ],
+      }),
+    );
+    expect(html).not.toContain("Before range");
+    expect(html).not.toContain("After range");
+    expect(html.match(/<g class="chart-marker/g)).toBeNull();
+    expect(html).not.toContain("chart-marker-track");
+  });
+
+  test("markers merge per local day into one track with capped hover details", () => {
+    const day1 = T0 + DAY + 9 * HOUR;
+    const day2 = T0 + 3 * DAY + 9 * HOUR;
+    const markers = [];
+    for (let i = 0; i < 12; i++) {
+      markers.push({ at: iso(day1 + i * 60000), subject: `Commit ${i + 1}`, paths: ["AGENTS.md"] });
+    }
+    markers.push({ at: iso(day2), subject: "Penultimate", paths: [".ai-harness"] });
+    markers.push({ at: iso(day2 + 60000), subject: "Final latest commit", paths: [".pi/skills"] });
+    const html = retriesChartHTML(viewInput({ markers }));
+    expect((html.match(/class="chart-marker-track"/g) || []).length).toBe(1);
+    expect(html).toContain('class="chart-marker-track" x1="0" y1="-12" x2="572" y2="-12"');
+    expect((html.match(/class="chart-marker-diamond"/g) || []).length).toBe(2);
+    const groups = html.match(/<g class="chart-marker[^"]*" tabindex="0">[\s\S]*?<\/g>/g) || [];
+    expect(groups.length).toBe(2);
+    expect(groups[0]).not.toContain(" shown");
+    expect(groups[0]).not.toContain("chart-marker-label");
+    expect(groups[0]).toContain('<text class="chart-marker-count"');
+    expect(groups[0]).toContain(">12</text>");
+    expect(groups[0]).toContain(
+      "<title>2 Jan · 12 changes\nCommit 1 · AGENTS.md\nCommit 2 · AGENTS.md\nCommit 3 · AGENTS.md\nCommit 4 · AGENTS.md\nCommit 5 · AGENTS.md\nCommit 6 · AGENTS.md\nCommit 7 · AGENTS.md\nCommit 8 · AGENTS.md\n+4 more</title>",
+    );
+    expect(groups[0]).not.toContain("Commit 9");
+    expect(groups[1]).toContain('class="chart-marker shown"');
+    expect(groups[1]).toContain(">2</text>");
+    expect(groups[1]).toContain(
+      '<text class="chart-marker-label" x="280" y="-9" text-anchor="end" fill="var(--ink)">Final latest commi…</text>',
+    );
+    expect(groups[1]).toContain("<title>4 Jan · 2 changes\nPenultimate · .ai-harness/\nFinal latest commit · .pi/skills/</title>");
+    expect((html.match(/class="chart-marker shown"/g) || []).length).toBe(1);
+
+    const step = 572 / 7;
+    const centre = (index: number) => step * index + step / 2;
+    const markerXs = [...html.matchAll(/x1="([^"]+)" y1="-12" x2="[^"]+" y2="180" stroke="var\(--pine\)"/g)].map((match) => Number(match[1]));
+    expect(markerXs.length).toBe(2);
+    expect(Math.abs(markerXs[0] - centre(1))).toBeLessThan(0.05);
+    expect(Math.abs(markerXs[1] - centre(3))).toBeLessThan(0.05);
+
+    // An adjacent crowded day pushes the latest label into the previous count badge.
+    const crowded = [];
+    for (let i = 0; i < 12; i++) {
+      crowded.push({ at: iso(day1 + i * 60000), subject: `Crowd ${i + 1}`, paths: ["AGENTS.md"] });
+    }
+    crowded.push({ at: iso(T0 + 2 * DAY + 9 * HOUR), subject: "Next day latest commit", paths: [".pi/skills"] });
+    const crowdedHtml = retriesChartHTML(viewInput({ markers: crowded }));
+    expect((crowdedHtml.match(/class="chart-marker-diamond"/g) || []).length).toBe(2);
+    expect(crowdedHtml).not.toContain("chart-marker shown");
+
+    const unnamed = retriesChartHTML(
+      viewInput({ markers: [{ at: iso(day1), subject: "", paths: ["AGENTS.md"] }] }),
+    );
+    expect(unnamed).toContain('class="chart-marker shown"');
+    expect(unnamed).toContain(">Change</text>");
+  });
+
+  test("mergeMarkersByDay groups commits by local day in stable order", () => {
+    const markers = [
+      { at: "2026-12-20T15:00:00Z", subject: "Late", areas: [".ai-harness/"] },
+      { at: "2026-12-20T09:00:00Z", subject: "Early", areas: ["AGENTS.md"] },
+      { at: "2026-12-20T09:00:00Z", subject: "Same time", areas: [".pi/skills/"] },
+      { at: "2026-12-22T01:00:00Z", subject: "Next", areas: [".pi/skills/"] },
+      null,
+      { at: "bad", subject: "Bad", areas: ["AGENTS.md"] },
+      { at: "2026-12-21T12:00:00Z", subject: 4, areas: "not-array" },
+    ];
+    const merged = mergeMarkersByDay(markers);
+    expect(merged.map((group) => group.day)).toEqual(["2026-12-20", "2026-12-21", "2026-12-22"]);
+    expect(merged[0]).toEqual({
+      day: "2026-12-20",
+      x: localCalendar.dayEnd(Date.UTC(2026, 11, 20)),
+      count: 3,
+      items: [
+        { subject: "Early", areas: ["AGENTS.md"] },
+        { subject: "Same time", areas: [".pi/skills/"] },
+        { subject: "Late", areas: [".ai-harness/"] },
+      ],
+    });
+    expect(merged[1].items).toEqual([{ subject: "", areas: [] }]);
+    expect(mergeMarkersByDay(null)).toEqual([]);
+    expect(mergeMarkersByDay(markers, null)).toEqual(merged);
   });
 
   test("the single retries chart has one heading and one table view", () => {
