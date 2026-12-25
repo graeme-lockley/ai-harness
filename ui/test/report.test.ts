@@ -489,7 +489,7 @@ describe("report markup", () => {
     expect(throughputChartHTML(throughputSeries({ events: [{ at: isoLocal(2026, 12, 3, 9), to: "closed" }] }, short))).toContain("text-anchor=\"middle\"");
   });
 
-  test("compare is drawn as ghost bars and ghost bands with their own n", () => {
+  test("compare overlay carries its own previous-range n", () => {
     const history = historyFor();
     const prevHistory = {
       columns: [{ id: "plan", label: "Plan", action: "human" }, { id: "build", label: "Build", action: "agent" }],

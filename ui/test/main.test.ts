@@ -87,6 +87,8 @@ const BOARD = {
 };
 
 const requests: string[] = [];
+const reportRequests: string[] = [];
+let reportFailure: string | null = null;
 const modelRequests: { path: string; method: string; body: unknown }[] = [];
 let healthModels = ["fast", "reasoning"];
 let modelFailure: string | null = null;
@@ -270,7 +272,7 @@ const settle = async () => {
 };
 const $ = (id: string) => document.getElementById(id)!;
 const selected = () => [...document.querySelectorAll("#tabstrip .tab-item")].filter((t) => t.getAttribute("aria-selected") === "true").map((t) => (t as HTMLElement).dataset.id);
-const shown = () => ["chat-tab", "card-tab", "files-tab", "file-tab", "closed-tab"].filter((id) => !$(id).hidden);
+const shown = () => ["chat-tab", "card-tab", "files-tab", "file-tab", "closed-tab", "report-tab"].filter((id) => !$(id).hidden);
 const clickTab = async (id: string) => {
   (document.querySelector(`#tabstrip .tab-item[data-id="${id}"]`) as HTMLElement).click();
   await settle();
@@ -293,6 +295,21 @@ beforeAll(async () => {
   globalThis.fetch = (async (input: string, init?: RequestInit) => {
     const path = new URL(input, "http://localhost:8742").pathname + (String(input).includes("?") ? `?${String(input).split("?")[1]}` : "");
     requests.push(path);
+    if (path.startsWith("/api/report?")) {
+      reportRequests.push(path);
+      if (reportFailure) {
+        return Response.json({ error: { code: "report_failed", message: reportFailure } }, { status: 500 });
+      }
+      const url = new URL(path, "http://localhost:8742");
+      return Response.json({
+        from: url.searchParams.get("from"),
+        to: url.searchParams.get("to"),
+        columns: ["build", "review", "closed"],
+        markers: [],
+        markers_error: "",
+        cards: [],
+      });
+    }
     if (abortFailure && path.startsWith("/api/session/abort")) {
       return Response.json({ error: { code: "abort_failed", message: abortFailure } }, { status: 500 });
     }
@@ -2489,6 +2506,86 @@ describe("Closed tab wiring", () => {
     expect(input().value).toBe("");
     expect($("closed-tab").querySelector(".empty")).toBeNull();
     expect($("closed-tab").querySelector(`.card[data-id="${ID}"]`)).not.toBeNull();
+  });
+});
+
+describe("Report tab wiring", () => {
+  const reportPrefs = () => JSON.parse(localStorage.getItem(`harness:report:${PROJECT}`)!);
+  const resetReport = async () => {
+    localStorage.removeItem(`harness:report:${PROJECT}`);
+    reportFailure = null;
+    reportRequests.length = 0;
+    const select = $("board-select") as HTMLSelectElement;
+    select.value = "0";
+    select.dispatchEvent(new Event("change"));
+    await settle();
+  };
+  const rangeButton = (range: string) =>
+    [...$("report-tab").querySelectorAll(".chart-range-option")].find((el) => (el as HTMLElement).dataset.range === range) as HTMLElement;
+
+  test("clicking Report opens the Report tab and fetches the range once", async () => {
+    await resetReport();
+    await clickTab("report");
+    expect(selected()).toEqual(["report"]);
+    expect(shown()).toEqual(["report-tab"]);
+    expect(reportRequests).toHaveLength(1);
+    const q = new URLSearchParams(reportRequests[0].split("?")[1]);
+    expect(q.get("project")).toBe(PROJECT);
+    expect(q.get("board")).toBe("build");
+    expect(q.get("from")).toMatch(/Z$/);
+    expect(q.get("to")).toMatch(/Z$/);
+    expect($("report-tab").querySelector(".report-body")).not.toBeNull();
+    expect($("report-tab").querySelector(".report-headline")).not.toBeNull();
+    expect($("report-tab").querySelector('[data-report-section="cfd"]')).not.toBeNull();
+    expect($("report-tab").querySelector('[data-report-section="throughput"]')).not.toBeNull();
+  });
+
+  test("changing the range or compare refetches once, persists prefs and never refetches on resize", async () => {
+    await resetReport();
+    await clickTab("report");
+    reportRequests.length = 0;
+
+    rangeButton("7d").click();
+    await settle();
+    expect(reportRequests).toHaveLength(1);
+    expect(reportPrefs().range).toBe("7d");
+
+    reportRequests.length = 0;
+    ($("report-tab").querySelector(".chart-range-compare") as HTMLElement).click();
+    await settle();
+    expect(reportRequests).toHaveLength(1);
+    expect(reportPrefs().compare).toBe(true);
+    expect($("report-tab").querySelector(".chart-bar-compare, .chart-area-compare")).not.toBeNull();
+
+    reportRequests.length = 0;
+    window.dispatchEvent(new Event("resize"));
+    await settle();
+    expect(reportRequests).toHaveLength(0);
+  });
+
+  test("a failed report fetch renders an inline error and Retry keeps the last range", async () => {
+    await resetReport();
+    await clickTab("report");
+    reportRequests.length = 0;
+
+    reportFailure = "report offline";
+    rangeButton("7d").click();
+    await settle();
+    const failedRequest = reportRequests.at(-1)!;
+    const failedQuery = new URLSearchParams(failedRequest.split("?")[1]);
+    expect($("report-tab").querySelector(".report-error")!.textContent).toContain("report offline");
+    expect(reportPrefs().range).toBe("7d");
+
+    reportRequests.length = 0;
+    reportFailure = null;
+    ($("report-tab").querySelector(".report-retry") as HTMLElement).click();
+    await settle();
+    expect(reportRequests).toHaveLength(1);
+    const retryQuery = new URLSearchParams(reportRequests[0].split("?")[1]);
+    expect(retryQuery.get("from")).toBe(failedQuery.get("from"));
+    expect(retryQuery.get("to")).toBe(failedQuery.get("to"));
+    expect($("report-tab").querySelector(".report-error")).toBeNull();
+    expect($("report-tab").querySelector(".report-headline")).not.toBeNull();
   });
 });
 

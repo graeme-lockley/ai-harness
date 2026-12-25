@@ -14,7 +14,7 @@ import { drawerMeta, drawerTitle, evidenceHTML, nowStrip, planHTML, tailLines } 
 import { overlayRect, threadEdges, threadsSVG } from "./threads";
 import { cardIndex, poolStep } from "./seats";
 import { elapsedText, timedRun } from "./elapsed";
-import { api, health, isStale, saveCard, sessionAbort, sessionCompact, sessionModel, sessionNew, sessionReset, sessionSend, sessionStatus, wsURL } from "./api";
+import { api, health, isStale, report as reportApi, saveCard, sessionAbort, sessionCompact, sessionModel, sessionNew, sessionReset, sessionSend, sessionStatus, wsURL } from "./api";
 import { editView, guard, setAsk } from "./edits";
 import { confirmHTML, confirmSpec } from "./confirm";
 import { showNotice } from "./notice";
@@ -28,7 +28,7 @@ import { icon } from "./icons";
 import { clampWidth, defaultPanel, loadPanel, savePanel } from "./panel";
 import { anchoredScroll, clampZoom, fitZoom, loadZoom, saveZoom, stepZoom, wheelZoom, zoomHTML } from "./zoom";
 import { NAV_SIZE, clickScroll, contentBounds, defaultNavigator, dragScroll, loadNavigator, navigatorSVG, navigatorShown, navigatorToggleHTML, panBy, saveNavigator, toggledNavigator, viewportRect, wholeBoardVisible } from "./navigator";
-import { CLOSED_ID, closeTab as closeTabModel, openTab, panelTabs, reorderTabs, restoreTabs, tabKind, tabModel, tabStripHTML, tabsToIds, touchMru } from "./tabs";
+import { CLOSED_ID, REPORT_ID, closeTab as closeTabModel, openTab, panelTabs, reorderTabs, restoreTabs, tabKind, tabModel, tabStripHTML, tabsToIds, touchMru } from "./tabs";
 import { closedBodyHTML, closedCount, closedShellHTML } from "./closed";
 import { defaultTreeState, expandDir, toggleExpand, setChildren, setLoading, defaultChangesState, filesBodyHTML, filesShellHTML } from "./files";
 import { defaultTabState, extOf, fileTabHTML, isRasterImage, languageFor, modeFor, tabReduce } from "./filetab";
@@ -45,6 +45,8 @@ import { loadLogView, logViewBodyHTML, logViewToggleHTML, saveLogView } from "./
 import { sessionModels, sessionSeatState, sessionViewModel, streamEntry } from "./session";
 import { contextFromMentions, mentionCandidates, mentionChipHTML, mentionToken, parseMentions } from "./mentions";
 import { harnessTouch, pulseClass, resolveTouch, touchesWithin } from "./pulse";
+import { crosshairHTML, seriesColour, tooltipHTML } from "./charts";
+import { fetchReport, loadReportPrefs, localCalendar, previousRange, rangeFor, reportPageHTML, reportPageModel, saveReportPrefs } from "./report";
 
 // Card bodies are agent-written and agents read steerable repo content, so Mermaid is loaded
 // only when a card has a diagram, from the fixed /mermaid.js chunk configured with strict
@@ -121,6 +123,23 @@ const state = {
   },
   sessionTouches: [], // bounded recent tool touches: [{ verb, ref, at }]
   lastKnownCardIds: new Set(),
+
+  // Report tab state
+  report: {
+    prefs: { range: "30d", custom: null, compare: false },
+    cache: new Map(), // report key -> reportPageModel
+    histories: new Map(), // window key -> adapted history
+    key: null,
+    range: null,
+    loading: false,
+    error: "",
+    inflightKey: null,
+    seq: 0,
+    view: null,
+    pendingAnimate: false,
+    morphFrom: null,
+    lastRequest: null,
+  },
 };
 
 const loadEditor = () =>
@@ -185,6 +204,7 @@ async function selectBoard({ project, board }) {
   state.activeEditors.clear();
   state.closedQuery = "";
   state.closedPositions = new Map();
+  state.report = freshReportState(project);
   state.activeTab = null;
   state.mru = [];
   state.tab = "plan";
@@ -198,6 +218,8 @@ async function selectBoard({ project, board }) {
   $("chat-tab").hidden = true;
   $("closed-tab").hidden = true;
   $("closed-tab").innerHTML = "";
+  $("report-tab").hidden = true;
+  $("report-tab").innerHTML = "";
   // Restore draft for this project
   const input = $("chat-input");
   if (input) input.value = loadDraft(project, localStorage);
@@ -768,6 +790,10 @@ function isFilesTab(id) {
   return id === "files";
 }
 
+function isReportTab(id) {
+  return id === REPORT_ID;
+}
+
 function isClosedTab(id) {
   return id === CLOSED_ID;
 }
@@ -1058,9 +1084,17 @@ function renderActiveTab() {
   $("files-tab").hidden = true;
   $("file-tab").hidden = true;
   $("closed-tab").hidden = true;
+  $("report-tab").hidden = true;
 
   if (!activeId) {
     renderStrip();
+    return;
+  }
+
+  if (isReportTab(activeId)) {
+    $("report-tab").hidden = false;
+    renderStrip();
+    renderReportTab();
     return;
   }
 
@@ -1231,6 +1265,379 @@ function openClosedTab() {
   syncPanelChrome();
   activateTab(CLOSED_ID);
 }
+
+// ---------- report tab ----------
+
+function freshReportState(project) {
+  return {
+    prefs: loadReportPrefs(localStorage, project),
+    cache: new Map(),
+    histories: new Map(),
+    key: null,
+    range: null,
+    loading: false,
+    error: "",
+    inflightKey: null,
+    seq: 0,
+    view: null,
+    pendingAnimate: false,
+    morphFrom: null,
+    lastRequest: null,
+  };
+}
+
+function reportModelKey(prefs) {
+  const custom = prefs.custom;
+  return [state.project, state.board, prefs.range, custom?.from ?? "", custom?.to ?? "", prefs.compare ? "1" : "0"].join("|");
+}
+
+function reportWindowKey(range) {
+  return `${range.from}:${range.to}`;
+}
+
+// reportRequestRange resolves the window to ask the server for. All needs a wide window so
+// the server's earliest event can replace the provisional day; the other presets are exact.
+function reportRequestRange(prefs, now) {
+  if (prefs.range === "all") {
+    const today = localCalendar.startOfDay(now);
+    return {
+      preset: "all",
+      from: localCalendar.startOfDay(0),
+      to: localCalendar.addDays(today, 1),
+      days: 0,
+      label: "",
+    };
+  }
+  return rangeFor(prefs, now, localCalendar);
+}
+
+function captureReportGeometry(el) {
+  const map = new Map();
+  if (!el || typeof el.querySelectorAll !== "function") return map;
+  for (const area of el.querySelectorAll(".chart-area[data-key]")) {
+    map.set(`area:${area.getAttribute("data-key")}`, area.getAttribute("d"));
+  }
+  let i = 0;
+  for (const bar of el.querySelectorAll(".chart-bar")) {
+    map.set(`bar:${i++}`, bar.getAttribute("d"));
+  }
+  return map;
+}
+
+// animateReportGeometry interpolates numeric path coordinates over 220ms; reduced motion
+// leaves the final frame immediately. The marks themselves still come from charts.js.
+const REPORT_MORPH_MS = 220;
+function animateReportGeometry(el, before) {
+  if (!before || !before.size || typeof el.querySelectorAll !== "function") return;
+  if (typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const numeric = /-?\d+(?:\.\d+)?/g;
+  const animate = (node, fromD) => {
+    const toD = node.getAttribute("d");
+    if (!fromD || !toD || fromD === toD) return;
+    const fromNums = fromD.match(numeric) || [];
+    const toNums = toD.match(numeric) || [];
+    if (fromNums.length !== toNums.length) return;
+    if (typeof requestAnimationFrame !== "function") return;
+    const start = typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now();
+    const tick = (ts) => {
+      const at = typeof ts === "number" ? ts : Date.now();
+      const t = Math.min(1, Math.max(0, (at - start) / REPORT_MORPH_MS));
+      const eased = t * t * (3 - 2 * t);
+      let index = 0;
+      node.setAttribute(
+        "d",
+        toD.replace(numeric, () => {
+          const a = Number(fromNums[index] ?? 0);
+          const b = Number(toNums[index] ?? 0);
+          index++;
+          return String(Number((a + (b - a) * eased).toFixed(2)));
+        }),
+      );
+      if (t < 1) requestAnimationFrame(tick);
+      else node.setAttribute("d", toD);
+    };
+    requestAnimationFrame(tick);
+  };
+  for (const area of el.querySelectorAll(".chart-area[data-key]")) {
+    animate(area, before.get(`area:${area.getAttribute("data-key")}`));
+  }
+  let i = 0;
+  for (const bar of el.querySelectorAll(".chart-bar")) {
+    animate(bar, before.get(`bar:${i++}`));
+  }
+}
+
+function paintReport({ animate = false, from = null } = {}) {
+  const el = $("report-tab");
+  const view = state.report.view || reportPageModel({ prefs: state.report.prefs, loading: true });
+  const before = animate ? from || captureReportGeometry(el) : null;
+  el.innerHTML = reportPageHTML(view);
+  if (before) animateReportGeometry(el, before);
+}
+
+async function loadReportModel(rep, seq, key, prefs, now, requestRange, force) {
+  try {
+    const historyKey = reportWindowKey(requestRange);
+    let history = rep.histories.get(historyKey);
+    if (!history || force) {
+      history = await fetchReport(state.project, state.board, requestRange, { api: reportApi, snapshot: state.data });
+      if (rep !== state.report || seq !== rep.seq) return;
+      rep.histories.set(historyKey, history);
+    }
+    const resolvedRange = prefs.range === "all" ? rangeFor(prefs, now, localCalendar, history) : requestRange;
+    const previousWindow = previousRange(resolvedRange, localCalendar);
+    let previousHistory = null;
+    if (prefs.compare) {
+      const prevKey = reportWindowKey(previousWindow);
+      previousHistory = rep.histories.get(prevKey) || null;
+      if (!previousHistory || force) {
+        previousHistory = await fetchReport(state.project, state.board, previousWindow, { api: reportApi, snapshot: state.data });
+        if (rep !== state.report || seq !== rep.seq) return;
+        rep.histories.set(prevKey, previousHistory);
+      }
+    }
+    const model = reportPageModel({
+      prefs,
+      history,
+      previousHistory,
+      range: resolvedRange,
+      previous: previousWindow,
+      now,
+      loading: false,
+      error: "",
+    });
+    rep.cache.set(key, model);
+    rep.key = key;
+    rep.range = resolvedRange;
+    rep.loading = false;
+    rep.error = "";
+    rep.inflightKey = null;
+    rep.view = model;
+    const animate = rep.pendingAnimate;
+    const from = rep.morphFrom;
+    rep.pendingAnimate = false;
+    rep.morphFrom = null;
+    paintReport({ animate, from });
+  } catch (err) {
+    if (rep !== state.report || seq !== rep.seq) return;
+    const failedRange = rep.range || requestRange;
+    rep.key = key;
+    rep.loading = false;
+    rep.inflightKey = null;
+    rep.error = err instanceof Error ? err.message : String(err);
+    rep.view = reportPageModel({ prefs, range: failedRange, now, loading: false, error: rep.error });
+    rep.pendingAnimate = false;
+    rep.morphFrom = null;
+    paintReport();
+  }
+}
+
+function ensureReport({ force = false, animate = false, from = null } = {}) {
+  const rep = state.report;
+  if (!state.project || !state.board) return;
+  const prefs = rep.prefs;
+  const key = reportModelKey(prefs);
+  if (!force) {
+    const cached = rep.cache.get(key);
+    if (cached) {
+      rep.key = key;
+      rep.range = cached.range;
+      rep.loading = false;
+      rep.error = "";
+      rep.inflightKey = null;
+      rep.view = cached;
+      const morph = animate || rep.pendingAnimate;
+      const fromGeometry = animate ? from || captureReportGeometry($("report-tab")) : rep.morphFrom;
+      rep.pendingAnimate = false;
+      rep.morphFrom = null;
+      paintReport({ animate: morph, from: fromGeometry });
+      return;
+    }
+  }
+  if (!force && rep.loading && rep.inflightKey === key) {
+    if (animate) {
+      rep.pendingAnimate = true;
+      rep.morphFrom = from || captureReportGeometry($("report-tab"));
+    }
+    paintReport();
+    return;
+  }
+  const seq = ++rep.seq;
+  const retry = force && rep.error && rep.lastRequest && rep.lastRequest.key === key;
+  const now = retry ? rep.lastRequest.now : Date.now();
+  const requestRange = retry ? rep.lastRequest.requestRange : reportRequestRange(prefs, now);
+  rep.lastRequest = { key, now, requestRange };
+  if (animate) {
+    rep.pendingAnimate = true;
+    rep.morphFrom = from || captureReportGeometry($("report-tab"));
+  }
+  rep.key = key;
+  rep.range = requestRange;
+  rep.loading = true;
+  rep.error = "";
+  rep.inflightKey = key;
+  rep.view = reportPageModel({ prefs, range: requestRange, now, loading: true });
+  paintReport();
+  void loadReportModel(rep, seq, key, prefs, now, requestRange, force);
+}
+
+function renderReportTab(opts = {}) {
+  ensureReport(opts);
+}
+
+function openReportTab() {
+  state.panel.open = true;
+  syncPanelChrome();
+  activateTab(REPORT_ID);
+}
+
+function setReportPrefs(next, opts = {}) {
+  if (!state.project) return;
+  state.report.prefs = saveReportPrefs(localStorage, state.project, next);
+  if (state.activeTab === REPORT_ID) renderReportTab({ animate: true, ...opts });
+}
+
+// Report chart hover/focus: main only locates the index and positions the charts.js tooltip.
+function reportColourMap(columns) {
+  const groups = new Map();
+  for (const col of columns || []) {
+    const key = col.action ?? "other";
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(col);
+  }
+  const map = new Map();
+  for (const group of groups.values()) {
+    group.forEach((col, i) => map.set(col.id, seriesColour(col.action, i, group.length)));
+  }
+  return map;
+}
+
+function reportTooltipAt(plot, clientX, clientY) {
+  const model = state.report.view;
+  const chartEl = plot.closest ? plot.closest(".report-chart") : null;
+  const chart = chartEl?.dataset?.chart;
+  if (!model || !chart) {
+    hideReportTooltip();
+    return;
+  }
+  const rect = plot.getBoundingClientRect ? plot.getBoundingClientRect() : null;
+  if (!rect || !rect.width) {
+    hideReportTooltip();
+    return;
+  }
+  const viewX = ((clientX - rect.left) / rect.width) * 640;
+  const localX = Math.max(0, Math.min(500, viewX - 44));
+  const el = $("report-tab");
+  const box = el.getBoundingClientRect ? el.getBoundingClientRect() : { left: 0, top: 0 };
+  let title = "";
+  let rows = [];
+  const height = 168;
+  if (chart === "cfd") {
+    const cfd = model.cfd;
+    const days = cfd?.days || [];
+    if (!days.length) {
+      hideReportTooltip();
+      return;
+    }
+    const index = Math.max(0, Math.min(days.length - 1, Math.round((localX / 500) * (days.length - 1))));
+    title = days[index];
+    const colours = reportColourMap(cfd.columns);
+    rows = (cfd.columns || []).map((col) => ({
+      name: col.label,
+      value: String((col.values || [])[index] ?? 0),
+      colour: colours.get(col.id),
+    }));
+  } else {
+    const series = model.throughput;
+    const buckets = series?.buckets || [];
+    if (!buckets.length) {
+      hideReportTooltip();
+      return;
+    }
+    const index = Math.max(0, Math.min(buckets.length - 1, Math.round((localX / 500) * (buckets.length - 1))));
+    title = buckets[index].label;
+    rows = [
+      { name: "Cards closed", value: String(buckets[index].count ?? 0), colour: "var(--moss)" },
+    ];
+  }
+  let anchor = el.querySelector(".report-tooltip-anchor");
+  if (!anchor) {
+    anchor = document.createElement("div");
+    anchor.className = "report-tooltip-anchor";
+    el.appendChild(anchor);
+  }
+  anchor.innerHTML = tooltipHTML({
+    x: clientX - box.left + (el.scrollLeft || 0) + 12,
+    y: clientY - box.top + (el.scrollTop || 0) + 12,
+    title,
+    rows,
+  });
+  let layer = plot.querySelector(".report-crosshair-layer");
+  if (!layer && plot.appendChild) {
+    layer = document.createElementNS("http://www.w3.org/2000/svg", "g");
+    layer.setAttribute("class", "report-crosshair-layer");
+    layer.setAttribute("transform", "translate(44 16)");
+    plot.appendChild(layer);
+  }
+  if (layer) layer.innerHTML = crosshairHTML(localX, { height });
+}
+
+function hideReportTooltip() {
+  const el = $("report-tab");
+  if (!el) return;
+  const anchor = el.querySelector(".report-tooltip-anchor");
+  if (anchor) anchor.remove();
+  for (const layer of el.querySelectorAll(".report-crosshair-layer")) layer.remove();
+}
+
+$("report-tab").addEventListener("click", (e) => {
+  const retry = e.target.closest("[data-action='report-retry']");
+  if (retry) {
+    ensureReport({ force: true });
+    return;
+  }
+  const option = e.target.closest(".chart-range-option[data-range]");
+  if (option) {
+    const range = option.dataset.range;
+    if (state.report.prefs.range === range) return;
+    setReportPrefs({ ...state.report.prefs, range });
+    return;
+  }
+  const compare = e.target.closest(".chart-range-compare");
+  if (compare) {
+    setReportPrefs({ ...state.report.prefs, compare: !state.report.prefs.compare });
+  }
+});
+
+function onReportCustomInput(e) {
+  const input = e.target.closest ? e.target.closest("[data-report-custom]") : null;
+  if (!input) return;
+  const which = input.dataset.reportCustom;
+  const current = state.report.prefs;
+  const range = state.report.view?.range || rangeFor(current, Date.now(), localCalendar);
+  const base = current.custom || {
+    from: localCalendar.dayKey(range.from),
+    to: localCalendar.dayKey(localCalendar.addDays(range.to, -1)),
+  };
+  setReportPrefs({ ...current, range: "custom", custom: { ...base, [which]: input.value } });
+}
+
+$("report-tab").addEventListener("input", onReportCustomInput);
+$("report-tab").addEventListener("change", onReportCustomInput);
+$("report-tab").addEventListener("pointermove", (e) => {
+  const plot = e.target.closest ? e.target.closest(".chart-plot") : null;
+  if (plot) reportTooltipAt(plot, e.clientX, e.clientY);
+  else hideReportTooltip();
+});
+$("report-tab").addEventListener("pointerleave", hideReportTooltip);
+$("report-tab").addEventListener("mouseleave", hideReportTooltip);
+$("report-tab").addEventListener("focusin", (e) => {
+  const plot = e.target.closest ? e.target.closest(".chart-plot") : null;
+  if (!plot) return;
+  const rect = plot.getBoundingClientRect ? plot.getBoundingClientRect() : null;
+  if (rect && rect.width) reportTooltipAt(plot, rect.right - 52, rect.top + 32);
+});
+$("report-tab").addEventListener("focusout", hideReportTooltip);
 
 async function openFilesTab() {
   state.panel.open = true;
@@ -1666,6 +2073,7 @@ $("tabstrip").addEventListener("click", async (e) => {
   if (kind === "chat") focusChat();
   else if (kind === "closed") await openClosedTab();
   else if (kind === "files") await openFilesTab();
+  else if (kind === "report") await openReportTab();
   else if (kind === "file") await openFileTab(id);
   else if (kind === "card") await openCard(id);
 });

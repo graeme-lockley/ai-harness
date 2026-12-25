@@ -411,7 +411,7 @@ kbd { padding: 1px 6px; font: 12px ui-monospace, SFMono-Regular, Menlo, monospac
 .closed-body { flex: 1; min-height: 0; overflow: auto; padding: var(--space-3); }
 
 /* ---------- report tab ---------- */
-.report-tab-view { display: flex; flex-direction: column; height: 100%; overflow: auto; background: var(--card); }
+.report-tab-view { position: relative; display: flex; flex-direction: column; height: 100%; overflow: auto; background: var(--card); }
 .report-body { padding: var(--space-4); }
 
 /* ---------- files tab, tree, marks, changes, file tabs ---------- */
@@ -715,3 +715,9 @@ kbd { padding: 1px 6px; font: 12px ui-monospace, SFMono-Regular, Menlo, monospac
 .chart-table { border-collapse: collapse; width: 100%; font-size: 12px; font-variant-numeric: tabular-nums; }
 .chart-table th, .chart-table td { text-align: left; padding: 4px 8px 4px 0; border-bottom: 1px solid var(--hairline); }
 .chart-table caption { text-align: left; color: var(--muted); padding: 0 0 4px; }
+
+.report-tooltip-anchor {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
