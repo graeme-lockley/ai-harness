@@ -26,6 +26,7 @@ import (
 	"github.com/graeme-lockley/ai-harness/internal/httpserver"
 	"github.com/graeme-lockley/ai-harness/internal/logging"
 	"github.com/graeme-lockley/ai-harness/internal/project"
+	"github.com/graeme-lockley/ai-harness/internal/report"
 	"github.com/graeme-lockley/ai-harness/internal/runner"
 	"github.com/graeme-lockley/ai-harness/internal/runtime"
 	"github.com/graeme-lockley/ai-harness/internal/serverconfig"
@@ -171,6 +172,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 	var boards httpserver.BoardLister
 	var cardSvc httpserver.CardService
 	var runLogs httpserver.RunLogs
+	var reportSvc httpserver.Reporter
 	var sessionFiles *sessionfiles.Service
 	var agentHub *runner.Hub
 	var sessionSvc *session.Service
@@ -195,6 +197,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 		registrar = reg
 		boards = reg
 		svc := cards.New(st, reg, log)
+		reportSvc = report.New(st, reg)
 		svc.SetWorkspaces(cards.Workspaces{Agents: *agents, Dir: layout.WorkspacesDir(), RunLogs: layout.RunsDir()})
 		svc.SetServerConfig(cfg)
 		if err := svc.Requeue(ctx); err != nil {
@@ -264,6 +267,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 	if runLogs != nil {
 		srv.SetLogs(runLogs)
 	}
+	srv.SetReport(reportSvc)
 	if sessionFiles != nil {
 		srv.SetSessionFiles(sessionFiles)
 	}

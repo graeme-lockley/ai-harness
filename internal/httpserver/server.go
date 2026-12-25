@@ -55,6 +55,7 @@ type Server struct {
 	hub          *boardstream.Hub
 	agents       AgentPool
 	logs         RunLogs
+	report       Reporter
 	sessionFiles SessionFiles
 	sessions     SessionService
 	mux          *http.ServeMux
@@ -71,6 +72,7 @@ func New(snap *runtime.Snapshot, projects ProjectRegistrar, boards BoardLister, 
 	s.mux.HandleFunc("GET /health", s.handleHealth)
 	s.mux.HandleFunc("POST /projects", s.handleAddProject)
 	s.mux.HandleFunc("GET /boards", s.handleBoards)
+	s.mux.HandleFunc("GET /report", s.handleReport)
 	s.mux.HandleFunc("GET /ws/board", s.handleBoardStream)
 	s.mux.HandleFunc("POST /cards", s.handleNewCard)
 	s.mux.HandleFunc("GET /cards/{ref}", s.handleGetCard)
