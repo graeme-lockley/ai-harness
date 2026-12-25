@@ -306,6 +306,18 @@ func (e Exec) Land(ctx context.Context, dir, branch string, out io.Writer) (Land
 	return Landing{}, fmt.Errorf("push to main failed %d times: %w", LandTries, pushErr)
 }
 
+// Review returns the branch's full diff against origin/main and its commit log with stat
+// lines, for a review agent to read from disk instead of dumping them into a tool result.
+func (e Exec) Review(ctx context.Context, dir string) (diff, commits string, err error) {
+	if diff, err = runGit(ctx, e.Log, dir, "diff", "origin/main...HEAD"); err != nil {
+		return "", "", err
+	}
+	if commits, err = runGit(ctx, e.Log, dir, "log", "--stat", "--decorate=no", "origin/main..HEAD"); err != nil {
+		return "", "", err
+	}
+	return strings.TrimSpace(diff), strings.TrimSpace(commits), nil
+}
+
 // CurrentBranch reports the branch checked out in the clone at dir.
 func (e Exec) CurrentBranch(ctx context.Context, dir string) (string, error) {
 	return runGit(ctx, e.Log, dir, "symbolic-ref", "--short", "HEAD")

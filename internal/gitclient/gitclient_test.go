@@ -1396,3 +1396,48 @@ func TestReset_GitErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestReview_Branch(t *testing.T) {
+	ctx := context.Background()
+	_, dir := landing(t)
+	diff, commits, err := (Exec{}).Review(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(diff, "+card") {
+		t.Errorf("diff missing the branch's added line:\n%s", diff)
+	}
+	if !strings.Contains(commits, "card work") || !strings.Contains(commits, "CARD.md | 1 +") {
+		t.Errorf("commits missing subject or stat:\n%s", commits)
+	}
+}
+
+func TestReview_NotARepo(t *testing.T) {
+	if _, _, err := (Exec{}).Review(context.Background(), t.TempDir()); err == nil {
+		t.Fatal("expected review outside a repo to fail")
+	}
+}
+
+func TestReview_Errors(t *testing.T) {
+	ctx := context.Background()
+	_, dir := landing(t)
+	for _, tc := range []struct {
+		name string
+		fail func(args []string) bool
+	}{
+		{"diff", func(a []string) bool { return a[0] == "diff" }},
+		{"log", func(a []string) bool { return a[0] == "log" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stubGit(t, func(args []string) (bool, string, error) {
+				if tc.fail(args) {
+					return true, "", errors.New("boom")
+				}
+				return false, "", nil
+			})
+			if _, _, err := (Exec{}).Review(ctx, dir); err == nil || !strings.Contains(err.Error(), "boom") {
+				t.Errorf("err = %v, want boom", err)
+			}
+		})
+	}
+}
