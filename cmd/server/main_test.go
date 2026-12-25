@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -1028,5 +1029,88 @@ func TestExecutableDir(t *testing.T) {
 	}
 	if got := executableDir(func() (string, error) { return "", errors.New("no /proc") }); got != "" {
 		t.Errorf("dir = %q, want empty when the executable is unknown", got)
+	}
+}
+
+// commitFilesAt writes files in dir and commits them with a fixed committer and author date.
+func commitFilesAt(t *testing.T, dir string, at time.Time, subject string, files map[string]string) string {
+	t.Helper()
+	for name, body := range files {
+		testgit.Write(t, filepath.Join(dir, name), body)
+	}
+	testgit.Run(t, dir, "add", "-A")
+	cmd := exec.Command("git", "-c", "commit.gpgsign=false", "commit", "-m", subject)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(),
+		"GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=test@example.com",
+		"GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=test@example.com",
+		"GIT_AUTHOR_DATE="+at.Format(time.RFC3339), "GIT_COMMITTER_DATE="+at.Format(time.RFC3339))
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("commit %q: %v: %s", subject, err, out)
+	}
+	return strings.TrimSpace(testgit.Run(t, dir, "rev-parse", "HEAD"))
+}
+
+func TestRun_ReportIncludesInstructionMarkers(t *testing.T) {
+	root := t.TempDir()
+	work := filepath.Join(root, "work")
+	testgit.Run(t, root, "init", "-b", "main", work)
+	for name, body := range testgit.HarnessFiles {
+		testgit.Write(t, filepath.Join(work, name), body)
+	}
+	testgit.Run(t, work, "add", "-A")
+	testgit.Run(t, work, "-c", "commit.gpgsign=false", "commit", "-m", "init")
+	from := time.Date(2025, 3, 1, 12, 0, 0, 0, time.UTC)
+	to := from.Add(24 * time.Hour)
+	inside := from.Add(time.Hour)
+
+	commitFilesAt(t, work, from.Add(-time.Second), "before window", map[string]string{".ai-harness/old.yaml": "old\n"})
+	shaFrom := commitFilesAt(t, work, from, "at from", map[string]string{"AGENTS.md": "agents\n"})
+	shaInside := commitFilesAt(t, work, inside, "inside all", map[string]string{
+		"AGENTS.md": "agents2\n", ".ai-harness/marker.yaml": "marker\n",
+		".pi/skills/demo/SKILL.md": "skill\n",
+	})
+	commitFilesAt(t, work, from.Add(2*time.Hour), "unrelated", map[string]string{"docs/note.md": "note\n"})
+	commitFilesAt(t, work, to, "at to", map[string]string{"AGENTS.md": "agents3\n"})
+	commitFilesAt(t, work, to.Add(time.Second), "after window", map[string]string{".ai-harness/late.yaml": "late\n"})
+	bare := filepath.Join(root, "remote.git")
+	testgit.Run(t, root, "clone", "--bare", work, bare)
+
+	home := t.TempDir()
+	d, addrs := testDeps(map[string]string{"acme/tools": bare})
+	r := start(t, []string{"-home", home, "-repos", "https://github.com/acme/tools"}, d, addrs)
+	defer r.stop(t)
+
+	url := fmt.Sprintf("http://%s/report?project=acme/tools&board=build&from=%s&to=%s",
+		r.addr, from.Format(time.RFC3339), to.Format(time.RFC3339))
+	resp, err := http.Get(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var got api.Report
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /report = %d %+v", resp.StatusCode, got)
+	}
+	if got.MarkersError != "" {
+		t.Errorf("markers_error = %q, want empty", got.MarkersError)
+	}
+	want := []api.ReportMarker{
+		{Sha: shaFrom, At: from, Subject: "at from", Paths: []api.ReportMarkerPaths{"AGENTS.md"}},
+		{Sha: shaInside, At: inside, Subject: "inside all",
+			Paths: []api.ReportMarkerPaths{".ai-harness", ".pi/skills", "AGENTS.md"}},
+	}
+	if len(got.Markers) != len(want) {
+		t.Fatalf("markers = %+v, want %+v", got.Markers, want)
+	}
+	for i := range want {
+		g, w := got.Markers[i], want[i]
+		if g.Sha != w.Sha || !g.At.Equal(w.At) || g.Subject != w.Subject || !reflect.DeepEqual(g.Paths, w.Paths) {
+			t.Errorf("marker[%d] = %+v, want %+v", i, g, w)
+		}
 	}
 }

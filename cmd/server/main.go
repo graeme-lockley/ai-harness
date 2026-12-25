@@ -40,11 +40,12 @@ import (
 var osExit = os.Exit
 
 // git is what the server needs from git: the executor's workspace operations plus the pull the
-// registry does on definition clones. It does not embed gitclient.Git, which would declare
-// Clone a second time.
+// registry does on definition clones and the history read the report service does. It does not
+// embed gitclient.Git, which would declare Clone a second time.
 type git interface {
 	execute.Git
 	Pull(ctx context.Context, dir string) (from, to string, err error)
+	CommitsTouching(ctx context.Context, dir string, from, to time.Time, paths ...string) ([]gitclient.PathCommit, error)
 }
 
 // deps are the host seams run needs; tests replace them.
@@ -197,7 +198,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 		registrar = reg
 		boards = reg
 		svc := cards.New(st, reg, log)
-		reportSvc = report.New(st, reg)
+		reportSvc = report.New(st, reg, reg, g, log)
 		svc.SetWorkspaces(cards.Workspaces{Agents: *agents, Dir: layout.WorkspacesDir(), RunLogs: layout.RunsDir()})
 		svc.SetServerConfig(cfg)
 		if err := svc.Requeue(ctx); err != nil {
