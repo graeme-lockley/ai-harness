@@ -209,4 +209,24 @@ func TestCodebaseMapIndexReportsDrift(t *testing.T) {
 	if !strings.Contains(joined, "Traps") {
 		t.Errorf("index report missing Traps: %s", joined)
 	}
+	const afterGo = "## Owners — Go\n\n## Contents\n\n- **Owners — Go**\n- **Owners — runner**\n- **Owners — UI**\n- **Recipes**\n- **Traps**\n- **Links**\n\n## Owners — runner\n## Owners — UI\n"
+	joined = strings.Join(codebaseMapIndexProblems(afterGo), "\n")
+	if !strings.Contains(joined, "codebase map Contents must appear before ## Owners — Go") {
+		t.Errorf("index report missing ordering problem: %s", joined)
+	}
+}
+
+// TestCodebaseMapDuplicateProblemsReportsDrift proves the duplicate guard reports both
+// a repeated owner row and an owner row that is missing entirely.
+func TestCodebaseMapDuplicateProblemsReportsDrift(t *testing.T) {
+	const synthetic = "| `api` | first |\n| `api` | second |\n"
+	joined := strings.Join(codebaseMapDuplicateProblems(synthetic), "\n")
+	for _, want := range []string{
+		"codebase map has 2 rows for api, want 1",
+		"codebase map has 0 rows for internal/execute, want 1",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("duplicate report missing %q:\n%s", want, joined)
+		}
+	}
 }
