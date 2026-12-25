@@ -460,6 +460,27 @@ func (e ReportEventKind) Valid() bool {
 	}
 }
 
+// Defines values for ReportMarkerPaths.
+const (
+	ReportMarkerPathsAGENTSMd     ReportMarkerPaths = "AGENTS.md"
+	ReportMarkerPathsDotAiHarness ReportMarkerPaths = ".ai-harness"
+	ReportMarkerPathsDotPiskills  ReportMarkerPaths = ".pi/skills"
+)
+
+// Valid indicates whether the value is a known member of the ReportMarkerPaths enum.
+func (e ReportMarkerPaths) Valid() bool {
+	switch e {
+	case ReportMarkerPathsAGENTSMd:
+		return true
+	case ReportMarkerPathsDotAiHarness:
+		return true
+	case ReportMarkerPathsDotPiskills:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for RunLogReadFormat.
 const (
 	RunLogReadFormatText       RunLogReadFormat = "text"
@@ -1391,6 +1412,12 @@ type Report struct {
 	// From RFC 3339 inclusive start of the window, echoed in UTC
 	From string `json:"from"`
 
+	// Markers Commits on `main` inside the window touching `.ai-harness`, `.pi/skills` or `AGENTS.md`, ascending by committer time then sha; always an array (`[]` when none or unreadable)
+	Markers []ReportMarker `json:"markers"`
+
+	// MarkersError Redacted error when markers could not be read; omitted on success
+	MarkersError string `json:"markers_error,omitempty"`
+
 	// To RFC 3339 exclusive end of the window, echoed in UTC
 	To string `json:"to"`
 }
@@ -1451,6 +1478,24 @@ type ReportEvent struct {
 
 // ReportEventKind defines model for ReportEvent.Kind.
 type ReportEventKind string
+
+// ReportMarker One commit on `main` inside the half-open window that touched an instruction area.
+type ReportMarker struct {
+	// At RFC 3339 UTC committer time
+	At time.Time `json:"at"`
+
+	// Paths Touched instruction areas in fixed order and deduplicated
+	Paths []ReportMarkerPaths `json:"paths"`
+
+	// Sha Full commit hash on `main`
+	Sha string `json:"sha"`
+
+	// Subject Commit subject
+	Subject string `json:"subject"`
+}
+
+// ReportMarkerPaths defines model for ReportMarker.Paths.
+type ReportMarkerPaths string
 
 // ReportRun One run of a card started inside the window, without summary, log, transcript or exit code.
 type ReportRun struct {

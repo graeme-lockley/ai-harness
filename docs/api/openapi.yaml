@@ -2128,7 +2128,7 @@ components:
     Report:
       type: object
       description: A board's card history for a half-open date window.
-      required: [from, to, columns, cards]
+      required: [from, to, columns, markers, cards]
       properties:
         from:
           type: string
@@ -2141,11 +2141,41 @@ components:
           items:
             type: string
           description: The board's currently defined column ids in declared order; always an array
+        markers:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReportMarker"
+          description: Commits on `main` inside the window touching `.ai-harness`, `.pi/skills` or `AGENTS.md`, ascending by committer time then sha; always an array (`[]` when none or unreadable)
+        markers_error:
+          type: string
+          description: Redacted error when markers could not be read; omitted on success
         cards:
           type: array
           items:
             $ref: "#/components/schemas/ReportCard"
           description: Cards included by the window; always an array
+
+    ReportMarker:
+      type: object
+      description: One commit on `main` inside the half-open window that touched an instruction area.
+      required: [sha, at, subject, paths]
+      properties:
+        sha:
+          type: string
+          description: Full commit hash on `main`
+        at:
+          type: string
+          format: date-time
+          description: RFC 3339 UTC committer time
+        subject:
+          type: string
+          description: Commit subject
+        paths:
+          type: array
+          items:
+            type: string
+            enum: [.ai-harness, .pi/skills, AGENTS.md]
+          description: Touched instruction areas in fixed order and deduplicated
 
     ReportCard:
       type: object
