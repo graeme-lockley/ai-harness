@@ -1,6 +1,7 @@
 package docsguard
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -82,6 +83,79 @@ func codebaseMapProblems(text string) []string {
 	return problems
 }
 
+// codebaseMapIndexProblems checks the Contents index and the three owner cluster
+// headings, without asserting row contents, so rows stay owned by mapOwners().
+func codebaseMapIndexProblems(text string) []string {
+	var problems []string
+	lines := strings.Split(text, "\n")
+	hasLine := func(want string) bool {
+		for _, line := range lines {
+			if line == want {
+				return true
+			}
+		}
+		return false
+	}
+	contentsAt, ownersGoAt := -1, -1
+	for i, line := range lines {
+		if line == "## Contents" && contentsAt == -1 {
+			contentsAt = i
+		}
+		if line == "## Owners — Go" && ownersGoAt == -1 {
+			ownersGoAt = i
+		}
+	}
+	var contents string
+	if contentsAt == -1 {
+		problems = append(problems, "codebase map is missing a ## Contents heading")
+	} else {
+		end := len(lines)
+		for i := contentsAt + 1; i < len(lines); i++ {
+			if strings.HasPrefix(lines[i], "## ") {
+				end = i
+				break
+			}
+		}
+		contents = strings.Join(lines[contentsAt+1:end], "\n")
+		if ownersGoAt != -1 && contentsAt > ownersGoAt {
+			problems = append(problems, "codebase map Contents must appear before ## Owners — Go")
+		}
+	}
+	for _, heading := range []string{"## Owners — Go", "## Owners — runner", "## Owners — UI"} {
+		if !hasLine(heading) {
+			problems = append(problems, "codebase map is missing heading "+heading)
+		}
+	}
+	if contentsAt != -1 {
+		for _, name := range []string{"Owners — Go", "Owners — runner", "Owners — UI", "Recipes", "Traps", "Links"} {
+			if !strings.Contains(contents, name) {
+				problems = append(problems, "codebase map Contents is missing "+name)
+			}
+		}
+	}
+	return problems
+}
+
+// codebaseMapDuplicateProblems reports any owner whose row prefix does not occur
+// exactly once, so a second copy of the owners table cannot drift.
+func codebaseMapDuplicateProblems(text string) []string {
+	var problems []string
+	lines := strings.Split(text, "\n")
+	for _, owner := range mapOwners() {
+		prefix := "| `" + owner + "` |"
+		count := 0
+		for _, line := range lines {
+			if strings.HasPrefix(line, prefix) {
+				count++
+			}
+		}
+		if count != 1 {
+			problems = append(problems, fmt.Sprintf("codebase map has %d rows for %s, want 1", count, owner))
+		}
+	}
+	return problems
+}
+
 // TestCodebaseMapCoversTheTree fails when a package or module has no row in the map, or
 // when the map names a path that is no longer in the tree.
 func TestCodebaseMapCoversTheTree(t *testing.T) {
@@ -103,5 +177,36 @@ func TestCodebaseMapReportsDrift(t *testing.T) {
 		if !strings.Contains(joined, want) {
 			t.Errorf("drift report missing %q:\n%s", want, joined)
 		}
+	}
+}
+
+// TestCodebaseMapHasContentsIndex pins the real map's Contents index, cluster
+// headings and single copy of every owner row.
+func TestCodebaseMapHasContentsIndex(t *testing.T) {
+	text := read(t, codebaseMapRel)
+	for _, p := range append(codebaseMapIndexProblems(text), codebaseMapDuplicateProblems(text)...) {
+		t.Error(p)
+	}
+}
+
+// TestCodebaseMapIndexReportsDrift proves the index guard reports a missing Contents,
+// each missing cluster heading, and a Contents body missing a section name.
+func TestCodebaseMapIndexReportsDrift(t *testing.T) {
+	const synthetic = "## Owners\n\n| `api` | what it owns |\n"
+	joined := strings.Join(codebaseMapIndexProblems(synthetic), "\n")
+	for _, want := range []string{
+		"codebase map is missing a ## Contents heading",
+		"codebase map is missing heading ## Owners — Go",
+		"codebase map is missing heading ## Owners — runner",
+		"codebase map is missing heading ## Owners — UI",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("index report missing %q:\n%s", want, joined)
+		}
+	}
+	const noTraps = "## Contents\n\n- **Owners — Go**\n- **Owners — runner**\n- **Owners — UI**\n- **Recipes**\n- **Links**\n\n## Owners — Go\n## Owners — runner\n## Owners — UI\n"
+	joined = strings.Join(codebaseMapIndexProblems(noTraps), "\n")
+	if !strings.Contains(joined, "Traps") {
+		t.Errorf("index report missing Traps: %s", joined)
 	}
 }
