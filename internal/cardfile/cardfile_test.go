@@ -64,6 +64,67 @@ func TestParse(t *testing.T) {
 	}
 }
 
+func TestParseRecoversUnquotedPRTitle(t *testing.T) {
+	const body = "\n## Scope\nbody\n"
+	cases := []struct{ name, value, want string }{
+		{"scoped", "feat(ui): open cards as tabs", "feat(ui): open cards as tabs"},
+		{"plain", "fix: stop force-push", "fix: stop force-push"},
+		{"trailing space", "fix: stop force-push  \t", "fix: stop force-push"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			data := []byte("---\npr_title: " + tc.value + "\nmeta: {1: a}\n---\n" + body)
+			orig := string(data)
+			front, gotBody, err := Parse(data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if front.Fields()["pr_title"] != tc.want {
+				t.Errorf("Fields pr_title = %#v, want %q", front.Fields()["pr_title"], tc.want)
+			}
+			if front.FieldsAs(map[string]bool{"pr_title": true})["pr_title"] != tc.want {
+				t.Errorf("FieldsAs pr_title = %#v, want %q", front.FieldsAs(map[string]bool{"pr_title": true})["pr_title"], tc.want)
+			}
+			if want := map[string]any{"1": "a"}; !reflect.DeepEqual(front.Fields()["meta"], want) {
+				t.Errorf("normalize did not run: meta = %#v", front.Fields()["meta"])
+			}
+			if gotBody != body {
+				t.Errorf("body = %q, want %q", gotBody, body)
+			}
+			if string(data) != orig {
+				t.Errorf("input mutated: %q", data)
+			}
+		})
+	}
+
+	const quoted = "feat(ui): open cards as tabs"
+	front, gotBody, err := Parse([]byte("---\npr_title: \"" + quoted + "\"\n---\nbody"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if front.Fields()["pr_title"] != quoted || front.FieldsAs(map[string]bool{"pr_title": true})["pr_title"] != quoted || gotBody != "body" {
+		t.Errorf("quoted = %#v %#v body %q", front.Fields()["pr_title"], front.FieldsAs(map[string]bool{"pr_title": true})["pr_title"], gotBody)
+	}
+}
+
+func TestParseStillRejectsOtherInvalidYAML(t *testing.T) {
+	bad := map[string]string{
+		"non-conventional pr_title":     "---\npr_title: two words: summary\n---\n",
+		"same shape under another key":  "---\nother: feat(ui): x\n---\n",
+		"conventional retry also fails": "---\npr_title: feat(ui): x\ntags: [1\n---\n",
+		"quoted plus another error":     "---\npr_title: \"feat(ui): x\"\ntags: [1\n---\n",
+		"mapping and sequence mix":      "---\na: 1\n- b\n---\n",
+	}
+	for name, data := range bad {
+		t.Run(name, func(t *testing.T) {
+			var se *SyntaxError
+			if _, _, err := Parse([]byte(data)); !errors.As(err, &se) {
+				t.Errorf("%q: err = %v, want SyntaxError", data, err)
+			}
+		})
+	}
+}
+
 func TestFieldsAs(t *testing.T) {
 	texts := []string{"18360400", "00123456", "12345e67", "12345678901234567890", "0x1f"}
 	var b strings.Builder

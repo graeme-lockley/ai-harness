@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"fmt"
 	"math"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -116,7 +117,15 @@ func Parse(data []byte) (Front, string, error) {
 	}
 	m := map[string]any{}
 	if err := yaml.Unmarshal(front, &m); err != nil {
-		return Front{}, "", &SyntaxError{Msg: err.Error()}
+		fixed, ok := recoverPRTitle(front)
+		if !ok {
+			return Front{}, "", &SyntaxError{Msg: err.Error()}
+		}
+		m = map[string]any{}
+		if retryErr := yaml.Unmarshal(fixed, &m); retryErr != nil {
+			return Front{}, "", &SyntaxError{Msg: err.Error()}
+		}
+		front = fixed
 	}
 	if m == nil {
 		m = map[string]any{}
@@ -125,6 +134,29 @@ func Parse(data []byte) (Front, string, error) {
 		m[k] = normalize(v)
 	}
 	return Front{m: m, front: front}, body, nil
+}
+
+var (
+	prTitleLine       = regexp.MustCompile(`(?m)^pr_title:[ \t]+([^\r\n]+)$`)
+	conventionalTitle = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]*(\([^()\s]+\))?: \S.*$`)
+)
+
+// recoverPRTitle quotes one accidental-YAML shape: a top-level unquoted pr_title whose value
+// is a Conventional Commits title. Every other byte is copied unchanged.
+func recoverPRTitle(front []byte) ([]byte, bool) {
+	loc := prTitleLine.FindSubmatchIndex(front)
+	if loc == nil {
+		return nil, false
+	}
+	value := strings.TrimRight(string(front[loc[2]:loc[3]]), " \t")
+	if !conventionalTitle.MatchString(value) {
+		return nil, false
+	}
+	fixed := make([]byte, 0, len(front)+len(value)+2)
+	fixed = append(fixed, front[:loc[2]]...)
+	fixed = append(fixed, strconv.Quote(value)...)
+	fixed = append(fixed, front[loc[3]:]...)
+	return fixed, true
 }
 
 // Fields returns the decoded frontmatter map. Values keep the types YAML inferred for them.
