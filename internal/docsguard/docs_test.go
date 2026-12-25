@@ -67,6 +67,25 @@ func gateIDs(t *testing.T) []string {
 	return ids
 }
 
+func TestUIUXChartsStatesTheChartLanguage(t *testing.T) {
+	text := read(t, "docs/ui-ux.md")
+	vocab := strings.Index(text, "### Fact vocabulary")
+	charts := strings.Index(text, "### Charts")
+	anatomy := strings.Index(text, "### Card anatomy (north star)")
+	if vocab < 0 || charts < 0 || anatomy < 0 || !(vocab < charts && charts < anatomy) {
+		t.Fatalf("### Charts must sit between Fact vocabulary and Card anatomy (vocab=%d charts=%d anatomy=%d)", vocab, charts, anatomy)
+	}
+	assertContains(t, "docs/ui-ux.md",
+		`Colour means pipeline: column series take agent pine, command fjord, human ochre and coordinator-only stone; no purple, no Primer blue, no rainbow categorical palette, and every colour is a CSS custom property, never a hex literal in JS.`,
+		`Each series is named directly at its right end in its own colour with collision avoidance.`,
+		`A legend row is allowed only for a stacked composition with more than five bands; a legend box is never drawn.`,
+		`The compare range is a ghost of the current series: same hue at 35% opacity, dashed 4/3 for lines, never a second hue.`,
+		`Horizontal gridlines only, at most four, --hairline 1px; no vertical gridlines.`,
+		`No outer frame, no plot background, no 3D, no gradients as decoration, no drop shadows, no default legend box.`,
+		"Each chart SVG is `role=\"img\"` with an `aria-label` summarising the finding, and a \"View as table\" toggle renders the same data as a plain table.",
+	)
+}
+
 func TestBoardReadmeListsEveryGateAndRework(t *testing.T) {
 	b := boardDef(t)
 	rel := ".ai-harness/README.md"
