@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ServerWebSocket } from "bun";
@@ -131,7 +131,7 @@ describe("runSession", () => {
     expect(delta.assistantMessageEvent.delta).toBe("line\u2028separated");
     expect(h.of("pi_stderr").map((m) => (m.payload as { line: string }).line)).toEqual(["warming up"]);
     const args = JSON.parse(readFileSync(join(dir, "args.json"), "utf8"));
-    expect(args.args).toEqual(["--mode", "rpc", "--no-session", "--approve", "--model", "litellm/deepseek-v4-flash"]);
+    expect(args.args).toEqual(["--mode", "rpc", "--no-session", "--approve", "--no-skills", "--model", "litellm/deepseek-v4-flash"]);
     expect(args.cwd).toEndWith(dir.split("/").pop()!);
     const cmds = readFileSync(join(dir, "commands.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
     expect(cmds).toEqual([{ id: "prompt", type: "prompt", message: "Do it" }]);
@@ -141,7 +141,22 @@ describe("runSession", () => {
     const { dir, exit, run } = setup("ok");
     await run({ prompt: "Do it", cwd: dir });
     expect(await exit).toBe(0);
-    expect(JSON.parse(readFileSync(join(dir, "args.json"), "utf8")).args).toEqual(["--mode", "rpc", "--no-session", "--approve"]);
+    expect(JSON.parse(readFileSync(join(dir, "args.json"), "utf8")).args).toEqual(["--mode", "rpc", "--no-session", "--approve", "--no-skills"]);
+  });
+
+  test("board Pi loads only the workspace .pi/skills directory", async () => {
+    const { h, dir, exit, run } = setup("ok");
+    mkdirSync(join(dir, ".pi", "skills", "demo"), { recursive: true });
+    writeFileSync(join(dir, ".pi", "skills", "demo", "SKILL.md"), "---\nname: demo\ndescription: demo\n---\n");
+    await run({ prompt: "Do it", cwd: dir });
+    expect(await exit).toBe(0);
+    const args = JSON.parse(readFileSync(join(dir, "args.json"), "utf8"));
+    expect(args.args).toEqual(["--mode", "rpc", "--no-session", "--approve", "--no-skills", "--skill", ".pi/skills"]);
+    expect(args.env).toEqual({
+      HOME: process.env.HOME ?? null,
+      PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR ?? null,
+    });
+    expect(resultOf(h)).toEqual({ outcome: "ok", summary: "" });
   });
 
   test("an assistant error is stuck with its message", async () => {

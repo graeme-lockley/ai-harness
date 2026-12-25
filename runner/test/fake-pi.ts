@@ -6,7 +6,17 @@ import { join } from "node:path";
 
 const mode = process.env.FAKE_PI_MODE ?? "ok";
 const dir = process.env.FAKE_PI_DIR!;
-writeFileSync(join(dir, "args.json"), JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd() }));
+writeFileSync(
+  join(dir, "args.json"),
+  JSON.stringify({
+    args: process.argv.slice(2),
+    cwd: process.cwd(),
+    env: {
+      HOME: process.env.HOME ?? null,
+      PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR ?? null,
+    },
+  }),
+);
 writeFileSync(join(dir, "pid"), String(process.pid));
 
 const out = (rec: object) => process.stdout.write(JSON.stringify(rec) + "\n");

@@ -1,6 +1,8 @@
 // One run: dial the server, start Pi on `run`, forward its output, report the result; or a
 // long-lived project session: start Pi on `session`, keep it alive until `end`.
 
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { startPi, type Pi, type SpawnPi } from "./pi";
 import { classifyOutcome } from "./outcome";
 import {
@@ -78,9 +80,11 @@ export function runSession(opts: Options): Promise<number> {
     };
 
     const start = (p: RunPayload) => {
-      // --approve trusts project .pi/skills and AGENTS.md in the card workspace (the
-      // registered project's clone). RPC cannot prompt for project trust.
-      const args = [...opts.pi, "--mode", "rpc", "--no-session", "--approve"];
+      // --approve trusts project AGENTS.md/settings in the card workspace (the registered
+      // project's clone); RPC cannot prompt for project trust. --no-skills disables Pi's skill
+      // discovery, so the workspace's .pi/skills is loaded explicitly when present.
+      const args = [...opts.pi, "--mode", "rpc", "--no-session", "--approve", "--no-skills"];
+      if (existsSync(join(p.cwd, ".pi", "skills"))) args.push("--skill", ".pi/skills");
       if (p.model) args.push("--model", p.model);
       try {
         pi = spawnPi(args, p.cwd, {
