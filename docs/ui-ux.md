@@ -853,7 +853,18 @@ the UI gate.
     full-height document frame, everything else as a download. Save uses
     the files API and refuses if the file changed on disk (Pi
     edited it); the newer version is shown. Unsaved buffers use the same
-    discard guard as card edit, including before `/reset`.
+    discard guard as card edit, including before `/reset`. Markdown in a
+    file tab resolves relative links against that file's own directory: a
+    relative file link opens or focuses the existing file tab (active or
+    background, reopening the panel if closed, never a duplicate); a file
+    plus `#fragment` link also scrolls the matching heading into view,
+    with GitHub-style slug ids on rendered headings and `-1`, `-2` suffixes
+    for duplicates; a trailing-slash directory link opens the Files tab,
+    clears any hidden filter or Changes view, expands every ancestor down
+    to that directory and scrolls its tree row into view (idempotent when
+    already expanded). External URLs, `mailto:` and hash-only links stay
+    ordinary browser links; relative targets that escape the workspace or
+    are malformed render as plain text rather than in-app links.
   - **Code views** — whole-workspace views (uncommitted changes; later
     search) as tabs.
   - **Card tabs** — one per open card, holding what the studio sheet holds
