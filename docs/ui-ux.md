@@ -970,12 +970,12 @@ The Report page is a pinned project-panel tab beside Chat, Closed and Files: it 
 closed, and the board stays visible beside the panel. Its layout runs top to bottom: range
 and **Compare with previous period** controls (the 7d, 30d, 90d, All and Custom local-date
 range is persisted per project), the headline strip with four fixed figures (Throughput
-computed, p50 delivery time, retries per card and rework rate — the latter two filled with
-their current value and a delta against the previous period, or `n = N` when the comparison
-is suppressed), **Cumulative flow** with its finding title, direct band labels and
-per-column occupancy, **Throughput** as day or week bars with its own `n` and, when
-comparing, the previous period's `n`, and **Retries by column**. A failed fetch renders
-inline with Retry keeping the last range.
+computed, p50 delivery time, retries per card and rework rate — p50 delivery time, retries
+per card and rework rate filled with their current value and a delta against the previous
+period, or `n = N` when the comparison is suppressed), **Cumulative flow** with its finding
+title, direct band labels and per-column occupancy, **Throughput** as day or week bars with
+its own `n` and, when comparing, the previous period's `n`, **Retries by column**, and
+**Cycle time**. A failed fetch renders inline with Retry keeping the last range.
 
 **Retries by column** is a regular grid of small multiples, one per column, sharing one y
 scale. Each mini chart is titled with its column display name and finding sentence (also
@@ -991,6 +991,25 @@ charts still render. When compare is on, the compare strip lists each column's c
 previous rates with both `n` and shows a ratio only when both sides have at least five
 cards. When the selected range starts before 2026-12-23 the section shows the quiet
 approximation footnote "Before 2026-12-23 gateway failures were recorded as agent stuck."
+
+**Cycle time** follows the retries section and has two clocks, Lead and Delivery,
+switched by the section's toggle; it measures wall-clock time only (no business days or
+working hours, with UTC day boundaries for the range). **Percentiles** is a large-figure row
+for p50, p85 and p95, never a table: nearest-rank over the closed cards in the range, with
+each figure's `n` and the compare range's `n` beneath it, showing the before range and its
+delta (or `n = N` suppression when either side has no closed cards or fewer than five).
+Lead time runs from the `draft` → entry `ready` transition to `closed`; delivery time runs
+from the first passing `answer` in `release` (falling back to the first `release → deps`
+transition) to `closed`. Open cards are excluded and `n` counts closed cards only; an empty
+range renders "no closed cards" instead of NaN. **Where the time went** is one stacked
+horizontal bar per column in board order, the median per card for each closed card that
+visited the column, split into queueing (`ready`/`published`), working (`doing`, agent or
+command), gates, publish (`done`) and waiting on a human (`release`, any `awaiting`
+sub-column), with the compare range as a ghost and direct labels. **Scatter** places one
+point per card closed in the range — x is its UTC close date, y its cycle time on the
+selected clock, colour its `estimate` (s, m, l or unknown) and size its retries — with
+labelled p50 and p85 dashed reference lines; clicking a point opens that card's tab. Each
+chart carries its finding `aria-label` and a "View as table" disclosure.
 
 Every visual rule for this page — palette, marks, ghost compare, direct labels, gridlines,
 small-n and empty states, formatters, interaction, motion and accessibility — is the
