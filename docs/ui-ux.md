@@ -844,8 +844,12 @@ The pool is the heartbeat. It is a presence strip, not a GitHub label row.
 
 - N seats in the header, ~28×28, hairline. Free seats are empty paper.
 - Held seats show: pine breath, tabular elapsed, and on hover (or always
-  if N ≤ 4) the card title truncated. Click opens the card as a tab in the
-  project panel (today: the studio sheet) on the live log.
+  if N ≤ 4) the card title truncated. Hover or keyboard focus opens the
+  single-card detail tooltip with the card title, short id, project/board,
+  column/sub-column position, Pi status, current step, run elapsed and
+  ordered column stages with durations, live and rework markers; there is no
+  native `title`. Click still opens the card as a tab in the project panel
+  (today: the studio sheet) on the live log.
 - The **session seat** (when Pi is live) sits beside the pool, visually
   distinct (not numbered with N; `sparkles` icon). Clicking it opens the panel on Chat. When
   the panel is closed, the session mark in the header carries the same
@@ -1475,9 +1479,30 @@ Out of scope for this document to land; constraints for whoever does:
   real pool change and a `#pool-notice` span that fades resize failures
   inline (`ui/src/notice.js`) instead of `prompt()` / `alert()`. Held
   seats widen to show the truncated title and column when the pool is
-  four or fewer; otherwise the title stays in the tooltip and below 900px
-  the seats collapse to a `held / slots` count. A held card that is not on
-  the selected board's snapshot falls back to its short id.
+  four or fewer; otherwise the title stays in the hover/focus detail and
+  below 900px the seats collapse to a `held / slots` count. A held card
+  that is not on the selected board's snapshot falls back to its short id.
+- **Agent seat hover detail shipped.** `ui/src/seathover.js` owns the pure
+  model and markup (`hoverRange`, `selectCardHistory`, `columnStages`,
+  `cardStep`, `seatDetailHTML`) with an explicit clock, no DOM, fetch or
+  storage, and escaped card/report strings. `html.js` gives held seats
+  `data-slot`, an aria-label without the UUID and no native `title`, and
+  stamps live `.elapsed` spans with `data-started-at` from the index run.
+  `main.js` keeps the coverage-exempt wiring: delegated mouse/focus entry on
+  `#agents`, lazy `GET /cards/{id}` then `GET /report` with a 15-second cache
+  and in-flight dedupe, cache invalidation and in-place refresh on board and
+  agents snapshots, focus restoration across `#agents` repaints, a one-second
+  in-place elapsed and popover update, placement through `columninfo.js`
+  `infoRect`, and dismissal on pointer leave/blur, outside pointerdown,
+  Escape before report close (keeping focus), seat click/removal and
+  column-info open. Hover/focus never fetches `/runs` or `/logs`, never opens
+  a card or tab and never writes storage. Tests: `seathover.test.ts` pins the
+  pure stages, fallback, escaping and states; `html.test.ts` pins the seat
+  attributes and elapsed stamp; `style.test.ts` pins the overlay surface,
+  tabular timings, ochre rework badge and placement outside `#board-shell`;
+  and `main.test.ts` drives lazy fetch, request scope, keyboard parity,
+  caching/dedupe, dismissal, in-place ticking, snapshot invalidation, focus
+  preservation, both failure degradations and seat click.
 - **100% UI coverage holds.** `ui/test/style.test.ts` asserts the token
   palette, the no-raw-colour scan, the canvas header, the self-hosted font
   and the retargeted rails/spacing decisions; `card.test.ts` exercises the
