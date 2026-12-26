@@ -1412,9 +1412,9 @@ is a distinct record from `logs/server.log`. The updater stops only the exact se
 it was given (SIGTERM, then SIGKILL after a grace period; never matching process names), waits for
 both ports to be free, runs `git pull --ff-only` and `scripts/build.sh` in the source checkout,
 starts `harness-server` with its original argv and environment and then `harness-ui` with its
-saved environment (overriding `PORT` and `HARNESS_ADDR`), and waits for each to accept
-connections. It is a one-shot maintainer, not a second server: it never opens the store or serves
-the API.
+saved environment (overriding `PORT` and `HARNESS_ADDR`), and dials each listen address until
+it accepts connections (a bind check would mean the fresh process is not listening yet). It is a
+one-shot maintainer, not a second server: it never opens the store or serves the API.
 
 If a precondition fails, the request is refused with `409` (`restart_unavailable` or
 `restart_in_progress`) and the running harness is untouched; a spawn failure is `500`

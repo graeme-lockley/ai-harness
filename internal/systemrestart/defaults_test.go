@@ -34,19 +34,29 @@ func TestDefaults(t *testing.T) {
 		t.Fatal("defaultSignal to impossible pid succeeded")
 	}
 
-	ln, err := defaultListen("tcp", "127.0.0.1:0")
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		t.Fatalf("defaultListen: %v", err)
+		t.Fatalf("net.Listen: %v", err)
 	}
 	addr := ln.Addr().String()
 	if defaultPortFree(addr) {
 		t.Fatalf("defaultPortFree(%q) = true while listener is open", addr)
+	}
+	conn, err := defaultDial("tcp", addr)
+	if err != nil {
+		t.Fatalf("defaultDial while listener is open: %v", err)
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatalf("dial conn Close: %v", err)
 	}
 	if err := ln.Close(); err != nil {
 		t.Fatalf("listener Close: %v", err)
 	}
 	if !defaultPortFree(addr) {
 		t.Fatalf("defaultPortFree(%q) = false after close", addr)
+	}
+	if _, err := defaultDial("tcp", addr); err == nil {
+		t.Fatalf("defaultDial(%q) succeeded after listener closed", addr)
 	}
 
 	out, err := defaultRunCommand(t.TempDir(), "sh", "-c", "printf hi")
@@ -92,17 +102,4 @@ func TestDefaults(t *testing.T) {
 		t.Fatal("defaultStart succeeded for missing executable")
 	}
 	defaultRelease(&os.Process{})
-
-	sl := &stubListener{}
-	if _, err := sl.Accept(); err == nil {
-		t.Fatal("stubListener.Accept succeeded")
-	}
-	if sl.Addr().Network() != "tcp" || sl.Addr().String() != "stub" {
-		t.Fatalf("stubListener.Addr = %+v", sl.Addr())
-	}
-	if err := sl.Close(); err != nil || !sl.closed {
-		t.Fatalf("stubListener.Close = %v closed=%v", err, sl.closed)
-	}
-
-	var _ net.Listener = sl
 }

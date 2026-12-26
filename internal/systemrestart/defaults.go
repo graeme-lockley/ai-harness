@@ -38,8 +38,8 @@ func defaultPortFree(addr string) bool {
 	return true
 }
 
-func defaultListen(network, address string) (net.Listener, error) {
-	return net.Listen(network, address)
+func defaultDial(network, address string) (net.Conn, error) {
+	return net.DialTimeout(network, address, dialTimeout)
 }
 
 func defaultRunCommand(dir string, name string, args ...string) (string, error) {

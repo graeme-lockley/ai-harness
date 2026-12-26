@@ -66,8 +66,9 @@ from the validated handshake headers. It signals those PIDs (`SIGTERM`, then `SI
 grace period) and waits for them to die; it never matches process names. It then waits until both
 the server listener and the UI's loopback address can be bound again, runs `git pull --ff-only`
 and `scripts/build.sh` in the source checkout, starts the server executable with the saved argv
-and environment in its own session, waits for its listener, starts `bin/harness-ui` with the
-saved environment plus the saved UI `PORT` and `HARNESS_ADDR`, and waits for the UI address. Any
+and environment in its own session, probes its listen address with a TCP dial until it accepts
+connections, starts `bin/harness-ui` with the saved environment plus the saved UI `PORT` and
+`HARNESS_ADDR`, and probes the UI address until it accepts connections. Any
 failure stops the fresh processes it started and records the reason in `logs/restart.log`.
 
 A request is accepted only from a source checkout (`<root>/bin/harness-server` with `.git`,

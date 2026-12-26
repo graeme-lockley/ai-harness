@@ -29,13 +29,18 @@ type stubAddr string
 func (a stubAddr) Network() string { return "tcp" }
 func (a stubAddr) String() string  { return string(a) }
 
-type stubListener struct {
+type stubConn struct {
 	closed bool
 }
 
-func (l *stubListener) Accept() (net.Conn, error) { return nil, errors.New("stub accept") }
-func (l *stubListener) Close() error              { l.closed = true; return nil }
-func (l *stubListener) Addr() net.Addr            { return stubAddr("stub") }
+func (c *stubConn) Read([]byte) (int, error)         { return 0, errors.New("stub read") }
+func (c *stubConn) Write(b []byte) (int, error)      { return len(b), nil }
+func (c *stubConn) Close() error                     { c.closed = true; return nil }
+func (c *stubConn) LocalAddr() net.Addr              { return stubAddr("local") }
+func (c *stubConn) RemoteAddr() net.Addr             { return stubAddr("remote") }
+func (c *stubConn) SetDeadline(time.Time) error      { return nil }
+func (c *stubConn) SetReadDeadline(time.Time) error  { return nil }
+func (c *stubConn) SetWriteDeadline(time.Time) error { return nil }
 
 type signalCall struct {
 	pid int
@@ -59,13 +64,13 @@ type updaterRig struct {
 	signals       []signalCall
 	alive         map[int]bool
 	portFreeCalls []string
-	listenCalls   []string
+	dialCalls     []string
 	commands      []commandCall
 	starts        []*exec.Cmd
 	exits         map[int]chan struct{}
 
 	startFn      func(*exec.Cmd) (StartedProcess, error)
-	listenFn     func(string, string) (net.Listener, error)
+	dialFn       func(string, string) (net.Conn, error)
 	portFreeFn   func(string) bool
 	runCommandFn func(string, string, ...string) (string, error)
 	openLogFn    func(string) (*os.File, error)
@@ -110,12 +115,12 @@ func newUpdaterRig(t *testing.T) *updaterRig {
 			}
 			return true
 		},
-		Listen: func(network, addr string) (net.Listener, error) {
-			r.listenCalls = append(r.listenCalls, addr)
-			if r.listenFn != nil {
-				return r.listenFn(network, addr)
+		Dial: func(network, addr string) (net.Conn, error) {
+			r.dialCalls = append(r.dialCalls, addr)
+			if r.dialFn != nil {
+				return r.dialFn(network, addr)
 			}
-			return &stubListener{}, nil
+			return &stubConn{}, nil
 		},
 		RunCommand: func(dir, name string, args ...string) (string, error) {
 			r.commands = append(r.commands, commandCall{dir: dir, name: name, args: append([]string(nil), args...)})
@@ -392,7 +397,7 @@ func TestUpdater_ServerStartFailureStopsFreshServerAndNeverStartsUI(t *testing.T
 	})
 	t.Run("listen timeout stops fresh server", func(t *testing.T) {
 		r := newUpdaterRig(t)
-		r.listenFn = func(string, string) (net.Listener, error) {
+		r.dialFn = func(string, string) (net.Conn, error) {
 			return nil, errors.New("not listening")
 		}
 		r.startFn = func(cmd *exec.Cmd) (StartedProcess, error) {
@@ -416,6 +421,43 @@ func TestUpdater_ServerStartFailureStopsFreshServerAndNeverStartsUI(t *testing.T
 		}
 		if !strings.Contains(r.readLog(), "timed out waiting for") {
 			t.Fatalf("log missing listen timeout:\n%s", r.readLog())
+		}
+	})
+	t.Run("real dial timeout sees a free port as not listening", func(t *testing.T) {
+		probe, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("net.Listen: %v", err)
+		}
+		addr := probe.Addr().String()
+		if err := probe.Close(); err != nil {
+			t.Fatalf("probe.Close: %v", err)
+		}
+		r := newUpdaterRig(t)
+		r.spec.Listen = addr
+		r.deps.Dial = DefaultUpdaterDeps().Dial
+		r.startFn = func(cmd *exec.Cmd) (StartedProcess, error) {
+			return r.startFresh(), nil
+		}
+		if code := Run(r.spec, r.deps); code != 1 {
+			t.Fatalf("Run code = %d, want 1", code)
+		}
+		if len(r.starts) != 1 {
+			t.Fatalf("starts = %d, want 1 (server only, never UI)", len(r.starts))
+		}
+		if len(r.starts) == 2 && r.starts[1].Path == filepath.Join(r.spec.Root, "bin", "harness-ui") {
+			t.Fatalf("UI started after failed fresh server: %+v", r.starts)
+		}
+		found := false
+		for _, s := range r.signals {
+			if s.pid == 1001 && s.sig == syscall.SIGTERM {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("fresh server 1001 was not stopped: %+v", r.signals)
+		}
+		if !strings.Contains(r.readLog(), "timed out waiting for "+addr) {
+			t.Fatalf("log missing real dial timeout:\n%s", r.readLog())
 		}
 	})
 	t.Run("early exit stops fresh server", func(t *testing.T) {
@@ -469,11 +511,11 @@ func TestUpdater_UIStartFailureStopsFreshUIAndServer(t *testing.T) {
 	})
 	t.Run("UI listen timeout stops fresh UI and server", func(t *testing.T) {
 		r := newUpdaterRig(t)
-		r.listenFn = func(network, addr string) (net.Listener, error) {
+		r.dialFn = func(network, addr string) (net.Conn, error) {
 			if addr == uiAddr(r.spec.UIPort) {
 				return nil, errors.New("ui not listening")
 			}
-			return &stubListener{}, nil
+			return &stubConn{}, nil
 		}
 		if code := Run(r.spec, r.deps); code != 1 {
 			t.Fatalf("Run code = %d, want 1", code)
@@ -496,11 +538,11 @@ func TestUpdater_UIStartFailureStopsFreshUIAndServer(t *testing.T) {
 	})
 	t.Run("cleanup failure is logged", func(t *testing.T) {
 		r := newUpdaterRig(t)
-		r.listenFn = func(network, addr string) (net.Listener, error) {
+		r.dialFn = func(network, addr string) (net.Conn, error) {
 			if addr == uiAddr(r.spec.UIPort) {
 				return nil, errors.New("ui not listening")
 			}
-			return &stubListener{}, nil
+			return &stubConn{}, nil
 		}
 		r.deps.Signal = func(pid int, sig syscall.Signal) error {
 			r.signals = append(r.signals, signalCall{pid: pid, sig: sig})
@@ -568,12 +610,34 @@ func TestUpdater_StartsServerWithOriginalArgsAndUIWithSavedEnv(t *testing.T) {
 	if r.commands[1].dir != r.spec.Root || r.commands[1].name != wantBuild || len(r.commands[1].args) != 0 {
 		t.Fatalf("build command = %+v", r.commands[1])
 	}
-	wantListens := []string{r.spec.Listen, uiAddr(r.spec.UIPort)}
-	if !reflect.DeepEqual(r.listenCalls, wantListens) {
-		t.Fatalf("listen calls = %v, want %v", r.listenCalls, wantListens)
+	wantDials := []string{r.spec.Listen, uiAddr(r.spec.UIPort)}
+	if !reflect.DeepEqual(r.dialCalls, wantDials) {
+		t.Fatalf("dial calls = %v, want %v", r.dialCalls, wantDials)
 	}
 	if !strings.Contains(r.readLog(), "restart complete") {
 		t.Fatalf("log missing completion:\n%s", r.readLog())
+	}
+}
+
+func TestWaitListen_RealDialRequiresAcceptingListener(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("net.Listen: %v", err)
+	}
+	addr := ln.Addr().String()
+	clock := &fakeClock{now: fixedNow}
+	d := DefaultUpdaterDeps()
+	d.Now = clock.Now
+	d.Sleep = clock.Sleep
+	proc := StartedProcess{PID: 123, Exited: make(chan struct{})}
+	if err := waitListen(addr, proc, fixedNow.Add(time.Second), d); err != nil {
+		t.Fatalf("waitListen with live listener: %v", err)
+	}
+	if err := ln.Close(); err != nil {
+		t.Fatalf("listener Close: %v", err)
+	}
+	if err := waitListen(addr, proc, fixedNow.Add(time.Second), d); err == nil {
+		t.Fatal("waitListen succeeded after the listener closed")
 	}
 }
 

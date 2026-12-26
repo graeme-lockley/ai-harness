@@ -52,7 +52,7 @@ Use `rg` to find a row instead of reading the whole file.
 | `internal/sessionfiles` | File-shaped session workspace operations: tree, text/raw reads, atomic writes, status and unified diff | `New`, `(*Service).Tree`, `Read`, `Open`, `Write`, `Status`, `Diff` | fake `Workspaces` over temp dirs, `internal/testgit` repos | every path goes through `Workspaces.Resolve`/`Path`; content and diffs cap at 1 MiB; writes refuse symlinks, `.git` and stale versions |
 | `internal/sessionws` | Persistent per-project session workspace: the clone, its status, reset and path confinement | `New`, `(*Manager).Ensure`, `(*Session).Dir`, `Status`, `Reset`, `Resolve` | stub `Projects`/`Git`, `internal/testgit` bare repos | clone lives at `workspaces/<owner>/<repo>/session` and is never a `workspaces` pool row |
 | `internal/store` | Harness SQLite store: open, migrate (goose), `Mutate`, `Seq` | `Open`, `(*Store).Mutate`, `Seq`, `DB`, `Migrated` | temp SQLite files; migration up/down tests | migrations live in `internal/store/migrations` and are embedded via `//go:embed` |
-| `internal/systemrestart` | Validates restart handshakes against the source checkout, serialises requests, writes the 0600 handoff spec and runs the detached updater (stop exact PIDs, wait for ports, pull, build, start server and UI, clean up fresh children) | `Plan`, `NewService`, `(*Service).Accept`, `LoadSpec`, `Run`, `DefaultUpdaterDeps` | temp source fixtures, injected plan/process/command/clock/port/signal seams | only accepts `<root>/bin/harness-server`; hidden `__restart-updater` mode; updater logs redacted timestamped lines to `logs/restart.log` without spec path or server argv; refuses while a request is in progress |
+| `internal/systemrestart` | Validates restart handshakes against the source checkout, serialises requests, writes the 0600 handoff spec and runs the detached updater (stop exact PIDs, wait for ports free, pull, build, start server and UI and dial each address until it accepts, clean up fresh children) | `Plan`, `NewService`, `(*Service).Accept`, `LoadSpec`, `Run`, `DefaultUpdaterDeps` | temp source fixtures, injected plan/process/command/clock/port-free/dial/signal seams | only accepts `<root>/bin/harness-server`; hidden `__restart-updater` mode; updater logs redacted timestamped lines to `logs/restart.log` without spec path or server argv; readiness after start is a TCP dial, never a bind check; refuses while a request is in progress |
 | `internal/syshome` | Resolves `$SYSTEM_HOME` and its directory layout, including `logs/restart.log` | `Resolve`, `Ensure`, `Layout` accessors (`ServerLog`, `RestartLog`) | pure `getenv` injection, temp dirs | no host env reads inside: inject `getenv`; restart log is distinct from `server.log` |
 | `internal/template` | Parses and validates card templates under `.ai-harness/templates` | `Parse`, `LoadDir`, `Template.FieldOrder`, `Template.TextFields` | YAML/markdown text tests, this repo's templates | templates declare sections, fields and checklists |
 | `internal/testgit` | Builds local bare git repos and commits for tests | `Bare`, `Commit`, `Write`, `Run` | self-tests with failing `testing.TB` fake | test-only; production code never imports it |
@@ -139,8 +139,8 @@ Use `rg` to find a row instead of reading the whole file.
 ### Change the restart planner, updater or hidden mode
 1. `internal/systemrestart` owns preconditions (`Plan`), serialisation, spec, log and spawn
    (`Service.Accept`) and the detached updater (`LoadSpec`, `Run`, `DefaultUpdaterDeps`); keep
-   process, filesystem, clock, port and signal seams injected and tested with temp directories
-   and stubs, never real processes.
+   process, filesystem, clock, port-free, dial and signal seams injected and tested with temp
+   directories and stubs, never real processes.
 2. The hidden `__restart-updater <spec>` mode is dispatched before flag parsing in `cmd/server`
    and must stay out of ordinary help/flags; the handoff spec under `$SYSTEM_HOME/logs/` is
    0600 and removed by `LoadSpec` (or on spawn failure).
@@ -187,8 +187,9 @@ Use `rg` to find a row instead of reading the whole file.
   belongs in tested modules (`ui/handler.ts`, `ui/guard.ts`, `ui/src/api.js`, …).
 - **Hidden updater mode.** `harness-server __restart-updater <spec-path>` runs before flag
   parsing; the updater is one-shot and never a second server. It targets only the exact server
-  and UI PIDs from the spec (never process names), waits for both ports, pulls, builds, starts
-  each detached child and cleans up fresh children on failure.
+  and UI PIDs from the spec (never process names), waits for both ports to be free, pulls,
+  builds, starts each detached child, dials its address until it accepts connections and cleans
+  up fresh children on failure.
 - **Restart log is separate.** `internal/syshome` `RestartLog()` is
   `$SYSTEM_HOME/logs/restart.log`, distinct from `logs/server.log`; the detached updater appends
   timestamped redacted lines there, never server argv, environment, the spec path or credentials.

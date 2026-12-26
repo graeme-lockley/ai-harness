@@ -21,6 +21,7 @@ const (
 	stopGrace       = 3 * time.Second
 	portFreeTimeout = 10 * time.Second
 	startTimeout    = 10 * time.Second
+	dialTimeout     = time.Second
 	pollInterval    = 100 * time.Millisecond
 )
 
@@ -35,7 +36,7 @@ type UpdaterDeps struct {
 	Signal     func(int, syscall.Signal) error
 	Alive      func(int) bool
 	PortFree   func(string) bool
-	Listen     func(string, string) (net.Listener, error)
+	Dial       func(string, string) (net.Conn, error)
 	RunCommand func(dir string, name string, args ...string) (string, error)
 	Start      func(*exec.Cmd) (StartedProcess, error)
 	OpenLog    func(string) (*os.File, error)
@@ -49,7 +50,7 @@ func DefaultUpdaterDeps() UpdaterDeps {
 		Signal:     defaultSignal,
 		Alive:      defaultAlive,
 		PortFree:   defaultPortFree,
-		Listen:     defaultListen,
+		Dial:       defaultDial,
 		RunCommand: defaultRunCommand,
 		Start:      defaultStart,
 		OpenLog:    openLogAppend,
@@ -232,9 +233,9 @@ func waitListen(addr string, proc StartedProcess, deadline time.Time, d UpdaterD
 			return fmt.Errorf("process %d exited before %s accepted", proc.PID, addr)
 		default:
 		}
-		ln, err := d.Listen("tcp", addr)
+		conn, err := d.Dial("tcp", addr)
 		if err == nil {
-			_ = ln.Close()
+			_ = conn.Close()
 			return nil
 		}
 		if !d.Now().Before(deadline) {
