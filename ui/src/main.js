@@ -14,7 +14,7 @@ import { drawerMeta, drawerTitle, evidenceHTML, nowStrip, planHTML, tailLines } 
 import { overlayRect, threadEdges, threadsSVG } from "./threads";
 import { cardIndex, poolStep } from "./seats";
 import { elapsedText, timedRun } from "./elapsed";
-import { api, health, isStale, report as reportApi, saveCard, sessionAbort, sessionCompact, sessionModel, sessionNew, sessionReset, sessionSend, sessionStatus, wsURL } from "./api";
+import { api, health, isStale, report as reportApi, restartSystem, saveCard, sessionAbort, sessionCompact, sessionModel, sessionNew, sessionReset, sessionSend, sessionStatus, wsURL } from "./api";
 import { editView, guard, setAsk } from "./edits";
 import { confirmHTML, confirmSpec } from "./confirm";
 import { showNotice } from "./notice";
@@ -3992,6 +3992,16 @@ async function choosePaletteItem(item) {
     case "show-board":
       closePalette();
       closeReport();
+      return;
+    case "restart-harness":
+      closePalette();
+      if (!(await confirmInApp(confirmSpec("restart-harness")))) return;
+      try {
+        await restartSystem();
+        showNotice($("notice"), "Restarting the harness…");
+      } catch (err) {
+        showNotice($("notice"), err.message);
+      }
       return;
     case "quick-open":
       closePalette();

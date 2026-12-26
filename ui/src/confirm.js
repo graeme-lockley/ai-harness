@@ -26,6 +26,14 @@ export function confirmSpec(action, card) {
         confirmLabel: "Discard",
         danger: true,
       };
+    case "restart-harness":
+      return {
+        title: "Restart and rebuild harness",
+        message:
+          "Stop the harness, pull, rebuild and start it again? Running cards and the project session will be interrupted.",
+        confirmLabel: "Restart and rebuild",
+        danger: true,
+      };
     default:
       throw new Error(`unknown confirmation: ${action}`);
   }

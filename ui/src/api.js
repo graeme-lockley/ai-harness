@@ -40,6 +40,10 @@ export async function health(opts) {
   return api("GET", "/health", undefined, opts);
 }
 
+export async function restartSystem(opts) {
+  return api("POST", "/system/restart", undefined, opts);
+}
+
 export async function sessionStatus(project, opts) {
   return api("GET", `/session?project=${encodeURIComponent(project)}`, undefined, opts);
 }

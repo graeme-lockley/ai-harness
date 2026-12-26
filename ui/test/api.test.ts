@@ -4,6 +4,7 @@ import {
   health,
   isStale,
   report,
+  restartSystem,
   saveCard,
   sessionAbort,
   sessionCompact,
@@ -41,6 +42,12 @@ beforeAll(() => {
       }
       if (url.pathname === "/api/boards") {
         return new Response(JSON.stringify({ boards: [] }), { headers: { "content-type": "application/json" } });
+      }
+      if (url.pathname === "/api/system/restart" && req.method === "POST") {
+        return new Response(JSON.stringify({ status: "restarting", log: "/tmp/restart.log", method: req.method }), {
+          status: 202,
+          headers: { "content-type": "application/json" },
+        });
       }
       if (url.pathname === "/api/health" && req.method === "GET") {
         return new Response(JSON.stringify({ status: "ok", models: ["fast"] }), {
@@ -185,6 +192,11 @@ describe("session api wrappers", () => {
   test("health() fetches /health", async () => {
     const res = await health({ origin });
     expect(res).toEqual({ status: "ok", models: ["fast"] });
+  });
+
+  test("restartSystem() posts /system/restart", async () => {
+    const res = await restartSystem({ origin });
+    expect(res).toEqual({ status: "restarting", log: "/tmp/restart.log", method: "POST" });
   });
 
   test("report() fetches /report with project, board and RFC 3339 window", async () => {

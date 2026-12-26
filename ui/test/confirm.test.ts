@@ -27,6 +27,20 @@ describe("confirmSpec", () => {
     });
   });
 
+  test("labels restart-harness and marks it dangerous", () => {
+    const restart = confirmSpec("restart-harness");
+    expect(restart).toEqual({
+      title: "Restart and rebuild harness",
+      message:
+        "Stop the harness, pull, rebuild and start it again? Running cards and the project session will be interrupted.",
+      confirmLabel: "Restart and rebuild",
+      danger: true,
+    });
+    const html = confirmHTML(restart);
+    expect(html).toContain(`class="danger"`);
+    expect(html).toContain(">Restart and rebuild</button>");
+  });
+
   test("a missing card falls back to a neutral title and an unknown action throws", () => {
     expect(confirmSpec("delete").message).toContain("this card");
     expect(() => confirmSpec("nope")).toThrow(/unknown confirmation/);

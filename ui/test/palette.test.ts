@@ -34,6 +34,7 @@ describe("paletteItems", () => {
       "changes",
       "open-report",
       "show-board",
+      "restart-harness",
       "quick-open",
       "zoom-in",
       "zoom-out",
@@ -99,6 +100,24 @@ describe("paletteItems", () => {
     });
   });
 
+  test("the restart harness row is searchable and sits after the report rows", () => {
+    const blank = paletteItems({ cards: new Map(), boards: [] }, "");
+    const ids = blank.map((i) => i.id);
+    expect(ids.indexOf("open-report")).toBeGreaterThan(-1);
+    expect(ids.indexOf("show-board")).toBe(ids.indexOf("open-report") + 1);
+    expect(ids.indexOf("restart-harness")).toBe(ids.indexOf("show-board") + 1);
+    expect(ids.indexOf("quick-open")).toBe(ids.indexOf("restart-harness") + 1);
+    for (const query of ["restart", "rebuild", "harness"]) {
+      const rows = paletteItems({ cards: new Map(), boards: [] }, query);
+      expect(rows.find((i) => i.id === "restart-harness")).toMatchObject({
+        id: "restart-harness",
+        kind: "action",
+        label: "Restart and rebuild harness",
+        hint: "pull, build, restart",
+      });
+    }
+  });
+
   test("open Report and Show board are searchable palette actions", () => {
     const report = paletteItems({ cards: new Map(), boards: [] }, "report");
     expect(report[0]).toMatchObject({ id: "open-report", kind: "action", label: "Open Report" });
@@ -132,6 +151,7 @@ describe("paletteItems", () => {
       "changes",
       "open-report",
       "show-board",
+      "restart-harness",
       "quick-open",
       "zoom-in",
       "zoom-out",

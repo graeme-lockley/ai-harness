@@ -90,6 +90,8 @@ const requests: string[] = [];
 const reportRequests: string[] = [];
 let reportFailure: string | null = null;
 let reportPayload: ((url: URL) => unknown) | null = null;
+let restartFailure: string | null = null;
+const restartRequests: string[] = [];
 const modelRequests: { path: string; method: string; body: unknown }[] = [];
 let healthModels = ["fast", "reasoning"];
 let modelFailure: string | null = null;
@@ -320,6 +322,14 @@ beforeAll(async () => {
         markers_error: "",
         cards: [],
       });
+    }
+    if (path === "/api/system/restart") {
+      restartRequests.push(`${init?.method || "GET"} ${path}`);
+      if (init?.method !== "POST") return Response.json({ error: { code: "bad_method", message: "POST required" } }, { status: 405 });
+      if (restartFailure) {
+        return Response.json({ error: { code: "restart_in_progress", message: restartFailure } }, { status: 409 });
+      }
+      return Response.json({ status: "restarting", log: "/tmp/restart.log" }, { status: 202 });
     }
     if (abortFailure && path.startsWith("/api/session/abort")) {
       return Response.json({ error: { code: "abort_failed", message: abortFailure } }, { status: 500 });
@@ -3672,6 +3682,101 @@ describe("column info popover wiring", () => {
       await settle();
       ws.push({ type: "board", seq: 9105, data: { board: BOARD } });
       await settle();
+    }
+  });
+});
+
+describe("restart harness palette action", () => {
+  const restartRow = () => {
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true }));
+    const input = $("palette-input") as HTMLInputElement;
+    input.value = "restart";
+    input.dispatchEvent(new Event("input"));
+    return document.querySelector(`#palette-list .palette-item[data-id="restart-harness"]`) as HTMLElement | null;
+  };
+
+  const openConfirm = (row: HTMLElement) => {
+    const dlg = $("dlg-confirm") as any;
+    const hadOwn = Object.prototype.hasOwnProperty.call(dlg, "showModal");
+    const original = dlg.showModal;
+    let calls = 0;
+    dlg.showModal = () => {
+      calls++;
+    };
+    const restore = () => {
+      if (hadOwn) dlg.showModal = original;
+      else delete dlg.showModal;
+    };
+    row.click();
+    return {
+      calls: () => calls,
+      restore,
+      decide: async (value: string) => {
+        dlg.returnValue = value;
+        dlg.onclose?.();
+        await settle();
+      },
+    };
+  };
+
+  test("choosing restart harness confirms, closes the palette and posts /system/restart", async () => {
+    restartFailure = null;
+    const before = restartRequests.length;
+    const row = restartRow();
+    expect(row).not.toBeNull();
+    const dialog = openConfirm(row);
+    try {
+      expect($("palette").hidden).toBe(true);
+      expect(dialog.calls()).toBe(1);
+      expect($("confirm-title").textContent).toBe("Restart and rebuild harness");
+      expect($("confirm-message").textContent).toContain("Running cards and the project session will be interrupted.");
+      expect($("confirm-ok").textContent).toBe("Restart and rebuild");
+      expect($("confirm-ok").classList.contains("danger")).toBe(true);
+      expect(restartRequests).toHaveLength(before);
+      await dialog.decide("ok");
+      expect(restartRequests.slice(before)).toEqual(["POST /api/system/restart"]);
+      expect($("notice").textContent).toContain("Restarting");
+    } finally {
+      dialog.restore();
+    }
+  });
+
+  test("cancelling restart harness leaves the app running", async () => {
+    const before = restartRequests.length;
+    const row = restartRow();
+    expect(row).not.toBeNull();
+    const dialog = openConfirm(row);
+    try {
+      await dialog.decide("cancel");
+      expect(restartRequests).toHaveLength(before);
+      expect($("board").hidden).toBe(false);
+    } finally {
+      dialog.restore();
+    }
+  });
+
+  test("a refused restart shows a notice and leaves the board live", async () => {
+    const before = restartRequests.length;
+    restartFailure = "already restarting";
+    try {
+      const row = restartRow();
+      expect(row).not.toBeNull();
+      const dialog = openConfirm(row);
+      try {
+        await dialog.decide("ok");
+        expect(restartRequests.slice(before)).toEqual(["POST /api/system/restart"]);
+        expect($("notice").hidden).toBe(false);
+        expect($("notice").textContent).toBe("restart_in_progress: already restarting");
+        expect($("palette").hidden).toBe(true);
+        expect($("board").hidden).toBe(false);
+        expect(restartRow()).not.toBeNull();
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        await settle();
+      } finally {
+        dialog.restore();
+      }
+    } finally {
+      restartFailure = null;
     }
   });
 });
