@@ -695,6 +695,31 @@ describe("replyTurnHTML", () => {
     expect(html).toContain("partial answer");
     expect(html).not.toContain("data-stop-session");
     expect(html).not.toContain("answer-copy");
+
+    const openLive = replyTurnHTML(
+      liveEntries,
+      { model: "pi", started_at: "2026-12-24T04:00:00Z" },
+      { live: true, openLiveWork: true, now: Date.parse("2026-12-24T04:00:45Z") },
+    );
+    expect(openLive).toContain('<details class="turn-live-steps" data-turn-work data-fold-key="turn:thinking:2026-12-24T04:00:01Z#0" open>');
+    expect(openLive).toContain("reading");
+    const closedLive = replyTurnHTML(
+      liveEntries,
+      { model: "pi", started_at: "2026-12-24T04:00:00Z" },
+      {
+        live: true,
+        openLiveWork: true,
+        folds: new Map([["turn:thinking:2026-12-24T04:00:01Z#0", false]]),
+        now: Date.parse("2026-12-24T04:00:45Z"),
+      },
+    );
+    expect(closedLive).toContain('<details class="turn-live-steps" data-turn-work data-fold-key="turn:thinking:2026-12-24T04:00:01Z#0">');
+    const endedOpenOpt = replyTurnHTML(
+      liveEntries,
+      { model: "pi", started_at: "2026-12-24T04:00:00Z", ended_at: "2026-12-24T04:00:30Z", outcome: "ok" },
+      { openLiveWork: true },
+    );
+    expect(endedOpenOpt).toContain('<details class="turn-work" data-turn-work data-fold-key="turn:thinking:2026-12-24T04:00:01Z#0">');
   });
 
   test("keeps a truncated tool result and skips the replay marker in the summary turn", () => {

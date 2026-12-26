@@ -195,6 +195,7 @@ export function replyPartsHTML(turn, meta = {}, opts = {}) {
     now = Date.now(),
     live = false,
     actions = false,
+    openLiveWork = false,
     ...rest
   } = o;
   const showThinking = rest.showThinking ?? true;
@@ -209,7 +210,8 @@ export function replyPartsHTML(turn, meta = {}, opts = {}) {
   const first = turn?.user || turn?.foldAnchor || turnEntries[0] || null;
   const firstKey = first ? keys.get(first) : null;
   const turnKey = `turn:${firstKey || `turn-${turn?.index ?? 0}`}`;
-  const expanded = foldOpen(rowOpts.folds, turnKey, turn?.hasToolError === true) ? " open" : "";
+  const defaultOpen = turn?.hasToolError === true || (live && openLiveWork === true);
+  const expanded = foldOpen(rowOpts.folds, turnKey, defaultOpen) ? " open" : "";
   const steps = groups.map((group) => groupHTML(group, rowOpts)).join("");
   let body = "";
   if (live) {

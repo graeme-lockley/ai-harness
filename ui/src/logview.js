@@ -49,6 +49,7 @@ export function logViewBodyHTML(view, entries, run, opts = {}) {
     return replyTurnHTML(entries, run, {
       ...options,
       live: runState(run) === "live",
+      openLiveWork: true,
       actions: false,
     });
   }

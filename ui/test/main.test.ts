@@ -866,7 +866,7 @@ describe("project panel wiring", () => {
     expect(elapsed).not.toBeNull();
     expect(turn.querySelector(".turn-live-steps")).not.toBeNull();
     expect(turn.querySelector(".turn-answer")).toBeNull();
-    (turn.querySelector("details[data-turn-work]") as HTMLDetailsElement).open = true;
+    expect((turn.querySelector("details[data-turn-work]") as HTMLDetailsElement).open).toBe(true);
 
     entry("2026-12-24T04:00:02Z", {
       kind: "tool",
@@ -959,6 +959,54 @@ describe("project panel wiring", () => {
     expect($("d-log").querySelectorAll(".entry.thinking")).toHaveLength(2);
     delete (logEl as any).scrollHeight;
     delete (logEl as any).clientHeight;
+    activeRuns = [];
+    await clickTab("chat");
+  });
+
+  test("opens the live Summary work fold so streaming reasoning is visible", async () => {
+    activeRuns = [
+      {
+        id: "log-live-open-1",
+        column: "build",
+        step: "build",
+        attempt: 1,
+        model: "reasoning",
+        started_at: "2026-12-24T04:10:00Z",
+      },
+    ];
+    await closeTabById(ACTIVE);
+    (document.querySelector(`#board .card[data-id="${ACTIVE}"]`) as HTMLElement).click();
+    await settle();
+    (document.querySelector('.tabs button[data-tab="log"]') as HTMLElement).click();
+    await settle();
+    const ws = live.filter((s) => s.path === "/ws/logs").at(-1)!;
+    const entry = (at: string, value: Record<string, unknown>) =>
+      ws.push({ type: "transcript", ts: at, data: { run: "log-live-open-1", entry: { at, ...value } } });
+
+    entry("2026-12-24T04:10:01Z", { kind: "thinking", text: "reasoning line one\nreasoning line two\nreasoning line three\nreasoning line four" });
+    entry("2026-12-24T04:10:02Z", { kind: "text", text: "streaming answer" });
+    await settle();
+    ($("log-view").querySelector('[data-log-view="summary"]') as HTMLButtonElement).click();
+    await settle();
+
+    let turn = $("d-log").querySelector(".entry.turn.live") as HTMLElement;
+    expect(turn).not.toBeNull();
+    expect(turn.querySelector(".turn-live-activity")!.textContent).toBe("Thinking");
+    expect(turn.querySelector(".turn-live-elapsed")).not.toBeNull();
+    const work = turn.querySelector("details[data-turn-work]") as HTMLDetailsElement;
+    expect(work.open).toBe(true);
+    const thought = turn.querySelector(".thought-body")!;
+    expect(thought.className).toBe("thought-body prose");
+    expect(thought.textContent).toContain("reasoning line one");
+    expect(turn.querySelector(".thought-toggle")!.textContent).toBe("Show less");
+
+    work.open = false;
+    entry("2026-12-24T04:10:03Z", { kind: "thinking", text: "more reasoning" });
+    await settle();
+    turn = $("d-log").querySelector(".entry.turn.live") as HTMLElement;
+    expect((turn.querySelector("details[data-turn-work]") as HTMLDetailsElement).open).toBe(false);
+    expect(turn.querySelector(".thought-body")!.textContent).toContain("reasoning line one");
+
     activeRuns = [];
     await clickTab("chat");
   });

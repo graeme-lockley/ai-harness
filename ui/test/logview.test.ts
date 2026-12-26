@@ -145,6 +145,7 @@ describe("logViewBodyHTML", () => {
       { now: Date.parse("2026-12-24T04:00:45Z") },
     );
     expect(live).toContain('class="entry turn live"');
+    expect(live).toContain('<details class="turn-live-steps" data-turn-work data-fold-key="turn:thinking:2026-12-24T04:00:01Z#0" open>');
     expect(live).toContain('<span class="turn-live-activity">Thinking</span>');
     expect(live).toContain('<span class="turn-live-elapsed">45s</span>');
     expect(live).toContain('class="turn-answer streaming"');
