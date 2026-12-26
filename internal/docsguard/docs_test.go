@@ -86,6 +86,33 @@ func TestUIUXChartsStatesTheChartLanguage(t *testing.T) {
 	)
 }
 
+func TestUIUXReasoningAndLiveLog(t *testing.T) {
+	text := strings.Join(strings.Fields(read(t, "docs/ui-ux.md")), " ")
+	needles := []string{
+		"Expanding the summary shows long thoughts captioning the tools they led to, expanded by default with **Show less** and collapsing to the three-line clamp with **Show more** only after the operator collapses them",
+		"Thoughts and opened or closed work and tool folds keep their state across live repaints, filter toggles and Summary/Timeline switches.",
+		"a live Summary opens the work fold so streaming reasoning is visible while the live activity line and elapsed time stay.",
+		"Follow sticks to the bottom while live, **jump to live** appears when scrolled away, and scrolling up pauses following without a repaint pulling the reader back.",
+		"Long thoughts render expanded by default with **Show less** and collapse to **Show more** only after the operator collapses them; thought and work/tool fold state survives live repaints, filter toggles and Summary/Timeline switches.",
+		"A live Summary opens the work fold so streaming reasoning is visible while the live activity line and elapsed time stay, and Follow/Jump and scroll-up-to-pause are unchanged.",
+		"Chat's live turn keeps its single calm line with elapsed and Stop intact.",
+		"long thoughts expanded by default with an explicit **Show less** control and collapsing to the existing `-webkit-line-clamp: 3` clamp with **Show more** only after the operator collapses them; short thoughts keep no toggle.",
+		"Stable `kind`/`at` occurrence keys feed internal `foldOpen` and give each thought, tool result, turn work fold and tool group a `data-fold-key`; per-tab `folds` Maps capture open/closed `<details>` and thought `aria-expanded` state before repaint, so state survives live repaints, filter toggles and Summary/Timeline switches and resets with the run or conversation.",
+		"live Chat turns stay one activity line with elapsed and Stop while expanding shows every step",
+		"opens the work fold while live so streaming reasoning is visible with the activity line and elapsed time, keeps Follow/Jump and scroll-up-to-pause unchanged",
+	}
+	for _, needle := range needles {
+		if !strings.Contains(text, needle) {
+			t.Errorf("docs/ui-ux.md: missing %q", needle)
+		}
+	}
+	assertAbsent(t, "docs/ui-ux.md",
+		"clamped to about three lines with *Show more*",
+		"thinking muted and clamped to one line of its first line",
+		"turn with its header, collapsed work and answer",
+	)
+}
+
 func TestUIUXReportFullWidthView(t *testing.T) {
 	text := strings.Join(strings.Fields(read(t, "docs/ui-ux.md")), " ")
 	needles := []string{

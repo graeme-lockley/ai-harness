@@ -953,14 +953,20 @@ the UI gate.
     warm-white (`--card`) text on the right; Pi's reply sits under a quiet header (model,
     start time, duration with exact time on hover) above one folded summary line (`Worked through N steps · read F files · ran C
     commands · K exited non-zero`, zero parts omitted) and the answer, which offers Copy and,
-    when it names a card, Open card. Expanding the summary shows thoughts captioning the tools
-    they led to, consecutive same-verb calls grouped (`Read 5 files`), and an errored tool
-    opening the fold. A live turn shows one activity line (`Running <arg>` or `Thinking`) with
-    elapsed and Stop, expands every streamed step and streams answer text below. `settled` is
-    never a row and aborted turns say `aborted`. Older transcripts with no `user` entries open
-    with an implicit turn and a truncated replay keeps its notice. The Log tab defaults to
-    Timeline with its time gutter and flat rows and offers a Summary view that renders the
-    same turn without an operator bubble; Chat never renders a gutter.
+    when it names a card, Open card. Expanding the summary shows long thoughts captioning the
+    tools they led to, expanded by default with **Show less** and collapsing to the three-line
+    clamp with **Show more** only after the operator collapses them, consecutive same-verb calls
+    grouped (`Read 5 files`), and an errored tool opening the fold. A live Chat turn stays one
+    calm line (`Running <arg>` or `Thinking`) with elapsed and Stop; expanding shows every
+    streamed step and streams answer text below. Thoughts and opened or closed work and tool
+    folds keep their state across live repaints, filter toggles and Summary/Timeline switches.
+    `settled` is never a row and aborted turns say `aborted`. Older transcripts with no `user`
+    entries open with an implicit turn and a truncated replay keeps its notice. The Log tab
+    defaults to Timeline with its time gutter and flat rows and offers a Summary view that
+    renders the same turn without an operator bubble; a live Summary opens the work fold so
+    streaming reasoning is visible while the live activity line and elapsed time stay. Follow
+    sticks to the bottom while live, **jump to live** appears when scrolled away, and scrolling
+    up pauses following without a repaint pulling the reader back. Chat never renders a gutter.
     Tool touches pulse affected cards on the board. While Chat is in the background,
     its tab shows pine breath while Pi is working and an ochre mark when it has replied or
     needs the operator.
@@ -1165,17 +1171,26 @@ the gutter and flat rows below.
    that needs attention). The answer below it is the content. Expanding the
    line shows the steps.
 3. **Thoughts caption the work that follows.** Pi thinks, then acts on it.
-   Each thought is a soft `--well` bubble, **markdown rendered**, clamped to
-   about three lines with *Show more*, and the tool calls it led to sit under
-   it. The work reads as a narrative, not an interleaved log.
+   Each thought is a soft `--well` bubble, **markdown rendered**; long
+   thoughts are expanded by default with an explicit **Show less** control,
+   collapse to the existing three-line clamp with **Show more** only after the
+   operator collapses them, and short thoughts keep no toggle. Thoughts and
+   opened or closed work and tool folds keep their state across live repaints,
+   filter toggles and Summary/Timeline switches. The tool calls a thought led
+   to sit under it. The work reads as a narrative, not an interleaved log.
 4. **Tools read as verbs.** *Read* `internal/cards/complete.go`, *Searched*
    "harvest refused", *Ran* `harness card edit …`; runs of one kind group
    ("Read 5 files"). Expanding keeps today's behaviour; output sits in a code
    block with copy, edits show as a diff. A tool **error** stays rust; a
    command that only **exited non-zero** gets a small ochre `exit 1` tag.
-5. **Live is one calm line.** While Pi works, its turn shows what it is doing
-   now and the elapsed time (`Running harness logs 4f8496df -f · 0:42`) with
-   Stop; expanding shows every step. Streaming text gets a caret, not rows.
+5. **Live is one calm line.** While Pi works, its live Chat turn stays one
+   calm line with what it is doing now, the elapsed time
+   (`Running harness logs 4f8496df -f · 0:42`) and Stop; expanding shows every
+   step. A live Log Summary opens the work fold so streaming reasoning is
+   visible while the live activity line and elapsed time stay. Streaming text
+   gets a caret, not rows. Follow sticks to the bottom while live, **jump to
+   live** appears when scrolled away, and scrolling up pauses following without
+   a repaint pulling the reader back.
 6. **Type carries hierarchy.** Proportional type at a readable measure for
    prose; monospace only for code, paths and commands. Colour has one job
    each: pine for the operator and success, ochre for attention, rust for
@@ -1188,7 +1203,13 @@ the gutter and flat rows below.
 the time gutter and every step are the point. It reuses the thought bubble,
 verb tool row and output block, keeps its gutter, and gains a **Summary /
 Timeline** toggle (Summary is the Chat turn shape, for a quick read of what an
-agent did). Command and land runs stay terminal text.
+agent did). Long thoughts render expanded by default with **Show less** and
+collapse to **Show more** only after the operator collapses them; thought and
+work/tool fold state survives live repaints, filter toggles and
+Summary/Timeline switches. A live Summary opens the work fold so streaming
+reasoning is visible while the live activity line and elapsed time stay, and
+Follow/Jump and scroll-up-to-pause are unchanged. Command and land runs stay
+terminal text.
 
 **What landed.** Grouping entries into turns and steps, verb labels, the
 summary line, the live line and answer actions are `ui/` work in
@@ -1197,8 +1218,10 @@ prompt to the transcript as a `user` entry, so turns keep their left-hand side
 after a reload. The Log tab keeps its gutter and timeline rows by default and
 gains the Summary / Timeline toggle: Summary renders the run as one answer-only
 turn through the shared reply builder, Timeline stays the default, the choice is
-stored per browser under `harness:log-view`, and command/land terminal runs show
-no toggle.
+stored per browser under `harness:log-view`, a live Summary opens the work fold
+so streaming reasoning is visible, and command/land terminal runs show no
+toggle. Thoughts and work/tool folds carry stable `data-fold-key` state across
+repaints, filter toggles and view switches.
 
 ### Drawer (historical)
 
@@ -1261,19 +1284,25 @@ full log stays one tab away.
    `GET /logs?run=…&format=transcript`, and a run with no log as
    `no_run_log` in `#log-status` with the header still visible. Agent runs
    render entries as they land: assistant text as sanitised markdown,
-   thinking muted and clamped to one line of its first line, tool calls as
+   thinking in the shared thought bubble with long thoughts expanded by default
+   and an explicit **Show less** / **Show more** toggle, tool calls as
    one-line rows (icon, name, key argument with workspace paths relative to
    the clone and ellipsised, duration and ok/failed mark at the right; the
    row itself expands the result inline, with a truncation notice; failed
    calls rust and open by default, a running call spins), and retry/error/settled/stderr/note as quiet system rows (errors
    rust). A time gutter offsets each entry from the run's start with local time
-   on hover. Filters hide/show thinking and tool results; follow sticks to the
-   bottom while live and a `jump to live` control appears when scrolled up. A
-   Summary / Timeline toggle appears only for agent transcripts: Timeline is
-   the default gutter/timeline view, Summary renders the run as one Chat-style
-   turn with its header, collapsed work and answer, and the choice persists per
-   browser under `harness:log-view` (the Thinking and Tool results filters stay
-   per-tab and are not persisted).
+   on hover. Filters hide/show thinking and tool results; thought and work/tool
+   fold state survives live repaints, filter toggles and Summary/Timeline
+   switches. Follow sticks to the bottom while live, a `jump to live` control
+   appears when scrolled up, and scrolling up pauses following without a repaint
+   pulling the reader back. A Summary / Timeline toggle appears only for agent
+   transcripts: Timeline is the default gutter/timeline view, Summary renders
+   the run as one Chat-style turn with its header, work and answer, and a live
+   Summary opens the work fold so streaming reasoning is visible while the live
+   activity line and elapsed time stay; the choice persists per browser under
+   `harness:log-view` (the Thinking and Tool results filters stay per-tab and
+   are not persisted). Chat's live turn keeps its single calm line with elapsed
+   and Stop intact.
    Command and land runs, and runs with neither a transcript nor saved events,
    fall back to monospaced terminal text (`.log-body.terminal`) with ANSI colours mapped
    to the token palette, `harness:` lines styled as quiet notes, rendered
@@ -1617,25 +1646,35 @@ Out of scope for this document to land; constraints for whoever does:
   CDN. The files API must never serve a path outside the session workspace.
 - **Thought bubbles, verb tool rows and Chat turns shipped.** `ui/src/transcript.js`
   exposes `thoughtLong` with `THOUGHT_LINES = 3` / `THOUGHT_CHARS = 180`,
-  `toolVerb` and `toolExit`: thoughts render as sanitised markdown in a
-  `--well` `.thought` bubble clamped by `-webkit-line-clamp: 3`, tool rows read
-  as Read / Edited / Wrote / Searched / Ran with the raw name as fallback, and
-  a shell result ending `Command exited with code N` (N ≠ 0) shows an ochre
-  `exit N` tag instead of the rust error while real errors stay rust and open.
-  `ui/src/main.js` delegates `data-thought-toggle` (Show more / Show less and
-  `aria-expanded`), `data-copy-output` (raw `<pre>` text to the clipboard with
-  the app-level `Copied.` notice), `data-stop-session` and `data-copy-answer`
-  from the one `#panel-body` listener, so Chat and a card's Log tab share the
+  `toolVerb`, `toolExit` and `entryKeys`: thoughts render as sanitised markdown
+  in a `--well` `.thought` bubble, long thoughts expanded by default with an
+  explicit **Show less** control and collapsing to the existing
+  `-webkit-line-clamp: 3` clamp with **Show more** only after the operator
+  collapses them; short thoughts keep no toggle. Tool rows read as Read /
+  Edited / Wrote / Searched / Ran with the raw name as fallback, and a shell
+  result ending `Command exited with code N` (N ≠ 0) shows an ochre `exit N`
+  tag instead of the rust error while real errors stay rust and open. Stable
+  `kind`/`at` occurrence keys feed internal `foldOpen` and give each thought,
+  tool result, turn work fold and tool group a `data-fold-key`; per-tab `folds`
+  Maps capture open/closed `<details>` and thought `aria-expanded` state before
+  repaint, so state survives live repaints, filter toggles and Summary/Timeline
+  switches and resets with the run or conversation. `ui/src/main.js` delegates
+  `data-thought-toggle` (Show less / Show more, `aria-expanded` and the fold map
+  write), `data-copy-output` (raw `<pre>` text to the clipboard with the
+  app-level `Copied.` notice), `data-stop-session` and `data-copy-answer` from
+  the one `#panel-body` listener, so Chat and a card's Log tab share the
   transcript vocabulary. `ui/src/turns.js` renders settled Chat turns with a
   pine operator bubble, quiet Pi header, one folded summary line (an errored
   tool opens it; a non-zero command only adds its count) and answers with Copy
-  and, when a card resolves, Open card; live turns show one activity line with
-  elapsed and Stop, and `main.js` diffs turns incrementally while preserving
-  open `<details>` and ticking elapsed in place. The Log tab keeps its time
-  gutter and timeline rows as the default, gains a per-browser persisted
-  Summary / Timeline toggle (`harness:log-view`) whose Summary view renders the
-  run through `replyTurnHTML`, updates live as entries stream, and hides the
-  toggle for command/land terminal runs and Raw.
+  and, when a card resolves, Open card; live Chat turns stay one activity line
+  with elapsed and Stop while expanding shows every step, and `main.js` diffs
+  turns incrementally while preserving keyed folds and ticking elapsed in
+  place. The Log tab keeps its time gutter and timeline rows as the default,
+  gains a per-browser persisted Summary / Timeline toggle (`harness:log-view`)
+  whose Summary view renders the run through `replyTurnHTML`, opens the work
+  fold while live so streaming reasoning is visible with the activity line and
+  elapsed time, keeps Follow/Jump and scroll-up-to-pause unchanged, and hides
+  the toggle for command/land terminal runs and Raw.
 
 ## Open decisions
 
