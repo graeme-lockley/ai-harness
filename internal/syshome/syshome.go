@@ -24,6 +24,7 @@ func (l Layout) WorkspacesDir() string { return filepath.Join(l.Root, "workspace
 func (l Layout) RunsDir() string       { return filepath.Join(l.Root, "runs") }
 func (l Layout) LogsDir() string       { return filepath.Join(l.Root, "logs") }
 func (l Layout) ServerLog() string     { return filepath.Join(l.LogsDir(), "server.log") }
+func (l Layout) RestartLog() string    { return filepath.Join(l.LogsDir(), "restart.log") }
 
 // Resolve picks the root: explicit flag, else $SYSTEM_HOME, else ~/.ai-harness.
 func Resolve(flag string, getenv func(string) string) (string, error) {

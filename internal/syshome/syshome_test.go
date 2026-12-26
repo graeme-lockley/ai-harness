@@ -55,6 +55,9 @@ func TestEnsure(t *testing.T) {
 	if l.ServerLog() != filepath.Join(root, "logs", "server.log") {
 		t.Errorf("ServerLog = %q", l.ServerLog())
 	}
+	if l.RestartLog() != filepath.Join(root, "logs", "restart.log") {
+		t.Errorf("RestartLog = %q", l.RestartLog())
+	}
 }
 
 func TestEnsure_Error(t *testing.T) {
