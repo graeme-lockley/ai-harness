@@ -28,12 +28,6 @@ export const KINDS = Object.freeze({
     closable: false,
     pinned: true,
   }),
-  report: Object.freeze({
-    icon: "chart-column",
-    label: () => "Report",
-    closable: false,
-    pinned: true,
-  }),
   file: Object.freeze({
     icon: "file",
     label: (t) => t?.title || (t?.id || "").split("/").pop() || t?.id || "",
@@ -41,7 +35,6 @@ export const KINDS = Object.freeze({
 });
 
 export const CLOSED_ID = "closed";
-export const REPORT_ID = "report";
 export const MRU_LIMIT = 20;
 
 // touchMru moves id to the front of a recent-activation list, drops duplicates and keeps at
@@ -62,10 +55,6 @@ export function closedTab(count = 0) {
 
 export function filesTab() {
   return tabModel("files", "files", "Files");
-}
-
-export function reportTab() {
-  return tabModel(REPORT_ID, "report", "Report");
 }
 
 export function tabModel(id, kind, title) {
@@ -118,11 +107,11 @@ export function reorderTabs(tabs, from, to) {
   return list;
 }
 
-// panelTabs builds the strip from the saved ids: Chat, Closed, Files and Report are always
-// pinned ahead of the saved tabs, and resolve(id) names any other open tab as { kind, title }.
+// panelTabs builds the strip from the saved ids: Chat, Closed and Files are always pinned
+// ahead of the saved tabs, and resolve(id) names any other open tab as { kind, title }.
 // An id that resolves to nothing, or to an unknown kind, is dropped.
 export function panelTabs(ids, resolve = () => null, { closed = 0 } = {}) {
-  const tabs = [chatTab(), closedTab(closed), filesTab(), reportTab()];
+  const tabs = [chatTab(), closedTab(closed), filesTab()];
   for (const id of ids || []) {
     if (tabs.some((t) => t.id === id)) continue;
     const found = resolve(id);

@@ -278,6 +278,15 @@ const clickTab = async (id: string) => {
   (document.querySelector(`#tabstrip .tab-item[data-id="${id}"]`) as HTMLElement).click();
   await settle();
 };
+const clickPaletteAction = async (query: string, id: string) => {
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true }));
+  const input = $("palette-input") as HTMLInputElement;
+  input.value = query;
+  input.dispatchEvent(new Event("input"));
+  const row = document.querySelector(`#palette-list .palette-item[data-id="${id}"]`) as HTMLElement;
+  row.click();
+  await settle();
+};
 const closeTabById = async (id: string) => {
   (document.querySelector(`#tabstrip .tab-item[data-id="${id}"] .tab-close`) as HTMLElement).click();
   await settle();
@@ -383,7 +392,7 @@ describe("project panel wiring", () => {
   test("the strip shows Chat, Closed and Files pinned with no saved files id", () => {
     expect(requests.filter((r) => r.startsWith("/api/session/tree"))).toHaveLength(0);
     const items = [...document.querySelectorAll("#tabstrip .tab-item")] as HTMLElement[];
-    expect(items.map((t) => t.dataset.id)).toEqual(["chat", "closed", "files", "report"]);
+    expect(items.map((t) => t.dataset.id)).toEqual(["chat", "closed", "files"]);
     const files = items.find((t) => t.dataset.id === "files")!;
     expect(files.classList.contains("pinned")).toBe(true);
     expect(files.querySelector(".tab-close")).toBeNull();
@@ -1150,8 +1159,8 @@ describe("project panel wiring", () => {
     await clickTab("files");
     expect(shown()).toEqual(["files-tab"]);
     const ids = [...document.querySelectorAll("#tabstrip .tab-item")].map((t) => (t as HTMLElement).dataset.id);
-    expect(ids).toEqual(["chat", "closed", "files", "report", ACTIVE]);
-    expect(JSON.parse(localStorage.getItem(`harness:panel:${PROJECT}`)!).tabIds).toEqual(["chat", "closed", "files", "report", ACTIVE]);
+    expect(ids).toEqual(["chat", "closed", "files", ACTIVE]);
+    expect(JSON.parse(localStorage.getItem(`harness:panel:${PROJECT}`)!).tabIds).toEqual(["chat", "closed", "files", ACTIVE]);
   });
 
   test("opening Files fetches the session tree once and switching tabs does not refetch it", async () => {
@@ -1241,7 +1250,7 @@ describe("project panel wiring", () => {
   const tabIdsInStrip = () => [...document.querySelectorAll("#tabstrip .tab-item")].map((t) => (t as HTMLElement).dataset.id);
   const closeLeftoverTabs = async () => {
     for (const id of tabIdsInStrip()) {
-      if (["chat", "closed", "files", "report"].includes(id)) continue;
+      if (["chat", "closed", "files"].includes(id)) continue;
       await closeTabById(id);
     }
   };
@@ -2593,7 +2602,7 @@ describe("Closed tab wiring", () => {
   });
 });
 
-describe("Report tab wiring", () => {
+describe("Report view wiring", () => {
   const reportPrefs = () => JSON.parse(localStorage.getItem(`harness:report:${PROJECT}`)!);
   const resetReport = async () => {
     localStorage.removeItem(`harness:report:${PROJECT}`);
@@ -2608,6 +2617,9 @@ describe("Report tab wiring", () => {
   const rangeButton = (range: string) =>
     [...$("report-view").querySelectorAll(".chart-range-option")].find((el) => (el as HTMLElement).dataset.range === range) as HTMLElement;
   const backButton = () => $("report-view").querySelector("[data-action='back-to-board']") as HTMLElement;
+  const openReport = async () => {
+    await clickPaletteAction("report", "open-report");
+  };
   const showBoard = async () => {
     if (!$("report-view").hidden) {
       backButton().click();
@@ -2685,10 +2697,10 @@ describe("Report tab wiring", () => {
     };
   };
 
-  test("clicking Report opens the Report tab and fetches the range once", async () => {
+  test("Open Report from the palette shows the Report view and fetches the range once", async () => {
     await resetReport();
-    await clickTab("report");
-    expect(selected()).toEqual(["report"]);
+    await openReport();
+    expect(document.querySelector('#tabstrip [data-id="report"]')).toBeNull();
     expect(shown()).toContain("report-view");
     expect($("board").hidden).toBe(true);
     expect($("panel").hidden).toBe(false);
@@ -2727,7 +2739,7 @@ describe("Report tab wiring", () => {
         },
       ],
     });
-    await clickTab("report");
+    await openReport();
     expect(reportRequests).toHaveLength(1);
     const q = new URLSearchParams(reportRequests[0].split("?")[1]);
     expect(Date.parse(q.get("from")!)).toBeLessThan(Date.parse("2000-01-01T00:00:00Z"));
@@ -2751,8 +2763,8 @@ describe("Report tab wiring", () => {
     if ($("panel").hidden) $("panel-toggle").click();
     await clickTab("chat");
     expect(selected()).toEqual(["chat"]);
-    await clickTab("report");
-    expect(selected()).toEqual(["report"]);
+    await openReport();
+    expect(selected()).toEqual(["chat"]);
     expect($("report-view").hidden).toBe(false);
     expect($("report-view").querySelector(".report-page")).not.toBeNull();
     expect($("board").hidden).toBe(true);
@@ -2772,7 +2784,7 @@ describe("Report tab wiring", () => {
     expect($("board").style.getPropertyValue("--board-zoom")).toBe("1.25");
     $("board").scrollLeft = 140;
     $("board").scrollTop = 320;
-    await clickTab("report");
+    await openReport();
     expect($("board").hidden).toBe(true);
     backButton().click();
     await settle();
@@ -2784,7 +2796,7 @@ describe("Report tab wiring", () => {
     expect($("board").style.getPropertyValue("--board-zoom")).toBe("1.25");
     $("board").scrollLeft = 55;
     $("board").scrollTop = 66;
-    await clickTab("report");
+    await openReport();
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     await settle();
     expect($("board").hidden).toBe(false);
@@ -2833,9 +2845,14 @@ describe("Report tab wiring", () => {
     await settle();
     expect($("report-view").hidden).toBe(false);
     expect($("board").hidden).toBe(true);
-    expect(selected()).toEqual(["report"]);
+    expect(document.querySelector('#tabstrip [data-id="report"]')).toBeNull();
+    expect(selected()).toEqual(["chat"]);
     expect($("chat-tab").hidden).toBe(false);
     expect(JSON.parse(localStorage.getItem(`harness:view:${PROJECT}`) || "null").mode).toBe("report");
+    $("panel-toggle").click();
+    expect(JSON.parse(localStorage.getItem(`harness:panel:${PROJECT}`) || "null").tabIds).not.toContain("report");
+    $("panel-toggle").click();
+    await settle();
     await showBoard();
     if (originalPanel) localStorage.setItem(`harness:panel:${PROJECT}`, originalPanel);
   });
@@ -2866,7 +2883,7 @@ describe("Report tab wiring", () => {
         rafCalls++;
         return 1;
       };
-      await clickTab("report");
+      await openReport();
       const chart = $("report-view").querySelector('[data-chart-measure="cfd"]') as HTMLElement;
       expect(chart).not.toBeNull();
       expect(chart.querySelector("svg")!.getAttribute("viewBox")).toBe("0 0 640 220");
@@ -2895,7 +2912,7 @@ describe("Report tab wiring", () => {
   test("report tab renders the retries section and fills both headline numbers", async () => {
     await resetReport();
     reportPayload = retriesPayloadBody;
-    await clickTab("report");
+    await openReport();
     rangeButton("7d").click();
     await settle();
     const tab = $("report-view");
@@ -2943,7 +2960,7 @@ describe("Report tab wiring", () => {
   test("hovering or selecting a retries series updates the cause bar and leaving restores the selected column", async () => {
     await resetReport();
     reportPayload = retriesPayloadBody;
-    await clickTab("report");
+    await openReport();
     rangeButton("7d").click();
     await settle();
     const tab = $("report-view");
@@ -3018,7 +3035,7 @@ describe("Report tab wiring", () => {
     select.value = "0";
     select.dispatchEvent(new Event("change"));
     await settle();
-    await clickTab("report");
+    await openReport();
     const tab = $("report-view");
     const section = tab.querySelector('[data-report-section="burnup"]');
     expect(section).not.toBeNull();
@@ -3087,7 +3104,7 @@ describe("Report tab wiring", () => {
     select.value = "0";
     select.dispatchEvent(new Event("change"));
     await settle();
-    await clickTab("report");
+    await openReport();
     expect((tab.querySelector("[data-burnup-ids]") as HTMLInputElement).value).toBe("abcdef01 zzzz");
     expect(tab.querySelector(".burnup-warn")!.textContent).toContain("unknown: zzzz");
     localStorage.removeItem(`harness:burnup:${PROJECT}`);
@@ -3130,7 +3147,7 @@ describe("Report tab wiring", () => {
     select.value = "0";
     select.dispatchEvent(new Event("change"));
     await settle();
-    await clickTab("report");
+    await openReport();
     const tab = $("report-view");
     expect(tab.querySelector(".burnup-chart")).not.toBeNull();
 
@@ -3164,7 +3181,7 @@ describe("Report tab wiring", () => {
       if (currentFrom === null) currentFrom = from;
       return cyclePayloadBody(url, from < currentFrom ? 2 : 1);
     };
-    await clickTab("report");
+    await openReport();
     rangeButton("7d").click();
     await settle();
     const p50Cell = () =>
@@ -3182,7 +3199,7 @@ describe("Report tab wiring", () => {
   test("the Report renders cycle-time percentiles, column time and scatter and clicking a scatter point opens its card tab", async () => {
     await resetReport();
     reportPayload = (url) => cyclePayloadBody(url, 1, [ID, "c1", "c2", "c3", "c4"]);
-    await clickTab("report");
+    await openReport();
     rangeButton("7d").click();
     await settle();
     const tab = $("report-view");
@@ -3220,7 +3237,7 @@ describe("Report tab wiring", () => {
       } as never);
       return body;
     };
-    await clickTab("report");
+    await openReport();
     rangeButton("7d").click();
     await settle();
     const tab = $("report-view");
@@ -3260,7 +3277,7 @@ describe("Report tab wiring", () => {
 
   test("changing the range or compare refetches once, persists prefs and never refetches on resize", async () => {
     await resetReport();
-    await clickTab("report");
+    await openReport();
     reportRequests.length = 0;
 
     rangeButton("7d").click();
@@ -3283,7 +3300,7 @@ describe("Report tab wiring", () => {
 
   test("a failed report fetch renders an inline error and Retry keeps the last range", async () => {
     await resetReport();
-    await clickTab("report");
+    await openReport();
     reportRequests.length = 0;
 
     reportFailure = "report offline";

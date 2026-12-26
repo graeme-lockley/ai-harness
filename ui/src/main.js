@@ -29,7 +29,7 @@ import { clampWidth, defaultPanel, loadPanel, savePanel } from "./panel";
 import { anchoredScroll, clampZoom, fitZoom, loadZoom, saveZoom, stepZoom, wheelZoom, zoomHTML } from "./zoom";
 import { defaultView, enterReport, leaveReport, loadView, saveView } from "./view";
 import { NAV_SIZE, clickScroll, contentBounds, defaultNavigator, dragScroll, loadNavigator, navigatorSVG, navigatorShown, navigatorToggleHTML, panBy, saveNavigator, toggledNavigator, viewportRect, wholeBoardVisible } from "./navigator";
-import { CLOSED_ID, REPORT_ID, closeTab as closeTabModel, openTab, panelTabs, reorderTabs, restoreTabs, tabKind, tabModel, tabStripHTML, tabsToIds, touchMru } from "./tabs";
+import { CLOSED_ID, closeTab as closeTabModel, openTab, panelTabs, reorderTabs, restoreTabs, tabKind, tabModel, tabStripHTML, tabsToIds, touchMru } from "./tabs";
 import { closedBodyHTML, closedCount, closedShellHTML } from "./closed";
 import { defaultTreeState, expandDir, toggleExpand, setChildren, setLoading, defaultChangesState, filesBodyHTML, filesShellHTML } from "./files";
 import { defaultTabState, extOf, fileTabHTML, isRasterImage, languageFor, modeFor, tabReduce } from "./filetab";
@@ -223,7 +223,7 @@ async function selectBoard({ project, board }) {
   state.mru = [];
   state.tab = "plan";
   const savedPanel = loadPanel(localStorage, project);
-  const migratedReport = savedPanel.active === REPORT_ID;
+  const migratedReport = savedPanel.active === "report";
   if (migratedReport) savedPanel.active = "chat";
   state.panel = savedPanel;
   state.navigator = loadNavigator(localStorage, project);
@@ -856,8 +856,7 @@ function boardScrollPosition() {
 }
 
 function renderStrip() {
-  const active = isReportMode() ? REPORT_ID : state.activeTab;
-  $("tabstrip").innerHTML = tabStripHTML(tabModels(), active, tabCues());
+  $("tabstrip").innerHTML = tabStripHTML(tabModels(), state.activeTab, tabCues());
 }
 
 function applyViewMode({ restoreBoardScroll = false } = {}) {
@@ -2452,7 +2451,6 @@ $("tabstrip").addEventListener("click", async (e) => {
   if (kind === "chat") focusChat();
   else if (kind === "closed") await openClosedTab();
   else if (kind === "files") await openFilesTab();
-  else if (kind === "report") await openReportTab();
   else if (kind === "file") await openFileTab(id);
   else if (kind === "card") await openCard(id);
 });
