@@ -143,6 +143,14 @@
   </div>
   <div id="keys" class="keys" hidden role="dialog" aria-label="Keyboard shortcuts"></div>
   <div id="col-info" class="col-info" role="dialog" aria-label="Column definition" hidden></div>
+  <div id="restart-overlay" class="restart-overlay" role="alertdialog" aria-modal="true" aria-labelledby="restart-title" hidden>
+    <div class="restart-sheet">
+      <h2 id="restart-title"></h2>
+      <p id="restart-detail"></p>
+      <p class="restart-log">Restart log: <code id="restart-log"></code></p>
+      <button id="restart-reload" type="button" hidden>Reload</button>
+    </div>
+  </div>
 
   <dialog id="dlg-answer">
     <form method="dialog">

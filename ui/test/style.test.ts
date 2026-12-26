@@ -1208,3 +1208,35 @@ describe("report grid and editorial breakpoints", () => {
     expect(css).not.toContain(".report-cycle-column.focus");
   });
 });
+
+describe("restart overlay", () => {
+  test("the restart overlay is a fixed full-screen token-only sheet that hides when [hidden]", () => {
+    expect(decl("#restart-overlay", "position")).toBe("fixed");
+    expect(decl("#restart-overlay", "inset")).toBe("0");
+    expect(decl("#restart-overlay", "z-index")).toBe("60");
+    expect(decl("#restart-overlay", "display")).toBe("flex");
+    expect(decl("#restart-overlay", "align-items")).toBe("center");
+    expect(decl("#restart-overlay", "justify-content")).toBe("center");
+    expect(decl("#restart-overlay", "background")).toBe("var(--scrim)");
+    expect(decl("#restart-overlay[hidden]", "display")).toBe("none");
+    expect(decl(".restart-sheet", "background")).toBe("var(--card)");
+    expect(decl(".restart-sheet", "color")).toBe("var(--ink)");
+    expect(decl(".restart-sheet", "border")).toBe("1px solid var(--hairline)");
+    expect(decl(".restart-sheet", "border-radius")).toBe("var(--r-col)");
+    expect(decl(".restart-sheet", "box-shadow")).toBe("var(--shadow-overlay)");
+    expect(decl(".restart-sheet", "padding")).toBe("var(--space-4)");
+    expect(decl(".restart-sheet p", "color")).toBe("var(--muted)");
+    expect(decl(".restart-log code", "color")).toBe("var(--ink)");
+    expect(decl("#restart-reload", "background")).toBe("var(--pine)");
+    expect(decl("#restart-reload", "color")).toBe("var(--card)");
+    expect(decl("#restart-reload", "border-radius")).toBe("var(--r-ctl)");
+    expect(decl("#restart-reload[hidden]", "display")).toBe("none");
+    expect(indexHTML).toContain(
+      `<div id="restart-overlay" class="restart-overlay" role="alertdialog" aria-modal="true" aria-labelledby="restart-title" hidden>`,
+    );
+    expect(indexHTML).toContain(`id="restart-title"`);
+    expect(indexHTML).toContain(`id="restart-detail"`);
+    expect(indexHTML).toContain(`id="restart-log"`);
+    expect(indexHTML).toContain(`id="restart-reload"`);
+  });
+});

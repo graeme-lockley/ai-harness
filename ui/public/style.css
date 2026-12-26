@@ -796,3 +796,42 @@ kbd { padding: 1px 6px; font: 12px ui-monospace, SFMono-Regular, Menlo, monospac
 @media (max-width: 720px) {
   .report-page .report-headline { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* Blocking restart overlay: fixed plane above the palette and column popovers. */
+#restart-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-4);
+  background: var(--scrim);
+}
+#restart-overlay[hidden] { display: none; }
+.restart-sheet {
+  width: min(460px, 90vw);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  background: var(--card);
+  color: var(--ink);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-col);
+  box-shadow: var(--shadow-overlay);
+}
+.restart-sheet h2 { margin: 0; font-size: 17px; color: var(--ink); }
+.restart-sheet p { margin: 0; font-size: 13px; color: var(--muted); }
+.restart-log code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ink); overflow-wrap: anywhere; }
+#restart-reload {
+  align-self: flex-start;
+  background: var(--pine);
+  color: var(--card);
+  border: 1px solid var(--pine);
+  border-radius: var(--r-ctl);
+  padding: var(--space-2) var(--space-3);
+  font: inherit;
+  cursor: pointer;
+}
+#restart-reload[hidden] { display: none; }

@@ -17,6 +17,7 @@ import { elapsedText, timedRun } from "./elapsed";
 import { api, health, isStale, report as reportApi, restartSystem, saveCard, sessionAbort, sessionCompact, sessionModel, sessionNew, sessionReset, sessionSend, sessionStatus, wsURL } from "./api";
 import { editView, guard, setAsk } from "./edits";
 import { confirmHTML, confirmSpec } from "./confirm";
+import { RESTART_POLL_MS, RESTART_TIMEOUT_MS, restartStep, restartView, startRestart } from "./restart";
 import { showNotice } from "./notice";
 import { actionTarget, paletteHTML, paletteItems } from "./palette";
 import { boardCards, moveColumn, moveFocus } from "./focus";
@@ -73,6 +74,13 @@ const state = {
   data: null, // current board snapshot
   seq: 0,
   boardWS: null,
+  agentsWS: null,
+  agentsReconnectTimer: null,
+  restarting: false,
+  restart: null,
+  restartReloaded: false,
+  restartPollTimer: null,
+  restartTimeoutTimer: null,
   panel: defaultPanel(), // { open, width, tabIds, active }
   zoom: 1,
   view: defaultView(), // { mode: "board" | "report", scroll: { left, top } }
@@ -269,13 +277,16 @@ async function fetchModels() {
 let reconnectTimer = null;
 async function snapshotAndStream() {
   clearTimeout(reconnectTimer);
+  if (state.restarting) return;
   if (state.boardWS) { state.boardWS.onclose = null; state.boardWS.close(); }
   const q = `project=${encodeURIComponent(state.project)}&board=${encodeURIComponent(state.board)}`;
   try {
     const snap = await api("GET", `/boards?${q}`);
+    if (state.restarting) return;
     state.seq = snap.seq;
     applyBoard(snap.projects[0]?.boards[0]);
   } catch (e) {
+    if (state.restarting) return;
     setConn(false, e.message);
     reconnectTimer = setTimeout(snapshotAndStream, 3000);
     return;
@@ -290,6 +301,7 @@ async function snapshotAndStream() {
     applyBoard(msg.data.board);
   };
   ws.onclose = () => {
+    if (state.restarting) return;
     setConn(false, "board stream closed; reconnecting");
     reconnectTimer = setTimeout(snapshotAndStream, 1500);
   };
@@ -745,12 +757,19 @@ document.addEventListener("pointerdown", (e) => {
 // ---------- agents ----------
 
 function connectAgents() {
+  clearTimeout(state.agentsReconnectTimer);
+  if (state.restarting) return;
   const ws = new WebSocket(wsURL("/ws/agents"));
+  state.agentsWS = ws;
   ws.onmessage = (ev) => {
     const msg = JSON.parse(ev.data);
     if (msg.type === "agents") renderAgents(msg.data);
   };
-  ws.onclose = () => setTimeout(connectAgents, 2000);
+  ws.onclose = () => {
+    if (state.agentsWS === ws) state.agentsWS = null;
+    if (state.restarting) return;
+    state.agentsReconnectTimer = setTimeout(connectAgents, 2000);
+  };
 }
 
 function paintAgents() {
@@ -3439,7 +3458,7 @@ function connectChatSocket() {
     state.chat.ws.close();
     state.chat.ws = null;
   }
-  if (!state.project) return;
+  if (!state.project || state.restarting) return;
 
   const url = wsURL(`/ws/session?project=${encodeURIComponent(state.project)}`);
   const ws = new WebSocket(url);
@@ -3471,6 +3490,8 @@ function connectChatSocket() {
   };
 
   ws.onclose = () => {
+    if (state.chat.ws === ws) state.chat.ws = null;
+    if (state.restarting) return;
     setChatConn(false, "session socket closed; reconnecting");
     state.chat.reconnectTimer = setTimeout(connectChatSocket, 2000);
   };
@@ -3997,8 +4018,8 @@ async function choosePaletteItem(item) {
       closePalette();
       if (!(await confirmInApp(confirmSpec("restart-harness")))) return;
       try {
-        await restartSystem();
-        showNotice($("notice"), "Restarting the harness…");
+        const accepted = await restartSystem();
+        beginRestart(accepted?.log || "");
       } catch (err) {
         showNotice($("notice"), err.message);
       }
@@ -4024,6 +4045,96 @@ async function choosePaletteItem(item) {
       return;
   }
 }
+
+// ---------- restart outage overlay and health polling ----------
+
+function stopStreamsForRestart() {
+  clearTimeout(reconnectTimer);
+  clearTimeout(state.chat.reconnectTimer);
+  clearTimeout(state.agentsReconnectTimer);
+  const close = (ws) => {
+    if (!ws) return null;
+    ws.onclose = null;
+    ws.onerror = null;
+    ws.onmessage = null;
+    ws.close();
+    return null;
+  };
+  state.boardWS = close(state.boardWS);
+  state.agentsWS = close(state.agentsWS);
+  state.chat.ws = close(state.chat.ws);
+}
+
+function renderRestartOverlay(view) {
+  const overlay = $("restart-overlay");
+  if (!overlay) return;
+  $("restart-title").textContent = view.title;
+  $("restart-detail").textContent = view.detail;
+  $("restart-log").textContent = view.log || "";
+  const reload = $("restart-reload");
+  reload.hidden = !view.action;
+  reload.textContent = view.action || "Reload";
+  overlay.hidden = false;
+}
+
+function reloadLocationOnce() {
+  if (state.restartReloaded) return;
+  state.restartReloaded = true;
+  location.reload();
+}
+
+function scheduleRestartPoll() {
+  clearTimeout(state.restartPollTimer);
+  if (!state.restart || state.restart.phase === "reload" || state.restart.phase === "timed-out") return;
+  state.restartPollTimer = setTimeout(pollRestartHealth, RESTART_POLL_MS);
+}
+
+async function pollRestartHealth() {
+  if (!state.restarting || !state.restart) return;
+  let observed = "down";
+  try {
+    await health();
+    observed = "up";
+  } catch {
+    observed = "down";
+  }
+  if (!state.restarting || !state.restart) return;
+  const next = restartStep(state.restart, observed, Date.now());
+  state.restart = next;
+  renderRestartOverlay(restartView(next));
+  if (next.phase === "reload") {
+    clearTimeout(state.restartTimeoutTimer);
+    reloadLocationOnce();
+    return;
+  }
+  if (next.phase === "timed-out") {
+    clearTimeout(state.restartTimeoutTimer);
+    return;
+  }
+  scheduleRestartPoll();
+}
+
+function restartTimedOut() {
+  if (!state.restart || state.restart.phase === "reload" || state.restart.phase === "timed-out") return;
+  const next = restartStep(state.restart, "down", state.restart.deadline);
+  state.restart = next;
+  renderRestartOverlay(restartView(next));
+  clearTimeout(state.restartPollTimer);
+}
+
+function beginRestart(log) {
+  state.restarting = true;
+  state.restartReloaded = false;
+  clearTimeout(state.restartPollTimer);
+  clearTimeout(state.restartTimeoutTimer);
+  stopStreamsForRestart();
+  state.restart = startRestart(log || "", Date.now());
+  renderRestartOverlay(restartView(state.restart));
+  scheduleRestartPoll();
+  state.restartTimeoutTimer = setTimeout(restartTimedOut, RESTART_TIMEOUT_MS);
+}
+
+$("restart-reload").addEventListener("click", reloadLocationOnce);
 
 function toggleKeys() {
   const el = $("keys");
@@ -4060,7 +4171,7 @@ $("palette-slots").addEventListener("submit", async (e) => {
 });
 
 document.addEventListener("keydown", async (e) => {
-  if (document.querySelector("dialog[open]")) return;
+  if (!$("restart-overlay").hidden || document.querySelector("dialog[open]")) return;
   const target = e.target;
   const inField = !!(target && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)));
   const mode = state.paletteOpen ? "palette" : isReportMode() ? "report" : inField ? "edit" : "board";

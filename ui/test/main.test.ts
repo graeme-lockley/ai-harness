@@ -1,6 +1,6 @@
 // Drives the real page wiring (src/main.js) against public/index.html with a stubbed API and
 // WebSocket, so a merge that breaks the project panel fails here instead of in the browser.
-import { afterAll, beforeAll, describe, expect, mock, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, jest, mock, test } from "bun:test";
 import { readFileSync } from "node:fs";
 
 const PROJECT = "acme/tools";
@@ -92,6 +92,10 @@ let reportFailure: string | null = null;
 let reportPayload: ((url: URL) => unknown) | null = null;
 let restartFailure: string | null = null;
 const restartRequests: string[] = [];
+const healthPlan: string[] = [];
+const healthRequests: string[] = [];
+let reloadCalls = 0;
+let savedReload: unknown;
 const modelRequests: { path: string; method: string; body: unknown }[] = [];
 let healthModels = ["fast", "reasoning"];
 let modelFailure: string | null = null;
@@ -223,7 +227,8 @@ class FakeSocket {
     this.onmessage?.({ data: JSON.stringify(msg) });
   }
   send() {}
-  close() {}
+  closed = false;
+  close() { this.closed = true; }
 }
 
 type FakeEditorRecord = {
@@ -304,6 +309,11 @@ beforeAll(async () => {
   localStorage.clear();
   localStorage.setItem(`harness:panel:${PROJECT}`, JSON.stringify({ open: true, width: null, tabIds: ["chat"], active: null }));
   localStorage.setItem(`harness:zoom:${PROJECT}`, JSON.stringify({ zoom: 1.25 }));
+  savedReload = Object.getOwnPropertyDescriptor(window.location, "reload")?.value;
+  Object.defineProperty(window.location, "reload", {
+    value: () => { reloadCalls++; },
+    configurable: true,
+  });
   globalThis.fetch = (async (input: string, init?: RequestInit) => {
     const path = new URL(input, "http://localhost:8742").pathname + (String(input).includes("?") ? `?${String(input).split("?")[1]}` : "");
     requests.push(path);
@@ -322,6 +332,13 @@ beforeAll(async () => {
         markers_error: "",
         cards: [],
       });
+    }
+    if (path === "/api/health") {
+      healthRequests.push(path);
+      const next = healthPlan.length ? healthPlan.shift() : "up";
+      if (next === "down") {
+        return Response.json({ error: { code: "health_down", message: "harness stopping" } }, { status: 503 });
+      }
     }
     if (path === "/api/system/restart") {
       restartRequests.push(`${init?.method || "GET"} ${path}`);
@@ -383,6 +400,9 @@ beforeAll(async () => {
 });
 
 afterAll(() => {
+  if (savedReload !== undefined) {
+    Object.defineProperty(window.location, "reload", { value: savedReload, configurable: true });
+  }
   globalThis.fetch = saved.fetch;
   globalThis.WebSocket = saved.WebSocket;
   if (savedClipboard) Object.defineProperty(globalThis.navigator, "clipboard", savedClipboard);
@@ -3695,6 +3715,10 @@ describe("restart harness palette action", () => {
     return document.querySelector(`#palette-list .palette-item[data-id="restart-harness"]`) as HTMLElement | null;
   };
 
+  const resetOverlay = () => {
+    $("restart-overlay").hidden = true;
+  };
+
   const openConfirm = (row: HTMLElement) => {
     const dlg = $("dlg-confirm") as any;
     const hadOwn = Object.prototype.hasOwnProperty.call(dlg, "showModal");
@@ -3719,27 +3743,29 @@ describe("restart harness palette action", () => {
     };
   };
 
-  test("choosing restart harness confirms, closes the palette and posts /system/restart", async () => {
+  const flushMicrotasks = async () => {
+    for (let i = 0; i < 50; i++) await Promise.resolve();
+  };
+
+  const triggerAcceptedRestart = async () => {
+    resetOverlay();
     restartFailure = null;
-    const before = restartRequests.length;
     const row = restartRow();
     expect(row).not.toBeNull();
-    const dialog = openConfirm(row);
+    const dlg = $("dlg-confirm") as any;
+    const hadOwn = Object.prototype.hasOwnProperty.call(dlg, "showModal");
+    const original = dlg.showModal;
+    dlg.showModal = () => {};
     try {
-      expect($("palette").hidden).toBe(true);
-      expect(dialog.calls()).toBe(1);
-      expect($("confirm-title").textContent).toBe("Restart and rebuild harness");
-      expect($("confirm-message").textContent).toContain("Running cards and the project session will be interrupted.");
-      expect($("confirm-ok").textContent).toBe("Restart and rebuild");
-      expect($("confirm-ok").classList.contains("danger")).toBe(true);
-      expect(restartRequests).toHaveLength(before);
-      await dialog.decide("ok");
-      expect(restartRequests.slice(before)).toEqual(["POST /api/system/restart"]);
-      expect($("notice").textContent).toContain("Restarting");
+      row!.click();
+      dlg.returnValue = "ok";
+      dlg.onclose?.();
+      await flushMicrotasks();
     } finally {
-      dialog.restore();
+      if (hadOwn) dlg.showModal = original;
+      else delete dlg.showModal;
     }
-  });
+  };
 
   test("cancelling restart harness leaves the app running", async () => {
     const before = restartRequests.length;
@@ -3777,6 +3803,116 @@ describe("restart harness palette action", () => {
       }
     } finally {
       restartFailure = null;
+    }
+  });
+
+  test("an accepted restart shows the blocking overlay and suppresses reconnect notices", async () => {
+    const streams = live.filter((s) => ["/ws/board", "/ws/session", "/ws/agents"].includes(s.path) && !s.closed);
+    expect(streams.length).toBeGreaterThan(0);
+    $("notice").hidden = true;
+    $("notice").textContent = "";
+    jest.useFakeTimers();
+    try {
+      await triggerAcceptedRestart();
+      expect($("restart-overlay").hidden).toBe(false);
+      expect($("restart-title").textContent).toBe("Restarting harness…");
+      expect($("restart-detail").textContent).toBe("Waiting for the harness to stop.");
+      expect($("restart-log").textContent).toBe("/tmp/restart.log");
+      expect($("restart-reload").hidden).toBe(true);
+      expect(streams.every((s) => s.closed)).toBe(true);
+      for (const s of streams) s.onclose?.();
+      await flushMicrotasks();
+      expect($("notice").hidden).toBe(true);
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      $("restart-overlay").click();
+      await flushMicrotasks();
+      expect($("restart-overlay").hidden).toBe(false);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test("the restart poll reloads once after an observed outage then recovery", async () => {
+    healthPlan.splice(0, healthPlan.length, "up", "down", "up");
+    reloadCalls = 0;
+    const beforeHealth = healthRequests.length;
+    jest.useFakeTimers();
+    try {
+      await triggerAcceptedRestart();
+      expect($("restart-title").textContent).toBe("Restarting harness…");
+      jest.advanceTimersByTime(2000);
+      await flushMicrotasks();
+      expect($("restart-title").textContent).toBe("Restarting harness…");
+      expect($("restart-detail").textContent).toBe("Waiting for the harness to stop.");
+      expect(reloadCalls).toBe(0);
+      jest.advanceTimersByTime(2000);
+      await flushMicrotasks();
+      expect($("restart-detail").textContent).toBe("Pulling, rebuilding and starting the harness.");
+      expect(reloadCalls).toBe(0);
+      jest.advanceTimersByTime(2000);
+      await flushMicrotasks();
+      expect(healthRequests.length - beforeHealth).toBe(3);
+      expect($("restart-title").textContent).toBe("Harness is back");
+      expect($("restart-detail").textContent).toBe("Reloading…");
+      expect(reloadCalls).toBe(1);
+      jest.advanceTimersByTime(10000);
+      await flushMicrotasks();
+      expect(reloadCalls).toBe(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test("the restart poll times out with the log path and a manual reload", async () => {
+    healthPlan.splice(0, healthPlan.length);
+    reloadCalls = 0;
+    jest.useFakeTimers();
+    try {
+      await triggerAcceptedRestart();
+      jest.advanceTimersByTime(2000);
+      await flushMicrotasks();
+      expect($("restart-title").textContent).toBe("Restarting harness…");
+      jest.advanceTimersByTime(298000);
+      await flushMicrotasks();
+      expect($("restart-title").textContent).toBe("Harness did not come back");
+      expect($("restart-detail").textContent).toBe("Check the restart log, then reload.");
+      expect($("restart-log").textContent).toBe("/tmp/restart.log");
+      expect($("restart-reload").hidden).toBe(false);
+      expect($("restart-reload").textContent).toBe("Reload");
+      expect(reloadCalls).toBe(0);
+      jest.advanceTimersByTime(10000);
+      await flushMicrotasks();
+      expect(reloadCalls).toBe(0);
+      $("restart-reload").click();
+      expect(reloadCalls).toBe(1);
+      jest.advanceTimersByTime(10000);
+      await flushMicrotasks();
+      expect(reloadCalls).toBe(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test("choosing restart harness confirms, closes the palette and posts /system/restart", async () => {
+    restartFailure = null;
+    const before = restartRequests.length;
+    const row = restartRow();
+    expect(row).not.toBeNull();
+    const dialog = openConfirm(row);
+    try {
+      expect($("palette").hidden).toBe(true);
+      expect(dialog.calls()).toBe(1);
+      expect($("confirm-title").textContent).toBe("Restart and rebuild harness");
+      expect($("confirm-message").textContent).toContain("Running cards and the project session will be interrupted.");
+      expect($("confirm-ok").textContent).toBe("Restart and rebuild");
+      expect($("confirm-ok").classList.contains("danger")).toBe(true);
+      expect(restartRequests).toHaveLength(before);
+      await dialog.decide("ok");
+      expect(restartRequests.slice(before)).toEqual(["POST /api/system/restart"]);
+      expect($("restart-overlay").hidden).toBe(false);
+      expect($("restart-title").textContent).toBe("Restarting harness…");
+    } finally {
+      dialog.restore();
     }
   });
 });
