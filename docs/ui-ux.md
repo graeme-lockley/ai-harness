@@ -175,10 +175,11 @@ red danger, and the issue-page drawer.
   with unsaved edits runs the discard guard (`#dlg-confirm`). Opening the panel
   never compacts the board: columns keep their 296px width and full contents
   (empty columns stay shown) while `main#board` scrolls horizontally beneath
-  the floating `#zoom` control. The pinned Report entry in the tab strip opens
+  the floating `#zoom` control. The command palette's **Open Report** action opens
   the report as a full-width work-area view replacing the board, not a panel
-  body; the panel may remain open beside it, and **Back to board** or Escape
-  restores the board's scroll and zoom. Each card tab holds the card face: header (title with `.prio`
+  body; opening Report creates no panel tab and leaves the panel's open state,
+  active tab and drafts untouched, the panel may remain open beside it, and
+  **Show board**, **Back to board** or Escape restores the board's scroll and zoom. Each card tab holds the card face: header (title with `.prio`
   ochre dot iff high, a receding `Column · Subcolumn · template` meta line
   with the sub-column state icon and a copyable full id, and icon actions
   with `title`/`aria-label`: submit `send`, delete `trash-2`, restart
@@ -429,9 +430,11 @@ cannot unsee.
 10. **The board is one step away at full size.** The project panel is to the
     right of the board, not a second product. It closes in one chord and
     restores exactly, and opening it never compacts the board. The Report is
-    the one work-area view that replaces the board: it takes the board's full
-    width while the panel stays independently open or closed, so report and
-    board never share width. **Back to board** or Escape returns to the board
+    the one work-area view that replaces the board, opened by the command
+    palette's **Open Report** action: it takes the board's full width while the
+    panel stays independently open or closed, creates no tab and leaves the
+    panel's active tab and drafts untouched, so report and board never share
+    width. **Show board**, **Back to board** or Escape returns to the board
     with its scroll and zoom restored exactly. Chrome in the panel recedes the
     same way the header does; live work (Pi speaking, a dirty file) is allowed
     to compete.
@@ -846,14 +849,15 @@ project session, files, and open cards. Closing it gives the board that width ba
 Conceptual invariant 20 and [ADR-0009](adr/0009-project-sessions.md); this
 section is presentation only.
 
-**Shipped: the shell, the permanent Chat, Closed, Files and Report tabs, card tabs, file tabs
+**Shipped: the shell, the permanent Chat, Closed and Files tabs, card tabs, file tabs
 and code views.** The docked, resizable, closable panel, per-project persistence (a
 restored panel with no live tab opens on Chat), full-size board with zoom controls,
 tab strip (icon + label, close, middle-click close, drag reorder, overflow), the Chat
 tab, the pinned Closed tab (live count, filter, on-demand list), card tabs, the pinned
 Files tab (Tree with git marks and a filter, Changes with diffs, quick open; its tree
-and status load on first selection), the pinned Report entry (which opens the Report view
-replacing the board, with range controls, headline strip and its measured-width charts), file tabs
+and status load on first selection), the command palette's **Open Report** action (which
+opens the Report view replacing the board, with range controls, headline strip and its
+measured-width charts), file tabs
 (formatted rendered markdown or read-only syntax-highlighted CodeMirror for source files,
 image/binary, raw, diff, and CodeMirror 6 edit with Save)
 are live. The logic lives in `ui/src/panel.js`, `ui/src/tabs.js`, `ui/src/closed.js`,
@@ -865,7 +869,7 @@ are live. The logic lives in `ui/src/panel.js`, `ui/src/tabs.js`, `ui/src/closed
 the UI gate.
 
 ```
-  [ board, or full-width report view ] │ [ tabs: Chat · Closed <n> · Files · Report · foo.ts · card title ]
+  [ board, or full-width report view ] │ [ tabs: Chat · Closed <n> · Files · foo.ts · card title ]
                                        │ [ active tab body ]
 ```
 
@@ -951,15 +955,18 @@ the UI gate.
     fetched lazily on first selection, not on board or project switch. It shows the
     session workspace tree with dirty marks from git status. Opening a file opens
     another tab.
-  - **Report** — permanent and pinned beside Chat, Closed and Files, cannot be closed
-    (only the panel can). Selecting it opens the report page for the current board as a
-    full-width work-area view replacing the board, with **Back to board** and Escape returning
-    to the board: a persisted range control (7d, 30d, 90d, All, Custom local date
-    inputs) and **Compare with previous period**, a headline strip with Throughput computed
-    and p50 delivery time, retries per card and rework rate as em dashes until their cards
-    land, then **Cumulative flow** with its finding title and direct band labels,
-    **Throughput** day/week bars, retries, cycle time and burn-up. Loading, inline error with
-    Retry keeping the last range, empty and small-n states are all rendered in the view.
+  - **Report view** — not a panel tab: the command palette's **Open Report** action opens
+    the report page for the current board as a full-width work-area view replacing the
+    board, with **Show board**, **Back to board** and Escape returning to the board; the
+    pinned tab strip stays `Chat · Closed <n> · Files` plus open card and file tabs, and
+    opening Report creates no tab and leaves the panel's open state, active tab and
+    drafts untouched. The view carries a persisted range control (7d, 30d, 90d, All,
+    Custom local date inputs) and **Compare with previous period**, a headline strip with
+    Throughput computed and p50 delivery time, retries per card and rework rate as em
+    dashes until their cards land, then **Cumulative flow** with its finding title and
+    direct band labels, **Throughput** day/week bars, retries, cycle time and burn-up.
+    Loading, inline error with Retry keeping the last range, empty and small-n states are
+    all rendered in the view.
   - **File tabs** — one per open file. Formatted (markdown, mermaid,
     syntax-highlighted code), raw, diff of uncommitted changes, and edit.
     Binary files render by kind: raster images inline, binary PDFs as a
@@ -998,12 +1005,13 @@ the UI gate.
 
 ### Report
 
-The Report entry is the pinned project-panel tab beside Chat, Closed and Files: it cannot
-be closed, and selecting it opens the Report page as a full-width work-area view that
-replaces the board. The panel may stay open beside it, but report and board never share
-width: the view takes the board's full flex area, hides the board and its navigator and zoom
-controls, and carries a visible **Back to board** button in its top bar. **Back to board** or
-Escape closes the view and restores the board's exact scroll position and persisted zoom.
+The Report is a full-width work-area view opened by the command palette's **Open Report**
+action and left via **Show board**, **Back to board** or Escape: it creates no panel tab and
+leaves the panel's open state, active tab and drafts untouched, and report and board never
+share width. The view takes the board's full flex area, hides the board and its navigator and
+zoom controls, and carries a visible **Back to board** button in its top bar. **Show board**,
+**Back to board** or Escape closes the view and restores the board's exact scroll position and
+persisted zoom.
 The view scrolls on `--canvas`; its content is `max-width: 1280px`, centred with canvas side
 margins, and chart figures and sections sit on `--card` paper. Its layout runs top to bottom:
 range and **Compare with previous period** controls (the 7d, 30d, 90d, All and Custom
@@ -1285,7 +1293,7 @@ Parity with the mouse for the verbs we already have.
 
 | Key | Action |
 |---|---|
-| `⌘K` / `Ctrl-K` | Command palette: jump to a card by title or id, switch board, new card, submit / restart / delete the focused card, change agent slots, open Files tab, view Changes, quick open file, zoom in / out, reset zoom, fit board |
+| `⌘K` / `Ctrl-K` | Command palette: jump to a card by title or id, switch board, new card, submit / restart / delete the focused card, change agent slots, open Files tab, view Changes, open Report view, show board, quick open file, zoom in / out, reset zoom, fit board |
 | `⌘P` / `Ctrl-P` | Quick open file |
 | `⌘S` / `Ctrl-S` | Save active file in editor |
 | `j` / `↓` | Next card |
@@ -1601,9 +1609,10 @@ Out of scope for this document to land; constraints for whoever does:
 - Peek (`Space`) vs only the card tab (today: the card tab). Recommended:
   both, with peek = hero face.
 - Command palette: settled — shipped in v1 with card/board/action search,
-  focused-card submit/restart/delete, agent-slot resize and Toggle panel.
-  Pass/fail stays in the card surface, and interrupt waits on an API verb.
-  Open file / focus chat join the palette with the session slice.
+  focused-card submit/restart/delete, agent-slot resize, Toggle panel and the
+  work-area view switch (**Open Report** / **Show board**). Pass/fail stays in
+  the card surface, and interrupt waits on an API verb. Open file / focus chat
+  join the palette with the session slice.
 - **Project panel layout: settled.** Right of the board; everything is a tab
   (Chat permanent, Files, file tabs, code views, card tabs); closable;
   full-size board beside the panel with zoom controls; remembered per project. Chat is not pinned to
