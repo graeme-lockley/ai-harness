@@ -23,6 +23,15 @@ const cardFixture = (id: string, title: string, column: string, sub_column = "")
 });
 const CARD = cardFixture(ID, "Talk to the project session", "closed");
 const ACTIVE_CARD = cardFixture(ACTIVE, "Build the Closed tab", "build", "ready");
+const CROSS = "7b2e1a9c-1111-4222-8333-944455556666";
+const baseCrossCard = () => ({
+  ...cardFixture(CROSS, "Cross-board seat card", "build", "ready"),
+  project: { name: PROJECT },
+  board: "review",
+});
+let crossCard = baseCrossCard();
+let crossCardFailure: string | null = null;
+let crossCardGate: Promise<void> | null = null;
 let activeCard = ACTIVE_CARD;
 let cardGate: Promise<void> | null = null;
 let cardFailure: string | null = null;
@@ -113,6 +122,8 @@ const route = (path: string): unknown => {
   if (path === `/api/cards/${ID}/runs`) return { runs: closedRuns };
   if (path === `/api/cards/${ACTIVE}`) return activeCard;
   if (path === `/api/cards/${ACTIVE}/runs`) return { runs: activeRuns };
+  if (path === `/api/cards/${CROSS}`) return crossCard;
+  if (path === `/api/cards/${CROSS}/runs`) return { runs: [] };
   if (path.startsWith("/api/logs?run=log-run-1")) {
     return {
       format: "transcript",
@@ -218,7 +229,9 @@ class FakeSocket {
   onmessage: ((ev: { data: string }) => void) | null = null;
   onclose: (() => void) | null = null;
   path: string;
+  url: string;
   constructor(url: string) {
+    this.url = url;
     this.path = new URL(url).pathname;
     sockets.push(this.path);
     live.push(this);
@@ -361,6 +374,12 @@ beforeAll(async () => {
       if (cardGate) await cardGate;
       if (cardFailure) {
         return Response.json({ error: { code: "card_failed", message: cardFailure } }, { status: 500 });
+      }
+    }
+    if (path === `/api/cards/${CROSS}`) {
+      if (crossCardGate) await crossCardGate;
+      if (crossCardFailure) {
+        return Response.json({ error: { code: "card_failed", message: crossCardFailure } }, { status: 500 });
       }
     }
     if (init?.method === "PUT" && path === `/api/cards/${ACTIVE}/content`) {
@@ -4340,6 +4359,263 @@ describe("agent seat hover detail wiring", () => {
       expect(shown()).toEqual(["card-tab"]);
       expect(cardCalls()).toBe(2);
     } finally {
+      await cleanup();
+    }
+  });
+});
+
+describe("agent seat selection wiring", () => {
+  const agentsWS = () => live.find((s) => s.path === "/ws/agents")!;
+  const boardSockets = () => live.filter((s) => s.path === "/ws/board");
+  const openBoardSocket = () => boardSockets().filter((s) => !s.closed).at(-1)!;
+  const seatFor = (id: string) => document.querySelector(`.seat.held[data-id="${id}"]`) as HTMLElement | null;
+  const tabIds = () => [...document.querySelectorAll("#tabstrip .tab-item")].map((t) => (t as HTMLElement).dataset.id);
+  const logActive = () => document.querySelector('.tabs button[data-tab="log"]')!.classList.contains("active");
+  const setup = async ({ running = [] }: { running?: unknown[] } = {}) => {
+    crossCardGate = null;
+    crossCardFailure = null;
+    crossCard = baseCrossCard();
+    activeCard = ACTIVE_CARD;
+    localStorage.setItem(`harness:panel:${PROJECT}`, JSON.stringify({ open: true, width: null, tabIds: ["chat"], active: null }));
+    const s = $("board-select") as HTMLSelectElement;
+    s.value = "0";
+    s.dispatchEvent(new Event("change"));
+    await settle();
+    agentsWS().push({ type: "agents", data: { slots: running.length, held: running.length, running } });
+    await settle();
+    $("pool-notice").hidden = true;
+    $("pool-notice").textContent = "";
+    requests.length = 0;
+    reportRequests.length = 0;
+  };
+  const cleanup = async () => {
+    crossCardGate = null;
+    crossCardFailure = null;
+    crossCard = baseCrossCard();
+    activeCard = ACTIVE_CARD;
+    $("d-reload").click();
+    await settle();
+    for (const id of tabIds()) {
+      if (["chat", "closed", "files"].includes(id)) continue;
+      await closeTabById(id);
+    }
+    await clickTab("chat");
+    agentsWS().push({ type: "agents", data: { slots: 0, held: 0, running: [] } });
+    await settle();
+    const s = $("board-select") as HTMLSelectElement;
+    s.value = "0";
+    s.dispatchEvent(new Event("change"));
+    await settle();
+    $("pool-notice").hidden = true;
+    $("pool-notice").textContent = "";
+    localStorage.setItem(`harness:panel:${PROJECT}`, JSON.stringify({ open: true, width: null, tabIds: ["chat"], active: null }));
+    requests.length = 0;
+    reportRequests.length = 0;
+  };
+
+  test("clicking a same-board seat opens the card log without switching boards", async () => {
+    await setup({ running: [{ slot: 0, cardId: ACTIVE, piStatus: "running" }] });
+    try {
+      const beforeBoards = boardSockets().length;
+      seatFor(ACTIVE)!.click();
+      await settle();
+      expect(requests.filter((r) => r === `/api/cards/${ACTIVE}`)).toHaveLength(1);
+      expect(requests.some((r) => r.startsWith("/api/boards?"))).toBe(false);
+      expect(boardSockets().length).toBe(beforeBoards);
+      expect(($("board-select") as HTMLSelectElement).value).toBe("0");
+      expect(selected()).toEqual([ACTIVE]);
+      expect(shown()).toEqual(["card-tab"]);
+      expect(logActive()).toBe(true);
+      expect($("tab-log").hidden).toBe(false);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("clicking a cross-board seat switches to the owning board before opening its log", async () => {
+    await setup({ running: [{ slot: 0, cardId: CROSS, piStatus: "running" }] });
+    crossCard = { ...baseCrossCard(), board: "review" };
+    try {
+      const beforeBoards = boardSockets().length;
+      seatFor(CROSS)!.click();
+      await settle();
+      await settle();
+      expect(($("board-select") as HTMLSelectElement).value).toBe("1");
+      expect(localStorage.getItem("board")).toBe(`${PROJECT}/review`);
+      expect(boardSockets().length).toBe(beforeBoards + 1);
+      expect(boardSockets().at(-1)!.url).toContain("board=review");
+      expect(selected()).toEqual([CROSS]);
+      expect(shown()).toEqual(["card-tab"]);
+      expect(logActive()).toBe(true);
+      expect($("tab-log").hidden).toBe(false);
+      const boardsCall = requests.findIndex((r) => r.includes("/api/boards?") && r.includes("board=review"));
+      expect(boardsCall).toBeGreaterThanOrEqual(0);
+      const cardCalls = requests.map((r, i) => (r === `/api/cards/${CROSS}` ? i : -1)).filter((i) => i >= 0);
+      expect(cardCalls.length).toBeGreaterThanOrEqual(2);
+      expect(cardCalls.at(-1)!).toBeGreaterThan(boardsCall);
+      expect($("pool-notice").hidden).toBe(true);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("a newer seat click wins over a pending owning-board lookup", async () => {
+    await setup({
+      running: [
+        { slot: 0, cardId: CROSS, piStatus: "running" },
+        { slot: 1, cardId: ACTIVE, piStatus: "running" },
+      ],
+    });
+    let resolveGate = () => {};
+    try {
+      crossCardGate = new Promise<void>((resolve) => { resolveGate = resolve; });
+      seatFor(CROSS)!.click();
+      await settle();
+      expect(requests).toContain(`/api/cards/${CROSS}`);
+      expect(($("board-select") as HTMLSelectElement).value).toBe("0");
+      seatFor(ACTIVE)!.click();
+      await settle();
+      expect(selected()).toEqual([ACTIVE]);
+      crossCardGate = null;
+      resolveGate();
+      await settle();
+      expect(($("board-select") as HTMLSelectElement).value).toBe("0");
+      expect(selected()).toEqual([ACTIVE]);
+      expect(tabIds()).not.toContain(CROSS);
+      expect(requests.some((r) => r.includes("board=review"))).toBe(false);
+    } finally {
+      crossCardGate = null;
+      resolveGate();
+      await cleanup();
+    }
+  });
+
+  test("a manual board change wins over a pending seat lookup", async () => {
+    await setup({ running: [{ slot: 0, cardId: CROSS, piStatus: "running" }] });
+    let resolveGate = () => {};
+    try {
+      crossCard = { ...baseCrossCard(), board: "build" };
+      crossCardGate = new Promise<void>((resolve) => { resolveGate = resolve; });
+      seatFor(CROSS)!.click();
+      await settle();
+      expect(requests).toContain(`/api/cards/${CROSS}`);
+      const s = $("board-select") as HTMLSelectElement;
+      s.value = "1";
+      s.dispatchEvent(new Event("change"));
+      await settle();
+      const boardsAfterManual = boardSockets().length;
+      const chosen = selected();
+      expect(s.value).toBe("1");
+      expect(localStorage.getItem("board")).toBe(`${PROJECT}/review`);
+      crossCardGate = null;
+      resolveGate();
+      await settle();
+      expect(s.value).toBe("1");
+      expect(localStorage.getItem("board")).toBe(`${PROJECT}/review`);
+      expect(boardSockets().length).toBe(boardsAfterManual);
+      expect(selected()).toEqual(chosen);
+      expect(tabIds()).not.toContain(CROSS);
+    } finally {
+      crossCardGate = null;
+      resolveGate();
+      await cleanup();
+    }
+  });
+
+  test("a failed seat card lookup shows a notice and leaves the board and tabs intact", async () => {
+    await setup({ running: [{ slot: 0, cardId: CROSS, piStatus: "running" }] });
+    try {
+      (document.querySelector(`#board .card[data-id="${ACTIVE}"]`) as HTMLElement).click();
+      await settle();
+      requests.length = 0;
+      const ws = openBoardSocket();
+      const beforeSelected = selected();
+      const beforeShown = shown();
+      const beforeBoards = boardSockets().length;
+      crossCardFailure = "card offline";
+      seatFor(CROSS)!.click();
+      await settle();
+      expect($("pool-notice").hidden).toBe(false);
+      expect($("pool-notice").textContent).toContain("card offline");
+      expect(($("board-select") as HTMLSelectElement).value).toBe("0");
+      expect(boardSockets().length).toBe(beforeBoards);
+      expect(openBoardSocket()).toBe(ws);
+      expect(selected()).toEqual(beforeSelected);
+      expect(shown()).toEqual(beforeShown);
+      expect(tabIds()).not.toContain(CROSS);
+      expect(requests.some((r) => r.includes("board=review"))).toBe(false);
+    } finally {
+      crossCardFailure = null;
+      await cleanup();
+    }
+  });
+
+  test("a seat card with no owning board shows a notice without switching", async () => {
+    await setup({ running: [{ slot: 0, cardId: CROSS, piStatus: "running" }] });
+    try {
+      crossCard = { ...baseCrossCard(), project: { name: "" } };
+      const beforeBoards = boardSockets().length;
+      const beforeSelected = selected();
+      seatFor(CROSS)!.click();
+      await settle();
+      expect($("pool-notice").hidden).toBe(false);
+      expect($("pool-notice").textContent).toBe("card has no owning board");
+      expect(($("board-select") as HTMLSelectElement).value).toBe("0");
+      expect(boardSockets().length).toBe(beforeBoards);
+      expect(selected()).toEqual(beforeSelected);
+      expect(tabIds()).not.toContain(CROSS);
+
+      crossCard = { ...baseCrossCard(), board: "" };
+      $("pool-notice").hidden = true;
+      $("pool-notice").textContent = "";
+      seatFor(CROSS)!.click();
+      await settle();
+      expect($("pool-notice").hidden).toBe(false);
+      expect($("pool-notice").textContent).toBe("card has no owning board");
+      expect(($("board-select") as HTMLSelectElement).value).toBe("0");
+      expect(boardSockets().length).toBe(beforeBoards);
+      expect(selected()).toEqual(beforeSelected);
+      expect(tabIds()).not.toContain(CROSS);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("declining the unsaved-edit guard leaves the board and tabs unchanged", async () => {
+    await setup({ running: [{ slot: 0, cardId: CROSS, piStatus: "running" }] });
+    const dlg = $("dlg-confirm") as any;
+    const hadOwn = Object.prototype.hasOwnProperty.call(dlg, "showModal");
+    const original = dlg.showModal;
+    try {
+      (document.querySelector(`#board .card[data-id="${ACTIVE}"]`) as HTMLElement).click();
+      await settle();
+      (document.querySelector('.tabs button[data-tab="edit"]') as HTMLElement).click();
+      const edit = $("d-edit") as HTMLTextAreaElement;
+      edit.value = "unsaved cross-board draft";
+      edit.dispatchEvent(new Event("input"));
+      requests.length = 0;
+      let prompts = 0;
+      dlg.showModal = () => {
+        prompts++;
+        dlg.returnValue = "";
+        dlg.onclose?.();
+      };
+      const beforeSelected = selected();
+      const beforeShown = shown();
+      const beforeBoards = boardSockets().length;
+      seatFor(CROSS)!.click();
+      await settle();
+      expect(prompts).toBe(1);
+      expect(requests.some((r) => r.includes("board=review"))).toBe(false);
+      expect(($("board-select") as HTMLSelectElement).value).toBe("0");
+      expect(boardSockets().length).toBe(beforeBoards);
+      expect(selected()).toEqual(beforeSelected);
+      expect(shown()).toEqual(beforeShown);
+      expect(($("d-edit") as HTMLTextAreaElement).value).toBe("unsaved cross-board draft");
+      expect(tabIds()).not.toContain(CROSS);
+    } finally {
+      if (hadOwn) dlg.showModal = original;
+      else delete dlg.showModal;
       await cleanup();
     }
   });

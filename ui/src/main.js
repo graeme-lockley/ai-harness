@@ -12,7 +12,7 @@ import { columnInfoHTML, infoRect } from "./columninfo";
 import { appendTail, lastLogLine, taskGraph, taskProgress } from "./covers";
 import { drawerMeta, drawerTitle, evidenceHTML, nowStrip, planHTML, tailLines } from "./drawer";
 import { overlayRect, threadEdges, threadsSVG } from "./threads";
-import { cardIndex, poolStep, seatModel } from "./seats";
+import { cardIndex, poolStep, seatModel, seatTarget } from "./seats";
 import { elapsedText, timedRun } from "./elapsed";
 import { hoverRange, seatDetailHTML } from "./seathover";
 import { api, health, isStale, report as reportApi, restartSystem, saveCard, sessionAbort, sessionCompact, sessionModel, sessionNew, sessionReset, sessionSend, sessionStatus, wsURL } from "./api";
@@ -100,6 +100,8 @@ const state = {
   openInfo: null, // { column: "<col id>" } | null
   seatHover: null, // { slot, cardId, anchor, hover, focus, status, card, report } | null
   seatHoverCache: new Map(), // cardId -> { at, card, report, promise }
+  seatNav: 0, // held-seat activation and explicit board changes win over stale seat lookups
+  boardEpoch: 0, // bumped by selectBoard so a stale seat lookup drops its planned switch
   paletteHits: [],
   paletteActive: 0,
   covers: new Map(), // card id -> { graph, progress, ribbon, tail, fetched, ws }
@@ -218,6 +220,12 @@ async function loadBoards() {
 }
 
 async function selectBoard({ project, board }) {
+  state.boardEpoch++;
+  const sel = $("board-select");
+  if (sel) {
+    const idx = state.boards.findIndex((b) => b.project === project && b.board === board);
+    if (idx >= 0) sel.value = String(idx);
+  }
   state.project = project;
   state.board = board;
   closeColumnInfo();
@@ -940,6 +948,13 @@ function loadSeatDetail(cardId) {
   return promise;
 }
 
+async function seatCardDetail(cardId) {
+  const cached = state.seatHoverCache.get(cardId);
+  if (cached?.promise) return (await cached.promise).card;
+  if (cached?.card && Date.now() - cached.at < SEAT_HOVER_TTL) return cached.card;
+  return await api("GET", `/cards/${encodeURIComponent(cardId)}`);
+}
+
 async function loadSeatHover(slot, cardId) {
   try {
     const entry = await loadSeatDetail(cardId);
@@ -1077,10 +1092,43 @@ $("agents").addEventListener("click", async (e) => {
     return;
   }
   const s = e.target.closest(".seat[data-id]");
-  if (s) {
-    dismissSeatHover();
-    openCard(s.dataset.id, "log");
+  if (!s) return;
+  dismissSeatHover();
+  const nav = ++state.seatNav;
+  const id = s.dataset.id;
+  if (state.index.has(id)) {
+    await openCard(id, "log");
+    return;
   }
+  const epoch = state.boardEpoch;
+  let card;
+  try {
+    card = await seatCardDetail(id);
+  } catch (err) {
+    if (nav === state.seatNav) showNotice($("pool-notice"), err.message);
+    return;
+  }
+  if (nav !== state.seatNav || state.boardEpoch !== epoch) return;
+  const resolved = seatTarget({ project: state.project, board: state.board }, card);
+  if (!resolved) {
+    if (nav === state.seatNav) showNotice($("pool-notice"), "card has no owning board");
+    return;
+  }
+  if (!resolved.switch) {
+    await openCard(id, "log");
+    return;
+  }
+  if (!(await mayLeave())) return;
+  if (nav !== state.seatNav || state.boardEpoch !== epoch) return;
+  try {
+    await selectBoard(resolved.target);
+  } catch (err) {
+    if (nav === state.seatNav) showNotice($("pool-notice"), err.message);
+    return;
+  }
+  if (nav !== state.seatNav) return;
+  if (state.project !== resolved.target.project || state.board !== resolved.target.board) return;
+  await openCard(id, "log");
 });
 
 // ---------- project panel and card tabs ----------
@@ -4164,6 +4212,7 @@ function openNewCardDialog() {
 }
 
 $("board-select").addEventListener("change", async (e) => {
+  state.seatNav++;
   if (!(await mayLeave())) {
     const idx = state.boards.findIndex((b) => b.project === state.project && b.board === state.board);
     e.target.value = String(Math.max(0, idx));
@@ -4233,6 +4282,7 @@ async function choosePaletteItem(item) {
   }
   if (item.kind === "board") {
     closePalette();
+    state.seatNav++;
     if (!(await mayLeave())) return;
     await selectBoard(item.data);
     return;
