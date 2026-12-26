@@ -288,5 +288,25 @@ describe("chatEntryHTML and truncatedRow", () => {
       '<div class="entry chat-truncated"><span class="chat-truncated-notice">Earlier messages not shown</span></div>'
     );
   });
+
+  test("chatEntryHTML renders a truncated tool result without a replay notice", () => {
+    const html = chatEntryHTML({
+      at: "2026-12-24T04:00:00Z",
+      kind: "tool",
+      call_id: "capped-call",
+      name: "bash",
+      args: { command: "cat big.log" },
+      started_at: "2026-12-24T04:00:00Z",
+      ended_at: "2026-12-24T04:00:01Z",
+      result: "capped output",
+      truncated: true,
+      error: false,
+    });
+    expect(html).toContain("tool-result");
+    expect(html).toContain("Result truncated.");
+    expect(html).toContain("capped output");
+    expect(html).not.toContain("chat-truncated");
+    expect(html).not.toContain("Earlier messages not shown");
+  });
 });
 

@@ -55,6 +55,17 @@ const TOOL_VERBS = {
   terminal: "Ran",
 };
 
+// replayMarker is the synthetic entry shape for a wire replay that dropped earlier entries;
+// it stays distinct from a tool entry's `truncated` flag for a capped result.
+export function replayMarker() {
+  return { replayGap: true };
+}
+
+// isReplayMarker is the single replay-notice check shared by Chat, the turn model and Summary.
+export function isReplayMarker(entry) {
+  return entry?.replayGap === true;
+}
+
 // toolVerb labels a tool row as the verb the agent performed, falling back to the raw name.
 export function toolVerb(name) {
   const key = String(name ?? "").toLowerCase();
@@ -155,7 +166,7 @@ function emptyReplyTurn(meta) {
 
 function replyTurnOf(entries, meta, showThinking) {
   const list = Array.isArray(entries)
-    ? entries.filter((entry) => entry && !entry.truncated && entry.kind !== "user")
+    ? entries.filter((entry) => entry && !isReplayMarker(entry) && entry.kind !== "user")
     : [];
   const settled = [...list].reverse().find((entry) => entry.kind === "settled") || null;
   const replies = list.filter((entry) => entry.kind !== "settled");

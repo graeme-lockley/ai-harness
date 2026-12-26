@@ -9,6 +9,8 @@ import {
   logBodyClass,
   nearBottom,
   relPath,
+  replayMarker,
+  isReplayMarker,
   replyTurnHTML,
   toolVerb,
   THOUGHT_CHARS,
@@ -486,6 +488,17 @@ describe("transcriptHTML", () => {
 });
 
 
+describe("replay marker", () => {
+  test("replayMarker has a dedicated shape and isReplayMarker rejects real entries", () => {
+    expect(replayMarker()).toEqual({ replayGap: true });
+    expect(isReplayMarker(replayMarker())).toBe(true);
+    expect(isReplayMarker(null)).toBe(false);
+    expect(isReplayMarker(undefined)).toBe(false);
+    expect(isReplayMarker({ kind: "text", text: "hi" })).toBe(false);
+    expect(isReplayMarker({ kind: "tool", truncated: true, result: "big" })).toBe(false);
+  });
+});
+
 describe("replyTurnHTML", () => {
   const run = {
     model: "pi-<model>",
@@ -596,6 +609,35 @@ describe("replyTurnHTML", () => {
     expect(html).toContain("partial answer");
     expect(html).not.toContain("data-stop-session");
     expect(html).not.toContain("answer-copy");
+  });
+
+  test("keeps a truncated tool result and skips the replay marker in the summary turn", () => {
+    const html = replyTurnHTML(
+      [
+        replayMarker(),
+        {
+          at: "2026-12-24T04:00:20Z",
+          kind: "tool",
+          call_id: "big-call",
+          name: "read",
+          args: { path: "big.log" },
+          started_at: "2026-12-24T04:00:20Z",
+          ended_at: "2026-12-24T04:00:21Z",
+          result: "capped output",
+          truncated: true,
+          error: false,
+        },
+        { at: "2026-12-24T04:00:30Z", kind: "text", text: "done" },
+      ],
+      run,
+      { showThinking: true, showToolResults: true },
+    );
+    expect(html).toContain('<summary class="tool-group-label">Read 1 file</summary>');
+    expect(html).toContain("Result truncated.");
+    expect(html).toContain("capped output");
+    expect(html).toContain("done");
+    expect(html).not.toContain("Earlier messages not shown");
+    expect(html).not.toContain("chat-truncated");
   });
 
   test("falls back safely for missing meta, entries, invalid timestamps and default opts", () => {

@@ -3,7 +3,7 @@
 // entries itself.
 import { formatElapsed } from "./elapsed";
 import { depMatch, esc } from "./html";
-import { entryHTML, keyArg, replyPartsHTML, toolExit, toolVerb } from "./transcript";
+import { entryHTML, isReplayMarker, keyArg, replyPartsHTML, toolExit, toolVerb } from "./transcript";
 
 const SYSTEM_KINDS = new Set(["error", "retry", "stderr", "note"]);
 const NOUNS = {
@@ -18,7 +18,7 @@ export function stepsOf(entries) {
   const groups = [];
   if (!Array.isArray(entries)) return groups;
   for (const entry of entries) {
-    if (!entry || entry.truncated) continue;
+    if (!entry || isReplayMarker(entry)) continue;
     if (entry.kind === "thinking") {
       groups.push({ key: `thinking-${groups.length}`, kind: "thinking", verb: "", entries: [entry] });
       continue;
@@ -98,7 +98,7 @@ export function turnsOf(entries, { showThinking = true } = {}) {
   };
 
   for (const entry of entries) {
-    if (!entry || entry.truncated) continue;
+    if (!entry || isReplayMarker(entry)) continue;
     if (entry.kind === "thinking" && !showThinking) continue;
     if (entry.kind === "user") {
       if (open) finalize(open, null, true);

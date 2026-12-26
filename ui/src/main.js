@@ -23,7 +23,7 @@ import { boardCards, moveColumn, moveFocus } from "./focus";
 import { keyAction, shortcutHTML } from "./keys";
 import { pickRun, runHeaderHTML, runPickerHTML, runState } from "./runs";
 import { ansiHTML } from "./ansi";
-import { entryHTML, exitCodeText, logBodyClass, nearBottom } from "./transcript";
+import { entryHTML, exitCodeText, isReplayMarker, logBodyClass, nearBottom, replayMarker } from "./transcript";
 import { icon } from "./icons";
 import { clampWidth, defaultPanel, loadPanel, savePanel } from "./panel";
 import { anchoredScroll, clampZoom, fitZoom, loadZoom, saveZoom, stepZoom, wheelZoom, zoomHTML } from "./zoom";
@@ -3228,7 +3228,7 @@ function isLiveIndex(index, turns) {
 function repaintChatTranscript() {
   const el = $("chat-transcript");
   if (!el) return;
-  const notices = state.chat.entries.filter((e) => e.truncated).map(truncatedRow).join("");
+  const notices = state.chat.entries.filter(isReplayMarker).map(truncatedRow).join("");
   const turns = turnsOf(state.chat.entries, { showThinking: state.chat.showThinking });
   el.innerHTML = notices + turns.map((turn, i) => renderChatTurn(turn, isLiveIndex(i, turns))).join("");
   state.chat.turnEls = [...el.querySelectorAll(":scope > .entry.turn")];
@@ -3289,7 +3289,7 @@ function refreshChatLive() {
 function appendChatEntry(entry) {
   const el = $("chat-transcript");
   if (!entry || !el) return;
-  if (entry.truncated) {
+  if (isReplayMarker(entry)) {
     state.chat.entries.push(entry);
     el.insertAdjacentHTML("beforeend", truncatedRow());
     if (state.chat.follow) followChat();
@@ -3466,7 +3466,7 @@ function connectChatSocket() {
     if (msg.type === "status") renderChatStatus(msg.data);
     else if (msg.type === "entry") {
       const { entry, truncated } = streamEntry(msg.data);
-      if (truncated) appendChatEntry({ truncated: true });
+      if (truncated) appendChatEntry(replayMarker());
       appendChatEntry(entry);
     }
     applySessionFiles(msg);

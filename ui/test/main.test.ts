@@ -423,6 +423,88 @@ describe("project panel wiring", () => {
     expect($("chat-transcript").textContent!.match(/Hello from Pi/g)).toHaveLength(1);
   });
 
+  test("Chat keeps one replay notice and truncated tool rows in their turns across filter toggles", async () => {
+    const ws = live.find((s) => s.path === "/ws/session")!;
+    ws.onopen?.();
+    const status = { project: PROJECT, live: true, busy: false, model: "reasoning", branch: "main", dirty: 0, files: [] };
+    ws.push({ type: "status", ts: "2026-12-24T04:04:00Z", data: status });
+    ws.push({
+      type: "entry",
+      ts: "2026-12-24T04:04:00Z",
+      data: { entry: { at: "2026-12-24T04:04:00Z", kind: "thinking", text: "replayed thought" }, truncated: true },
+    });
+    ws.push({
+      type: "entry",
+      ts: "2026-12-24T04:04:01Z",
+      data: {
+        entry: {
+          at: "2026-12-24T04:04:01Z",
+          kind: "tool",
+          call_id: "capped-call-1",
+          name: "bash",
+          args: { command: "cat big.log" },
+          started_at: "2026-12-24T04:04:01Z",
+        },
+      },
+    });
+    ws.push({
+      type: "entry",
+      ts: "2026-12-24T04:04:02Z",
+      data: {
+        entry: {
+          at: "2026-12-24T04:04:02Z",
+          kind: "tool",
+          call_id: "capped-call-1",
+          name: "bash",
+          ended_at: "2026-12-24T04:04:02Z",
+          result: "capped output",
+          truncated: true,
+          error: false,
+        },
+      },
+    });
+    await settle();
+
+    const transcript = $("chat-transcript");
+    const notices = () => transcript.querySelectorAll(":scope > .chat-truncated");
+    const firstIsNotice = () => transcript.firstElementChild!.classList.contains("chat-truncated");
+    const turn = () => transcript.querySelector(":scope > .entry.turn")!;
+    expect(notices()).toHaveLength(1);
+    expect(firstIsNotice()).toBe(true);
+    expect(turn().querySelector(".tool-group-label")!.textContent).toBe("Ran 1 command");
+    expect(turn().querySelector(".tool-result")!.textContent).toContain("Result truncated.");
+
+    const thinking = $("chat-thinking") as HTMLInputElement;
+    const toolResults = $("chat-tool-results") as HTMLInputElement;
+    thinking.checked = false;
+    thinking.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+    expect(notices()).toHaveLength(1);
+    expect(firstIsNotice()).toBe(true);
+    expect(turn().textContent).not.toContain("replayed thought");
+    expect(turn().querySelector(".tool-group-label")!.textContent).toBe("Ran 1 command");
+    thinking.checked = true;
+    thinking.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+    expect(notices()).toHaveLength(1);
+    expect(firstIsNotice()).toBe(true);
+    expect(turn().textContent).toContain("replayed thought");
+
+    toolResults.checked = false;
+    toolResults.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+    expect(notices()).toHaveLength(1);
+    expect(firstIsNotice()).toBe(true);
+    expect(turn().querySelector(".tool-group-label")!.textContent).toBe("Ran 1 command");
+    expect(turn().textContent).not.toContain("Result truncated.");
+    toolResults.checked = true;
+    toolResults.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+    expect(notices()).toHaveLength(1);
+    expect(firstIsNotice()).toBe(true);
+    expect(turn().querySelector(".tool-result")!.textContent).toContain("Result truncated.");
+  });
+
   test("a long thought clamps in Chat and its toggle flips Show more / Show less", async () => {
     const ws = live.find((s) => s.path === "/ws/session")!;
     ws.onopen?.();

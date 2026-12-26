@@ -15,6 +15,7 @@ import {
   turnHTML,
   turnsOf,
 } from "../src/turns";
+import { replayMarker } from "../src/transcript";
 
 const at = (minute: number) => `2026-12-24T04:${String(minute).padStart(2, "0")}:00Z`;
 
@@ -36,7 +37,7 @@ describe("stepsOf", () => {
       { kind: "mystery" },
       { kind: "user", text: "user" },
       { kind: "settled" },
-      { truncated: true },
+      replayMarker(),
       null,
     ];
     const groups = stepsOf(entries);
@@ -57,6 +58,35 @@ describe("stepsOf", () => {
     expect(stepsOf(undefined as any)).toEqual([]);
   });
 
+  test("keeps a truncated tool entry in its group and turn", () => {
+    const tool = {
+      at: at(1),
+      kind: "tool",
+      call_id: "c1",
+      name: "read",
+      args: { path: "a.ts" },
+      started_at: at(1),
+      ended_at: at(2),
+      result: "big",
+      truncated: true,
+      error: false,
+    };
+    const groups = stepsOf([tool]);
+    expect(groups).toHaveLength(1);
+    expect(groups[0].kind).toBe("tool");
+    expect(groups[0].verb).toBe("Read");
+    expect(groups[0].entries).toEqual([tool]);
+    const turns = turnsOf([
+      { at: at(0), kind: "user", text: "go" },
+      tool,
+      { at: at(3), kind: "settled" },
+    ]);
+    expect(turns).toHaveLength(1);
+    expect(turns[0].groups).toHaveLength(1);
+    expect(turns[0].groups[0].entries).toEqual([tool]);
+    expect(turns[0].counts).toEqual({ steps: 1, filesRead: 1, commandsRun: 0, exitsNonZero: 0 });
+  });
+
   test("every group carries the entries it grouped", () => {
     const a = { kind: "thinking", text: "think" };
     const b = { kind: "tool", name: "read", args: { path: "a" } };
@@ -70,7 +100,7 @@ describe("stepsOf", () => {
 describe("turnsOf", () => {
   test("splits on user and settled, ignores orphans/markers, and carries the model fields", () => {
     const entries = [
-      { truncated: true },
+      replayMarker(),
       { at: at(0), kind: "text", text: "implicit old answer" },
       { at: at(1), kind: "thinking", text: "old thought" },
       { at: at(2), kind: "user", text: "first" },
