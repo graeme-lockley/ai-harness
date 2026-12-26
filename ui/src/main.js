@@ -3987,6 +3987,14 @@ async function choosePaletteItem(item) {
       state.changesState.active = true;
       await openFilesTab();
       return;
+    case "open-report":
+      closePalette();
+      openReportTab();
+      return;
+    case "show-board":
+      closePalette();
+      closeReport();
+      return;
     case "quick-open":
       closePalette();
       await openQuickopen();

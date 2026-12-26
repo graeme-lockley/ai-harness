@@ -12,6 +12,8 @@ const ACTIONS = [
   { id: "toggle-panel", label: "Toggle panel", hint: "panel" },
   { id: "files", label: "Open Files tab", hint: "files" },
   { id: "changes", label: "View Changes", hint: "diff" },
+  { id: "open-report", label: "Open Report", hint: "report" },
+  { id: "show-board", label: "Show board", hint: "board" },
   { id: "quick-open", label: "Quick open file", hint: "open" },
   { id: "zoom-in", label: "Zoom in", hint: "board" },
   { id: "zoom-out", label: "Zoom out", hint: "board" },
