@@ -197,6 +197,25 @@ red danger, and the issue-page drawer.
   studio sheet and `#scrim` are retired, and `Escape` closes overlays and
   dialogs only. The frontmatter table is gone. New card is a modal that asks
   for a template name and a markdown body.
+- **Restart and rebuild.** The command palette lists **Restart and rebuild harness**
+  (hint `pull, build, restart`) immediately after **Show board** and before quick
+  open, searchable by `restart`, `rebuild` or `harness`. Choosing it closes the palette
+  and opens the in-app confirmation with title **Restart and rebuild harness**, message
+  **Stop the harness, pull, rebuild and start it again? Running cards and the project
+  session will be interrupted.**, danger button **Restart and rebuild** and Cancel;
+  cancel leaves the app running. Confirming posts `POST /api/system/restart`; a refusal
+  shows an inline error notice and leaves the board live. On acceptance the
+  `#restart-overlay` (`role="alertdialog"`, `aria-modal="true"`, `hidden` until needed)
+  covers the viewport on the scrim above dialogs and cannot be dismissed by Escape or
+  an outside click. While the old server still answers it shows title **Restarting
+  harness…** and detail **Waiting for the harness to stop.**; after an observed outage
+  it shows **Restarting harness…** / **Pulling, rebuilding and starting the harness.**,
+  with `Restart log: <path>` from the accepted reply. It closes the board, agents and
+  session sockets and suppresses reconnect notices while restarting, polls `/health`
+  every 2s, requires the outage before a healthy reply, then reloads once. After 5m
+  without recovery it shows **Harness did not come back** / **Check the restart log,
+  then reload.** with a manual **Reload** button and stops polling. Reloaded assets
+  come from the no-store UI responses.
 
 ### What already works
 
@@ -1293,7 +1312,7 @@ Parity with the mouse for the verbs we already have.
 
 | Key | Action |
 |---|---|
-| `⌘K` / `Ctrl-K` | Command palette: jump to a card by title or id, switch board, new card, submit / restart / delete the focused card, change agent slots, open Files tab, view Changes, open Report view, show board, quick open file, zoom in / out, reset zoom, fit board |
+| `⌘K` / `Ctrl-K` | Command palette: jump to a card by title or id, switch board, new card, submit / restart / delete the focused card, change agent slots, open Files tab, view Changes, open Report view, show board, restart and rebuild harness, quick open file, zoom in / out, reset zoom, fit board |
 | `⌘P` / `Ctrl-P` | Quick open file |
 | `⌘S` / `Ctrl-S` | Save active file in editor |
 | `j` / `↓` | Next card |
@@ -1317,6 +1336,9 @@ the handler reads, so the map and the overlay cannot drift. Keys are suppressed
 while focus is in an input, textarea or contenteditable, except `Escape` and the
 arrows inside the palette input. Linear's lesson: board and list share a map;
 we have one view, so one map.
+
+`Escape` closes overlays and dialogs only; the blocking restart overlay ignores
+it (and outside clicks) until the harness returns or the timeout offers Reload.
 
 **Deferred to a later card** (listed here so they are not advertised as live):
 `Space` peek, `⌘Enter` submit / Pass when awaiting, `[` / `]` reorder, `g` then
@@ -1456,6 +1478,17 @@ Out of scope for this document to land; constraints for whoever does:
   instead of `alert()`. `palette.test.ts`, `focus.test.ts`, `keys.test.ts`,
   `confirm.test.ts`, `edits.test.ts` and `style.test.ts` pin the behaviour,
   the escape paths and the pine focus rings / overlay plane tokens.
+- **Restart and rebuild shipped.** `ui/src/restart.js` owns the pure outage
+  state machine and overlay copy (`RESTART_POLL_MS`, `RESTART_TIMEOUT_MS`,
+  `startRestart`, `restartStep`, `restartView`); `ui/src/palette.js` and
+  `ui/src/confirm.js` carry the action and dangerous confirmation;
+  `ui/src/main.js` suppresses socket reconnect notices, stops streams, polls
+  health through the outage, reloads once and shows the timeout with the log path
+  and manual Reload; `ui/handler.ts` stamps the UI process identity only on
+  `POST /api/system/restart` and serves assets with `cache-control: no-store`.
+  `restart.test.ts`, `palette.test.ts`, `confirm.test.ts`, `api.test.ts`,
+  `main.test.ts`, `handler.test.ts` and `style.test.ts` pin the copy, states,
+  handshake and overlay contract.
 - **Dependency threads shipped as an SVG overlay.** `ui/src/html.js` exposes
   `depMatch` and `blocksOf` alongside `depIndex`, and `ui/src/threads.js`
   holds the pure edge and geometry vocabulary (`threadEdges`, `anchors`,

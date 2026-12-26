@@ -50,6 +50,31 @@ One **server process** on the operator's machine. It is the only process that:
 
 Server config, model definitions, and `$SYSTEM_HOME` layout follow Conceptual **Topology**.
 
+### Detached updater
+
+A restart has three processes at the handoff: the old server, the UI, and a short-lived
+**detached updater**. The updater is not a second server: it starts only after
+`POST /system/restart` is accepted, has no listener, never opens the store, and exits when it has
+stopped the old pair, pulled and rebuilt the source checkout, and started the replacement pair.
+The old server writes a 0600 JSON handoff spec under `$SYSTEM_HOME/logs/` and starts the hidden
+`__restart-updater <spec>` mode of its own executable in a new session with stdin closed and
+stdout/stderr on `logs/restart.log`; it replies `202` and then shuts down through the shared
+graceful path.
+
+The updater targets only the exact PIDs in the spec: the server PID it recorded and the UI PID
+from the validated handshake headers. It signals those PIDs (`SIGTERM`, then `SIGKILL` after a
+grace period) and waits for them to die; it never matches process names. It then waits until both
+the server listener and the UI's loopback address can be bound again, runs `git pull --ff-only`
+and `scripts/build.sh` in the source checkout, starts the server executable with the saved argv
+and environment in its own session, waits for its listener, starts `bin/harness-ui` with the
+saved environment plus the saved UI `PORT` and `HARNESS_ADDR`, and waits for the UI address. Any
+failure stops the fresh processes it started and records the reason in `logs/restart.log`.
+
+A request is accepted only from a source checkout (`<root>/bin/harness-server` with `.git`,
+`scripts/build.sh` and `bin/harness-ui`), on a non-ephemeral listen port, with a live UI PID
+different from the server's, a UI port in 1..65535 and a loopback UI address; otherwise it is
+refused before anything is spawned. Only one restart can be in progress per server process.
+
 ### Project add and soft remove
 
 | Command | Effect |
@@ -94,6 +119,7 @@ publish phase on that workspace, not a parallel git job beside an agent run.
 | Run records, run logs, gate evidence | Server | `runs/<project>/<card>/` | Server / runner wrapper |
 | Runtime config, model names | Server | `$SYSTEM_HOME/server.yaml` | Operator via CLI → API |
 | Server operational log | Server | stderr and `$SYSTEM_HOME/logs/server.log` | Server |
+| Restart updater log | Detached updater | `$SYSTEM_HOME/logs/restart.log` | Detached updater (timestamped, credential-redacted steps; distinct from the server log) |
 | Product commits on `main` / branches | Project git | Hosted remote; workspace clones; `repos/` mirrors `main` after pull | Board agents and/or coordinator `land` **in the card workspace**; the session agent and humans in the session workspace |
 
 `repos/<project>/` is a **pull/read mirror** of remote `main`: definitions and on-`main` evidence
@@ -229,6 +255,7 @@ auth are API package + Technical design. Decision record: [ADR-0001](adr/0001-ht
 | Async stream disconnect | Client resubscribes; must be able to catch up from a sync snapshot + stream, or from stream resume tokens if the API package defines them. |
 | Server `pause` | Allocate/start commands are **rejected**. Other sync commands (`park`, `interrupt`, `answer`, `card edit`, `reorder`, `restart`, `move`, session send / files, …) still apply. In-flight delegated *card* work drains. The session is not paused. Streams still reflect state. |
 | Server `stop` / `terminate` | Streams close; sync fails. After `stop` drain of card work, session Pi is stopped, then the process exits. After `terminate`, children (board agents and session Pi) are killed then process exits. Session file and session workspace remain. |
+| Restart requested | Preconditions refusing (not a source checkout, ephemeral listener, dead or malformed UI handshake, already in progress, or spawn failure) leave the running harness untouched and answer 409 or 500. Once accepted, the old pair exits and a failure in the updater leaves the harness stopped with the cause in `logs/restart.log`. |
 
 ## Integration and git (boundary, not recipes)
 

@@ -260,7 +260,8 @@ harness-server --repos https://github.com/acme/aurora,https://github.com/acme/ri
 ├── workspaces/<project>/session/   # persistent session workspace — not in the pool (ADR-0009)
 ├── runs/<project>/<card>/          # run records, logs, gate evidence — never committed
 ├── runs/<project>/session/         # session conversation (Pi session file, transcript)
-└── logs/server.log                 # the server's own operational log
+├── logs/server.log                 # the server's own operational log
+└── logs/restart.log                # detached updater's record of each restart
 ```
 
 The store engine is **SQLite** with goose migrations ([ADR-0007](adr/0007-sqlite-goose-store.md);
@@ -1392,6 +1393,36 @@ allocation. They do not stop a session. `stop` and `terminate` are how the opera
 `terminate` kills session Pi as it does board agents; `stop` drains board work and then stops
 session Pi. The session file and session workspace survive; recovery on the next start is
 unchanged.
+
+### Restart and rebuild
+
+The command palette's **Restart and rebuild harness** action asks the operator to confirm, then
+sends `POST /system/restart` (guarded like every client request). The server accepts only when it
+is running from a source checkout as `<root>/bin/harness-server`, listening on a fixed
+(non-ephemeral) port, with a live loopback UI supplying its own PID, port and address. It replies
+`202 {status:"restarting", log}` and exits through the same graceful shutdown path as `stop`:
+streams close, session Pi ends, in-flight delegated work drains, the coordinator stops and the
+HTTP server closes. Running cards and the project session are therefore interrupted, and the next
+server start recovers them as after any stop.
+
+Before exiting, the server writes a 0600 handoff spec and spawns a **detached updater**: the same
+binary in the hidden `__restart-updater <spec>` mode, in its own session, with standard input
+closed and standard output and error appended to `$SYSTEM_HOME/logs/restart.log`. That restart log
+is a distinct record from `logs/server.log`. The updater stops only the exact server and UI PIDs
+it was given (SIGTERM, then SIGKILL after a grace period; never matching process names), waits for
+both ports to be free, runs `git pull --ff-only` and `scripts/build.sh` in the source checkout,
+starts `harness-server` with its original argv and environment and then `harness-ui` with its
+saved environment (overriding `PORT` and `HARNESS_ADDR`), and waits for each to accept
+connections. It is a one-shot maintainer, not a second server: it never opens the store or serves
+the API.
+
+If a precondition fails, the request is refused with `409` (`restart_unavailable` or
+`restart_in_progress`) and the running harness is untouched; a spawn failure is `500`
+(`restart_failed`). Once accepted, a failure while the harness is stopped (stop, port wait, pull,
+build, or starting either process) is written to `logs/restart.log`; the updater stops any fresh
+children it started and leaves the harness stopped rather than starting a stale or half-new pair.
+The operator fixes the cause and starts the harness again; the UI's blocking overlay reports
+**Harness did not come back** and points at the restart log when the harness does not return.
 
 ## Runner wrapper (Pi)
 

@@ -1035,3 +1035,93 @@ func TestReportMarkerDocs(t *testing.T) {
 		"`stubMarkerGit`",
 	)
 }
+
+func TestArchitectureDocumentsRestartUpdater(t *testing.T) {
+	const rel = "docs/architecture.md"
+	text := strings.Join(strings.Fields(read(t, rel)), " ")
+	for _, needle := range []string{
+		"### Detached updater",
+		"The updater is not a second server",
+		"has no listener, never opens the store",
+		"hidden `__restart-updater <spec>` mode",
+		"targets only the exact PIDs in the spec",
+		"never matches process names",
+		"waits until both the server listener and the UI's loopback address can be bound again",
+		"git pull --ff-only",
+		"scripts/build.sh",
+		"logs/restart.log",
+		"Restart updater log",
+		"distinct from the server log",
+		"Restart requested",
+		"leaves the harness stopped with the cause in `logs/restart.log`",
+	} {
+		if !strings.Contains(text, needle) {
+			t.Errorf("%s: missing %q", rel, needle)
+		}
+	}
+}
+
+func TestTechnicalDesignDocumentsSystemRestart(t *testing.T) {
+	const rel = "docs/technical-design.md"
+	text := strings.Join(strings.Fields(read(t, rel)), " ")
+	for _, needle := range []string{
+		"**System restart**",
+		"`POST /system/restart`",
+		"X-Harness-UI-PID",
+		"X-Harness-UI-Port",
+		"X-Harness-UI-Addr",
+		"202` returns `SystemRestart {status: \"restarting\", log}`",
+		"`restart_unavailable`",
+		"`restart_in_progress`",
+		"`restart_failed`",
+		"`internal/systemrestart.Plan`",
+		"`Service.Accept`",
+		"`0600` JSON handoff spec",
+		"`__restart-updater <spec-path>`",
+		"before flag parsing",
+		"`LoadSpec`",
+		"`DefaultUpdaterDeps`",
+		"`SIGTERM`, then `SIGKILL` after 3s",
+		"`Setsid: true`",
+		"bin/harness-ui",
+		"`ui/handler.ts`",
+		"`cache-control: no-store`",
+		"`githubrepo.RedactText`",
+		"`INFO restart requested`",
+		"`INFO restart accepted`",
+		"`WARN restart refused`",
+		"`INFO server restarting`",
+		"`ui_pid`, `ui_port`, `ui_addr`",
+		"never log the handoff spec path, server argv or environment",
+	} {
+		if !strings.Contains(text, needle) {
+			t.Errorf("%s: missing %q", rel, needle)
+		}
+	}
+}
+
+func TestUIUXDocumentsSystemRestart(t *testing.T) {
+	const rel = "docs/ui-ux.md"
+	text := strings.Join(strings.Fields(read(t, rel)), " ")
+	for _, needle := range []string{
+		"**Restart and rebuild harness**",
+		"immediately after **Show board** and before quick open",
+		"**Restart and rebuild harness**",
+		"**Stop the harness, pull, rebuild and start it again? Running cards and the project session will be interrupted.**",
+		"danger button **Restart and rebuild**",
+		"cannot be dismissed by Escape or an outside click",
+		"**Restarting harness…**",
+		"**Waiting for the harness to stop.**",
+		"**Pulling, rebuilding and starting the harness.**",
+		"suppresses reconnect notices",
+		"requires the outage before a healthy reply",
+		"**Harness did not come back**",
+		"**Check the restart log, then reload.**",
+		"manual **Reload** button",
+		"cache-control: no-store",
+	} {
+		if !strings.Contains(text, needle) {
+			t.Errorf("%s: missing %q", rel, needle)
+		}
+	}
+}
