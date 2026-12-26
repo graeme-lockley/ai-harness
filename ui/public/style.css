@@ -581,6 +581,44 @@ kbd { padding: 1px 6px; font: 12px ui-monospace, SFMono-Regular, Menlo, monospac
   .card.pulse { animation: none; outline: 2px solid var(--pine); outline-offset: 2px; }
 }
 
+/* ---------- agent seat detail ---------- */
+#seat-detail {
+  position: fixed;
+  z-index: 20;
+  width: min(320px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  background: var(--card);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-ctl);
+  box-shadow: var(--shadow-overlay);
+  color: var(--ink);
+  font-size: 12px;
+  pointer-events: none;
+}
+.seat-detail-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2); }
+.seat-detail-title { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.seat-detail-id { color: var(--muted); font-variant-numeric: tabular-nums; }
+.seat-detail-meta { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2); color: var(--muted); }
+.seat-detail-position { color: var(--ink); }
+.seat-detail-stats { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); }
+.seat-detail-stat { display: inline-flex; align-items: baseline; gap: var(--space-1); }
+.seat-detail-label { color: var(--muted); }
+.seat-detail-value { color: var(--ink); font-variant-numeric: tabular-nums; }
+.seat-detail-elapsed { font-variant-numeric: tabular-nums; }
+.seat-detail-stages { list-style: none; margin: 0; padding: var(--space-2) 0 0; border-top: 1px solid var(--hairline); display: flex; flex-direction: column; gap: var(--space-1); }
+.seat-detail-stage { display: flex; align-items: baseline; gap: var(--space-2); }
+.seat-detail-stage-col { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.seat-detail-duration { color: var(--muted); font-variant-numeric: tabular-nums; }
+.seat-detail-stage.live .seat-detail-stage-col { color: var(--pine); font-weight: 600; }
+.seat-detail-live { color: var(--pine); font-size: 11px; }
+.seat-detail-rework { padding: 0 var(--space-1); border-radius: var(--r-ctl); background: var(--ochre-soft); color: var(--ochre); font-size: 11px; }
+.seat-detail-note, .seat-detail-loading, .seat-detail-unavailable { color: var(--muted); }
+
 /* ---------- column definition popover ---------- */
 #col-info {
   position: fixed;

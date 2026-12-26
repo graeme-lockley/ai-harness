@@ -12,8 +12,9 @@ import { columnInfoHTML, infoRect } from "./columninfo";
 import { appendTail, lastLogLine, taskGraph, taskProgress } from "./covers";
 import { drawerMeta, drawerTitle, evidenceHTML, nowStrip, planHTML, tailLines } from "./drawer";
 import { overlayRect, threadEdges, threadsSVG } from "./threads";
-import { cardIndex, poolStep } from "./seats";
+import { cardIndex, poolStep, seatModel } from "./seats";
 import { elapsedText, timedRun } from "./elapsed";
+import { hoverRange, seatDetailHTML } from "./seathover";
 import { api, health, isStale, report as reportApi, restartSystem, saveCard, sessionAbort, sessionCompact, sessionModel, sessionNew, sessionReset, sessionSend, sessionStatus, wsURL } from "./api";
 import { editView, guard, setAsk } from "./edits";
 import { confirmHTML, confirmSpec } from "./confirm";
@@ -97,6 +98,8 @@ const state = {
   focus: null, // { column, cardId }
   paletteOpen: false,
   openInfo: null, // { column: "<col id>" } | null
+  seatHover: null, // { slot, cardId, anchor, hover, focus, status, card, report } | null
+  seatHoverCache: new Map(), // cardId -> { at, card, report, promise }
   paletteHits: [],
   paletteActive: 0,
   covers: new Map(), // card id -> { graph, progress, ribbon, tail, fetched, ws }
@@ -169,6 +172,8 @@ const editorManager = makeEditor(loadEditor);
 
 let hoverCard = null;
 let pendingRestore = null;
+let restoringAgentsFocus = false;
+const SEAT_HOVER_TTL = 15000;
 
 // newTabState carries the per-card copy of the card face state: card, runs, log buffers and
 // the unsaved editor buffer. Only the active tab ever holds a live log socket.
@@ -321,12 +326,15 @@ function applyBoard(board) {
   const prevIds = state.lastKnownCardIds;
   state.data = board;
   state.index = cardIndex(board);
+  state.seatHoverCache.clear();
   const currentIds = new Set(state.index.keys());
   state.lastKnownCardIds = currentIds;
 
   if (pendingRestore) restoreProjectTabs();
   renderBoard();
   renderStrip();
+  paintAgents();
+  refreshSeatHover();
   if (isClosedTab(state.activeTab)) renderClosedTab();
   if (state.activeTab && activeState()) refreshCard();
 
@@ -422,6 +430,7 @@ function openColumnInfo(id, btn) {
   const col = columnById(id);
   const el = $("col-info");
   if (!col || !btn || !el) return;
+  dismissSeatHover();
   paintColumnInfo(col);
   el.hidden = false;
   state.openInfo = { column: id };
@@ -748,10 +757,15 @@ window.addEventListener("resize", () => {
   scheduleNavigator(true);
   if (state.panel.open) applyPanelWidth();
   if (state.openInfo) placeColumnInfo(infoBtn(state.openInfo.column));
+  if (state.seatHover) placeSeatDetail();
 });
 document.addEventListener("pointerdown", (e) => {
-  if (!state.openInfo) return;
   const target = e.target;
+  if (state.seatHover) {
+    const onSeat = target && typeof target.closest === "function" && target.closest(".seat.held[data-id]");
+    if (!onSeat) dismissSeatHover();
+  }
+  if (!state.openInfo) return;
   if (target && typeof target.closest === "function" && (target.closest("#col-info") || target.closest('[data-act="col-info"]'))) return;
   closeColumnInfo();
 });
@@ -777,9 +791,226 @@ function connectAgents() {
 function paintAgents() {
   const agents = $("agents");
   if (state.agents && agents) {
-    agents.innerHTML = seatsHTML(state.agents, { index: state.index, now: Date.now() });
+    const active = document.activeElement;
+    let focusSelector = null;
+    let focusIndex = -1;
+    if (active && agents.contains(active)) {
+      focusIndex = Array.from(agents.querySelectorAll("button")).indexOf(active);
+      if (active.dataset?.slot !== undefined) focusSelector = `.seat[data-slot="${active.dataset.slot}"]`;
+      else if (active.dataset?.pool !== undefined) focusSelector = `[data-pool="${active.dataset.pool}"]`;
+    }
+    restoringAgentsFocus = true;
+    try {
+      agents.innerHTML = seatsHTML(state.agents, { index: state.index, now: Date.now() });
+      const next =
+        (focusSelector ? agents.querySelector(focusSelector) : null) ||
+        (focusIndex >= 0 ? Array.from(agents.querySelectorAll("button"))[focusIndex] : null);
+      if (next) next.focus();
+    } finally {
+      restoringAgentsFocus = false;
+    }
+    syncSeatHover();
   }
   paintSessionSeat();
+}
+
+function seatEl(slot, cardId) {
+  const agents = $("agents");
+  if (!agents) return null;
+  for (const el of agents.querySelectorAll(".seat.held[data-id]")) {
+    if (Number(el.dataset.slot) === slot && el.dataset.id === cardId) return el;
+  }
+  return null;
+}
+
+function seatDetailSeat(slot, cardId) {
+  const model = seatModel(state.agents, { index: state.index, now: Date.now() });
+  const found = model.seats.find((s) => s.i === slot && s.cardId === cardId);
+  if (found) return found;
+  return {
+    i: slot,
+    cardId,
+    piStatus: "",
+    title: state.index.get(cardId)?.title || short(cardId),
+    column: "",
+    elapsed: null,
+    held: true,
+  };
+}
+
+function isCurrentSeatHover(slot, cardId) {
+  return state.seatHover?.slot === slot && state.seatHover?.cardId === cardId;
+}
+
+function placeSeatDetail() {
+  const el = $("seat-detail");
+  const hover = state.seatHover;
+  if (!el || !hover) return;
+  const anchor = seatEl(hover.slot, hover.cardId) || hover.anchor;
+  if (!anchor) return;
+  hover.anchor = anchor;
+  const rect = infoRect(
+    anchor.getBoundingClientRect(),
+    { width: window.innerWidth, height: window.innerHeight },
+    { width: 320, minHeight: 120 },
+  );
+  el.style.left = `${rect.left}px`;
+  el.style.top = `${rect.top}px`;
+  el.style.width = `${rect.width}px`;
+  el.style.maxHeight = `${rect.maxHeight}px`;
+}
+
+function paintSeatDetail() {
+  const el = $("seat-detail");
+  const hover = state.seatHover;
+  if (!el) return;
+  if (!hover) {
+    el.hidden = true;
+    el.innerHTML = "";
+    return;
+  }
+  el.innerHTML = seatDetailHTML({
+    slot: hover.slot,
+    seat: seatDetailSeat(hover.slot, hover.cardId),
+    card: hover.card,
+    report: hover.report,
+    now: Date.now(),
+    status: hover.status,
+  });
+  el.hidden = false;
+  placeSeatDetail();
+}
+
+function dismissSeatHover() {
+  const hover = state.seatHover;
+  if (!hover) return;
+  const anchor = seatEl(hover.slot, hover.cardId) || hover.anchor;
+  if (anchor) anchor.removeAttribute("aria-describedby");
+  state.seatHover = null;
+  const el = $("seat-detail");
+  if (el) {
+    el.hidden = true;
+    el.innerHTML = "";
+  }
+}
+
+function syncSeatHover() {
+  const hover = state.seatHover;
+  if (!hover) return;
+  const anchor = seatEl(hover.slot, hover.cardId);
+  if (!anchor) {
+    dismissSeatHover();
+    return;
+  }
+  hover.anchor = anchor;
+  anchor.setAttribute("aria-describedby", "seat-detail");
+  placeSeatDetail();
+}
+
+function loadSeatDetail(cardId) {
+  const now = Date.now();
+  const existing = state.seatHoverCache.get(cardId);
+  if (existing?.promise) return existing.promise;
+  if (existing && now - existing.at < SEAT_HOVER_TTL) return Promise.resolve(existing);
+  const promise = (async () => {
+    const card = await api("GET", `/cards/${encodeURIComponent(cardId)}`);
+    let report = null;
+    const range = hoverRange(card, Date.now());
+    if (range && card?.project?.name && card?.board) {
+      try {
+        report = await reportApi(card.project.name, card.board, { from: range.from, to: range.to });
+      } catch {
+        report = null;
+      }
+    }
+    return { card, report };
+  })();
+  const pending = { at: 0, card: null, report: null, promise };
+  state.seatHoverCache.set(cardId, pending);
+  promise.then(
+    (result) => {
+      if (state.seatHoverCache.get(cardId) === pending) {
+        state.seatHoverCache.set(cardId, { at: Date.now(), card: result.card, report: result.report, promise: null });
+      }
+    },
+    () => {
+      if (state.seatHoverCache.get(cardId) === pending) state.seatHoverCache.delete(cardId);
+    },
+  );
+  return promise;
+}
+
+async function loadSeatHover(slot, cardId) {
+  try {
+    const entry = await loadSeatDetail(cardId);
+    if (!isCurrentSeatHover(slot, cardId)) return;
+    const hover = state.seatHover;
+    hover.status = "ready";
+    hover.card = entry.card;
+    hover.report = entry.report;
+    paintSeatDetail();
+  } catch {
+    if (!isCurrentSeatHover(slot, cardId)) return;
+    const hover = state.seatHover;
+    hover.status = "error";
+    hover.card = null;
+    hover.report = null;
+    paintSeatDetail();
+  }
+}
+
+function refreshSeatHover() {
+  const hover = state.seatHover;
+  if (!hover) return;
+  syncSeatHover();
+  if (state.seatHover !== hover) return;
+  void loadSeatHover(hover.slot, hover.cardId);
+}
+
+function openSeatHover(slot, cardId, anchor, source) {
+  if (!anchor) return;
+  const current = state.seatHover;
+  if (current && current.slot === slot && current.cardId === cardId) {
+    if (source === "hover") current.hover = true;
+    if (source === "focus") current.focus = true;
+    current.anchor = anchor;
+    anchor.setAttribute("aria-describedby", "seat-detail");
+    return;
+  }
+  if (current) dismissSeatHover();
+  closeColumnInfo();
+  state.seatHover = {
+    slot,
+    cardId,
+    anchor,
+    hover: source === "hover",
+    focus: source === "focus",
+    status: "loading",
+    card: null,
+    report: null,
+  };
+  anchor.setAttribute("aria-describedby", "seat-detail");
+  paintSeatDetail();
+  void loadSeatHover(slot, cardId);
+}
+
+function leaveSeatHover(slot, cardId, source) {
+  const hover = state.seatHover;
+  if (!hover || hover.slot !== slot || hover.cardId !== cardId) return;
+  if (source === "hover") hover.hover = false;
+  else hover.focus = false;
+  if (!hover.hover && !hover.focus) dismissSeatHover();
+}
+
+function paintSeatElapsed() {
+  const now = Date.now();
+  for (const el of document.querySelectorAll("#agents .seat .elapsed[data-started-at]")) {
+    el.textContent = elapsedText({ started_at: el.dataset.startedAt }, now);
+  }
+}
+
+function paintSeatHoverTick() {
+  if (state.seatHover) paintSeatDetail();
 }
 
 function paintSessionSeat() {
@@ -814,9 +1045,29 @@ function paintLogTail() {
 
 function renderAgents(a) {
   state.agents = a;
+  state.seatHoverCache.clear();
   paintAgents();
+  refreshSeatHover();
 }
 
+$("agents").addEventListener("mouseover", (e) => {
+  const el = e.target.closest(".seat.held[data-id]");
+  if (el && !el.contains(e.relatedTarget)) openSeatHover(Number(el.dataset.slot), el.dataset.id, el, "hover");
+});
+$("agents").addEventListener("mouseout", (e) => {
+  const el = e.target.closest(".seat.held[data-id]");
+  if (el && !el.contains(e.relatedTarget)) leaveSeatHover(Number(el.dataset.slot), el.dataset.id, "hover");
+});
+$("agents").addEventListener("focusin", (e) => {
+  if (restoringAgentsFocus) return;
+  const el = e.target.closest(".seat.held[data-id]");
+  if (el) openSeatHover(Number(el.dataset.slot), el.dataset.id, el, "focus");
+});
+$("agents").addEventListener("focusout", (e) => {
+  if (restoringAgentsFocus) return;
+  const el = e.target.closest(".seat.held[data-id]");
+  if (el && !el.contains(e.relatedTarget)) leaveSeatHover(Number(el.dataset.slot), el.dataset.id, "focus");
+});
 $("agents").addEventListener("click", async (e) => {
   const step = e.target.closest("button[data-pool]");
   if (step) {
@@ -826,7 +1077,10 @@ $("agents").addEventListener("click", async (e) => {
     return;
   }
   const s = e.target.closest(".seat[data-id]");
-  if (s) openCard(s.dataset.id, "log");
+  if (s) {
+    dismissSeatHover();
+    openCard(s.dataset.id, "log");
+  }
 });
 
 // ---------- project panel and card tabs ----------
@@ -4256,6 +4510,11 @@ document.addEventListener("keydown", async (e) => {
   }
 
   if (action === "close-report") {
+    if (state.seatHover) {
+      e.preventDefault();
+      dismissSeatHover();
+      return;
+    }
     if (state.openInfo) {
       closeColumnInfo({ focus: true });
       return;
@@ -4280,6 +4539,11 @@ document.addEventListener("keydown", async (e) => {
   }
 
   if (action === "escape") {
+    if (state.seatHover) {
+      e.preventDefault();
+      dismissSeatHover();
+      return;
+    }
     if (state.openInfo) {
       closeColumnInfo({ focus: true });
       return;
@@ -4421,6 +4685,6 @@ function paintLogElapsed() {
   if (text && el.textContent !== text) el.textContent = text;
 }
 
-state.tickTimer = setInterval(() => { paintAgents(); paintCardElapsed(); paintRunElapsed(); paintLogElapsed(); paintChatElapsed(); }, 1000);
+state.tickTimer = setInterval(() => { paintSeatElapsed(); paintSeatHoverTick(); paintCardElapsed(); paintRunElapsed(); paintLogElapsed(); paintChatElapsed(); }, 1000);
 loadBoards().catch((e) => { setConn(false, e.message); $("board-canvas").innerHTML = `<p class="message err">${esc(e.message)}</p>`; });
 connectAgents();

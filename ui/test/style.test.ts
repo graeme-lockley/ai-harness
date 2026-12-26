@@ -883,6 +883,34 @@ describe("css contract helpers", () => {
   });
 });
 
+describe("agent seat detail popover", () => {
+  test("the seat detail overlay uses the overlay surface and linen-and-pine tokens", () => {
+    expect(decl("#seat-detail", "position")).toBe("fixed");
+    expect(decl("#seat-detail", "z-index")).toBe("20");
+    expect(decl("#seat-detail", "width")).toBe("min(320px, calc(100vw - 32px))");
+    expect(decl("#seat-detail", "max-height")).toBe("calc(100vh - 32px)");
+    expect(decl("#seat-detail", "background")).toBe("var(--card)");
+    expect(decl("#seat-detail", "border")).toBe("1px solid var(--hairline)");
+    expect(decl("#seat-detail", "border-radius")).toBe("var(--r-ctl)");
+    expect(decl("#seat-detail", "box-shadow")).toBe("var(--shadow-overlay)");
+    expect(decl("#seat-detail", "color")).toBe("var(--ink)");
+    expect(decl("#seat-detail", "font-size")).toBe("12px");
+    expect(decl("#seat-detail", "padding")).toBe("var(--space-3)");
+    expect(decl("#seat-detail", "gap")).toBe("var(--space-2)");
+    expect(decl("#seat-detail", "pointer-events")).toBe("none");
+    expect(decl("#seat-detail", "animation")).toBeUndefined();
+    expect(decl("#seat-detail", "transition")).toBeUndefined();
+    expect(decl(".seat-detail-id", "font-variant-numeric")).toBe("tabular-nums");
+    expect(decl(".seat-detail-elapsed", "font-variant-numeric")).toBe("tabular-nums");
+    expect(decl(".seat-detail-duration", "font-variant-numeric")).toBe("tabular-nums");
+    expect(decl(".seat-detail-rework", "background")).toBe("var(--ochre-soft)");
+    expect(decl(".seat-detail-rework", "color")).toBe("var(--ochre)");
+    expect(css).not.toContain(".seat-detail a");
+    expect(indexHTML).toContain(`<div id="seat-detail" class="seat-detail" role="tooltip" hidden></div>`);
+    expect(indexHTML.indexOf('id="seat-detail"')).toBeGreaterThan(indexHTML.indexOf('id="col-info"'));
+  });
+});
+
 describe("column info popover", () => {
   test("the overlay surface uses the linen-and-pine tokens and fixed placement", () => {
     expect(decl("#col-info", "position")).toBe("fixed");

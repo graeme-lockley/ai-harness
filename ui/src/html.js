@@ -271,8 +271,11 @@ export function seatsHTML(agents, { index = new Map(), now = Date.now() } = {}) 
       }
       const title = truncateSeat(s.title);
       const bits = [title, s.column, s.elapsed].filter(Boolean);
-      const elapsed = s.elapsed ? `<span class="elapsed">${esc(s.elapsed)}</span>` : "";
-      return `<button class="seat held ${esc(s.piStatus)}" data-id="${esc(s.cardId)}" title="${esc(bits.join(" · "))}"><span class="seat-title">${esc(title)}</span><span class="seat-where">${esc(s.column)}</span>${elapsed}</button>`;
+      const startedAt = timedRun({ last_run: index.get(s.cardId)?.last_run })?.started_at;
+      const elapsed = s.elapsed
+        ? `<span class="elapsed"${startedAt ? ` data-started-at="${esc(startedAt)}"` : ""}>${esc(s.elapsed)}</span>`
+        : "";
+      return `<button class="seat held ${esc(s.piStatus)}" data-id="${esc(s.cardId)}" data-slot="${s.i}" aria-label="${esc(bits.join(" · "))}"><span class="seat-title">${esc(title)}</span><span class="seat-where">${esc(s.column)}</span>${elapsed}</button>`;
     })
     .join("");
   const wide = model.slots <= 4 ? ' data-wide="1"' : "";

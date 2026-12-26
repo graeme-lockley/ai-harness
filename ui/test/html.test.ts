@@ -824,17 +824,18 @@ describe("seatsHTML", () => {
     expect(html).not.toContain("data-id");
   });
 
-  test("a held seat shows the truncated title, column and live elapsed and opens its card", () => {
+  test("a held seat shows the truncated title, column and live elapsed with custom detail attributes and no native title", () => {
     const html = seatsHTML(
       { held: 1, slots: 1, running: [{ slot: 0, cardId: ID, piStatus: "running" }] },
       { index, now },
     );
     expect(html).toContain(
-      `<button class="seat held running" data-id="${ID}" title="Make the web UI testable · build / doing · 12m 04s">`,
+      `<button class="seat held running" data-id="${ID}" data-slot="0" aria-label="Make the web UI testable · build / doing · 12m 04s">`,
     );
     expect(html).toContain(`<span class="seat-title">Make the web UI testable</span>`);
     expect(html).toContain(`<span class="seat-where">build / doing</span>`);
-    expect(html).toContain(`<span class="elapsed">12m 04s</span>`);
+    expect(html).toContain(`<span class="elapsed" data-started-at="2026-12-21T19:47:46Z">12m 04s</span>`);
+    expect(html).not.toContain(`title="Make the web UI testable`);
   });
 
   test("a held seat truncates a long title and omits an ended elapsed span", () => {
@@ -880,7 +881,7 @@ describe("seatsHTML", () => {
       { held: 1, slots: 1, running: [{ slot: 0, cardId: ID, piStatus: "running" }] },
       { index, now },
     );
-    const stripped = html.replace(/data-id="[^"]*"/g, "").replace(/title="[^"]*"/g, "");
+    const stripped = html.replace(/data-id="[^"]*"/g, "").replace(/aria-label="[^"]*"/g, "");
     expect(stripped).not.toContain(ID);
   });
 

@@ -3910,6 +3910,441 @@ describe("column info popover wiring", () => {
   });
 });
 
+describe("agent seat hover detail wiring", () => {
+  const boardWS = () => live.find((s) => s.path === "/ws/board")!;
+  const agentsWS = () => live.find((s) => s.path === "/ws/agents")!;
+  const seat = () => document.querySelector(`.seat.held[data-id="${ACTIVE}"]`) as HTMLButtonElement | null;
+  const detail = () => $("seat-detail");
+  const HOVER_CARD = {
+    ...ACTIVE_CARD,
+    created_at: "2026-12-21T19:47:00Z",
+    project: { name: PROJECT },
+    last_run: { started_at: "2026-12-21T19:50:00Z", ended_at: "" },
+  };
+  const LIVE_BOARD = {
+    ...BOARD,
+    columns: [
+      {
+        ...BOARD.columns[0],
+        ready: [{ ...ACTIVE_REF, last_run: { started_at: "2026-12-21T19:50:00Z", ended_at: "" } }],
+      },
+      BOARD.columns[1],
+    ],
+  };
+  const running = [{ slot: 0, cardId: ACTIVE, piStatus: "running" }];
+  let seq = 9200;
+  const stubRect = (el: HTMLElement, left: number, top: number) => {
+    const rect = { left, right: left + 30, top, bottom: top + 30, width: 30, height: 30, x: left, y: top, toJSON: () => ({}) };
+    el.getBoundingClientRect = () => rect as DOMRect;
+  };
+  const reportBody = () => ({
+    from: "2026-12-21T19:47:00Z",
+    to: "2026-12-26T08:00:00Z",
+    columns: ["build", "review", "closed"],
+    markers: [],
+    markers_error: "",
+    cards: [
+      {
+        id: ACTIVE,
+        opening_column: "build",
+        created_at: "2026-12-21T19:47:00Z",
+        column: "build",
+        sub_column: "ready",
+        events: [],
+      },
+    ],
+  });
+  const setup = async () => {
+    activeCard = HOVER_CARD;
+    reportFailure = null;
+    reportPayload = () => reportBody();
+    boardWS().push({ type: "board", seq: seq++, data: { board: LIVE_BOARD } });
+    agentsWS().push({ type: "agents", data: { slots: 1, held: 1, running } });
+    await settle();
+    requests.length = 0;
+    reportRequests.length = 0;
+  };
+  const cleanup = async () => {
+    if (!detail().hidden) {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      await settle();
+    }
+    const tabClose = document.querySelector(`#tabstrip .tab-item[data-id="${ACTIVE}"] .tab-close`) as HTMLElement | null;
+    if (tabClose) {
+      tabClose.click();
+      await settle();
+    }
+    const active = document.activeElement as HTMLElement | null;
+    if (active && typeof active.blur === "function") active.blur();
+    activeCard = ACTIVE_CARD;
+    reportPayload = null;
+    reportFailure = null;
+    cardFailure = null;
+    agentsWS().push({ type: "agents", data: { slots: 1, held: 0, running: [] } });
+    boardWS().push({ type: "board", seq: seq++, data: { board: BOARD } });
+    await settle();
+  };
+  const cardCalls = () => requests.filter((r) => r === `/api/cards/${ACTIVE}`).length;
+  const key = (k: string) => document.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+  const hover = (el: HTMLElement) => el.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+  const leave = (el: HTMLElement) => el.dispatchEvent(new MouseEvent("mouseout", { bubbles: true, relatedTarget: document.body }));
+  const storageSnapshot = () => Object.keys(localStorage).sort().map((k) => [k, localStorage.getItem(k)]);
+
+  test("hovering a held seat fetches only its card and report once and renders the detail card", async () => {
+    await setup();
+    try {
+      const el = seat()!;
+      expect(el).not.toBeNull();
+      expect(el.hasAttribute("title")).toBe(false);
+      expect(el.getAttribute("aria-label")).not.toContain(ACTIVE);
+      expect(el.querySelector(".elapsed")?.getAttribute("data-started-at")).toBe("2026-12-21T19:50:00Z");
+      stubRect(el, 100, 100);
+      expect(detail().hidden).toBe(true);
+
+      hover(el);
+      expect(detail().hidden).toBe(false);
+      expect(detail().innerHTML).toContain("Loading card details");
+      expect(el.getAttribute("aria-describedby")).toBe("seat-detail");
+      await settle();
+
+      const html = detail().innerHTML;
+      expect(html).toContain("Build the Closed tab");
+      expect(html).toContain("386573dd");
+      expect(html).toContain(`${PROJECT} / build`);
+      expect(html).toContain("build / ready");
+      expect(html).toContain("seat-detail-stage");
+      expect(html).not.toContain(ACTIVE);
+      expect(detail().style.left).toBe("100px");
+      expect(detail().style.top).toBe("136px");
+      expect(detail().style.width).toBe("320px");
+
+      expect(cardCalls()).toBe(1);
+      expect(reportRequests).toHaveLength(1);
+      const cardAt = requests.indexOf(`/api/cards/${ACTIVE}`);
+      const reportAt = requests.findIndex((r) => r.startsWith("/api/report?"));
+      expect(cardAt).toBeGreaterThanOrEqual(0);
+      expect(reportAt).toBeGreaterThan(cardAt);
+      const q = new URLSearchParams(reportRequests[0].split("?")[1]);
+      expect(q.get("project")).toBe(PROJECT);
+      expect(q.get("board")).toBe("build");
+      expect(q.get("from")).toBe("2026-12-21T19:47:00.000Z");
+      expect(q.get("to")).toBeTruthy();
+
+      leave(el);
+      await settle();
+      expect(detail().hidden).toBe(true);
+      expect(detail().innerHTML).toBe("");
+      expect(el.hasAttribute("aria-describedby")).toBe(false);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("hover detail issues only GET /cards/{id} and GET /report requests", async () => {
+    await setup();
+    try {
+      const beforeNav = { selected: selected(), shown: shown(), storage: storageSnapshot() };
+      hover(seat()!);
+      await settle();
+      expect(detail().hidden).toBe(false);
+      expect(requests).toHaveLength(2);
+      expect(requests[0]).toBe(`/api/cards/${ACTIVE}`);
+      expect(requests[1].startsWith("/api/report?")).toBe(true);
+      expect(requests.some((r) => r.startsWith("/api/runs") || r.startsWith("/api/logs"))).toBe(false);
+      expect(selected()).toEqual(beforeNav.selected);
+      expect(shown()).toEqual(beforeNav.shown);
+      expect(storageSnapshot()).toEqual(beforeNav.storage);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("keyboard focus shows the same seat detail without navigating or opening a tab", async () => {
+    await setup();
+    try {
+      const beforeNav = { selected: selected(), shown: shown(), storage: storageSnapshot() };
+      seat()!.focus();
+      await settle();
+      expect(detail().hidden).toBe(false);
+      expect(detail().innerHTML).toContain("Build the Closed tab");
+      expect(detail().innerHTML).toContain(`${PROJECT} / build`);
+      expect(requests).toHaveLength(2);
+      expect(requests[0]).toBe(`/api/cards/${ACTIVE}`);
+      expect(requests[1].startsWith("/api/report?")).toBe(true);
+      expect(selected()).toEqual(beforeNav.selected);
+      expect(shown()).toEqual(beforeNav.shown);
+      expect(storageSnapshot()).toEqual(beforeNav.storage);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("focusing the same seat reuses the cached detail and an in-flight request is deduped", async () => {
+    await setup();
+    try {
+      const el = seat()!;
+      el.focus();
+      hover(el);
+      await settle();
+      expect(detail().hidden).toBe(false);
+      expect(detail().innerHTML).toContain("Build the Closed tab");
+      expect(cardCalls()).toBe(1);
+      expect(reportRequests).toHaveLength(1);
+
+      key("Escape");
+      await settle();
+      expect(detail().hidden).toBe(true);
+      expect(document.activeElement).toBe(seat());
+
+      $("panel-toggle").focus();
+      await settle();
+      seat()!.focus();
+      await settle();
+      expect(detail().hidden).toBe(false);
+      expect(detail().innerHTML).toContain("Build the Closed tab");
+      expect(cardCalls()).toBe(1);
+      expect(reportRequests).toHaveLength(1);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("pointer leave and blur dismiss the detail without moving focus or navigating", async () => {
+    await setup();
+    try {
+      const beforeNav = { selected: selected(), shown: shown() };
+      const el = seat()!;
+      $("panel-toggle").focus();
+      hover(el);
+      await settle();
+      expect(detail().hidden).toBe(false);
+      expect(document.activeElement).toBe($("panel-toggle"));
+      leave(el);
+      await settle();
+      expect(detail().hidden).toBe(true);
+      expect(document.activeElement).toBe($("panel-toggle"));
+      expect(selected()).toEqual(beforeNav.selected);
+      expect(shown()).toEqual(beforeNav.shown);
+
+      el.focus();
+      await settle();
+      expect(detail().hidden).toBe(false);
+      expect(document.activeElement).toBe(el);
+      $("panel-toggle").focus();
+      await settle();
+      expect(detail().hidden).toBe(true);
+      expect(document.activeElement).toBe($("panel-toggle"));
+      expect(selected()).toEqual(beforeNav.selected);
+      expect(shown()).toEqual(beforeNav.shown);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("Escape closes the seat detail and keeps focus on the seat", async () => {
+    await setup();
+    try {
+      const el = seat()!;
+      el.focus();
+      await settle();
+      expect(detail().hidden).toBe(false);
+      expect(document.activeElement).toBe(el);
+      expect(el.getAttribute("aria-describedby")).toBe("seat-detail");
+
+      key("Escape");
+      await settle();
+      expect(detail().hidden).toBe(true);
+      expect(detail().innerHTML).toBe("");
+      expect(document.activeElement).toBe(seat());
+      expect(seat()!.hasAttribute("aria-describedby")).toBe(false);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("the one-second tick updates the seat and live stage elapsed without rebuilding seat DOM", async () => {
+    await setup();
+    try {
+      const base = Date.now();
+      const started = new Date(base - 61000).toISOString();
+      const created = new Date(base - 125000).toISOString();
+      activeCard = { ...HOVER_CARD, created_at: created, last_run: { started_at: started, ended_at: "" } };
+      const tickBoard = {
+        ...LIVE_BOARD,
+        columns: [
+          { ...LIVE_BOARD.columns[0], ready: [{ ...ACTIVE_REF, last_run: { started_at: started, ended_at: "" } }] },
+          LIVE_BOARD.columns[1],
+        ],
+      };
+      boardWS().push({ type: "board", seq: seq++, data: { board: tickBoard } });
+      await settle();
+      requests.length = 0;
+      reportRequests.length = 0;
+
+      const el = seat()!;
+      const detailNode = detail();
+      stubRect(el, 100, 100);
+      hover(el);
+      await settle();
+      expect(detailNode.hidden).toBe(false);
+      const elapsedNode = el.querySelector(".elapsed")!;
+      const beforeSeat = elapsedNode.textContent;
+      const beforeRun = detailNode.querySelector(".seat-detail-elapsed")!.textContent;
+      const beforeStage = [...detailNode.querySelectorAll(".seat-detail-duration")].at(-1)!.textContent;
+      const beforeRequests = requests.length;
+      const beforeReports = reportRequests.length;
+
+      await new Promise((r) => setTimeout(r, 2200));
+      expect(seat()).toBe(el);
+      expect(el.querySelector(".elapsed")).toBe(elapsedNode);
+      expect(detail()).toBe(detailNode);
+      expect(detailNode.hidden).toBe(false);
+      expect(elapsedNode.textContent).not.toBe(beforeSeat);
+      expect(detailNode.querySelector(".seat-detail-elapsed")!.textContent).not.toBe(beforeRun);
+      expect([...detailNode.querySelectorAll(".seat-detail-duration")].at(-1)!.textContent).not.toBe(beforeStage);
+      expect(requests.length).toBe(beforeRequests);
+      expect(reportRequests.length).toBe(beforeReports);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("a board snapshot invalidates cached hover detail and refreshes an open seat card", async () => {
+    await setup();
+    try {
+      const el = seat()!;
+      hover(el);
+      await settle();
+      expect(detail().hidden).toBe(false);
+      expect(cardCalls()).toBe(1);
+      expect(reportRequests).toHaveLength(1);
+
+      const renamedBoard = {
+        ...LIVE_BOARD,
+        columns: [
+          {
+            ...LIVE_BOARD.columns[0],
+            ready: [{ ...LIVE_BOARD.columns[0].ready[0], title: "Renamed on board" }],
+          },
+          LIVE_BOARD.columns[1],
+        ],
+      };
+      boardWS().push({ type: "board", seq: seq++, data: { board: renamedBoard } });
+      await settle();
+      expect(detail().hidden).toBe(false);
+      expect(seat()!.querySelector(".seat-title")?.textContent).toBe("Renamed on board");
+      expect(detail().innerHTML).toContain("Build the Closed tab");
+      expect(detail().innerHTML).not.toContain("Renamed on board");
+      expect(cardCalls()).toBe(2);
+      expect(reportRequests).toHaveLength(2);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("a seat repaint keeps keyboard focus and the open detail anchored", async () => {
+    await setup();
+    try {
+      const before = seat()!;
+      stubRect(before, 100, 100);
+      before.focus();
+      await settle();
+      expect(detail().hidden).toBe(false);
+      expect(document.activeElement).toBe(before);
+
+      agentsWS().push({ type: "agents", data: { slots: 1, held: 1, running } });
+      await settle();
+      const after = seat()!;
+      expect(after).not.toBe(before);
+      expect(document.activeElement).toBe(after);
+      expect(after.dataset.slot).toBe("0");
+      expect(detail().hidden).toBe(false);
+      expect(after.getAttribute("aria-describedby")).toBe("seat-detail");
+      expect(detail().innerHTML).toContain("Build the Closed tab");
+      expect(cardCalls()).toBe(2);
+      expect(reportRequests).toHaveLength(2);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("a card fetch failure shows a quiet unavailable detail and a seat click still opens the card", async () => {
+    await setup();
+    try {
+      cardFailure = "card offline";
+      const el = seat()!;
+      hover(el);
+      await settle();
+      expect(detail().hidden).toBe(false);
+      expect(detail().innerHTML).toContain("Build the Closed tab");
+      expect(detail().innerHTML).toContain("Details unavailable");
+      expect(detail().innerHTML).not.toContain("Loading card details");
+      expect(reportRequests).toHaveLength(0);
+      expect(requests.some((r) => r.startsWith("/api/runs") || r.startsWith("/api/logs"))).toBe(false);
+
+      el.click();
+      await settle();
+      expect(detail().hidden).toBe(true);
+      expect(selected()).toEqual([ACTIVE]);
+      expect(shown()).toEqual(["card-tab"]);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("a report fetch failure keeps card details and shows a history-unavailable note", async () => {
+    await setup();
+    try {
+      reportFailure = "report offline";
+      const el = seat()!;
+      hover(el);
+      await settle();
+      expect(detail().hidden).toBe(false);
+      expect(detail().innerHTML).toContain("Build the Closed tab");
+      expect(detail().innerHTML).toContain(`${PROJECT} / build`);
+      expect(detail().innerHTML).toContain("build / ready");
+      expect(detail().innerHTML).toContain("History unavailable or incomplete.");
+      expect(cardCalls()).toBe(1);
+      expect(reportRequests).toHaveLength(1);
+
+      leave(el);
+      await settle();
+      reportFailure = null;
+      reportPayload = () => ({ ...reportBody(), cards: [] });
+      agentsWS().push({ type: "agents", data: { slots: 1, held: 1, running } });
+      await settle();
+      hover(seat()!);
+      await settle();
+      expect(detail().innerHTML).toContain("Build the Closed tab");
+      expect(detail().innerHTML).toContain("History unavailable or incomplete.");
+      expect(reportRequests).toHaveLength(2);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("clicking a seat still opens its card while the hover detail is visible", async () => {
+    await setup();
+    try {
+      const el = seat()!;
+      hover(el);
+      await settle();
+      expect(detail().hidden).toBe(false);
+      expect(detail().innerHTML).toContain("Build the Closed tab");
+
+      el.click();
+      await settle();
+      expect(detail().hidden).toBe(true);
+      expect(detail().innerHTML).toBe("");
+      expect(selected()).toEqual([ACTIVE]);
+      expect(shown()).toEqual(["card-tab"]);
+      expect(cardCalls()).toBe(2);
+    } finally {
+      await cleanup();
+    }
+  });
+});
+
 describe("restart harness palette action", () => {
   const restartRow = () => {
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true }));
