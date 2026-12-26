@@ -959,7 +959,7 @@ describe("Report docs", () => {
       expect(flat).toContain(phrase);
     }
     expect(flat).not.toContain("regular grid of small multiples");
-    expect(section).toContain("pinned project-panel tab");
+    expect(section).toContain("creates no panel tab");
     expect(section).toContain("Compare with previous period");
     expect(section).toContain("7d, 30d, 90d, All and Custom");
     expect(section).toContain("p50 delivery time, retries per card and rework rate");
@@ -973,6 +973,7 @@ describe("Report docs", () => {
     expect(section).toContain("UTC days");
     expect(section).toContain("estimate with `n`");
     expect(section).toContain("harness:burnup:<project>");
-    expect(doc).toContain("Chat · Closed <n> · Files · Report");
+    expect(doc).toContain("Chat · Closed <n> · Files");
+    expect(doc).not.toContain("Chat · Closed <n> · Files · Report");
   });
 });
