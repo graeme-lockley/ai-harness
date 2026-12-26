@@ -102,6 +102,23 @@ describe("ui handler", () => {
     expect(await app.text()).toBe("console.log('hi')");
   });
 
+  test("serves assets with cache-control no-store", async () => {
+    const bytes = new Uint8Array([1, 2, 3]);
+    const ui = startUI("127.0.0.1:1", () => null, {
+      ...assets,
+      "/font.woff2": [bytes, "font/woff2"],
+      "/style.css": ["body{}", "text/css; charset=utf-8"],
+    });
+    for (const path of ["/", "/app.js", "/style.css", "/font.woff2"]) {
+      const res = await fetch(`http://127.0.0.1:${ui.port}${path}`);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("cache-control")).toBe("no-store");
+    }
+    const missing = await fetch(`http://127.0.0.1:${ui.port}/missing`);
+    expect(missing.status).toBe(404);
+    expect(missing.headers.get("cache-control")).toBeNull();
+  });
+
   test("serves the mermaid chunk", async () => {
     const ui = startUI("127.0.0.1:1", () => null, {
       "/mermaid.js": ["mermaid()", "text/javascript; charset=utf-8"],

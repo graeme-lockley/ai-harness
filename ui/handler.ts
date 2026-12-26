@@ -60,7 +60,9 @@ export function makeHandler(
       }
       const asset = assets[url.pathname];
       return asset
-        ? new Response(asset[0], { headers: { "content-type": asset[1] } })
+        ? new Response(asset[0], {
+            headers: { "content-type": asset[1], "cache-control": "no-store" },
+          })
         : new Response("not found", { status: 404 });
     },
     websocket: {
