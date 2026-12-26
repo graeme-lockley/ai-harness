@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { cardIndex, poolStep, seatModel, truncate } from "../src/seats";
+import { cardIndex, poolStep, seatModel, seatTarget, truncate } from "../src/seats";
 
 const ID = "386573dd-aaaa-bbbb-cccc-000000000001";
 const OTHER = "11111111-aaaa-bbbb-cccc-000000000002";
@@ -132,5 +132,34 @@ describe("poolStep", () => {
     expect(poolStep(1, -1)).toBe(0);
     expect(poolStep(5, 1, { max: 5 })).toBeNull();
     expect(poolStep(4, 1, { max: 5 })).toBe(5);
+  });
+});
+
+describe("seatTarget", () => {
+  test("seatTarget keeps same-board cards direct and targets another project or board", () => {
+    const current = { project: "acme/tools", board: "build" };
+    const card = { project: { name: "acme/tools" }, board: "build" };
+    expect(seatTarget(current, card)).toEqual({
+      switch: false,
+      target: { project: "acme/tools", board: "build" },
+    });
+    expect(seatTarget(current, { project: { name: "acme/tools" }, board: "review" })).toEqual({
+      switch: true,
+      target: { project: "acme/tools", board: "review" },
+    });
+    expect(seatTarget(current, { project: { name: "other/project" }, board: "build" })).toEqual({
+      switch: true,
+      target: { project: "other/project", board: "build" },
+    });
+  });
+
+  test("seatTarget returns null when the card has no owning project or board", () => {
+    const current = { project: "acme/tools", board: "build" };
+    expect(seatTarget(current, {})).toBeNull();
+    expect(seatTarget(current, { project: {}, board: "build" })).toBeNull();
+    expect(seatTarget(current, { project: { name: "" }, board: "build" })).toBeNull();
+    expect(seatTarget(current, { project: { name: "acme/tools" }, board: "" })).toBeNull();
+    expect(seatTarget(current, { project: { name: "acme/tools" } })).toBeNull();
+    expect(seatTarget(current, null)).toBeNull();
   });
 });

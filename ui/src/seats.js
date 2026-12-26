@@ -52,3 +52,13 @@ export function poolStep(slots, delta, { max = 64 } = {}) {
   const n = Math.min(max, Math.max(0, slots + delta));
   return n === slots ? null : n;
 }
+
+// seatTarget resolves a card detail's owning project/board against the currently selected pair.
+// Cards without an owning project or board cannot be opened by switching boards.
+export function seatTarget(current, card) {
+  const project = card?.project?.name;
+  const board = card?.board;
+  if (!project || !board) return null;
+  const target = { project, board };
+  return { switch: !(current?.project === project && current?.board === board), target };
+}
