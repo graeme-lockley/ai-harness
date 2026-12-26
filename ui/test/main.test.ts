@@ -3322,6 +3322,102 @@ describe("Report view wiring", () => {
     expect($("report-view").querySelector(".report-error")).toBeNull();
     expect($("report-view").querySelector(".report-headline")).not.toBeNull();
   });
+  test("Open Report leaves the panel open state, active tab and unsaved drafts untouched", async () => {
+    const edit = $("d-edit") as HTMLTextAreaElement;
+    await resetReport();
+    await showBoard();
+    if ($("panel").hidden) $("panel-toggle").click();
+    const strip = [...document.querySelectorAll("#tabstrip .tab-item")].map((t) => (t as HTMLElement).dataset.id);
+    if (!strip.includes(ACTIVE)) {
+      (document.querySelector(`#board .card[data-id="${ACTIVE}"]`) as HTMLElement).click();
+      await settle();
+    } else {
+      await clickTab(ACTIVE);
+    }
+    (document.querySelector('.tabs button[data-tab="edit"]') as HTMLElement).click();
+    edit.value = "report draft";
+    edit.dispatchEvent(new Event("input"));
+    const before = selected();
+    await openReport();
+    expect($("report-view").hidden).toBe(false);
+    expect($("panel").hidden).toBe(false);
+    expect(selected()).toEqual(before);
+    expect(before).toEqual([ACTIVE]);
+    expect($("card-tab").hidden).toBe(false);
+    expect(edit.value).toBe("report draft");
+    expect(document.querySelector('#tabstrip [data-id="report"]')).toBeNull();
+    await showBoard();
+    edit.value = ACTIVE_CARD.file;
+    edit.dispatchEvent(new Event("input"));
+    await closeTabById(ACTIVE);
+    await clickTab("chat");
+  });
+
+  test("Open Report works with the panel closed and keeps it closed", async () => {
+    await resetReport();
+    await showBoard();
+    const wasOpen = !$("panel").hidden;
+    if (wasOpen) $("panel-toggle").click();
+    expect($("panel").hidden).toBe(true);
+    await openReport();
+    expect($("report-view").hidden).toBe(false);
+    expect($("board").hidden).toBe(true);
+    expect($("panel").hidden).toBe(true);
+    await showBoard();
+    expect($("panel").hidden).toBe(true);
+    if (wasOpen) $("panel-toggle").click();
+  });
+
+  test("choosing Open Report while already showing Report does not refetch or add tabs", async () => {
+    await resetReport();
+    await showBoard();
+    await openReport();
+    expect(reportRequests).toHaveLength(1);
+    const before = [...document.querySelectorAll("#tabstrip .tab-item")].map((t) => (t as HTMLElement).dataset.id);
+    await openReport();
+    expect(reportRequests).toHaveLength(1);
+    expect([...document.querySelectorAll("#tabstrip .tab-item")].map((t) => (t as HTMLElement).dataset.id)).toEqual(before);
+    expect(document.querySelector('#tabstrip [data-id="report"]')).toBeNull();
+    await showBoard();
+  });
+
+  test("palette Show board returns to the board with scroll and zoom restored", async () => {
+    localStorage.setItem(`harness:zoom:${PROJECT}`, JSON.stringify({ zoom: 1.25 }));
+    await resetReport();
+    await showBoard();
+    $("board").scrollLeft = 140;
+    $("board").scrollTop = 320;
+    await openReport();
+    expect($("board").hidden).toBe(true);
+    expect($("report-view").hidden).toBe(false);
+    await clickPaletteAction("board", "show-board");
+    expect($("board").hidden).toBe(false);
+    expect($("report-view").hidden).toBe(true);
+    expect($("zoom").hidden).toBe(false);
+    expect($("board").scrollLeft).toBe(140);
+    expect($("board").scrollTop).toBe(320);
+    expect($("board").style.getPropertyValue("--board-zoom")).toBe("1.25");
+    expect(JSON.parse(localStorage.getItem(`harness:view:${PROJECT}`) || "null").mode).toBe("board");
+  });
+
+  test("opening a card or panel tab while Report is showing returns to the board", async () => {
+    await resetReport();
+    await showBoard();
+    await openReport();
+    expect($("report-view").hidden).toBe(false);
+    await clickTab("chat");
+    expect($("board").hidden).toBe(false);
+    expect($("report-view").hidden).toBe(true);
+    await openReport();
+    expect($("report-view").hidden).toBe(false);
+    (document.querySelector(`#board .card[data-id="${ACTIVE}"]`) as HTMLElement).click();
+    await settle();
+    expect($("board").hidden).toBe(false);
+    expect($("report-view").hidden).toBe(true);
+    expect(selected()).toContain(ACTIVE);
+    await closeTabById(ACTIVE);
+    await clickTab("chat");
+  });
 });
 
 describe("new card entry points", () => {

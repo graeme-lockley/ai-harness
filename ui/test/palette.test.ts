@@ -99,6 +99,26 @@ describe("paletteItems", () => {
     });
   });
 
+  test("open Report and Show board are searchable palette actions", () => {
+    const report = paletteItems({ cards: new Map(), boards: [] }, "report");
+    expect(report[0]).toMatchObject({ id: "open-report", kind: "action", label: "Open Report" });
+    const board = paletteItems({ cards: new Map(), boards: [] }, "board");
+    expect(board.find((i) => i.id === "show-board")).toMatchObject({
+      id: "show-board",
+      kind: "action",
+      label: "Show board",
+      hint: "board",
+    });
+  });
+
+  test("board matches still outrank actions when both match the query", () => {
+    const boardList = [{ project: "ai-harness", board: "board-ops" }];
+    const items = paletteItems({ cards: new Map(), boards: boardList }, "board");
+    expect(items[0]).toMatchObject({ id: "ai-harness/board-ops", kind: "board" });
+    expect(items.findIndex((i) => i.kind === "action")).toBeGreaterThan(0);
+    expect(items.findIndex((i) => i.id === "show-board")).toBeGreaterThan(0);
+  });
+
   test("empty state, missing query, plain object cards and no focused card are handled", () => {
     expect(paletteItems({}, undefined).map((i) => i.id)).toEqual([
       "focus-chat",
