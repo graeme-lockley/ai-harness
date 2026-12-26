@@ -51,6 +51,7 @@ Use `rg` to find a row instead of reading the whole file.
 | `internal/session` | Project session resource: one live Pi per project, lifecycle, idle exit, transcript replay/stream, slash operations | `New`, `ManagerWorkspaces`, `HubRunner`, `Status`, `Send`, `Watch`, `Abort`, `New`, `Reset`, `SetModel`, `Compact`, `Health`, `EndAll` | fake projects/workspaces/runner/models/cards; package seams for OS and timers | session seat is independent of the agent pool; never-used status does not clone; transcript lives at `runs/<project>/session/session.transcript.jsonl` |
 | `internal/sessionfiles` | File-shaped session workspace operations: tree, text/raw reads, atomic writes, status and unified diff | `New`, `(*Service).Tree`, `Read`, `Open`, `Write`, `Status`, `Diff` | fake `Workspaces` over temp dirs, `internal/testgit` repos | every path goes through `Workspaces.Resolve`/`Path`; content and diffs cap at 1 MiB; writes refuse symlinks, `.git` and stale versions |
 | `internal/sessionws` | Persistent per-project session workspace: the clone, its status, reset and path confinement | `New`, `(*Manager).Ensure`, `(*Session).Dir`, `Status`, `Reset`, `Resolve` | stub `Projects`/`Git`, `internal/testgit` bare repos | clone lives at `workspaces/<owner>/<repo>/session` and is never a `workspaces` pool row |
+| `internal/startscript` | Test-only guard that `scripts/start.sh` starts both binaries, forwards server args and env, and stops both on exit or signal | `start_test.go` | copied script under `t.TempDir()` with stub `harness-server` and `harness-ui` | no non-test file: adds no statements to coverage; stubs only, no real server, UI or ports |
 | `internal/store` | Harness SQLite store: open, migrate (goose), `Mutate`, `Seq` | `Open`, `(*Store).Mutate`, `Seq`, `DB`, `Migrated` | temp SQLite files; migration up/down tests | migrations live in `internal/store/migrations` and are embedded via `//go:embed` |
 | `internal/systemrestart` | Validates restart handshakes against the source checkout, serialises requests, writes the 0600 handoff spec and runs the detached updater (stop exact PIDs, wait for ports free, pull, build, start server and UI and dial each address until it accepts, clean up fresh children) | `Plan`, `NewService`, `(*Service).Accept`, `LoadSpec`, `Run`, `DefaultUpdaterDeps` | temp source fixtures, injected plan/process/command/clock/port-free/dial/signal seams | only accepts `<root>/bin/harness-server`; hidden `__restart-updater` mode; updater logs redacted timestamped lines to `logs/restart.log` without spec path or server argv; readiness after start is a TCP dial, never a bind check; refuses while a request is in progress |
 | `internal/syshome` | Resolves `$SYSTEM_HOME` and its directory layout, including `logs/restart.log` | `Resolve`, `Ensure`, `Layout` accessors (`ServerLog`, `RestartLog`) | pure `getenv` injection, temp dirs | no host env reads inside: inject `getenv`; restart log is distinct from `server.log` |
@@ -136,6 +137,14 @@ Use `rg` to find a row instead of reading the whole file.
 3. Test it with `httptest` and the `stubCards`/`stubLogs` fakes in the same package.
 4. Update `docs/api/README.md`, `docs/technical-design.md` if realisation changed, and this map.
 
+### Start the harness from a checkout
+1. Build with `scripts/build.sh`, then run `scripts/start.sh` from any directory; it starts
+   `bin/harness-server` with the forwarded arguments and `bin/harness-ui` beside it.
+2. `HARNESS_ADDR` (default `127.0.0.1:8741`) is the server address the UI dials; set it to
+   match `--listen`, and set `PORT` (default `8742`) for the UI listen port.
+3. Ctrl-C, SIGTERM or either process exiting stops the other. The palette restart action
+   replaces the supervised pair with detached processes.
+
 ### Change the restart planner, updater or hidden mode
 1. `internal/systemrestart` owns preconditions (`Plan`), serialisation, spec, log and spawn
    (`Service.Accept`) and the detached updater (`LoadSpec`, `Run`, `DefaultUpdaterDeps`); keep
@@ -204,7 +213,8 @@ Use `rg` to find a row instead of reading the whole file.
   CI fails when it is stale. Hand-written `api/id.go` is not generated.
 - **Workspace layout.** Workspaces are `<workspaces>/<owner>/<repo>/ws<n>`; `repos/` is
   pull-only. `execute.prepare` clones to `<dir>.clone` and renames into place.
-- **Test-only packages.** `internal/docsguard` and `internal/testgit` have no production code.
+- **Test-only packages.** `internal/docsguard`, `internal/testgit`, `internal/buildscript`,
+  `internal/gatescript` and `internal/startscript` have no production code.
 
 ## Links
 

@@ -45,7 +45,7 @@ non-deterministic quality step is the **review agent** (`llm` gates are not impl
 ## Cards
 
 Cards live only in the harness store (`$SYSTEM_HOME/store`); there are no card files in this
-tree. Create them in the web UI (`./scripts/run-ui.sh`, **New card**) or with the CLI, then
+tree. Create them in the web UI (`./scripts/start.sh`, **New card**) or with the CLI, then
 submit to `plan`:
 
 ```sh
