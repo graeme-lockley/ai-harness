@@ -131,6 +131,16 @@ empty, capped at 1 MiB with `truncated`). A path escaping the session clone is 4
 `forbidden_path`, a missing path or wrong kind is 404 `not_found`, and an unserved project is
 404 `unknown_project`.
 
+**`POST /system/restart`** (restart and rebuild the harness from its source checkout; no request
+body — the server never accepts paths, argv, shell text or request-body commands, and the
+loopback Host/Origin guard refuses any bad Host or Origin with 403 `forbidden_origin`; the UI
+proxy stamps the handshake headers `X-Harness-UI-PID`, `X-Harness-UI-Port` and
+`X-Harness-UI-Addr` and overwrites any browser-supplied values; 202 returns `SystemRestart` with
+`status` set to `restarting` and the `log` path, while 409 `restart_unavailable` means not a source
+checkout, a missing/dead or malformed UI handshake or an invalid listener/port, 409
+`restart_in_progress` means a restart is already running, and 500 `restart_failed` means the
+detached updater could not be started).
+
 Shipped AsyncAPI channels: **`/ws/board?project=&board=&since=`** (one board: a full snapshot,
 stamped with the store `seq`, whenever it changes after the client's `GET /boards` snapshot at
 `since`; checked before the upgrade with the REST error envelope; pinged every 30s; closed with

@@ -404,6 +404,33 @@ func TestAPIReadmeMatchesRestartContract(t *testing.T) {
 	assertContains(t, "docs/api/openapi.yaml", "CardRestartRequest:", "enum: [action, publish]", "default: publish", "depends_on:", "waiting_on:", "last_run:")
 }
 
+func TestAPIReadmeMatchesSystemRestartContract(t *testing.T) {
+	rel := "docs/api/README.md"
+	text := read(t, rel)
+	start := strings.Index(text, "**`POST /system/restart`**")
+	if start < 0 {
+		t.Fatalf("%s: missing system restart endpoint", rel)
+	}
+	restart := text[start:]
+	if end := strings.Index(restart, "\n\n"); end >= 0 {
+		restart = restart[:end]
+	}
+	for _, needle := range []string{
+		"SystemRestart", "`status`", "`log`", "`restart_unavailable`", "`restart_in_progress`", "`restart_failed`",
+		"`X-Harness-UI-PID`", "`X-Harness-UI-Port`", "`X-Harness-UI-Addr`",
+	} {
+		if !strings.Contains(restart, needle) {
+			t.Errorf("%s system restart section: missing %q", rel, needle)
+		}
+	}
+	assertContains(t, "docs/api/openapi.yaml",
+		"/system/restart:", "operationId: restartSystem", "tags: [meta]",
+		"SystemRestart:", "required: [status, log]", "enum: [restarting]",
+		"X-Harness-UI-PID", "X-Harness-UI-Port", "X-Harness-UI-Addr",
+		"`restart_unavailable`", "`restart_in_progress`", "`restart_failed`",
+	)
+}
+
 func TestDocsReadmeHasNoTBDStatus(t *testing.T) {
 	assertAbsent(t, "docs/README.md", "TBD")
 	assertContains(t, "docs/README.md", "(api/README.md)", "(runner/README.md)")

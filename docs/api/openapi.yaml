@@ -1632,6 +1632,47 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /system/restart:
+    post:
+      tags: [meta]
+      operationId: restartSystem
+      summary: Restart and rebuild the harness from a source checkout
+      description: |
+        Accepts only under the loopback Host/Origin guard. The UI proxy stamps the
+        handshake headers `X-Harness-UI-PID`, `X-Harness-UI-Port` and
+        `X-Harness-UI-Addr` with its own process identity and overwrites any
+        browser-supplied values; the server never accepts paths, argv, shell text
+        or request-body commands. On acceptance a detached updater stops the exact
+        server and UI processes, pulls, rebuilds and starts them again, and the
+        server exits through its graceful shutdown path.
+      responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "202":
+          description: Accepted; the detached updater will stop, pull, rebuild and restart the harness
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SystemRestart"
+        "409":
+          description: "`restart_unavailable` (not a source checkout, missing/dead or malformed UI handshake, invalid listener/port) or `restart_in_progress`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: "`restart_failed` — the detached updater could not be started"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
 
 components:
   parameters:
@@ -2110,6 +2151,18 @@ components:
         column:
           type: string
           description: The id of an existing open column on the card's board
+
+    SystemRestart:
+      type: object
+      required: [status, log]
+      properties:
+        status:
+          type: string
+          enum: [restarting]
+          description: The restart has been accepted and a detached updater is starting
+        log:
+          type: string
+          description: Path to the restart log the detached updater appends to
 
     CardRestartRequest:
       type: object

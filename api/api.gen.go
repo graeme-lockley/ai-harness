@@ -541,6 +541,21 @@ func (e SessionTreeEntryKind) Valid() bool {
 	}
 }
 
+// Defines values for SystemRestartStatus.
+const (
+	SystemRestartStatusRestarting SystemRestartStatus = "restarting"
+)
+
+// Valid indicates whether the value is a known member of the SystemRestartStatus enum.
+func (e SystemRestartStatus) Valid() bool {
+	switch e {
+	case SystemRestartStatusRestarting:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for TranscriptEntryKind.
 const (
 	TranscriptEntryKindError    TranscriptEntryKind = "error"
@@ -1693,6 +1708,18 @@ type SessionTreeEntry struct {
 // SessionTreeEntryKind defines model for SessionTreeEntry.Kind.
 type SessionTreeEntryKind string
 
+// SystemRestart defines model for SystemRestart.
+type SystemRestart struct {
+	// Log Path to the restart log the detached updater appends to
+	Log string `json:"log"`
+
+	// Status The restart has been accepted and a detached updater is starting
+	Status SystemRestartStatus `json:"status"`
+}
+
+// SystemRestartStatus The restart has been accepted and a detached updater is starting
+type SystemRestartStatus string
+
 // TranscriptEntry One finished element of an agent run's transcript (`<run>.transcript.jsonl`): a line
 // of the file and one entry served by `GET /logs?format=transcript` or
 // `GET /ws/logs?format=transcript`. Per-kind fields are absent when they do not apply.
@@ -2475,6 +2502,19 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /session/tree (the `GetSessionTree` operationId).
 	GetSessionTree(ctx context.Context, params *GetSessionTreeParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RestartSystem Restart and rebuild the harness from a source checkout
+	//
+	// Accepts only under the loopback Host/Origin guard. The UI proxy stamps the
+	// handshake headers `X-Harness-UI-PID`, `X-Harness-UI-Port` and
+	// `X-Harness-UI-Addr` with its own process identity and overwrites any
+	// browser-supplied values; the server never accepts paths, argv, shell text
+	// or request-body commands. On acceptance a detached updater stops the exact
+	// server and UI processes, pulls, rebuilds and starts them again, and the
+	// server exits through its graceful shutdown path.
+	//
+	// Corresponds with POST /system/restart (the `RestartSystem` operationId).
+	RestartSystem(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 }
 
 // GetAgents The agent slot pool and the card holding each slot
@@ -3346,6 +3386,29 @@ func (c *Client) GetSessionStatus(ctx context.Context, params *GetSessionStatusP
 // Corresponds with GET /session/tree (the `GetSessionTree` operationId).
 func (c *Client) GetSessionTree(ctx context.Context, params *GetSessionTreeParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetSessionTreeRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RestartSystem Restart and rebuild the harness from a source checkout
+//
+// Accepts only under the loopback Host/Origin guard. The UI proxy stamps the
+// handshake headers `X-Harness-UI-PID`, `X-Harness-UI-Port` and
+// `X-Harness-UI-Addr` with its own process identity and overwrites any
+// browser-supplied values; the server never accepts paths, argv, shell text
+// or request-body commands. On acceptance a detached updater stops the exact
+// server and UI processes, pulls, rebuilds and starts them again, and the
+// server exits through its graceful shutdown path.
+//
+// Corresponds with POST /system/restart (the `RestartSystem` operationId).
+func (c *Client) RestartSystem(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRestartSystemRequest(c.Server)
 	if err != nil {
 		return nil, err
 	}
@@ -4839,6 +4902,33 @@ func NewGetSessionTreeRequest(server string, params *GetSessionTreeParams) (*htt
 	return req, nil
 }
 
+// NewRestartSystemRequest constructs an http.Request for the RestartSystem method
+func NewRestartSystemRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/system/restart"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 func (c *Client) applyEditors(ctx context.Context, req *http.Request, additionalEditors []RequestEditorFn) error {
 	for _, r := range c.RequestEditors {
 		if err := r(ctx, req); err != nil {
@@ -5385,6 +5475,21 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /session/tree (the `GetSessionTree` operationId).
 	GetSessionTreeWithResponse(ctx context.Context, params *GetSessionTreeParams, reqEditors ...RequestEditorFn) (*GetSessionTreeResponse, error)
+
+	// RestartSystemWithResponse Restart and rebuild the harness from a source checkout
+	//
+	// Accepts only under the loopback Host/Origin guard. The UI proxy stamps the
+	// handshake headers `X-Harness-UI-PID`, `X-Harness-UI-Port` and
+	// `X-Harness-UI-Addr` with its own process identity and overwrites any
+	// browser-supplied values; the server never accepts paths, argv, shell text
+	// or request-body commands. On acceptance a detached updater stops the exact
+	// server and UI processes, pulls, rebuilds and starts them again, and the
+	// server exits through its graceful shutdown path.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /system/restart (the `RestartSystem` operationId).
+	RestartSystemWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*RestartSystemResponse, error)
 }
 
 type GetAgentsResponse struct {
@@ -7661,6 +7766,75 @@ func (r GetSessionTreeResponse) ContentType() string {
 	return ""
 }
 
+type RestartSystemResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON202 the response for an HTTP 202 `application/json` response
+	JSON202 *SystemRestart
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *Error
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON202 returns the response for an HTTP 202 `application/json` response
+func (r RestartSystemResponse) GetJSON202() *SystemRestart {
+	return r.JSON202
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r RestartSystemResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r RestartSystemResponse) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r RestartSystemResponse) GetJSON500() *Error {
+	return r.JSON500
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r RestartSystemResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RestartSystemResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RestartSystemResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RestartSystemResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RestartSystemResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 // GetAgentsWithResponse The agent slot pool and the card holding each slot
 //
 // The same view as `agents` in `GET /health`: the live pool size N, how many slots are
@@ -8408,6 +8582,27 @@ func (c *ClientWithResponses) GetSessionTreeWithResponse(ctx context.Context, pa
 		return nil, err
 	}
 	return ParseGetSessionTreeResponse(rsp)
+}
+
+// RestartSystemWithResponse Restart and rebuild the harness from a source checkout
+//
+// Accepts only under the loopback Host/Origin guard. The UI proxy stamps the
+// handshake headers `X-Harness-UI-PID`, `X-Harness-UI-Port` and
+// `X-Harness-UI-Addr` with its own process identity and overwrites any
+// browser-supplied values; the server never accepts paths, argv, shell text
+// or request-body commands. On acceptance a detached updater stops the exact
+// server and UI processes, pulls, rebuilds and starts them again, and the
+// server exits through its graceful shutdown path.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /system/restart (the `RestartSystem` operationId).
+func (c *ClientWithResponses) RestartSystemWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*RestartSystemResponse, error) {
+	rsp, err := c.RestartSystem(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRestartSystemResponse(rsp)
 }
 
 // ParseGetAgentsResponse parses an HTTP response from a GetAgentsWithResponse call
@@ -10257,6 +10452,60 @@ func ParseGetSessionTreeResponse(rsp *http.Response) (*GetSessionTreeResponse, e
 			return nil, err
 		}
 		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRestartSystemResponse parses an HTTP response from a RestartSystemWithResponse call
+func ParseRestartSystemResponse(rsp *http.Response) (*RestartSystemResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RestartSystemResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
+		var dest SystemRestart
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON202 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest Error
