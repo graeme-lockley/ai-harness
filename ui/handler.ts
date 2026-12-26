@@ -5,6 +5,7 @@ import type { Guard } from "./guard";
 
 export type Link = { target: string; up?: WebSocket; queue: (string | Buffer)[] };
 export type Assets = Record<string, [string | Uint8Array, string]>; // path -> [body, content-type]
+export type Identity = { pid: number; port: number; upstream: string };
 
 // A close code a server may send; 1005/1006 are reserved and never sent on the wire.
 export const closeCode = (c: number) => (c === 1005 || c === 1006 || !c ? 1000 : c);
@@ -13,6 +14,7 @@ export function makeHandler(
   upstream: string,
   guard: Guard,
   assets: Assets,
+  identity: Identity,
 ): {
   fetch(req: Request, server: Server): Promise<Response | undefined>;
   websocket: WebSocketHandler<Link>;
@@ -36,11 +38,15 @@ export function makeHandler(
         const target = `http://${upstream}${url.pathname.slice(4)}${url.search}`;
         try {
           const body = req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer();
-          const res = await fetch(target, {
-            method: req.method,
-            headers: { "content-type": req.headers.get("content-type") || "application/json" },
-            body,
-          });
+          const headers: Record<string, string> = {
+            "content-type": req.headers.get("content-type") || "application/json",
+          };
+          if (req.method === "POST" && url.pathname === "/api/system/restart") {
+            headers["x-harness-ui-pid"] = String(identity.pid);
+            headers["x-harness-ui-port"] = String(identity.port);
+            headers["x-harness-ui-addr"] = identity.upstream;
+          }
+          const res = await fetch(target, { method: req.method, headers, body });
           return new Response(res.body, {
             status: res.status,
             headers: { "content-type": res.headers.get("content-type") || "application/json" },

@@ -28,7 +28,7 @@ const assets: Assets = {
 Bun.serve<Link>({
   port,
   hostname: "127.0.0.1",
-  ...makeHandler(upstream, guard, assets),
+  ...makeHandler(upstream, guard, assets, { pid: process.pid, port, upstream }),
 });
 
 console.log(`harness ui on http://127.0.0.1:${port} -> ${upstream}`);

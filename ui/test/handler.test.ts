@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { Guard } from "../guard";
-import { closeCode, makeHandler, type Assets, type Link } from "../handler";
+import { closeCode, makeHandler, type Assets, type Identity, type Link } from "../handler";
 
 const assets: Assets = {
   "/": ["<h1>home</h1>", "text/html; charset=utf-8"],
@@ -21,11 +21,18 @@ afterEach(() => {
   for (const s of servers.splice(0)) s.stop(true);
 });
 
-function startUI(upstream: string, guard: Guard = () => null, table: Assets = assets) {
+const defaultIdentity: Identity = { pid: 4321, port: 8742, upstream: "127.0.0.1:8741" };
+
+function startUI(
+  upstream: string,
+  guard: Guard = () => null,
+  table: Assets = assets,
+  identity: Identity = defaultIdentity,
+) {
   const server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
-    ...makeHandler(upstream, guard, table),
+    ...makeHandler(upstream, guard, table, identity),
   });
   servers.push(server);
   return server;
@@ -173,6 +180,110 @@ describe("ui handler", () => {
       type: "application/json",
       body: "",
     });
+  });
+
+  test("stamps the UI process identity on POST /system/restart and strips browser values", async () => {
+    let seen: Record<string, string | null> = {};
+    const upstream = startUpstream(async (req) => {
+      seen = {
+        pid: req.headers.get("x-harness-ui-pid"),
+        port: req.headers.get("x-harness-ui-port"),
+        addr: req.headers.get("x-harness-ui-addr"),
+        type: req.headers.get("content-type"),
+        method: req.method,
+        path: new URL(req.url).pathname,
+        body: await req.text(),
+      };
+      return Response.json({ status: "restarting", log: "/tmp/restart.log" }, { status: 202 });
+    });
+    const ui = startUI(upstream, () => null, assets, {
+      pid: 98765,
+      port: 9123,
+      upstream: "127.0.0.1:8123",
+    });
+    const res = await fetch(`http://127.0.0.1:${ui.port}/api/system/restart`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-harness-ui-pid": "1",
+        "x-harness-ui-port": "2",
+        "x-harness-ui-addr": "10.0.0.1:3",
+      },
+      body: "{}",
+    });
+    expect(res.status).toBe(202);
+    expect(await res.json()).toEqual({ status: "restarting", log: "/tmp/restart.log" });
+    expect(seen).toEqual({
+      pid: "98765",
+      port: "9123",
+      addr: "127.0.0.1:8123",
+      type: "application/json",
+      method: "POST",
+      path: "/system/restart",
+      body: "{}",
+    });
+  });
+
+  test("leaves the UI process headers off every other API forward", async () => {
+    const seen: Record<string, string | null>[] = [];
+    const upstream = startUpstream((req) => {
+      seen.push({
+        pid: req.headers.get("x-harness-ui-pid"),
+        port: req.headers.get("x-harness-ui-port"),
+        addr: req.headers.get("x-harness-ui-addr"),
+        type: req.headers.get("content-type"),
+        method: req.method,
+        path: new URL(req.url).pathname,
+      });
+      return Response.json({ ok: true });
+    });
+    const ui = startUI(upstream, () => null, assets, {
+      pid: 98765,
+      port: 9123,
+      upstream: "127.0.0.1:8123",
+    });
+    const browserHeaders = {
+      "x-harness-ui-pid": "1",
+      "x-harness-ui-port": "2",
+      "x-harness-ui-addr": "10.0.0.1:3",
+    };
+    await fetch(`http://127.0.0.1:${ui.port}/api/health`, { headers: browserHeaders });
+    await fetch(`http://127.0.0.1:${ui.port}/api/cards`, {
+      method: "POST",
+      headers: { ...browserHeaders, "content-type": "application/json" },
+      body: "{}",
+    });
+    await fetch(`http://127.0.0.1:${ui.port}/api/system/restart/extra`, {
+      method: "POST",
+      headers: browserHeaders,
+      body: "{}",
+    });
+    expect(seen).toEqual([
+      {
+        pid: null,
+        port: null,
+        addr: null,
+        type: "application/json",
+        method: "GET",
+        path: "/health",
+      },
+      {
+        pid: null,
+        port: null,
+        addr: null,
+        type: "application/json",
+        method: "POST",
+        path: "/cards",
+      },
+      {
+        pid: null,
+        port: null,
+        addr: null,
+        type: "application/json",
+        method: "POST",
+        path: "/system/restart/extra",
+      },
+    ]);
   });
 
   test("passes the upstream status and content-type through", async () => {
