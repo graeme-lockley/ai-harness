@@ -1,4 +1,4 @@
-// Pure retry model for the Report tab: normalises report history, counts entries and retries
+// Pure retry model for the Report view: normalises report history, counts entries and retries
 // per column with trailing 7-day windows, filters change markers and builds retry headlines.
 // All time arithmetic is UTC from explicit range boundaries; there is no DOM or host clock.
 import {

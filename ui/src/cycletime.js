@@ -1,4 +1,4 @@
-// Pure cycle-time model for the Report tab: normalises report history into UTC ranges,
+// Pure cycle-time model for the Report view: normalises report history into UTC ranges,
 // computes nearest-rank percentiles, partitions lead time across board columns and builds
 // scatter points and the p50 delivery headline. No DOM, host clock, fetch or hex colours.
 import {

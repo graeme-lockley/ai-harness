@@ -1,4 +1,4 @@
-// Pure board-flow model and view for the Report tab. The board columns and removed columns
+// Pure board-flow model and view for the Report view. The board columns and removed columns
 // with in-range events become one baseline row of nodes, forward transitions become ribbons
 // and rework events become arcs above them. No DOM, host clock, fetch or hex colours.
 import {

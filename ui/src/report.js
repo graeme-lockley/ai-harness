@@ -1,4 +1,4 @@
-// The Report tab's pure model: local-day range selection, per-project preferences and, in later
+// The Report view's pure model: local-day range selection, per-project preferences and, in later
 // commits, report history adaptation, throughput buckets, headline cells and page markup.
 import {
   axisHTML,

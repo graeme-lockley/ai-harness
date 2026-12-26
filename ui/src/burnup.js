@@ -1,4 +1,4 @@
-// Pure burn-up model for the Report tab: UTC day helpers, selection parsing and matching,
+// Pure burn-up model for the Report view: UTC day helpers, selection parsing and matching,
 // per-project selection storage, daily series, throughput forecast and chart markup. No DOM,
 // fetch or colour literals; charts.js owns every chart mark.
 import {

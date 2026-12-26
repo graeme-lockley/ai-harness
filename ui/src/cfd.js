@@ -1,4 +1,4 @@
-// Cumulative-flow model for the Report tab: daily end-of-local-day occupancy per column,
+// Cumulative-flow model for the Report view: daily end-of-local-day occupancy per column,
 // derived only from the opening columns and column-changing events in the report history.
 import { localCalendar } from "./report";
 

@@ -130,7 +130,7 @@ const state = {
   sessionTouches: [], // bounded recent tool touches: [{ verb, ref, at }]
   lastKnownCardIds: new Set(),
 
-  // Report tab state
+  // Report view state
   report: {
     prefs: { range: "30d", custom: null, compare: false },
     cache: new Map(), // report key -> reportPageModel
@@ -1309,7 +1309,7 @@ function openClosedTab() {
   activateTab(CLOSED_ID);
 }
 
-// ---------- report tab ----------
+// ---------- report view ----------
 
 function freshReportState(project) {
   return {
