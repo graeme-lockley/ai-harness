@@ -234,8 +234,9 @@ export function replyTurnHTML(entries, meta = {}, opts = {}) {
   const showThinking = o.showThinking ?? true;
   const turn = replyTurnOf(entries, m, showThinking);
   const live = o.live === true;
+  const keys = o.entryKeys instanceof Map ? o.entryKeys : entryKeys(entries);
   const cls = `entry turn${live ? " live" : ""}`;
-  return `<div class="${cls}">${replyPartsHTML(turn, m, { ...o, live, actions: o.actions === true })}</div>`;
+  return `<div class="${cls}">${replyPartsHTML(turn, m, { ...o, entryKeys: keys, live, actions: o.actions === true })}</div>`;
 }
 
 // logBodyClass is #d-log's class for a log format: a transcript timeline or terminal text.
@@ -274,6 +275,29 @@ export function thoughtLong(text) {
   return lines > THOUGHT_LINES || s.length > THOUGHT_CHARS;
 }
 
+// entryKeys maps each object entry to a stable key from kind, at and duplicate order. Appending
+// entries never rekeys earlier ones; a merged tool end keeps the start's kind, at and position.
+export function entryKeys(entries) {
+  const keys = new Map();
+  if (!Array.isArray(entries)) return keys;
+  const seen = new Map();
+  for (const entry of entries) {
+    if (!entry || typeof entry !== "object") continue;
+    const base = `${entry.kind ?? ""}:${entry.at ?? ""}`;
+    const n = seen.get(base) ?? 0;
+    seen.set(base, n + 1);
+    keys.set(entry, `${base}#${n}`);
+  }
+  return keys;
+}
+
+// foldOpen reads a per-entry fold override from a Map keyed by stable key; only a Map with the
+// key overrides the caller's default, so absent or foreign state leaves the default in place.
+function foldOpen(folds, key, fallback) {
+  if (!(folds instanceof Map) || !folds.has(key)) return fallback;
+  return folds.get(key) === true;
+}
+
 // nearBottom is the follow threshold: within one short control of the bottom counts as pinned.
 export function nearBottom(scrollTop, scrollHeight, clientHeight) {
   return scrollHeight - scrollTop - clientHeight < 40;
@@ -302,6 +326,7 @@ function systemRow(kind, label, text, entry, runStartedAt, showGutter) {
 // `runStartedAt` anchors the time gutter and `opts` mirrors main.js's filter state.
 export function entryHTML(entry, opts = {}) {
   if (!entry || !entry.kind) return "";
+  const o = opts || {};
   const {
     showThinking = true,
     showToolResults = true,
@@ -309,7 +334,9 @@ export function entryHTML(entry, opts = {}) {
     showGutter = true,
     textTransform = (t) => t,
     toolLinks = () => "",
-  } = opts || {};
+    folds = null,
+  } = o;
+  const keys = o.entryKeys instanceof Map ? o.entryKeys : entryKeys([entry]);
   const gutter = showGutter ? gutterHTML(entry, runStartedAt) : "";
   const kind = entry.kind;
 
@@ -323,11 +350,14 @@ export function entryHTML(entry, opts = {}) {
     if (!showThinking) return "";
     const text = String(entry.text ?? "").trim();
     if (!text) return "";
-    const clamped = thoughtLong(text);
-    const toggle = clamped
-      ? `<button class="thought-toggle" type="button" data-thought-toggle aria-expanded="false">Show more</button>`
+    const collapsible = thoughtLong(text);
+    const key = `thought:${keys.get(entry)}`;
+    const expanded = foldOpen(folds, key, true);
+    const collapsed = collapsible && !expanded;
+    const toggle = collapsible
+      ? `<button class="thought-toggle" type="button" data-thought-toggle data-fold-key="${esc(key)}" aria-expanded="${expanded ? "true" : "false"}">${expanded ? "Show less" : "Show more"}</button>`
       : "";
-    return `<div class="entry thinking">${gutter}<div class="thought"><div class="thought-body prose${clamped ? " clamped" : ""}">${renderMarkdown(text)}</div>${toggle}</div></div>`;
+    return `<div class="entry thinking">${gutter}<div class="thought"><div class="thought-body prose${collapsed ? " clamped" : ""}">${renderMarkdown(text)}</div>${toggle}</div></div>`;
   }
 
   if (kind === "tool") {
@@ -383,5 +413,7 @@ export function entryHTML(entry, opts = {}) {
 // transcriptHTML renders a static list of entries through the same single-entry builder.
 export function transcriptHTML(entries, opts = {}) {
   if (!Array.isArray(entries) || !entries.length) return "";
-  return entries.map((entry) => entryHTML(entry, opts)).join("");
+  const o = opts || {};
+  const entryOpts = o.entryKeys instanceof Map ? o : { ...o, entryKeys: entryKeys(entries) };
+  return entries.map((entry) => entryHTML(entry, entryOpts)).join("");
 }

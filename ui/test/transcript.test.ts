@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  entryKeys,
   toolExit,
   durationText,
   entryHTML,
@@ -209,7 +210,7 @@ describe("entryHTML", () => {
     expect(thoughtLong(undefined)).toBe(false);
   });
 
-  test("renders thoughts as sanitised markdown bubbles with a clamp toggle", () => {
+  test("renders long thoughts expanded by default with an explicit Show less toggle", () => {
     const short = entryHTML({ at: START, kind: "thinking", text: "**bold** \`code\`\n- item" }, opts);
     expect(short).toContain("entry thinking");
     expect(short).toContain(`<div class="thought"><div class="thought-body prose">`);
@@ -220,10 +221,40 @@ describe("entryHTML", () => {
     expect(short).not.toContain("data-thought-toggle");
     expect(short).toContain(`<span class="gutter" title="`);
     expect(short).toContain(">+0s</span>");
+    const shortKey = `thought:thinking:${START}#0`;
+    const shortFolded = entryHTML(
+      { at: START, kind: "thinking", text: "short line" },
+      { ...opts, folds: new Map([[shortKey, false]]) },
+    );
+    expect(shortFolded).not.toContain("clamped");
+    expect(shortFolded).not.toContain("data-thought-toggle");
 
     const long = entryHTML({ at: START, kind: "thinking", text: "line one\nline two\nline three\nline four" }, opts);
-    expect(long).toContain(`class="thought-body prose clamped"`);
-    expect(long).toContain(`<button class="thought-toggle" type="button" data-thought-toggle aria-expanded="false">Show more</button>`);
+    expect(long).toContain(`class="thought-body prose"`);
+    expect(long).not.toContain("clamped");
+    const key = `thought:thinking:${START}#0`;
+    expect(long).toContain(
+      `<button class="thought-toggle" type="button" data-thought-toggle data-fold-key="${key}" aria-expanded="true">Show less</button>`,
+    );
+    const collapsed = entryHTML(
+      { at: START, kind: "thinking", text: "line one\nline two\nline three\nline four" },
+      { ...opts, folds: new Map([[key, false]]) },
+    );
+    expect(collapsed).toContain(`class="thought-body prose clamped"`);
+    expect(collapsed).toContain(
+      `<button class="thought-toggle" type="button" data-thought-toggle data-fold-key="${key}" aria-expanded="false">Show more</button>`,
+    );
+    const reopened = entryHTML(
+      { at: START, kind: "thinking", text: "line one\nline two\nline three\nline four" },
+      { ...opts, folds: new Map([[key, true]]) },
+    );
+    expect(reopened).toContain(`class="thought-body prose"`);
+    expect(reopened).toContain(">Show less</button>");
+    const foreign = entryHTML(
+      { at: START, kind: "thinking", text: "line one\nline two\nline three\nline four" },
+      { ...opts, folds: { [key]: false } },
+    );
+    expect(foreign).toContain(`class="thought-body prose"`);
 
     const hostile = entryHTML({ kind: "thinking", text: "safe <script>alert(1)</script>" }, opts);
     expect(hostile).not.toContain("<script");
@@ -231,6 +262,29 @@ describe("entryHTML", () => {
 
     expect(entryHTML({ kind: "thinking", text: "   \n  " }, opts)).toBe("");
     expect(entryHTML({ kind: "thinking", text: "x" }, { showThinking: false })).toBe("");
+  });
+
+  test("keys entries stably across appends and tool merges", () => {
+    const first = { at: "2026-12-24T04:00:01Z", kind: "thinking", text: "one" };
+    const second = { at: "2026-12-24T04:00:01Z", kind: "thinking", text: "two" };
+    const toolStart = { at: "2026-12-24T04:00:02Z", kind: "tool", call_id: "c1", name: "bash" };
+    const keys = entryKeys([first, null, 3, "x", second, toolStart]);
+    expect(keys.get(first)).toBe("thinking:2026-12-24T04:00:01Z#0");
+    expect(keys.get(second)).toBe("thinking:2026-12-24T04:00:01Z#1");
+    expect(keys.get(toolStart)).toBe("tool:2026-12-24T04:00:02Z#0");
+    expect(keys.size).toBe(3);
+
+    const appended = [{ at: "2026-12-24T04:00:03Z", kind: "text", text: "later" }];
+    const withAppend = entryKeys([first, second, toolStart, ...appended]);
+    expect(withAppend.get(first)).toBe(keys.get(first));
+    expect(withAppend.get(second)).toBe(keys.get(second));
+    expect(withAppend.get(toolStart)).toBe(keys.get(toolStart));
+
+    const merged = { ...toolStart, ended_at: "2026-12-24T04:00:03Z", result: "ok" };
+    const mergedKeys = entryKeys([first, second, merged]);
+    expect(mergedKeys.get(merged)).toBe(keys.get(toolStart));
+    expect(entryKeys(undefined).size).toBe(0);
+    expect(entryKeys("nope").size).toBe(0);
   });
 
   test("labels tool rows with verbs and keeps unknown names raw", () => {

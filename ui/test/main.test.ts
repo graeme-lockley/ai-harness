@@ -544,7 +544,7 @@ describe("project panel wiring", () => {
     expect(turn().querySelector(".tool-result")!.textContent).toContain("Result truncated.");
   });
 
-  test("a long thought clamps in Chat and its toggle flips Show more / Show less", async () => {
+  test("long thoughts render expanded in Chat and collapse to an explicit Show more", async () => {
     const ws = live.find((s) => s.path === "/ws/session")!;
     ws.onopen?.();
     ws.push({
@@ -560,21 +560,22 @@ describe("project panel wiring", () => {
     });
     await settle();
     const bubble = $("chat-transcript").querySelector(".thought-body")!;
-    expect(bubble.className).toBe("thought-body prose clamped");
+    expect(bubble.className).toBe("thought-body prose");
     const toggle = $("chat-transcript").querySelector(".thought-toggle") as HTMLButtonElement;
+    expect(toggle.textContent).toBe("Show less");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(toggle.getAttribute("data-fold-key")).toBe("thought:thinking:2026-12-24T04:02:02Z#0");
+    expect(bubble.innerHTML).toContain("<strong>first</strong>");
+
+    toggle.click();
+    expect(bubble.className).toBe("thought-body prose clamped");
     expect(toggle.textContent).toBe("Show more");
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    expect(bubble.innerHTML).toContain("<strong>first</strong>");
 
     toggle.click();
     expect(bubble.className).toBe("thought-body prose");
     expect(toggle.textContent).toBe("Show less");
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
-
-    toggle.click();
-    expect(bubble.className).toBe("thought-body prose clamped");
-    expect(toggle.textContent).toBe("Show more");
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
   });
 
   test("a tool result's Copy button writes the raw output and shows the notice in Chat", async () => {
