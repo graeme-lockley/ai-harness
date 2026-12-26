@@ -933,10 +933,13 @@ the UI gate.
   the board, above the `#zoom` control, inside `#board-shell` so it never overlaps
   the panel. It draws every column and card scaled to fit, colouring card marks by
   the board's existing states (`failed`, `awaiting`, `running`, neutral otherwise)
-  and distinguishing holding columns; a viewport rectangle tracks the visible board
-  through scrolling, zooming, window resize, panel open/close/resize and stream
-  updates. Clicking centres the board there, dragging the viewport pans live, and
-  arrow keys pan while `#navigator` has focus without moving card focus. The zoom
+  and distinguishing holding columns. Its marks and viewport are re-measured when
+  board column content changes size after render (covers, Mermaid diagrams, live
+  ribbons), not only on board render, zoom or window resize; the viewport rectangle
+  tracks the visible board through scrolling, zooming, window resize, panel
+  open/close/resize and stream updates. Clicking centres the board there, dragging
+  the viewport pans live, and arrow keys pan while `#navigator` has focus without
+  moving card focus. The zoom
   control's map toggle and the palette's `Toggle navigator` row hide/show it,
   persisted per project in the same `harness:zoom:<project>` record as
   `{"zoom": n, "navigator": {"visible": bool, "pinned": bool}}` (`pinned` is
