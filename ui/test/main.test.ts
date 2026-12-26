@@ -2444,6 +2444,180 @@ describe("board navigator wiring", () => {
     }
   };
   const vp = () => $("navigator").querySelector(".nav-viewport")!;
+  type FakeObserver = {
+    cb: (entries: unknown[]) => void;
+    observed: Element[];
+    disconnected: number;
+    observe(el: Element): void;
+    disconnect(): void;
+  };
+  const fakeResizeObservers = () => {
+    const saved = (globalThis as any).ResizeObserver;
+    const instances: FakeObserver[] = [];
+    class FakeResizeObserver {
+      cb: (entries: unknown[]) => void;
+      observed: Element[] = [];
+      disconnected = 0;
+      constructor(cb: (entries: unknown[]) => void) {
+        this.cb = cb;
+        instances.push(this);
+      }
+      observe(el: Element) {
+        this.observed.push(el);
+      }
+      disconnect() {
+        this.disconnected++;
+      }
+    }
+    (globalThis as any).ResizeObserver = FakeResizeObserver;
+    return {
+      instances,
+      restore: () => {
+        if (saved === undefined) delete (globalThis as any).ResizeObserver;
+        else (globalThis as any).ResizeObserver = saved;
+      },
+    };
+  };
+  const stubColumnHeights = (height: number) => {
+    const columns = [...$("board-canvas").querySelectorAll(".column")] as HTMLElement[];
+    for (const col of columns) {
+      col.getBoundingClientRect = () =>
+        ({
+          left: 0,
+          top: 0,
+          right: 300,
+          bottom: height,
+          width: 300,
+          height,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        }) as DOMRect;
+    }
+    return columns;
+  };
+  const freshColumns = (next: Element[], previous: Element[]) => next.every((col) => !previous.includes(col));
+  const setZoomRecord = (record: unknown) => localStorage.setItem(`harness:zoom:${PROJECT}`, JSON.stringify(record));
+
+  test("late column growth rebuilds the navigator marks and viewport", async () => {
+    const fake = fakeResizeObservers();
+    try {
+      setZoomRecord({ zoom: 1.25 });
+      measure(1000, 500, 300, 200);
+      await reselect();
+      const observer = fake.instances[fake.instances.length - 1];
+      expect(observer).toBeDefined();
+      stubColumnHeights(100);
+      observer.cb([]);
+      await settle();
+      expect($("navigator").querySelector(".nav-col")!.getAttribute("height")).toBe("20");
+      expect(vp().getAttribute("height")).toBe("40");
+
+      measure(1000, 800, 300, 200);
+      stubColumnHeights(600);
+      observer.cb([]);
+      await settle();
+      const marks = [...$("navigator").querySelectorAll(".nav-col")];
+      expect(marks.length).toBeGreaterThan(0);
+      expect(marks[0].getAttribute("height")).toBe("105");
+      expect(vp().getAttribute("height")).toBe("35");
+    } finally {
+      fake.restore();
+      setZoomRecord({ zoom: 1.25 });
+      await reselect();
+    }
+  });
+
+  test("board re-render observes the replacement columns", async () => {
+    const fake = fakeResizeObservers();
+    try {
+      await reselect();
+      const first = fake.instances[0];
+      expect(first).toBeDefined();
+      const firstCanvas = $("board-canvas");
+      const firstColumns = [...firstCanvas.querySelectorAll(".column")];
+      expect(firstColumns.length).toBeGreaterThan(0);
+      expect(first.observed).toContain(firstCanvas);
+      for (const col of firstColumns) expect(first.observed).toContain(col);
+
+      await reselect();
+      const second = fake.instances[1];
+      expect(second).toBeDefined();
+      expect(first.disconnected).toBeGreaterThan(0);
+      const nextCanvas = $("board-canvas");
+      const nextColumns = [...nextCanvas.querySelectorAll(".column")];
+      expect(nextCanvas).toBe(firstCanvas);
+      expect(nextColumns.length).toBeGreaterThan(0);
+      expect(freshColumns(nextColumns, firstColumns)).toBe(true);
+      expect(second.observed).toContain(nextCanvas);
+      for (const col of nextColumns) expect(second.observed).toContain(col);
+      for (const col of firstColumns) expect(second.observed).not.toContain(col);
+    } finally {
+      fake.restore();
+      await reselect();
+    }
+  });
+
+  test("late column growth re-evaluates navigator visibility", async () => {
+    const fake = fakeResizeObservers();
+    try {
+      setZoomRecord({ zoom: 1.25 });
+      measure(200, 100, 300, 200);
+      await reselect();
+      expect($("navigator").hidden).toBe(true);
+      const observer = fake.instances[fake.instances.length - 1];
+      measure(1000, 500, 300, 200);
+      observer.cb([]);
+      await settle();
+      expect($("navigator").hidden).toBe(false);
+      expect($("navigator").querySelector(".nav-map")).not.toBeNull();
+
+      setZoomRecord({ zoom: 1.25, navigator: { visible: false } });
+      measure(200, 100, 300, 200);
+      await reselect();
+      expect($("navigator").hidden).toBe(true);
+      const hiddenObserver = fake.instances[fake.instances.length - 1];
+      expect(hiddenObserver).not.toBe(observer);
+      measure(1000, 500, 300, 200);
+      hiddenObserver.cb([]);
+      await settle();
+      expect($("navigator").hidden).toBe(true);
+      expect($("navigator").innerHTML).toBe("");
+    } finally {
+      fake.restore();
+      setZoomRecord({ zoom: 1.25 });
+      await reselect();
+    }
+  });
+
+  test("board growth in report view does not reveal the navigator", async () => {
+    const fake = fakeResizeObservers();
+    try {
+      setZoomRecord({ zoom: 1.25, navigator: { visible: true, pinned: true } });
+      measure(1000, 500, 300, 200);
+      await reselect();
+      expect($("navigator").hidden).toBe(false);
+      const boardObserver = fake.instances.find((inst) => inst.observed.includes($("board-canvas")));
+      expect(boardObserver).toBeDefined();
+      await clickPaletteAction("report", "open-report");
+      expect($("report-view").hidden).toBe(false);
+      expect($("board").hidden).toBe(true);
+      expect($("navigator").hidden).toBe(true);
+
+      measure(1400, 900, 300, 200);
+      boardObserver!.cb([]);
+      await settle();
+      expect($("navigator").hidden).toBe(true);
+    } finally {
+      if (!$("report-view").hidden) {
+        ($("report-view").querySelector("[data-action='back-to-board']") as HTMLElement).click();
+        await settle();
+      }
+      fake.restore();
+      setZoomRecord({ zoom: 1.25 });
+      await reselect();
+    }
+  });
 
   test("a seeded zoom record renders the navigator for an overflowing board and scroll updates the viewport", async () => {
     measure(1000, 500, 300, 200);

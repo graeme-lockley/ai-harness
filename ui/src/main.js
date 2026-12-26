@@ -490,6 +490,7 @@ function syncColumnInfo() {
 
 function renderBoard() {
   $("board-canvas").innerHTML = boardHTML(state.data, { selected: state.activeTab, positions: state.positions });
+  observeBoardLayout();
   paintFocus(false);
   syncCovers();
   paintThreads();
@@ -1428,6 +1429,20 @@ $("navigator").addEventListener("keydown", (ev) => {
   const next = panBy(dir, { left: board.scrollLeft, top: board.scrollTop }, viewport, content);
   setBoardScroll(next);
 });
+
+let boardResizeObserver = null;
+
+function observeBoardLayout() {
+  if (typeof ResizeObserver === "undefined") return;
+  if (boardResizeObserver) boardResizeObserver.disconnect();
+  boardResizeObserver = new ResizeObserver(() => {
+    if (isReportMode()) return;
+    scheduleNavigator(true);
+  });
+  const canvas = $("board-canvas");
+  boardResizeObserver.observe(canvas);
+  for (const col of canvas.querySelectorAll(".column")) boardResizeObserver.observe(col);
+}
 
 let navigatorFrame = null;
 let navigatorRebuild = false;
