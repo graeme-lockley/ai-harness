@@ -23,10 +23,12 @@ import (
 	"github.com/graeme-lockley/ai-harness/internal/execute"
 	"github.com/graeme-lockley/ai-harness/internal/gitclient"
 	"github.com/graeme-lockley/ai-harness/internal/githubrepo"
+	"github.com/graeme-lockley/ai-harness/internal/httpserver"
 	"github.com/graeme-lockley/ai-harness/internal/logging"
 	"github.com/graeme-lockley/ai-harness/internal/requirements"
 	"github.com/graeme-lockley/ai-harness/internal/store"
 	"github.com/graeme-lockley/ai-harness/internal/syshome"
+	"github.com/graeme-lockley/ai-harness/internal/systemrestart"
 	"github.com/graeme-lockley/ai-harness/internal/testgit"
 )
 
@@ -73,6 +75,11 @@ func testDeps(remotes map[string]string) (deps, chan string) {
 		probePi:    func() api.HealthPi { return api.HealthPi{Available: true, Detail: "/bin/pi"} },
 		shutdown:   (*http.Server).Shutdown,
 		executable: func() (string, error) { return "/opt/harness/bin/harness-server", nil },
+		environ:    func() []string { return []string{"HARNESS_ENV=test"} },
+		newRestart: func(cfg systemrestart.Config, log *slog.Logger) httpserver.SystemRestart {
+			return systemrestart.NewService(cfg, log)
+		},
+		runUpdater: func(string) int { return 1 },
 	}
 	return d, addrs
 }
@@ -979,6 +986,12 @@ func TestDefaultDeps(t *testing.T) {
 	if g, ok := d.newGit(log).(execute.ExecGit); !ok || g.Exec.Log != log {
 		t.Fatalf("newGit = %#v", d.newGit(log))
 	}
+	if len(d.environ()) == 0 {
+		t.Fatal("environ returned empty environment")
+	}
+	if d.newRestart(systemrestart.Config{}, log) == nil {
+		t.Fatal("newRestart returned nil")
+	}
 }
 
 func TestMain_CoversEntrypoint(t *testing.T) {
@@ -1112,5 +1125,195 @@ func TestRun_ReportIncludesInstructionMarkers(t *testing.T) {
 		if g.Sha != w.Sha || !g.At.Equal(w.At) || g.Subject != w.Subject || !reflect.DeepEqual(g.Paths, w.Paths) {
 			t.Errorf("marker[%d] = %+v, want %+v", i, g, w)
 		}
+	}
+}
+
+type stubSystemRestart struct {
+	mu      sync.Mutex
+	logPath string
+	err     error
+	calls   int
+	got     systemrestart.Handshake
+}
+
+func (s *stubSystemRestart) Accept(h systemrestart.Handshake) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls++
+	s.got = h
+	return s.logPath, s.err
+}
+
+func TestRun_SystemRestartAcceptedShutsDownGracefully(t *testing.T) {
+	home := t.TempDir()
+	d, addrs := testDeps(map[string]string{})
+	svc := &stubSystemRestart{logPath: filepath.Join(home, "logs", "restart.log")}
+	d.newRestart = func(cfg systemrestart.Config, log *slog.Logger) httpserver.SystemRestart {
+		return svc
+	}
+	r := start(t, []string{"-home", home, "-log-format", "json"}, d, addrs)
+	req, err := http.NewRequest(http.MethodPost, "http://"+r.addr+"/system/restart", strings.NewReader(`{"path":"/etc/passwd"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("X-Harness-UI-PID", fmt.Sprint(os.Getpid()))
+	req.Header.Set("X-Harness-UI-Port", "8742")
+	req.Header.Set("X-Harness-UI-Addr", "127.0.0.1:8741")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body api.SystemRestart
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		resp.Body.Close()
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted || body.Status != api.SystemRestartStatusRestarting ||
+		body.Log != filepath.Join(home, "logs", "restart.log") {
+		t.Fatalf("POST /system/restart = %d %+v", resp.StatusCode, body)
+	}
+	var code int
+	select {
+	case code = <-r.done:
+		r.stopped = true
+	case <-time.After(10 * time.Second):
+		r.cancel()
+		t.Fatal("server did not shut down after accepted restart")
+	}
+	if code != 0 {
+		t.Fatalf("exit code = %d: %s", code, r.stderr.String())
+	}
+	svc.mu.Lock()
+	calls, got := svc.calls, svc.got
+	svc.mu.Unlock()
+	if calls != 1 || got.UIPID != os.Getpid() || got.UIPort != 8742 || got.UIAddr != "127.0.0.1:8741" {
+		t.Fatalf("restart calls=%d handshake=%+v", calls, got)
+	}
+	out := r.stderr.String()
+	recs := jsonRecords(t, out)
+	if len(byMsg(recs, "server restarting")) != 1 || len(byMsg(recs, "server stopped")) != 1 {
+		t.Fatalf("missing restart shutdown records:\n%s", out)
+	}
+	if strings.Index(out, `"server restarting"`) > strings.Index(out, `"server stopped"`) {
+		t.Fatalf("restarting must log before stopped:\n%s", out)
+	}
+	if len(byMsg(recs, "serve failed")) != 0 {
+		t.Fatalf("unexpected serve failure:\n%s", out)
+	}
+}
+
+func TestRun_SystemRestartWiresConfigFromRunningServer(t *testing.T) {
+	home := t.TempDir()
+	d, addrs := testDeps(map[string]string{})
+	d.environ = func() []string { return []string{"HARNESS_ENV=test", "SECRET=not-logged"} }
+	cfgCh := make(chan systemrestart.Config, 1)
+	d.newRestart = func(cfg systemrestart.Config, log *slog.Logger) httpserver.SystemRestart {
+		cfgCh <- cfg
+		return &stubSystemRestart{logPath: cfg.LogPath}
+	}
+	args := []string{"-home", home, "-agents", "1", "-session-idle", "2m", "-log-format", "json"}
+	r := start(t, args, d, addrs)
+	var cfg systemrestart.Config
+	select {
+	case cfg = <-cfgCh:
+	case <-time.After(10 * time.Second):
+		r.cancel()
+		t.Fatal("newRestart was not called")
+	}
+	if cfg.Executable != "/opt/harness/bin/harness-server" {
+		t.Fatalf("Executable = %q", cfg.Executable)
+	}
+	if !reflect.DeepEqual(cfg.Args, args) {
+		t.Fatalf("Args = %#v, want %#v", cfg.Args, args)
+	}
+	if cfg.ServerPID != os.Getpid() {
+		t.Fatalf("ServerPID = %d, want %d", cfg.ServerPID, os.Getpid())
+	}
+	if cfg.Listen != r.addr {
+		t.Fatalf("Listen = %q, want %q", cfg.Listen, r.addr)
+	}
+	if cfg.LogPath != filepath.Join(home, "logs", "restart.log") {
+		t.Fatalf("LogPath = %q", cfg.LogPath)
+	}
+	if cfg.LogsDir != filepath.Join(home, "logs") {
+		t.Fatalf("LogsDir = %q", cfg.LogsDir)
+	}
+	if !reflect.DeepEqual(cfg.Env, []string{"HARNESS_ENV=test", "SECRET=not-logged"}) {
+		t.Fatalf("Env = %#v", cfg.Env)
+	}
+	if _, err := os.Stat(cfg.LogsDir); err != nil {
+		t.Fatalf("logs dir missing: %v", err)
+	}
+	r.stop(t)
+	if strings.Contains(r.stderr.String(), "SECRET") {
+		t.Fatalf("restart env logged:\n%s", r.stderr.String())
+	}
+}
+
+func TestRunMain_RestartUpdaterUsage(t *testing.T) {
+	d := defaultDeps()
+	d.runUpdater = func(string) int {
+		t.Fatal("runUpdater called for bad usage")
+		return 0
+	}
+	for _, args := range [][]string{
+		{"__restart-updater"},
+		{"__restart-updater", "one", "two"},
+	} {
+		var stderr bytes.Buffer
+		if code := runMain(context.Background(), args, &stderr, d); code != 2 {
+			t.Fatalf("args %v: code = %d, want 2", args, code)
+		}
+		if !strings.Contains(stderr.String(), "__restart-updater") {
+			t.Fatalf("args %v: stderr = %q", args, stderr.String())
+		}
+	}
+}
+
+func TestRunMain_RestartUpdaterPropagatesExitCode(t *testing.T) {
+	d := defaultDeps()
+	var got string
+	d.runUpdater = func(path string) int {
+		got = path
+		return 7
+	}
+	if code := runMain(context.Background(), []string{"__restart-updater", "/tmp/spec.json"}, &bytes.Buffer{}, d); code != 7 {
+		t.Fatalf("code = %d, want 7", code)
+	}
+	if got != "/tmp/spec.json" {
+		t.Fatalf("spec path = %q", got)
+	}
+	if code := updaterMode(filepath.Join(t.TempDir(), "missing.json")); code != 1 {
+		t.Fatalf("updaterMode missing spec code = %d, want 1", code)
+	}
+	// The default updater body returns 1 before touching any process when the log cannot open.
+	if code := runUpdaterSpec(systemrestart.Spec{LogPath: filepath.Join(t.TempDir(), "missing", "restart.log")}); code != 1 {
+		t.Fatalf("default runUpdaterSpec code = %d, want 1", code)
+	}
+	old := runUpdaterSpec
+	t.Cleanup(func() { runUpdaterSpec = old })
+	var loaded systemrestart.Spec
+	runUpdaterSpec = func(spec systemrestart.Spec) int {
+		loaded = spec
+		return 9
+	}
+	specPath := filepath.Join(t.TempDir(), "spec.json")
+	mustWriteSpec(t, specPath, `{"root":"/src","server_pid":11,"ui_pid":22,"log_path":"/src/logs/restart.log"}`)
+	if code := updaterMode(specPath); code != 9 {
+		t.Fatalf("updaterMode code = %d, want 9", code)
+	}
+	if loaded.Root != "/src" || loaded.ServerPID != 11 || loaded.UIPID != 22 {
+		t.Fatalf("loaded spec = %+v", loaded)
+	}
+	if _, err := os.Stat(specPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("spec not removed: %v", err)
+	}
+}
+
+func mustWriteSpec(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
 	}
 }

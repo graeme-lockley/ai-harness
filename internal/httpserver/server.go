@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/graeme-lockley/ai-harness/api"
@@ -61,6 +62,10 @@ type Server struct {
 	mux          *http.ServeMux
 	log          *slog.Logger
 	guard        Guard
+
+	systemRestart    SystemRestart
+	restartRequested chan struct{}
+	restartOnce      sync.Once
 }
 
 // SetGuard makes Handler refuse requests the guard does not allow; the zero guard allows all.
@@ -68,7 +73,7 @@ func (s *Server) SetGuard(g Guard) { s.guard = g }
 
 // New builds a server. projects, boards and cards are nil when the store did not open.
 func New(snap *runtime.Snapshot, projects ProjectRegistrar, boards BoardLister, cards CardService, log *slog.Logger) *Server {
-	s := &Server{Snapshot: snap, projects: projects, boards: boards, cards: cards, mux: http.NewServeMux(), log: log}
+	s := &Server{Snapshot: snap, projects: projects, boards: boards, cards: cards, mux: http.NewServeMux(), log: log, restartRequested: make(chan struct{})}
 	s.mux.HandleFunc("GET /health", s.handleHealth)
 	s.mux.HandleFunc("POST /projects", s.handleAddProject)
 	s.mux.HandleFunc("GET /boards", s.handleBoards)
@@ -96,6 +101,7 @@ func New(snap *runtime.Snapshot, projects ProjectRegistrar, boards BoardLister, 
 	s.mux.HandleFunc("POST /session/reset", s.handleSessionReset)
 	s.mux.HandleFunc("PUT /session/model", s.handleSessionModel)
 	s.mux.HandleFunc("POST /session/compact", s.handleSessionCompact)
+	s.mux.HandleFunc("POST /system/restart", s.handleSystemRestart)
 	s.mux.HandleFunc("GET /ws/session", s.handleSessionStream)
 	s.mux.HandleFunc("GET /session/tree", s.handleSessionTree)
 	s.mux.HandleFunc("GET /session/file", s.handleSessionFile)

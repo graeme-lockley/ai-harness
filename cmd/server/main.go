@@ -35,6 +35,7 @@ import (
 	"github.com/graeme-lockley/ai-harness/internal/sessionws"
 	"github.com/graeme-lockley/ai-harness/internal/store"
 	"github.com/graeme-lockley/ai-harness/internal/syshome"
+	"github.com/graeme-lockley/ai-harness/internal/systemrestart"
 )
 
 var osExit = os.Exit
@@ -60,6 +61,9 @@ type deps struct {
 	probePi     func() api.HealthPi
 	shutdown    func(hs *http.Server, ctx context.Context) error
 	executable  func() (string, error)
+	environ     func() []string
+	newRestart  func(systemrestart.Config, *slog.Logger) httpserver.SystemRestart
+	runUpdater  func(string) int
 }
 
 func defaultDeps() deps {
@@ -73,14 +77,44 @@ func defaultDeps() deps {
 		probePi:     runtime.ProbePi,
 		shutdown:    (*http.Server).Shutdown,
 		executable:  os.Executable,
+		environ:     os.Environ,
+		newRestart: func(cfg systemrestart.Config, log *slog.Logger) httpserver.SystemRestart {
+			return systemrestart.NewService(cfg, log)
+		},
+		runUpdater: updaterMode,
 	}
+}
+
+// runUpdaterSpec is the updater body seam so tests never run the real updater.
+var runUpdaterSpec = func(spec systemrestart.Spec) int {
+	return systemrestart.Run(spec, systemrestart.DefaultUpdaterDeps())
+}
+
+func updaterMode(specPath string) int {
+	spec, err := systemrestart.LoadSpec(specPath)
+	if err != nil {
+		return 1
+	}
+	return runUpdaterSpec(spec)
 }
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	code := run(ctx, os.Args[1:], os.Stderr, defaultDeps())
+	code := runMain(ctx, os.Args[1:], os.Stderr, defaultDeps())
 	stop()
 	osExit(code)
+}
+
+// runMain dispatches the hidden detached updater mode before ordinary flag parsing.
+func runMain(ctx context.Context, args []string, stderr io.Writer, d deps) int {
+	if len(args) > 0 && args[0] == "__restart-updater" {
+		if len(args) != 2 {
+			fmt.Fprintln(stderr, "usage: harness-server __restart-updater <spec-path>")
+			return 2
+		}
+		return d.runUpdater(args[1])
+	}
+	return run(ctx, args, stderr, d)
 }
 
 func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
@@ -260,6 +294,16 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 
 	srv := httpserver.New(snap, registrar, boards, cardSvc, log)
 	srv.SetGuard(httpserver.NewGuard(ln.Addr().String(), splitOrigins(*uiOrigin)))
+	exe, _ := d.executable()
+	srv.SetSystemRestart(d.newRestart(systemrestart.Config{
+		Executable: exe,
+		Args:       append([]string(nil), args...),
+		ServerPID:  os.Getpid(),
+		Listen:     ln.Addr().String(),
+		LogPath:    layout.RestartLog(),
+		LogsDir:    layout.LogsDir(),
+		Env:        d.environ(),
+	}, log))
 	srv.SetHub(hub)
 	srv.SetAgents(pool)
 	if sessionSvc != nil {
@@ -289,22 +333,24 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 		return 1
 	case <-ctx.Done():
 		log.Info("server stopping")
-		if sessionSvc != nil {
-			sessionSvc.EndAll()
-		}
-		hub.Close()
-		if agentHub != nil {
-			agentHub.Close()
-		}
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if err := d.shutdown(hs, shutdownCtx); err != nil {
-			log.Warn("shutdown failed", "err", err)
-		}
-		stopLoop()
-		log.Info("server stopped")
-		return 0
+	case <-srv.RestartRequested():
+		log.Info("server restarting")
 	}
+	if sessionSvc != nil {
+		sessionSvc.EndAll()
+	}
+	hub.Close()
+	if agentHub != nil {
+		agentHub.Close()
+	}
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := d.shutdown(hs, shutdownCtx); err != nil {
+		log.Warn("shutdown failed", "err", err)
+	}
+	stopLoop()
+	log.Info("server stopped")
+	return 0
 }
 
 // besideExecutable is name in the directory of the running executable, or name alone when that
