@@ -578,6 +578,72 @@ describe("project panel wiring", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
   });
 
+  test("a user-collapsed thought stays collapsed across live Chat repaints", async () => {
+    const ws = live.find((s) => s.path === "/ws/session")!;
+    ws.onopen?.();
+    const at = "2026-12-24T04:20:00Z";
+    ws.push({ type: "status", ts: at, data: { project: PROJECT, live: true, busy: true, model: "reasoning", branch: "main", dirty: 0, files: [] } });
+    ws.push({ type: "entry", ts: at, data: { entry: { at, kind: "user", text: "watch this", mode: "prompt" } } });
+    ws.push({
+      type: "entry",
+      ts: at,
+      data: {
+        entry: {
+          at: "2026-12-24T04:20:01Z",
+          kind: "thinking",
+          text: "line one\nline two\nline three\nline four",
+        },
+      },
+    });
+    ws.push({ type: "entry", ts: at, data: { entry: { at: "2026-12-24T04:20:02Z", kind: "tool", call_id: "chat-fold-1", name: "bash", args: { command: "ls" }, started_at: "2026-12-24T04:20:02Z" } } });
+    ws.push({ type: "entry", ts: at, data: { entry: { at: "2026-12-24T04:20:03Z", kind: "tool", call_id: "chat-fold-1", name: "bash", ended_at: "2026-12-24T04:20:03Z", result: "ok", error: false } } });
+    ws.push({ type: "entry", ts: at, data: { entry: { at: "2026-12-24T04:20:04Z", kind: "text", text: "streaming" } } });
+    await settle();
+
+    let turn = $("chat-transcript").querySelector(".entry.turn.live") as HTMLElement;
+    const oldTurn = turn;
+    const toggle = () => turn.querySelector(".thought-toggle") as HTMLButtonElement;
+    expect(toggle().textContent).toBe("Show less");
+    toggle().click();
+    expect(turn.querySelector(".thought-body")!.className).toBe("thought-body prose clamped");
+    expect(toggle().textContent).toBe("Show more");
+    const liveSteps = turn.querySelector(".turn-live-steps") as HTMLDetailsElement;
+    expect(liveSteps.open).toBe(false);
+    liveSteps.open = true;
+    const group = turn.querySelector("details.tool-group") as HTMLDetailsElement;
+    group.open = true;
+    const result = turn.querySelector("details.tool-result") as HTMLDetailsElement;
+    result.open = true;
+
+    ws.push({ type: "entry", ts: at, data: { entry: { at: "2026-12-24T04:20:05Z", kind: "text", text: "more streaming" } } });
+    await settle();
+    turn = $("chat-transcript").querySelector(".entry.turn.live") as HTMLElement;
+    expect(turn).not.toBe(oldTurn);
+    expect(turn.querySelector(".thought-body")!.className).toBe("thought-body prose clamped");
+    expect(toggle().textContent).toBe("Show more");
+    expect(toggle().getAttribute("aria-expanded")).toBe("false");
+    expect(toggle().getAttribute("data-fold-key")).toBe("thought:thinking:2026-12-24T04:20:01Z#0");
+    expect((turn.querySelector(".turn-live-steps") as HTMLDetailsElement).open).toBe(true);
+    expect((turn.querySelector("details.tool-group") as HTMLDetailsElement).open).toBe(true);
+    expect((turn.querySelector("details.tool-result") as HTMLDetailsElement).open).toBe(true);
+
+    const thinking = $("chat-thinking") as HTMLInputElement;
+    thinking.checked = false;
+    thinking.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+    expect($("chat-transcript").querySelector(".thought")).toBeNull();
+    expect(($("chat-transcript").querySelector(".turn-live-steps") as HTMLDetailsElement).open).toBe(true);
+    thinking.checked = true;
+    thinking.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+    turn = $("chat-transcript").querySelector(".entry.turn.live") as HTMLElement;
+    expect(turn.querySelector(".thought-body")!.className).toBe("thought-body prose clamped");
+    expect(toggle().textContent).toBe("Show more");
+    expect((turn.querySelector(".turn-live-steps") as HTMLDetailsElement).open).toBe(true);
+    expect((turn.querySelector("details.tool-group") as HTMLDetailsElement).open).toBe(true);
+    expect((turn.querySelector("details.tool-result") as HTMLDetailsElement).open).toBe(true);
+  });
+
   test("a tool result's Copy button writes the raw output and shows the notice in Chat", async () => {
     const ws = live.find((s) => s.path === "/ws/session")!;
     ws.onopen?.();
@@ -893,6 +959,95 @@ describe("project panel wiring", () => {
     expect($("d-log").querySelectorAll(".entry.thinking")).toHaveLength(2);
     delete (logEl as any).scrollHeight;
     delete (logEl as any).clientHeight;
+    activeRuns = [];
+    await clickTab("chat");
+  });
+
+  test("a collapsed Log thought and open work fold survive live repaints, filters and view toggles", async () => {
+    activeRuns = [
+      {
+        id: "log-fold-1",
+        column: "build",
+        step: "build",
+        attempt: 1,
+        model: "reasoning",
+        started_at: "2026-12-24T04:30:00Z",
+      },
+    ];
+    await closeTabById(ACTIVE);
+    (document.querySelector(`#board .card[data-id="${ACTIVE}"]`) as HTMLElement).click();
+    await settle();
+    (document.querySelector('.tabs button[data-tab="log"]') as HTMLElement).click();
+    await settle();
+    const ws = live.filter((s) => s.path === "/ws/logs").at(-1)!;
+    const entry = (at: string, value: Record<string, unknown>) =>
+      ws.push({ type: "transcript", ts: at, data: { run: "log-fold-1", entry: { at, ...value } } });
+
+    entry("2026-12-24T04:30:01Z", { kind: "thinking", text: "line one\nline two\nline three\nline four" });
+    entry("2026-12-24T04:30:02Z", { kind: "tool", call_id: "log-fold-tool", name: "bash", args: { command: "go test" }, started_at: "2026-12-24T04:30:02Z" });
+    entry("2026-12-24T04:30:03Z", { kind: "tool", call_id: "log-fold-tool", name: "bash", ended_at: "2026-12-24T04:30:03Z", result: "ok", error: false });
+    await settle();
+
+    const log = $("d-log");
+    const thought = () => log.querySelector(".thought-toggle") as HTMLButtonElement;
+    expect(log.querySelector(".thought-body")!.className).toBe("thought-body prose");
+    thought().click();
+    expect(log.querySelector(".thought-body")!.className).toBe("thought-body prose clamped");
+    expect(thought().textContent).toBe("Show more");
+    const timelineResult = log.querySelector("details.tool-result") as HTMLDetailsElement;
+    expect(timelineResult.open).toBe(false);
+    timelineResult.open = true;
+
+    ($("log-view").querySelector('[data-log-view="summary"]') as HTMLButtonElement).click();
+    await settle();
+    let turn = log.querySelector(".entry.turn.live") as HTMLElement;
+    expect(turn).not.toBeNull();
+    expect(turn.querySelector(".thought-body")!.className).toBe("thought-body prose clamped");
+    expect(turn.querySelector(".thought-toggle")!.textContent).toBe("Show more");
+    expect((turn.querySelector("details.tool-result") as HTMLDetailsElement).open).toBe(true);
+    const work = turn.querySelector("details[data-turn-work]") as HTMLDetailsElement;
+    work.open = true;
+
+    entry("2026-12-24T04:30:04Z", { kind: "thinking", text: "another thought" });
+    entry("2026-12-24T04:30:05Z", { kind: "text", text: "still going" });
+    await settle();
+    turn = log.querySelector(".entry.turn.live") as HTMLElement;
+    expect(turn.querySelector(".thought-body")!.className).toBe("thought-body prose clamped");
+    expect((turn.querySelector("details[data-turn-work]") as HTMLDetailsElement).open).toBe(true);
+    expect((turn.querySelector("details.tool-result") as HTMLDetailsElement).open).toBe(true);
+
+    const thinking = $("log-thinking") as HTMLInputElement;
+    thinking.checked = false;
+    thinking.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+    expect(log.querySelector(".thought")).toBeNull();
+    expect((log.querySelector("details[data-turn-work]") as HTMLDetailsElement).open).toBe(true);
+    expect((log.querySelector("details.tool-result") as HTMLDetailsElement).open).toBe(true);
+    thinking.checked = true;
+    thinking.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+    expect(log.querySelector(".thought-body")!.className).toBe("thought-body prose clamped");
+    expect((log.querySelector("details[data-turn-work]") as HTMLDetailsElement).open).toBe(true);
+
+    ($("log-view").querySelector('[data-log-view="timeline"]') as HTMLButtonElement).click();
+    await settle();
+    expect(log.querySelector(".entry.turn")).toBeNull();
+    expect(log.querySelector(".thought-body")!.className).toBe("thought-body prose clamped");
+    expect(log.querySelector(".thought-toggle")!.textContent).toBe("Show more");
+    expect((log.querySelector("details.tool-result") as HTMLDetailsElement).open).toBe(true);
+
+    entry("2026-12-24T04:30:06Z", { kind: "thinking", text: "third thought" });
+    await settle();
+    expect(log.querySelector(".thought-body")!.className).toBe("thought-body prose clamped");
+    expect((log.querySelector("details.tool-result") as HTMLDetailsElement).open).toBe(true);
+
+    ($("log-view").querySelector('[data-log-view="summary"]') as HTMLButtonElement).click();
+    await settle();
+    turn = log.querySelector(".entry.turn.live") as HTMLElement;
+    expect((turn.querySelector("details[data-turn-work]") as HTMLDetailsElement).open).toBe(true);
+    expect(turn.querySelector(".thought-body")!.className).toBe("thought-body prose clamped");
+    expect((turn.querySelector("details.tool-result") as HTMLDetailsElement).open).toBe(true);
+
     activeRuns = [];
     await clickTab("chat");
   });

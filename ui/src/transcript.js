@@ -170,6 +170,7 @@ function replyTurnOf(entries, meta, showThinking) {
     : [];
   const settled = [...list].reverse().find((entry) => entry.kind === "settled") || null;
   const replies = list.filter((entry) => entry.kind !== "settled");
+  const firstReply = replies[0] || null;
   const turn = turnsOf(replies, { showThinking })[0] || emptyReplyTurn(meta);
   if (settled) {
     const last = turn.entries[turn.entries.length - 1];
@@ -178,6 +179,8 @@ function replyTurnOf(entries, meta, showThinking) {
     turn.endAt = settled.at ?? last?.at ?? null;
   }
   if (meta.started_at) turn.startAt = meta.started_at;
+  // Anchor the turn fold to the first raw reply so hiding thoughts does not rekey it.
+  turn.foldAnchor = firstReply;
   return turn;
 }
 
@@ -196,12 +199,17 @@ export function replyPartsHTML(turn, meta = {}, opts = {}) {
   } = o;
   const showThinking = rest.showThinking ?? true;
   const showToolResults = rest.showToolResults ?? true;
-  const rowOpts = { ...rest, showThinking, showToolResults, showGutter: false };
+  const turnEntries = Array.isArray(turn?.entries) ? turn.entries : [];
+  const keys = rest.entryKeys instanceof Map ? rest.entryKeys : entryKeys([turn?.user, ...turnEntries].filter(Boolean));
+  const rowOpts = { ...rest, entryKeys: keys, showThinking, showToolResults, showGutter: false };
   const model = m.model || optModel;
   const head = replyHeaderHTML(turn || {}, m, model);
   const summary = summaryText(turn?.counts);
   const groups = Array.isArray(turn?.groups) ? turn.groups : [];
-  const expanded = turn?.hasToolError ? " open" : "";
+  const first = turn?.user || turn?.foldAnchor || turnEntries[0] || null;
+  const firstKey = first ? keys.get(first) : null;
+  const turnKey = `turn:${firstKey || `turn-${turn?.index ?? 0}`}`;
+  const expanded = foldOpen(rowOpts.folds, turnKey, turn?.hasToolError === true) ? " open" : "";
   const steps = groups.map((group) => groupHTML(group, rowOpts)).join("");
   let body = "";
   if (live) {
@@ -210,9 +218,9 @@ export function replyPartsHTML(turn, meta = {}, opts = {}) {
       ? ` <span class="turn-sep">·</span> <span class="turn-live-elapsed">${esc(elapsed)}</span>`
       : "";
     const stop = actions ? `<button class="ghost turn-stop" type="button" data-stop-session>Stop</button>` : "";
-    body = `<div class="turn-live-row"><details class="turn-live-steps" data-turn-work${expanded}><summary class="turn-live-line"><span class="turn-live-dot" aria-hidden="true"></span><span class="turn-live-activity">${esc(liveActivity(turn))}</span>${elapsedHTML}</summary><div class="turn-steps">${steps}</div></details>${stop}</div>`;
+    body = `<div class="turn-live-row"><details class="turn-live-steps" data-turn-work data-fold-key="${esc(turnKey)}"${expanded}><summary class="turn-live-line"><span class="turn-live-dot" aria-hidden="true"></span><span class="turn-live-activity">${esc(liveActivity(turn))}</span>${elapsedHTML}</summary><div class="turn-steps">${steps}</div></details>${stop}</div>`;
   } else if (summary) {
-    body = `<details class="turn-work" data-turn-work${expanded}><summary class="turn-summary">${esc(summary)}</summary><div class="turn-steps">${steps}</div></details>`;
+    body = `<details class="turn-work" data-turn-work data-fold-key="${esc(turnKey)}"${expanded}><summary class="turn-summary">${esc(summary)}</summary><div class="turn-steps">${steps}</div></details>`;
   }
   const answers = Array.isArray(turn?.entries)
     ? turn.entries
@@ -381,7 +389,9 @@ export function entryHTML(entry, opts = {}) {
     if (showToolResults && !running) {
       const text = String(entry.result ?? "");
       const notice = entry.truncated ? `<p class="truncation">Result truncated.</p>` : "";
-      main = `<details class="tool-result"${failed ? " open" : ""}><summary class="tool-row">${row}</summary>${notice}<pre class="tool-output">${esc(text)}</pre><button class="tool-copy" type="button" data-copy-output>Copy</button></details>`;
+      const foldKey = `tool:${entry.call_id || keys.get(entry)}`;
+      const open = foldOpen(folds, foldKey, failed) ? " open" : "";
+      main = `<details class="tool-result" data-fold-key="${esc(foldKey)}"${open}><summary class="tool-row">${row}</summary>${notice}<pre class="tool-output">${esc(text)}</pre><button class="tool-copy" type="button" data-copy-output>Copy</button></details>`;
     }
     const cls = ["entry", "tool", running ? "running" : exit !== null ? "exited" : failed ? "failed" : "ok"].join(" ");
     const callAttr = entry.call_id ? ` data-call-id="${esc(entry.call_id)}"` : "";

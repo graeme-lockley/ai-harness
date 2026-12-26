@@ -341,10 +341,40 @@ describe("entryHTML", () => {
     expect(html).toContain("12m 20s");
     expect(html).toContain("tool-state ok");
     expect(html).toContain("lucide-check");
-    expect(html).toContain(`<details class="tool-result"><summary class="tool-row">`);
+    expect(html).toContain(`<details class="tool-result" data-fold-key="tool:c1"><summary class="tool-row">`);
     expect(html).not.toContain("Result</summary>");
     expect(html).toContain("<pre class=\"tool-output\">out &lt;tag&gt;</pre><button class=\"tool-copy\" type=\"button\" data-copy-output>Copy</button>");
     expect(html).not.toContain("truncation");
+  });
+
+  test("applies fold overrides to tool results and escapes keys", () => {
+    const done = {
+      at: START,
+      kind: "tool",
+      call_id: "c1",
+      name: "bash",
+      args: { command: "ls" },
+      started_at: START,
+      ended_at: "2026-12-21T19:47:50Z",
+      result: "out",
+      error: false,
+    };
+    expect(entryHTML(done, opts)).toContain(`<details class="tool-result" data-fold-key="tool:c1">`);
+    expect(entryHTML(done, { ...opts, folds: new Map([["tool:c1", true]]) })).toContain(
+      `<details class="tool-result" data-fold-key="tool:c1" open>`,
+    );
+    const failed = { ...done, call_id: "c2", error: true, result: "boom" };
+    expect(entryHTML(failed, opts)).toContain(`<details class="tool-result" data-fold-key="tool:c2" open>`);
+    expect(entryHTML(failed, { ...opts, folds: new Map([["tool:c2", false]]) })).toContain(
+      `<details class="tool-result" data-fold-key="tool:c2">`,
+    );
+    const noId = { ...done, call_id: undefined };
+    expect(entryHTML(noId, opts)).toContain(
+      `<details class="tool-result" data-fold-key="tool:tool:2026-12-21T19:47:46Z#0">`,
+    );
+    const hostile = entryHTML({ ...done, call_id: `c" onclick="x` }, opts);
+    expect(hostile).toContain(`data-fold-key="tool:c&quot; onclick=&quot;x"`);
+    expect(hostile).not.toContain(`onclick="x"`);
   });
 
   test("renders failed tools rust with the result open and a truncation notice", () => {
@@ -366,7 +396,7 @@ describe("entryHTML", () => {
     expect(html).toContain("entry tool failed");
     expect(html).toContain("tool-state bad");
     expect(html).toContain("lucide-x");
-    expect(html).toContain(`<details class="tool-result" open>`);
+    expect(html).toContain(`<details class="tool-result" data-fold-key="tool:c2" open>`);
     expect(html).toContain("Result truncated.");
     expect(html).toContain(`<button class="tool-copy" type="button" data-copy-output>Copy</button>`);
   });
@@ -389,7 +419,7 @@ describe("entryHTML", () => {
     expect(html).toContain("entry tool exited");
     expect(html).toContain(`<span class="tool-state exit" title="Command exited with code 1">exit 1</span>`);
     expect(html).not.toContain("lucide-x");
-    expect(html).toContain(`<details class="tool-result"><summary class="tool-row">`);
+    expect(html).toContain(`<details class="tool-result" data-fold-key="tool:c4"><summary class="tool-row">`);
     expect(html).toContain(`</pre><button class="tool-copy" type="button" data-copy-output>Copy</button></details>`);
   });
 
@@ -416,7 +446,9 @@ describe("entryHTML", () => {
       expect(html).toContain("entry tool failed");
       expect(html).toContain("tool-state bad");
       expect(html).toContain("lucide-x");
-      expect(html).toContain(`<details class="tool-result" open>`);
+      expect(html).toContain(
+        `<details class="tool-result" data-fold-key="tool:tool:2026-12-21T19:47:46Z#0" open>`,
+      );
     }
   });
 
@@ -586,8 +618,8 @@ describe("replyTurnHTML", () => {
     expect(html).toContain('<span class="turn-duration">2m 00s</span>');
     expect(html).toContain('<span class="turn-outcome">ok</span>');
     expect(html).toContain('class="run-state ok"');
-    expect(html).toContain('<details class="turn-work" data-turn-work>');
-    expect(html).not.toContain('data-turn-work open');
+    expect(html).toContain('<details class="turn-work" data-turn-work data-fold-key="turn:thinking:2026-12-24T04:00:10Z#0">');
+    expect(html).not.toContain('data-turn-work data-fold-key="turn:thinking:2026-12-24T04:00:10Z#0" open');
     expect(html).toContain('<summary class="turn-summary">Worked through 2 steps · read 1 file</summary>');
     expect(html).toContain("plan the work");
     expect(html).toContain('<summary class="tool-group-label">Read 1 file</summary>');
@@ -630,8 +662,8 @@ describe("replyTurnHTML", () => {
       { ...run, outcome: "interrupted" },
       { showThinking: false },
     );
-    expect(html).toContain('<details class="turn-work" data-turn-work open>');
-    expect(html).toContain('<details class="tool-group" open>');
+    expect(html).toContain('<details class="turn-work" data-turn-work data-fold-key="turn:thinking:2026-12-24T04:00:10Z#0" open>');
+    expect(html).toContain('<details class="tool-group" data-fold-key="group:tool:2026-12-24T04:00:20Z#0" open>');
     expect(html).not.toContain("hidden thought");
     expect(html).toContain('<span class="turn-aborted">aborted</span>');
     expect(html).toContain('<span class="run-state bad"');
@@ -656,7 +688,7 @@ describe("replyTurnHTML", () => {
     );
     expect(html).toContain('class="entry turn live"');
     expect(html).not.toContain("chat-user");
-    expect(html).toContain('<details class="turn-live-steps" data-turn-work>');
+    expect(html).toContain('<details class="turn-live-steps" data-turn-work data-fold-key="turn:thinking:2026-12-24T04:00:01Z#0">');
     expect(html).toContain('<span class="turn-live-activity">Running harness logs 4f8496df -f</span>');
     expect(html).toContain('<span class="turn-live-elapsed">45s</span>');
     expect(html).toContain('class="turn-answer streaming"');

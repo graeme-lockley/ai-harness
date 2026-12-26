@@ -204,11 +204,16 @@ function groupOpen(group) {
 // consecutive same-verb calls (opened when one of those calls is a real error, not an exit).
 export function groupHTML(group, opts = {}) {
   const entries = Array.isArray(group?.entries) ? group.entries : [];
-  const rowOpts = { ...opts, showGutter: false };
+  const o = opts || {};
+  const rowOpts = { ...o, showGutter: false };
   if (group?.kind === "tool") {
-    const open = groupOpen(group) ? " open" : "";
+    const firstKey = o.entryKeys instanceof Map ? o.entryKeys.get(entries[0]) : undefined;
+    const foldKey = firstKey ? `group:${firstKey}` : `group:${group.key}`;
+    const open = (o.folds instanceof Map && o.folds.has(foldKey) ? o.folds.get(foldKey) === true : groupOpen(group))
+      ? " open"
+      : "";
     const rows = entries.map((entry) => entryHTML(entry, rowOpts)).join("");
-    return `<details class="tool-group"${open}><summary class="tool-group-label">${esc(groupLabel(group))}</summary><div class="tool-group-rows">${rows}</div></details>`;
+    return `<details class="tool-group" data-fold-key="${esc(foldKey)}"${open}><summary class="tool-group-label">${esc(groupLabel(group))}</summary><div class="tool-group-rows">${rows}</div></details>`;
   }
   return entries.map((entry) => entryHTML(entry, rowOpts)).join("");
 }

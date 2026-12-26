@@ -120,6 +120,7 @@ const state = {
     entries: [],
     toolEls: new Map(),
     turnEls: [],
+    folds: new Map(),
     follow: true,
     showThinking: true,
     showToolResults: true,
@@ -188,6 +189,7 @@ function newTabState(id) {
     logRunId: null, // run whose log is loaded
     showThinking: true,
     showToolResults: true,
+    folds: new Map(),
     logFollow: true,
     editing: false,
     editedRevision: null, // revision the edit box was loaded from
@@ -2674,6 +2676,9 @@ $("panel-body").addEventListener("click", async (e) => {
       const open = body.classList.toggle("clamped") === false;
       thought.textContent = open ? "Show less" : "Show more";
       thought.setAttribute("aria-expanded", String(open));
+      const key = thought.getAttribute("data-fold-key");
+      const folds = thought.closest("#chat-transcript") ? state.chat.folds : activeState()?.folds;
+      if (key && folds instanceof Map) folds.set(key, open);
     }
     return;
   }
@@ -2857,6 +2862,7 @@ function transcriptOpts(run = selectedRun(), t = activeState()) {
     showThinking: t?.showThinking ?? true,
     showToolResults: t?.showToolResults ?? true,
     runStartedAt: run?.started_at || "",
+    folds: t?.folds instanceof Map ? t.folds : new Map(),
   };
 }
 
@@ -2955,16 +2961,25 @@ function appendEntry(entry, run, render = true) {
   afterAppend();
 }
 
+function captureFolds(root, folds) {
+  if (!root || !(folds instanceof Map)) return;
+  for (const d of root.querySelectorAll("details[data-fold-key]")) {
+    const key = d.getAttribute("data-fold-key");
+    if (key) folds.set(key, d.open === true);
+  }
+  for (const t of root.querySelectorAll("[data-thought-toggle][data-fold-key]")) {
+    const key = t.getAttribute("data-fold-key");
+    if (key) folds.set(key, t.getAttribute("aria-expanded") === "true");
+  }
+}
+
 function repaintTranscript() {
   const t = activeState();
   if (!t || t.logFormat !== "transcript") return;
   const el = $("d-log");
   const run = selectedRun();
-  const openStates = [...el.querySelectorAll("details")].map((d) => d.open);
+  captureFolds(el, t.folds);
   el.innerHTML = logViewBodyHTML(logView, t.logEntries, run, transcriptOpts(run, t));
-  el.querySelectorAll("details").forEach((d, i) => {
-    if (openStates[i]) d.open = true;
-  });
   rebuildToolEls(t);
   afterAppend();
 }
@@ -3048,6 +3063,7 @@ function startLog() {
   t.logText = "";
   t.logEntries = [];
   t.logToolEls = new Map();
+  t.folds = new Map();
   t.logAnsi = null;
   t.logPendingLine = "";
   t.logFollow = true;
@@ -3185,6 +3201,7 @@ function chatTranscriptOpts() {
   return {
     showThinking: state.chat.showThinking,
     showToolResults: state.chat.showToolResults,
+    folds: state.chat.folds instanceof Map ? state.chat.folds : new Map(),
     cardIndex,
     model: status.model || "",
     userHTML: (entry) => chatUserHTML(entry?.text ?? "", cardIndex),
@@ -3245,6 +3262,7 @@ function isLiveIndex(index, turns) {
 function repaintChatTranscript() {
   const el = $("chat-transcript");
   if (!el) return;
+  captureFolds(el, state.chat.folds);
   const notices = state.chat.entries.filter(isReplayMarker).map(truncatedRow).join("");
   const turns = turnsOf(state.chat.entries, { showThinking: state.chat.showThinking });
   el.innerHTML = notices + turns.map((turn, i) => renderChatTurn(turn, isLiveIndex(i, turns))).join("");
@@ -3257,14 +3275,11 @@ function repaintChatTranscript() {
 function replaceChatTurn(index, turn, live = false) {
   const old = state.chat.turnEls[index];
   if (!old) return;
-  const openStates = [...old.querySelectorAll("details")].map((d) => d.open);
+  captureFolds(old, state.chat.folds);
   const tmp = document.createElement("template");
   tmp.innerHTML = renderChatTurn(turn, live);
   const fresh = tmp.content.firstElementChild;
   if (!fresh || fresh.outerHTML === old.outerHTML) return;
-  fresh.querySelectorAll("details").forEach((d, i) => {
-    if (openStates[i]) d.open = true;
-  });
   old.replaceWith(fresh);
   state.chat.turnEls[index] = fresh;
 }
@@ -3469,6 +3484,7 @@ function connectChatSocket() {
     state.chat.entries = [];
     state.chat.toolEls.clear();
     state.chat.turnEls = [];
+    state.chat.folds = new Map();
     $("chat-transcript").innerHTML = "";
     setChatConn(true);
   };
@@ -3593,6 +3609,7 @@ async function sendChatMessage() {
         state.chat.entries = [];
         state.chat.turnEls = [];
         state.chat.toolEls.clear();
+        state.chat.folds = new Map();
         const el = $("chat-transcript");
         if (el) el.innerHTML = "";
       } else if (slash.command === "compact") {

@@ -306,8 +306,8 @@ describe("turnHTML and groupHTML", () => {
     expect(html).toContain('<span class="turn-model">pi-&lt;model&gt;</span>');
     expect(html).toMatch(/<span class="turn-time" title="[^"]+">\d\d:\d\d<\/span>/);
     expect(html).toContain('<span class="turn-duration">1m 00s</span>');
-    expect(html).toContain('<details class="turn-work" data-turn-work>');
-    expect(html).not.toContain('<details class="turn-work" data-turn-work open>');
+    expect(html).toContain('<details class="turn-work" data-turn-work data-fold-key="turn:user:2026-12-24T04:00:00Z#0">');
+    expect(html).not.toContain('<details class="turn-work" data-turn-work data-fold-key="turn:user:2026-12-24T04:00:00Z#0" open>');
     expect(html).toContain('<summary class="turn-summary">Worked through 6 steps · read 2 files · ran 2 commands · 2 exited non-zero</summary>');
     expect(html).toContain("plan the work");
     expect(html).toContain('<summary class="tool-group-label">Read 2 files</summary>');
@@ -349,11 +349,49 @@ describe("turnHTML and groupHTML", () => {
     ]);
     const open = turnHTML(errored);
     expect(errored.hasToolError).toBe(true);
-    expect(open).toContain('<details class="turn-work" data-turn-work open>');
-    expect(open).toContain('<details class="tool-group" open>');
+    expect(open).toContain('<details class="turn-work" data-turn-work data-fold-key="turn:user:2026-12-24T04:00:00Z#0" open>');
+    expect(open).toContain('<details class="tool-group" data-fold-key="group:tool:2026-12-24T04:01:00Z#0" open>');
     const exitOnly = settled();
-    expect(turnHTML(exitOnly)).not.toContain('<details class="tool-group" open>');
-    expect(turnHTML(exitOnly)).toContain('<details class="turn-work" data-turn-work>');
+    expect(turnHTML(exitOnly)).not.toContain('<details class="tool-group" data-fold-key="group:tool:2026-12-24T04:01:03Z#0" open>');
+    expect(turnHTML(exitOnly)).toContain('<details class="turn-work" data-turn-work data-fold-key="turn:user:2026-12-24T04:00:00Z#0">');
+  });
+
+  test("renders keyed turn work and tool-group folds from explicit state", () => {
+    const [errored] = turnsOf([
+      { at: "2026-12-24T04:00:00Z", kind: "user", text: "go" },
+      { at: "2026-12-24T04:00:01Z", kind: "tool", name: "read", args: { path: "x" }, error: true, result: "ENOENT", ended_at: "2026-12-24T04:00:02Z" },
+      { at: "2026-12-24T04:00:03Z", kind: "settled" },
+    ]);
+    const turnKey = "turn:user:2026-12-24T04:00:00Z#0";
+    const groupKey = "group:tool:2026-12-24T04:00:01Z#0";
+    const closed = turnHTML(errored, { folds: new Map([[turnKey, false], [groupKey, false]]) });
+    expect(closed).toContain(`<details class="turn-work" data-turn-work data-fold-key="${turnKey}">`);
+    expect(closed).toContain(`<details class="tool-group" data-fold-key="${groupKey}">`);
+    const reopened = turnHTML(settled(), {
+      folds: new Map([
+        ["turn:user:2026-12-24T04:00:00Z#0", true],
+        ["group:tool:2026-12-24T04:01:01Z#0", true],
+      ]),
+    });
+    expect(reopened).toContain(`<details class="turn-work" data-turn-work data-fold-key="turn:user:2026-12-24T04:00:00Z#0" open>`);
+    expect(reopened).toContain(`<details class="tool-group" data-fold-key="group:tool:2026-12-24T04:01:01Z#0" open>`);
+    const foreign = turnHTML(errored, { folds: { [turnKey]: false } });
+    expect(foreign).toContain(`<details class="turn-work" data-turn-work data-fold-key="${turnKey}" open>`);
+    const fallback = turnHTML(
+      { index: 2, user: null, entries: [], groups: [], counts: { steps: 1 }, hasToolError: false } as any,
+      { folds: new Map([["turn:turn-2", true]]) },
+    );
+    expect(fallback).toContain(`<details class="turn-work" data-turn-work data-fold-key="turn:turn-2" open>`);
+    const fallbackGroup = groupHTML(
+      { kind: "tool", key: "tool-3-Read", verb: "Read", entries: [{ kind: "tool", name: "read", args: { path: "x" } }] },
+      { folds: new Map([["group:tool-3-Read", true]]) },
+    );
+    expect(fallbackGroup).toContain(`<details class="tool-group" data-fold-key="group:tool-3-Read" open>`);
+    const untouched = groupHTML(
+      { kind: "tool", key: "tool-4-Read", verb: "Read", entries: [{ kind: "tool", name: "read", args: { path: "x" } }] },
+      { folds: new Map([["other", true]]) },
+    );
+    expect(untouched).toContain(`<details class="tool-group" data-fold-key="group:tool-4-Read">`);
   });
 
   test("groupHTML handles non-tool and tool groups, missing entries and thinking/error rows", () => {
@@ -365,7 +403,7 @@ describe("turnHTML and groupHTML", () => {
     expect(groupHTML({ kind: "tool", verb: "Read", entries: [] } as any, opts)).toContain("Read 0 files");
     expect(groupHTML(null as any, opts)).toBe("");
     const readError = groupHTML({ kind: "tool", verb: "Read", entries: [{ kind: "tool", name: "read", args: { path: "x" }, error: true, result: "ENOENT", ended_at: "2026-12-24T04:01:01Z" }] }, opts);
-    expect(readError).toContain('<details class="tool-group" open>');
+    expect(readError).toContain('<details class="tool-group" data-fold-key="group:undefined" open>');
     const readExit = groupHTML({ kind: "tool", verb: "Ran", entries: [{ kind: "tool", name: "bash", args: { command: "x" }, error: true, result: "Command exited with code 2", ended_at: "2026-12-24T04:01:01Z" }] }, opts);
     expect(readExit).not.toContain("tool-group open");
     expect(readExit).toContain('tool-state exit');
@@ -392,7 +430,7 @@ describe("liveActivity and liveTurnHTML", () => {
     expect(html).toContain('class="entry turn live"');
     expect(html).toContain('class="entry chat-user"');
     expect(html).toContain('<span class="turn-model">pi</span>');
-    expect(html).toContain('<details class="turn-live-steps" data-turn-work>');
+    expect(html).toContain('<details class="turn-live-steps" data-turn-work data-fold-key="turn:user:2026-12-24T04:00:00Z#0">');
     expect(html).toContain('<span class="turn-live-activity">Running harness logs 4f8496df -f</span>');
     expect(html).toContain('<span class="turn-live-elapsed">45s</span>');
     expect(html).toContain('data-stop-session>Stop</button>');

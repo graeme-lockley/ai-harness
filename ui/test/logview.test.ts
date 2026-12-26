@@ -129,7 +129,7 @@ describe("logViewBodyHTML", () => {
     expect(ended).not.toContain("chat-user");
     expect(ended).toContain('<span class="turn-model">pi</span>');
     expect(ended).toContain('<span class="turn-outcome">ok</span>');
-    expect(ended).toContain('<details class="turn-work" data-turn-work>');
+    expect(ended).toContain('<details class="turn-work" data-turn-work data-fold-key="turn:thinking:2026-12-24T04:00:01Z#0">');
     expect(ended).toContain("<h2>Answer</h2>");
     expect(ended).not.toContain("answer-copy");
     expect(ended).not.toContain('class="gutter"');
