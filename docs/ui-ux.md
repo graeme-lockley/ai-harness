@@ -848,8 +848,12 @@ The pool is the heartbeat. It is a presence strip, not a GitHub label row.
   single-card detail tooltip with the card title, short id, project/board,
   column/sub-column position, Pi status, current step, run elapsed and
   ordered column stages with durations, live and rework markers; there is no
-  native `title`. Click still opens the card as a tab in the project panel
-  (today: the studio sheet) on the live log.
+  native `title`. Click opens the card as a tab in the project panel
+  (today: the studio sheet) on the live log. If the card lives on another
+  project or board, seat selection first switches `#board-select` and the
+  board stream to its owning board (after the unsaved-edit guard); a
+  same-board seat opens directly, and a failed lookup or ownerless card
+  shows the inline pool notice without changing the board or open tabs.
 - The **session seat** (when Pi is live) sits beside the pool, visually
   distinct (not numbered with N; `sparkles` icon). Clicking it opens the panel on Chat. When
   the panel is closed, the session mark in the header carries the same
@@ -1473,7 +1477,7 @@ Out of scope for this document to land; constraints for whoever does:
   stay escaped monospace.
 - **Agent pool ships as seats, a stepper and an inline notice.**
   `ui/src/seats.js` owns the pool rules (`truncate`, `cardIndex`,
-  `seatModel`, `poolStep`) and `ui/src/html.js` renders one seat per slot
+  `seatModel`, `poolStep`, `seatTarget`) and `ui/src/html.js` renders one seat per slot
   from the board snapshot's `CardRef` (including `last_run`) with no
   per-card fetch. The header carries a − / + stepper that only sends a
   real pool change and a `#pool-notice` span that fades resize failures
@@ -1482,6 +1486,18 @@ Out of scope for this document to land; constraints for whoever does:
   four or fewer; otherwise the title stays in the hover/focus detail and
   below 900px the seats collapse to a `held / slots` count. A held card
   that is not on the selected board's snapshot falls back to its short id.
+- **Seat selection follows card ownership.** `seatTarget(current, card)`
+  returns `{switch}` and `{project, board}` for the card's owner, or null
+  when `project.name` or `board` is missing. Same-board seats call
+  `openCard(id, "log")` without a pre-fetch; cross-board seats reuse the
+  seat-hover detail cache (or fetch `GET /cards/{id}`), drop stale results
+  via `state.seatNav` and `state.boardEpoch`, pass the unsaved-edit guard,
+  call `selectBoard(target)` (which syncs `#board-select` and its stream)
+  and open the card log only if that target landed. Failures and ownerless
+  cards show `#pool-notice`. Tests: `seats.test.ts` pins `seatTarget`;
+  `main.test.ts` locks same-board direct open, cross-board switch-before-open,
+  newer-seat and manual-board races, lookup failure, missing owner, and the
+  declined unsaved guard.
 - **Agent seat hover detail shipped.** `ui/src/seathover.js` owns the pure
   model and markup (`hoverRange`, `selectCardHistory`, `columnStages`,
   `cardStep`, `seatDetailHTML`) with an explicit clock, no DOM, fetch or
