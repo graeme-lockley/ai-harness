@@ -193,7 +193,7 @@ func run(
 			flags["--project"] = v
 		}
 	}
-	explicitBoard := flags["--board"]
+	flagBoard := flags["--board"]
 	if _, ok := commandFlags[key]["--board"]; ok && flags["--board"] == "" {
 		if v := getenv("HARNESS_BOARD"); v != "" {
 			flags["--board"] = v
@@ -333,24 +333,66 @@ func run(
 		}
 		err = cmdRuns(stdout, newClient(client, addr), pos[0])
 	case "session":
-		project, board := flags["--project"], flags["--board"]
 		c := newClient(client, addr)
+		project := flags["--project"]
 		fileSub := len(pos) > 0 && (pos[0] == "cat" || pos[0] == "ls" || pos[0] == "diff")
-		switch {
-		case fileSub:
-			if len(pos) > 2 || (pos[0] == "cat" && len(pos) != 2) || explicitBoard != "" {
+		form := ""
+		if fileSub {
+			if len(pos) > 2 || (pos[0] == "cat" && len(pos) != 2) {
 				fmt.Fprintln(stderr, commandUsage[cmd])
 				return 2
 			}
+			form = pos[0]
+		} else {
+			switch {
+			case project == "":
+				fmt.Fprintln(stderr, commandUsage[cmd])
+				return 2
+			case len(pos) == 0 && onlySessionFlags(flags, "-f", "--follow"):
+				form = "status"
+			case len(pos) == 1 && pos[0] == "send" && flags["--"] != "" &&
+				flags["--steer"] != "" && flags["--follow-up"] != "":
+				fmt.Fprintln(stderr, commandUsage[cmd])
+				return 2
+			case len(pos) == 1 && pos[0] == "send" && flags["--"] != "" &&
+				onlySessionFlags(flags, "--steer", "--follow-up", "--"):
+				form = "send"
+			case len(pos) == 1 && pos[0] == "abort" && onlySessionFlags(flags):
+				form = "abort"
+			case len(pos) == 1 && pos[0] == "new" && onlySessionFlags(flags):
+				form = "new"
+			case len(pos) == 1 && pos[0] == "compact" && onlySessionFlags(flags):
+				form = "compact"
+			case len(pos) == 1 && pos[0] == "reset" && onlySessionFlags(flags, "--branch"):
+				form = "reset"
+			case len(pos) == 2 && pos[0] == "model" && strings.TrimSpace(pos[1]) != "" && onlySessionFlags(flags):
+				form = "model"
+			default:
+				fmt.Fprintln(stderr, commandUsage[cmd])
+				return 2
+			}
+		}
+		if project == "" {
+			var resolveErr error
+			project, resolveErr = resolveSessionProject(c)
+			if resolveErr != nil {
+				err = resolveErr
+				break
+			}
+		}
+		board, resolveErr := resolveSessionBoard(context.Background(), c, project, flagBoard, getenv)
+		if resolveErr != nil {
+			err = resolveErr
+			break
+		}
+		switch form {
+		case "cat", "ls", "diff":
 			path := ""
 			if len(pos) == 2 {
 				path = pos[1]
 			}
-			err = cmdSession(stdout, stderr, c, project, pos[0], path)
-		case project == "" || board == "":
-			fmt.Fprintln(stderr, commandUsage[cmd])
-			return 2
-		case len(pos) == 0 && onlySessionFlags(flags, "-f", "--follow"):
+			err = cmdSession(stdout, stderr, c, project, board, form, path)
+		case "status":
 			if flags["-f"] != "" || flags["--follow"] != "" {
 				ctx, stop := watchContext()
 				defer stop()
@@ -358,12 +400,7 @@ func run(
 			} else {
 				err = cmdSessionStatus(stdout, c, project, board)
 			}
-		case len(pos) == 1 && pos[0] == "send" && flags["--"] != "" &&
-			flags["--steer"] != "" && flags["--follow-up"] != "":
-			fmt.Fprintln(stderr, commandUsage[cmd])
-			return 2
-		case len(pos) == 1 && pos[0] == "send" && flags["--"] != "" &&
-			onlySessionFlags(flags, "--steer", "--follow-up", "--"):
+		case "send":
 			mode := ""
 			if flags["--steer"] != "" {
 				mode = "steer"
@@ -372,19 +409,16 @@ func run(
 				mode = "follow_up"
 			}
 			err = cmdSessionSend(c, project, board, flags["--"], mode)
-		case len(pos) == 1 && pos[0] == "abort" && onlySessionFlags(flags):
+		case "abort":
 			err = cmdSessionAbort(c, project, board)
-		case len(pos) == 1 && pos[0] == "new" && onlySessionFlags(flags):
+		case "new":
 			err = cmdSessionNew(c, project, board)
-		case len(pos) == 1 && pos[0] == "compact" && onlySessionFlags(flags):
+		case "compact":
 			err = cmdSessionCompact(c, project, board)
-		case len(pos) == 1 && pos[0] == "reset" && onlySessionFlags(flags, "--branch"):
+		case "reset":
 			err = cmdSessionReset(c, project, board, flags["--branch"])
-		case len(pos) == 2 && pos[0] == "model" && strings.TrimSpace(pos[1]) != "" && onlySessionFlags(flags):
+		case "model":
 			err = cmdSessionModel(stdout, c, project, board, pos[1])
-		default:
-			fmt.Fprintln(stderr, commandUsage[cmd])
-			return 2
 		}
 	case "logs":
 		var target api.ReadRunLogParams
@@ -411,6 +445,11 @@ func run(
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, err)
+		var usageErr usageError
+		if errors.As(err, &usageErr) {
+			fmt.Fprintln(stderr, commandUsage[cmd])
+			return 2
+		}
 		return 1
 	}
 	return 0
@@ -1281,21 +1320,14 @@ func runTarget(id string) api.ReadRunLogParams {
 	return api.ReadRunLogParams{Run: &id}
 }
 
-func cmdSession(stdout, stderr io.Writer, c *api.ClientWithResponses, project, sub, path string) error {
-	if project == "" {
-		var err error
-		project, err = resolveSessionProject(c)
-		if err != nil {
-			return err
-		}
-	}
+func cmdSession(stdout, stderr io.Writer, c *api.ClientWithResponses, project, board, sub, path string) error {
 	if sub == "cat" {
-		return cmdSessionCat(stdout, stderr, c, project, path)
+		return cmdSessionCat(stdout, stderr, c, project, board, path)
 	}
 	if sub == "ls" {
-		return cmdSessionLs(stdout, c, project, path)
+		return cmdSessionLs(stdout, c, project, board, path)
 	}
-	return cmdSessionDiff(stdout, stderr, c, project, path)
+	return cmdSessionDiff(stdout, stderr, c, project, board, path)
 }
 
 // resolveSessionProject picks the only served project from GET /health, or reports why it
@@ -1326,8 +1358,8 @@ func resolveSessionProject(c *api.ClientWithResponses) (string, error) {
 	}
 }
 
-func cmdSessionCat(stdout, stderr io.Writer, c *api.ClientWithResponses, project, path string) error {
-	resp, err := c.GetSessionFileWithResponse(context.Background(), &api.GetSessionFileParams{Project: project, Path: path})
+func cmdSessionCat(stdout, stderr io.Writer, c *api.ClientWithResponses, project, board, path string) error {
+	resp, err := c.GetSessionFileWithResponse(context.Background(), &api.GetSessionFileParams{Project: project, Board: board, Path: path})
 	if err != nil {
 		return fmt.Errorf("GET /session/file: %w", err)
 	}
@@ -1348,8 +1380,8 @@ func cmdSessionCat(stdout, stderr io.Writer, c *api.ClientWithResponses, project
 	return err
 }
 
-func cmdSessionLs(stdout io.Writer, c *api.ClientWithResponses, project, path string) error {
-	params := api.GetSessionTreeParams{Project: project}
+func cmdSessionLs(stdout io.Writer, c *api.ClientWithResponses, project, board, path string) error {
+	params := api.GetSessionTreeParams{Project: project, Board: board}
 	if path != "" {
 		params.Path = &path
 	}
@@ -1389,8 +1421,8 @@ func sessionTreeTable(entries []api.SessionTreeEntry) string {
 	return b.String()
 }
 
-func cmdSessionDiff(stdout, stderr io.Writer, c *api.ClientWithResponses, project, path string) error {
-	params := api.GetSessionDiffParams{Project: project}
+func cmdSessionDiff(stdout, stderr io.Writer, c *api.ClientWithResponses, project, board, path string) error {
+	params := api.GetSessionDiffParams{Project: project, Board: board}
 	if path != "" {
 		params.Path = &path
 	}

@@ -15,6 +15,39 @@ import (
 	"github.com/graeme-lockley/ai-harness/api"
 )
 
+type usageError struct{ msg string }
+
+func (e usageError) Error() string { return e.msg }
+
+// resolveSessionBoard picks flagBoard, then HARNESS_BOARD, then the only board in the
+// project's served snapshot.
+func resolveSessionBoard(ctx context.Context, c *api.ClientWithResponses, project, flagBoard string, getenv func(string) string) (string, error) {
+	if flagBoard != "" {
+		return flagBoard, nil
+	}
+	if v := getenv("HARNESS_BOARD"); v != "" {
+		return v, nil
+	}
+	snap, _, err := getBoards(ctx, c, api.GetBoardsParams{Project: project})
+	if err != nil {
+		return "", err
+	}
+	var ids []string
+	for _, p := range snap.Projects {
+		for _, b := range p.Boards {
+			ids = append(ids, b.Id)
+		}
+	}
+	switch len(ids) {
+	case 1:
+		return ids[0], nil
+	case 0:
+		return "", usageError{fmt.Sprintf("no served boards for %s: pass --board <board>", project)}
+	default:
+		return "", usageError{fmt.Sprintf("several served boards for %s (%s): pass --board <board>", project, strings.Join(ids, ", "))}
+	}
+}
+
 // onlySessionFlags reports whether flags holds nothing besides --addr, --project, --board
 // and the allowed session flags.
 func onlySessionFlags(flags map[string]string, allowed ...string) bool {

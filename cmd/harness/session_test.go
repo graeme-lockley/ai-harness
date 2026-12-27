@@ -17,33 +17,36 @@ const sessionFileJSON = `{"path":"dir/a.txt","size":6,"version":"v1","binary":fa
 
 func TestSessionCat(t *testing.T) {
 	ts, got := apiServer(t, reply(http.StatusOK, sessionFileJSON))
-	code, out, errOut := harness("session", "cat", "--project", "acme/tools", "dir/a.txt", "--addr", ts.URL)
+	code, out, errOut := harness("session", "cat", "--project", "acme/tools", "--board", "build", "dir/a.txt", "--addr", ts.URL)
 	if code != 0 || out != "hello\n" || errOut != "" {
 		t.Fatalf("cat = %d %q %q", code, out, errOut)
 	}
-	if len(*got) != 1 || (*got)[0] != "GET /session/file?project=acme%2Ftools&board=&path=dir%2Fa.txt" {
+	if len(*got) != 1 || (*got)[0] != "GET /session/file?project=acme%2Ftools&board=build&path=dir%2Fa.txt" {
 		t.Fatalf("requests %v", *got)
 	}
 
 	// Binary prints nothing.
 	ts, _ = apiServer(t, reply(http.StatusOK, `{"path":"bin","size":5,"version":"v1","binary":true,"truncated":false,"content":"hidden"}`))
-	if code, out, errOut := harness("session", "cat", "--project", "p", "bin", "--addr", ts.URL); code != 0 || out != "" || errOut != "" {
+	if code, out, errOut := harness("session", "cat", "--project", "p", "--board", "build", "bin", "--addr", ts.URL); code != 0 || out != "" || errOut != "" {
 		t.Fatalf("binary cat = %d %q %q", code, out, errOut)
 	}
 
 	// Truncated prints the content plus a stderr note.
 	ts, _ = apiServer(t, reply(http.StatusOK, `{"path":"big","size":2000000,"version":"v1","binary":false,"truncated":true,"content":"abc"}`))
-	if code, out, errOut := harness("session", "cat", "--project", "p", "big", "--addr", ts.URL); code != 0 || out != "abc" || errOut != "(the first 3 of 2000000 bytes)\n" {
+	if code, out, errOut := harness("session", "cat", "--project", "p", "--board", "build", "big", "--addr", ts.URL); code != 0 || out != "abc" || errOut != "(the first 3 of 2000000 bytes)\n" {
 		t.Fatalf("truncated cat = %d %q %q", code, out, errOut)
 	}
 }
 
 func TestSessionProjectResolution(t *testing.T) {
-	// One served project: --project is resolved from GET /health.
+	// One served project and one served board: resolve the project from GET /health, then the
+	// board from GET /boards?project=..., before the session file request.
 	ts, got := apiServer(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/health":
 			writeJSON(w, http.StatusOK, `{"projects":[{"name":"acme/tools"}]}`)
+		case "/boards":
+			writeJSON(w, http.StatusOK, `{"projects":[{"name":"acme/tools","boards":[{"id":"build"}]}]}`)
 		case "/session/file":
 			writeJSON(w, http.StatusOK, sessionFileJSON)
 		default:
@@ -55,21 +58,31 @@ func TestSessionProjectResolution(t *testing.T) {
 	if code != 0 || out != "hello\n" || errOut != "" {
 		t.Fatalf("resolved cat = %d %q %q", code, out, errOut)
 	}
-	if len(*got) != 2 || !strings.HasPrefix((*got)[0], "GET /health?") ||
-		!strings.Contains((*got)[1], "project=acme%2Ftools") {
+	if len(*got) != 3 || !strings.HasPrefix((*got)[0], "GET /health?") ||
+		!strings.HasPrefix((*got)[1], "GET /boards?project=acme%2Ftools") ||
+		(*got)[2] != "GET /session/file?project=acme%2Ftools&board=build&path=dir%2Fa.txt" {
 		t.Fatalf("requests %v", *got)
 	}
 
-	// The 503 health payload can still resolve the single project.
-	ts, _ = apiServer(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/health" {
+	// The 503 health payload can still resolve the single project and board.
+	ts, got = apiServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/health":
 			writeJSON(w, http.StatusServiceUnavailable, `{"projects":[{"name":"acme/tools"}]}`)
-			return
+		case "/boards":
+			writeJSON(w, http.StatusOK, `{"projects":[{"name":"acme/tools","boards":[{"id":"build"}]}]}`)
+		case "/session/file":
+			writeJSON(w, http.StatusOK, sessionFileJSON)
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
 		}
-		writeJSON(w, http.StatusOK, sessionFileJSON)
 	})
 	if code, out, _ := harness("session", "cat", "dir/a.txt", "--addr", ts.URL); code != 0 || out != "hello\n" {
 		t.Fatalf("503 resolved cat = %d %q", code, out)
+	}
+	if len(*got) != 3 || (*got)[2] != "GET /session/file?project=acme%2Ftools&board=build&path=dir%2Fa.txt" {
+		t.Fatalf("503 requests %v", *got)
 	}
 
 	for _, tc := range []struct {
@@ -96,21 +109,175 @@ func TestSessionProjectResolution(t *testing.T) {
 	}
 }
 
+func TestSessionBoardResolution(t *testing.T) {
+	// Explicit --board wins over HARNESS_BOARD and inference, skips GET /boards, and every
+	// non-file and file path uses the same resolver.
+	getenvBoard := func(k string) string {
+		switch k {
+		case "HARNESS_PROJECT":
+			return "acme/tools"
+		case "HARNESS_BOARD":
+			return "ideation"
+		}
+		return ""
+	}
+	ts, got := apiServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/session" {
+			t.Errorf("unexpected path %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		writeJSON(w, http.StatusOK, sessionMinimalStatusJSON)
+	})
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"session", "--board", "build", "--addr", ts.URL}, nil, &stdout, &stderr, getenvBoard, nil); code != 0 || stdout.String() != sessionMinimalRender || stderr.String() != "" {
+		t.Fatalf("flag over env = %d %q %q", code, stdout.String(), stderr.String())
+	}
+	if len(*got) != 1 || (*got)[0] != "GET /session?project=acme%2Ftools&board=build" {
+		t.Fatalf("flag over env requests %v", *got)
+	}
+
+	ts, got = apiServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/session/file" {
+			t.Errorf("unexpected path %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		writeJSON(w, http.StatusOK, sessionFileJSON)
+	})
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"session", "cat", "--project", "acme/tools", "--board", "build", "dir/a.txt", "--addr", ts.URL}, nil, &stdout, &stderr, getenvBoard, nil); code != 0 || stdout.String() != "hello\n" || stderr.String() != "" {
+		t.Fatalf("flag file over env = %d %q %q", code, stdout.String(), stderr.String())
+	}
+	if len(*got) != 1 || (*got)[0] != "GET /session/file?project=acme%2Ftools&board=build&path=dir%2Fa.txt" {
+		t.Fatalf("flag file over env requests %v", *got)
+	}
+
+	// HARNESS_BOARD wins over inference and skips GET /boards.
+	ts, got = apiServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/session" {
+			t.Errorf("unexpected path %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		writeJSON(w, http.StatusOK, sessionMinimalStatusJSON)
+	})
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"session", "--project", "acme/tools", "--addr", ts.URL}, nil, &stdout, &stderr, getenvBoard, nil); code != 0 || stdout.String() != sessionMinimalRender || stderr.String() != "" {
+		t.Fatalf("env over inference = %d %q %q", code, stdout.String(), stderr.String())
+	}
+	if len(*got) != 1 || (*got)[0] != "GET /session?project=acme%2Ftools&board=ideation" {
+		t.Fatalf("env over inference requests %v", *got)
+	}
+
+	// The single served board is inferred from GET /boards?project=..., across the snapshot's
+	// projects in serving order.
+	ts, got = apiServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/boards":
+			writeJSON(w, http.StatusOK, `{"projects":[
+				{"name":"other/empty","boards":[]},
+				{"name":"acme/tools","boards":[{"id":"build"}]}
+			]}`)
+		case "/session":
+			writeJSON(w, http.StatusOK, sessionMinimalStatusJSON)
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"session", "--project", "acme/tools", "--addr", ts.URL}, nil, &stdout, &stderr, getenvEmpty, nil); code != 0 || stdout.String() != sessionMinimalRender || stderr.String() != "" {
+		t.Fatalf("inferred board = %d %q %q", code, stdout.String(), stderr.String())
+	}
+	if len(*got) != 2 || !strings.HasPrefix((*got)[0], "GET /boards?project=acme%2Ftools") ||
+		(*got)[1] != "GET /session?project=acme%2Ftools&board=build" {
+		t.Fatalf("inferred board requests %v", *got)
+	}
+
+	// Several served boards without a flag or env is a usage error listing them, with no
+	// session request.
+	ts, got = apiServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/boards" {
+			t.Errorf("unexpected path %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		writeJSON(w, http.StatusOK, `{"projects":[
+			{"name":"other/empty","boards":[]},
+			{"name":"acme/tools","boards":[{"id":"build"},{"id":"ideation"}]}
+		]}`)
+	})
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"session", "--project", "acme/tools", "--addr", ts.URL}, nil, &stdout, &stderr, getenvEmpty, nil); code != 2 ||
+		!strings.Contains(stderr.String(), "several served boards for acme/tools (build, ideation): pass --board <board>") ||
+		!strings.Contains(stderr.String(), "Usage: harness session") {
+		t.Fatalf("several boards = %d %q %q", code, stdout.String(), stderr.String())
+	}
+	if len(*got) != 1 || !strings.HasPrefix((*got)[0], "GET /boards?project=acme%2Ftools") {
+		t.Fatalf("several boards requests %v", *got)
+	}
+
+	// Zero served boards is a usage error with no session request.
+	ts, got = apiServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/boards" {
+			t.Errorf("unexpected path %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		writeJSON(w, http.StatusOK, `{"projects":[{"name":"acme/tools","boards":[]}]}`)
+	})
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"session", "--project", "acme/tools", "--addr", ts.URL}, nil, &stdout, &stderr, getenvEmpty, nil); code != 2 ||
+		!strings.Contains(stderr.String(), "no served boards for acme/tools: pass --board <board>") ||
+		!strings.Contains(stderr.String(), "Usage: harness session") {
+		t.Fatalf("zero boards = %d %q %q", code, stdout.String(), stderr.String())
+	}
+	if len(*got) != 1 || !strings.HasPrefix((*got)[0], "GET /boards?project=acme%2Ftools") {
+		t.Fatalf("zero boards requests %v", *got)
+	}
+
+	// GET /boards failures stay ordinary errors (exit 1).
+	for _, tc := range []struct {
+		name, addr, want string
+		handle           func(http.ResponseWriter, *http.Request)
+	}{
+		{"not JSON", "", "decode boards: not JSON", plainText},
+		{"api error", "", "internal: boom", reply(http.StatusInternalServerError, `{"error":{"code":"internal","message":"boom"}}`)},
+		{"unreachable", "127.0.0.1:1", "GET /boards:", nil},
+	} {
+		addr := tc.addr
+		if tc.handle != nil {
+			server, _ := apiServer(t, tc.handle)
+			addr = server.URL
+		}
+		var errOut bytes.Buffer
+		if code := run([]string{"session", "--project", "acme/tools", "--addr", addr}, nil, io.Discard, &errOut, getenvEmpty, nil); code != 1 || !strings.Contains(errOut.String(), tc.want) {
+			t.Errorf("%s: code=%d stderr=%q", tc.name, code, errOut.String())
+		}
+	}
+}
+
 func TestSessionCatErrors(t *testing.T) {
 	ts, _ := apiServer(t, reply(http.StatusNotFound, `{"error":{"code":"not_found","message":"no file"}}`))
-	if code, _, errOut := harness("session", "cat", "--project", "p", "missing", "--addr", ts.URL); code != 1 || !strings.Contains(errOut, "not_found: no file") {
+	if code, _, errOut := harness("session", "cat", "--project", "p", "--board", "build", "missing", "--addr", ts.URL); code != 1 || !strings.Contains(errOut, "not_found: no file") {
 		t.Errorf("API error: %d %q", code, errOut)
 	}
 	ts, _ = apiServer(t, plainText)
-	if code, _, errOut := harness("session", "cat", "--project", "p", "a", "--addr", ts.URL); code != 1 || !strings.Contains(errOut, "decode session file") {
+	if code, _, errOut := harness("session", "cat", "--project", "p", "--board", "build", "a", "--addr", ts.URL); code != 1 || !strings.Contains(errOut, "decode session file") {
 		t.Errorf("not JSON: %d %q", code, errOut)
 	}
-	if code, _, errOut := harness("session", "cat", "--project", "p", "a", "--addr", "127.0.0.1:1"); code != 1 || !strings.Contains(errOut, "GET /session/file: ") {
+	if code, _, errOut := harness("session", "cat", "--project", "p", "--board", "build", "a", "--addr", "127.0.0.1:1"); code != 1 || !strings.Contains(errOut, "GET /session/file: ") {
 		t.Errorf("unreachable: %d %q", code, errOut)
 	}
 	ts, _ = apiServer(t, reply(http.StatusOK, sessionFileJSON))
 	var stderr bytes.Buffer
-	if code := run([]string{"session", "cat", "--project", "p", "a", "--addr", ts.URL}, nil, errWriter{}, &stderr, getenvEmpty, nil); code != 1 || !strings.Contains(stderr.String(), "write fail") {
+	if code := run([]string{"session", "cat", "--project", "p", "--board", "build", "a", "--addr", ts.URL}, nil, errWriter{}, &stderr, getenvEmpty, nil); code != 1 || !strings.Contains(stderr.String(), "write fail") {
 		t.Errorf("stdout fails: %d %q", code, stderr.String())
 	}
 }
@@ -122,81 +289,81 @@ const sessionTreeJSON = `{"entries":[
 
 func TestSessionLs(t *testing.T) {
 	ts, got := apiServer(t, reply(http.StatusOK, sessionTreeJSON))
-	code, out, errOut := harness("session", "ls", "--project", "p", "--addr", ts.URL)
+	code, out, errOut := harness("session", "ls", "--project", "p", "--board", "build", "--addr", ts.URL)
 	want := "KIND  PATH   SIZE  GIT  IGNORED\n" +
 		"dir   src    0     -    -\n" +
 		"file  a.txt  12    ??   yes\n"
 	if code != 0 || out != want || errOut != "" {
 		t.Fatalf("ls = %d %q %q\nwant %q", code, out, errOut, want)
 	}
-	if len(*got) != 1 || (*got)[0] != "GET /session/tree?project=p&board=" {
+	if len(*got) != 1 || (*got)[0] != "GET /session/tree?project=p&board=build" {
 		t.Fatalf("requests %v", *got)
 	}
 
 	ts, got = apiServer(t, reply(http.StatusOK, `{"entries":[]}`))
-	code, out, _ = harness("session", "ls", "--project", "acme/tools", "src/gen", "--addr", ts.URL)
+	code, out, _ = harness("session", "ls", "--project", "acme/tools", "--board", "build", "src/gen", "--addr", ts.URL)
 	if code != 0 || out != "KIND  PATH  SIZE  GIT  IGNORED\n" {
 		t.Fatalf("empty ls = %d %q", code, out)
 	}
-	if len(*got) != 1 || (*got)[0] != "GET /session/tree?project=acme%2Ftools&board=&path=src%2Fgen" {
+	if len(*got) != 1 || (*got)[0] != "GET /session/tree?project=acme%2Ftools&board=build&path=src%2Fgen" {
 		t.Fatalf("requests %v", *got)
 	}
 }
 
 func TestSessionLsErrors(t *testing.T) {
 	ts, _ := apiServer(t, reply(http.StatusForbidden, `{"error":{"code":"forbidden_path","message":"escape"}}`))
-	if code, _, errOut := harness("session", "ls", "--project", "p", "--addr", ts.URL); code != 1 || !strings.Contains(errOut, "forbidden_path: escape") {
+	if code, _, errOut := harness("session", "ls", "--project", "p", "--board", "build", "--addr", ts.URL); code != 1 || !strings.Contains(errOut, "forbidden_path: escape") {
 		t.Errorf("API error: %d %q", code, errOut)
 	}
 	ts, _ = apiServer(t, plainText)
-	if code, _, errOut := harness("session", "ls", "--project", "p", "--addr", ts.URL); code != 1 || !strings.Contains(errOut, "decode session tree") {
+	if code, _, errOut := harness("session", "ls", "--project", "p", "--board", "build", "--addr", ts.URL); code != 1 || !strings.Contains(errOut, "decode session tree") {
 		t.Errorf("not JSON: %d %q", code, errOut)
 	}
-	if code, _, errOut := harness("session", "ls", "--project", "p", "--addr", "127.0.0.1:1"); code != 1 || !strings.Contains(errOut, "GET /session/tree: ") {
+	if code, _, errOut := harness("session", "ls", "--project", "p", "--board", "build", "--addr", "127.0.0.1:1"); code != 1 || !strings.Contains(errOut, "GET /session/tree: ") {
 		t.Errorf("unreachable: %d %q", code, errOut)
 	}
 	ts, _ = apiServer(t, reply(http.StatusOK, sessionTreeJSON))
 	var stderr bytes.Buffer
-	if code := run([]string{"session", "ls", "--project", "p", "--addr", ts.URL}, nil, errWriter{}, &stderr, getenvEmpty, nil); code != 1 || !strings.Contains(stderr.String(), "write fail") {
+	if code := run([]string{"session", "ls", "--project", "p", "--board", "build", "--addr", ts.URL}, nil, errWriter{}, &stderr, getenvEmpty, nil); code != 1 || !strings.Contains(stderr.String(), "write fail") {
 		t.Errorf("stdout fails: %d %q", code, stderr.String())
 	}
 }
 
 func TestSessionDiff(t *testing.T) {
 	ts, got := apiServer(t, reply(http.StatusOK, `{"content":"diff --git a/a b/a\n","truncated":false}`))
-	code, out, errOut := harness("session", "diff", "--project", "acme/tools", "--addr", ts.URL)
+	code, out, errOut := harness("session", "diff", "--project", "acme/tools", "--board", "build", "--addr", ts.URL)
 	if code != 0 || out != "diff --git a/a b/a\n" || errOut != "" {
 		t.Fatalf("diff = %d %q %q", code, out, errOut)
 	}
-	if len(*got) != 1 || (*got)[0] != "GET /session/diff?project=acme%2Ftools&board=" {
+	if len(*got) != 1 || (*got)[0] != "GET /session/diff?project=acme%2Ftools&board=build" {
 		t.Fatalf("requests %v", *got)
 	}
 
 	ts, got = apiServer(t, reply(http.StatusOK, `{"content":"abc","truncated":true}`))
-	code, out, errOut = harness("session", "diff", "--project", "p", "dir/a.txt", "--addr", ts.URL)
+	code, out, errOut = harness("session", "diff", "--project", "p", "--board", "build", "dir/a.txt", "--addr", ts.URL)
 	if code != 0 || out != "abc" || errOut != "(truncated at 3 bytes)\n" {
 		t.Fatalf("truncated diff = %d %q %q", code, out, errOut)
 	}
-	if len(*got) != 1 || (*got)[0] != "GET /session/diff?project=p&board=&path=dir%2Fa.txt" {
+	if len(*got) != 1 || (*got)[0] != "GET /session/diff?project=p&board=build&path=dir%2Fa.txt" {
 		t.Fatalf("requests %v", *got)
 	}
 }
 
 func TestSessionDiffErrors(t *testing.T) {
 	ts, _ := apiServer(t, reply(http.StatusInternalServerError, `{"error":{"code":"internal","message":"boom"}}`))
-	if code, _, errOut := harness("session", "diff", "--project", "p", "--addr", ts.URL); code != 1 || !strings.Contains(errOut, "internal: boom") {
+	if code, _, errOut := harness("session", "diff", "--project", "p", "--board", "build", "--addr", ts.URL); code != 1 || !strings.Contains(errOut, "internal: boom") {
 		t.Errorf("API error: %d %q", code, errOut)
 	}
 	ts, _ = apiServer(t, plainText)
-	if code, _, errOut := harness("session", "diff", "--project", "p", "--addr", ts.URL); code != 1 || !strings.Contains(errOut, "decode session diff") {
+	if code, _, errOut := harness("session", "diff", "--project", "p", "--board", "build", "--addr", ts.URL); code != 1 || !strings.Contains(errOut, "decode session diff") {
 		t.Errorf("not JSON: %d %q", code, errOut)
 	}
-	if code, _, errOut := harness("session", "diff", "--project", "p", "--addr", "127.0.0.1:1"); code != 1 || !strings.Contains(errOut, "GET /session/diff: ") {
+	if code, _, errOut := harness("session", "diff", "--project", "p", "--board", "build", "--addr", "127.0.0.1:1"); code != 1 || !strings.Contains(errOut, "GET /session/diff: ") {
 		t.Errorf("unreachable: %d %q", code, errOut)
 	}
 	ts, _ = apiServer(t, reply(http.StatusOK, `{"content":"x","truncated":false}`))
 	var stderr bytes.Buffer
-	if code := run([]string{"session", "diff", "--project", "p", "--addr", ts.URL}, nil, errWriter{}, &stderr, getenvEmpty, nil); code != 1 || !strings.Contains(stderr.String(), "write fail") {
+	if code := run([]string{"session", "diff", "--project", "p", "--board", "build", "--addr", ts.URL}, nil, errWriter{}, &stderr, getenvEmpty, nil); code != 1 || !strings.Contains(stderr.String(), "write fail") {
 		t.Errorf("stdout fails: %d %q", code, stderr.String())
 	}
 }
@@ -212,6 +379,7 @@ func TestSessionUsage(t *testing.T) {
 		{"session", "nope", "a"},
 		{"session", "write", "a"},
 	}
+
 	for _, args := range cases {
 		if code, _, errOut := harness(args...); code != 2 || !strings.Contains(errOut, "Usage: harness session") {
 			t.Errorf("%v: %d %q", args, code, errOut)
@@ -220,6 +388,18 @@ func TestSessionUsage(t *testing.T) {
 	var stdout bytes.Buffer
 	if code := run([]string{"session", "-h"}, nil, &stdout, &bytes.Buffer{}, getenvEmpty, nil); code != 0 || !strings.Contains(stdout.String(), "Usage: harness session") {
 		t.Errorf("help: %d %q", code, stdout.String())
+	}
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"session", "--board"}, "--board requires a value"},
+		{[]string{"session", "--nope"}, "unknown argument: --nope"},
+	} {
+		var stderr bytes.Buffer
+		if code := run(tc.args, nil, io.Discard, &stderr, getenvEmpty, nil); code != 2 || !strings.Contains(stderr.String(), tc.want) {
+			t.Errorf("%v: %d %q", tc.args, code, stderr.String())
+		}
 	}
 }
 
@@ -364,9 +544,8 @@ func TestRun_SessionUsage(t *testing.T) {
 	cases := [][]string{
 		{"session"},
 		{"session", "-f"},
-		{"session", "--project", "acme/tools"},
 		{"session", "--board", "build"},
-		{"session", "cat", "--board", "build", "a"},
+		{"session", "--project", "acme/tools", "extra"},
 		{"session", "send", "--", "hi"},
 		{"session", "--project", "acme/tools", "--board", "build", "bogus"},
 		{"session", "send", "--project", "acme/tools", "--board", "build"},
@@ -392,6 +571,18 @@ func TestRun_SessionUsage(t *testing.T) {
 		var stderr bytes.Buffer
 		if code := run(args, nil, io.Discard, &stderr, getenvEmpty, nil); code != 2 || !strings.Contains(stderr.String(), "Usage: harness session") {
 			t.Errorf("%v: code=%d stderr=%q", args, code, stderr.String())
+		}
+	}
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"session", "--board"}, "--board requires a value"},
+		{[]string{"session", "--nope"}, "unknown argument: --nope"},
+	} {
+		var stderr bytes.Buffer
+		if code := run(tc.args, nil, io.Discard, &stderr, getenvEmpty, nil); code != 2 || !strings.Contains(stderr.String(), tc.want) {
+			t.Errorf("%v: code=%d stderr=%q", tc.args, code, stderr.String())
 		}
 	}
 	var stdout bytes.Buffer
@@ -519,8 +710,8 @@ func TestRun_SessionFollowInterrupted(t *testing.T) {
 }
 
 func TestRun_SessionFollowErrors(t *testing.T) {
-	refused, _ := apiServer(t, reply(http.StatusNotFound, `{"error":{"code":"unknown_project","message":"no project"}}`))
-	closed, _ := logStream(t, websocket.StatusGoingAway,
+	refused, refusedGot := apiServer(t, reply(http.StatusNotFound, `{"error":{"code":"unknown_project","message":"no project"}}`))
+	closed, closedGot := logStream(t, websocket.StatusGoingAway,
 		`{"type":"entry","ts":"t","data":{"entry":{"at":"t","kind":"text","text":"one"}}}`)
 	dropped, _ := logStream(t, 0)
 	garbled, _ := logStream(t, websocket.StatusNormalClosure, `nope`)
@@ -536,6 +727,12 @@ func TestRun_SessionFollowErrors(t *testing.T) {
 		if code, _, errOut := harness("session", "--project", "acme/tools", "--board", "build", "-f", "--addr", tc.addr); code != 1 || !strings.Contains(errOut, tc.message) {
 			t.Errorf("%s: code=%d stderr=%q", tc.name, code, errOut)
 		}
+	}
+	if len(*refusedGot) != 1 || !strings.Contains((*refusedGot)[0], "project=acme%2Ftools") || !strings.Contains((*refusedGot)[0], "board=build") {
+		t.Errorf("refused request = %v", *refusedGot)
+	}
+	if len(*closedGot) != 1 || !strings.Contains((*closedGot)[0], "project=acme%2Ftools") || !strings.Contains((*closedGot)[0], "board=build") {
+		t.Errorf("closed request = %v", *closedGot)
 	}
 	if code, _, errOut := harness("session", "--project", "acme/tools", "--board", "build", "--follow", "--addr", dropped.URL); code != 1 || !strings.Contains(errOut, "session stream: ") {
 		t.Errorf("--follow alias: code=%d stderr=%q", code, errOut)
