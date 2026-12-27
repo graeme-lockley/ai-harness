@@ -1900,6 +1900,30 @@ func TestBoardScopedSessionDocs(t *testing.T) {
 	}
 }
 
+func TestTechnicalDesignDescribesBoardKeyedSessionWorkspaces(t *testing.T) {
+	assertContains(t, "docs/technical-design.md",
+		"`$SYSTEM_HOME/workspaces/<owner>/<repo>/session/<board>`",
+		"`Manager.Ensure(ctx, name)`",
+		"`EnsureBoard`",
+		"`ErrInvalidBoard`",
+		"`ErrNotServed`",
+		"never deletes, moves or overwrites an existing legacy `session` directory",
+		"`Resolve(project, board, rel)`",
+		"`Path(project, board, rel)`",
+		"`Status(ctx, project, board)`",
+		"`legacySessionFiles` calls the service with an empty board",
+	)
+	assertContains(t, "docs/codebase-map.md",
+		"`EnsureBoard`",
+		"`ErrInvalidBoard`",
+		"`workspaces/<owner>/<repo>/session/<board>`",
+		"`Workspaces` `Resolve(project, board, rel)`",
+		"`srv.SetSessionFiles(newLegacySessionFiles(sessionFiles))`",
+		"`legacySessionFiles` empty-board HTTP adapter",
+		"preserved per-project legacy workspace",
+	)
+}
+
 func TestTechnicalDesignCardTextFieldsAndDependencies(t *testing.T) {
 	assertContains(t, "docs/technical-design.md",
 		"`string`, `url`, `enum` and `list` fields take their YAML scalar text as written (so `depends_on: [18360400]` stores `\"18360400\"`, not a number); `bool` fields, undeclared keys and an explicitly null value keep YAML's value.",
