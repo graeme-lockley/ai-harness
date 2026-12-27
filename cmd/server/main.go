@@ -297,6 +297,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 			Log:        log,
 			CLIDir:     executableDir(d.executable),
 		})
+		reg.SetBoardLifecycle(boardLifecycle{state: boardState, sessions: sessionSvc})
 		snap.SetSessions(sessionSvc)
 		executor.SetAgents(agentHub)
 		executor.SetMirror(reg)
