@@ -453,7 +453,9 @@ describe("project panel wiring", () => {
   });
 
   test("the board renders cards inside #board-canvas while #board stays the scroll container", () => {
-    expect($("board").querySelector(":scope > #board-canvas")).not.toBeNull();
+    expect($("board").querySelector(":scope > #board-sizer")).not.toBeNull();
+    expect($("board-sizer").querySelector(":scope > #board-canvas")).not.toBeNull();
+    expect($("board").querySelector(":scope > #board-canvas")).toBeNull();
     expect($("board-canvas").querySelectorAll(".card").length).toBe(1);
     expect($("board-canvas").querySelector(`.card[data-id="${ID}"]`)).toBeNull();
     expect($("board").querySelector(":scope > .card")).toBeNull();
@@ -2729,6 +2731,51 @@ describe("board navigator wiring", () => {
     await settle();
   });
 
+  test("board sizer wraps the canvas and takes the zoomed canvas size", async () => {
+    expect($("board").querySelector(":scope > #board-sizer")).not.toBeNull();
+    expect($("board-sizer").querySelector(":scope > #board-canvas")).not.toBeNull();
+    const board = $("board");
+    const canvas = $("board-canvas");
+    setZoomRecord({ zoom: 1.25 });
+    Object.defineProperty(board, "scrollWidth", { value: 4000, configurable: true });
+    Object.defineProperty(board, "scrollHeight", { value: 3000, configurable: true });
+    Object.defineProperty(board, "clientWidth", { value: 300, configurable: true });
+    Object.defineProperty(board, "clientHeight", { value: 200, configurable: true });
+    Object.defineProperty(canvas, "offsetWidth", { value: 800, configurable: true });
+    Object.defineProperty(canvas, "offsetHeight", { value: 400, configurable: true });
+    await reselect();
+    const sizer = $("board-sizer") as HTMLElement;
+    expect(sizer.style.width).toBe("1000px");
+    expect(sizer.style.height).toBe("500px");
+    ($("zoom").querySelector('button[data-zoom="reset"]') as HTMLElement).click();
+    await settle();
+    expect(sizer.style.width).toBe("800px");
+    expect(sizer.style.height).toBe("400px");
+  });
+
+  test("board scroll clamps to the laid-out board after the canvas shrinks", async () => {
+    const fake = fakeResizeObservers();
+    try {
+      setZoomRecord({ zoom: 1 });
+      measure(2000, 1200, 300, 200);
+      await reselect();
+      const board = $("board") as HTMLElement;
+      board.scrollLeft = 1500;
+      board.scrollTop = 900;
+      const observer = fake.instances[fake.instances.length - 1];
+      expect(observer).toBeDefined();
+      measure(1000, 600, 300, 200);
+      observer.cb([]);
+      await settle();
+      expect(board.scrollLeft).toBe(700);
+      expect(board.scrollTop).toBe(400);
+    } finally {
+      fake.restore();
+      setZoomRecord({ zoom: 1 });
+      await reselect();
+    }
+  });
+
   test("the navigator hides when the whole board fits and returns when it overflows", async () => {
     measure(1000, 500, 300, 200);
     window.dispatchEvent(new Event("resize"));
@@ -3138,6 +3185,26 @@ describe("Report view wiring", () => {
       await settle();
     }
   };
+  const stubBoardExtent = () => {
+    const board = $("board");
+    const canvas = $("board-canvas");
+    const restore: Array<() => void> = [];
+    const put = (el: Element, key: string, value: number) => {
+      const saved = Object.getOwnPropertyDescriptor(el, key);
+      Object.defineProperty(el, key, { value, configurable: true });
+      restore.push(() => {
+        if (saved) Object.defineProperty(el, key, saved);
+        else delete (el as any)[key];
+      });
+    };
+    put(board, "clientWidth", 300);
+    put(board, "clientHeight", 200);
+    put(canvas, "offsetWidth", 2000);
+    put(canvas, "offsetHeight", 1600);
+    return () => {
+      for (const fn of restore.reverse()) fn();
+    };
+  };
   const cyclePayloadBody = (url: URL, deliveryHours: number, ids = ["c0", "c1", "c2", "c3", "c4"]) => {
     const from = Date.parse(url.searchParams.get("from")!);
     const iso = (ms: number) => new Date(ms).toISOString();
@@ -3289,62 +3356,72 @@ describe("Report view wiring", () => {
   });
 
   test("Back to board and Escape restore saved scroll and zoom", async () => {
-    localStorage.setItem(`harness:zoom:${PROJECT}`, JSON.stringify({ zoom: 1.25 }));
-    await resetReport();
-    await showBoard();
-    expect($("board").hidden).toBe(false);
-    expect($("board").style.getPropertyValue("--board-zoom")).toBe("1.25");
-    $("board").scrollLeft = 140;
-    $("board").scrollTop = 320;
-    await openReport();
-    expect($("board").hidden).toBe(true);
-    backButton().click();
-    await settle();
-    expect($("board").hidden).toBe(false);
-    expect($("report-view").hidden).toBe(true);
-    expect($("zoom").hidden).toBe(false);
-    expect($("board").scrollLeft).toBe(140);
-    expect($("board").scrollTop).toBe(320);
-    expect($("board").style.getPropertyValue("--board-zoom")).toBe("1.25");
-    $("board").scrollLeft = 55;
-    $("board").scrollTop = 66;
-    await openReport();
-    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
-    await settle();
-    expect($("board").hidden).toBe(false);
-    expect($("report-view").hidden).toBe(true);
-    expect($("board").scrollLeft).toBe(55);
-    expect($("board").scrollTop).toBe(66);
-    expect($("board").style.getPropertyValue("--board-zoom")).toBe("1.25");
-    expect(JSON.parse(localStorage.getItem(`harness:view:${PROJECT}`) || "null")).toEqual({
-      mode: "board",
-      scroll: { left: 55, top: 66 },
-    });
+    const restore = stubBoardExtent();
+    try {
+      localStorage.setItem(`harness:zoom:${PROJECT}`, JSON.stringify({ zoom: 1.25 }));
+      await resetReport();
+      await showBoard();
+      expect($("board").hidden).toBe(false);
+      expect($("board").style.getPropertyValue("--board-zoom")).toBe("1.25");
+      $("board").scrollLeft = 140;
+      $("board").scrollTop = 320;
+      await openReport();
+      expect($("board").hidden).toBe(true);
+      backButton().click();
+      await settle();
+      expect($("board").hidden).toBe(false);
+      expect($("report-view").hidden).toBe(true);
+      expect($("zoom").hidden).toBe(false);
+      expect($("board").scrollLeft).toBe(140);
+      expect($("board").scrollTop).toBe(320);
+      expect($("board").style.getPropertyValue("--board-zoom")).toBe("1.25");
+      $("board").scrollLeft = 55;
+      $("board").scrollTop = 66;
+      await openReport();
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      await settle();
+      expect($("board").hidden).toBe(false);
+      expect($("report-view").hidden).toBe(true);
+      expect($("board").scrollLeft).toBe(55);
+      expect($("board").scrollTop).toBe(66);
+      expect($("board").style.getPropertyValue("--board-zoom")).toBe("1.25");
+      expect(JSON.parse(localStorage.getItem(`harness:view:${PROJECT}`) || "null")).toEqual({
+        mode: "board",
+        scroll: { left: 55, top: 66 },
+      });
+    } finally {
+      restore();
+    }
   });
 
   test("reloading in report view restores board scroll on return", async () => {
-    await resetReport();
-    await showBoard();
-    localStorage.setItem(`harness:view:${PROJECT}`, JSON.stringify({ mode: "report", scroll: { left: 180, top: 420 } }));
-    localStorage.setItem(`harness:zoom:${PROJECT}`, JSON.stringify({ zoom: 1.25 }));
-    const select = $("board-select") as HTMLSelectElement;
-    select.value = "0";
-    select.dispatchEvent(new Event("change"));
-    await settle();
-    expect($("report-view").hidden).toBe(false);
-    expect($("board").hidden).toBe(true);
-    expect($("report-view").querySelector(".report-body")).not.toBeNull();
-    backButton().click();
-    await settle();
-    expect($("board").hidden).toBe(false);
-    expect($("report-view").hidden).toBe(true);
-    expect($("board").scrollLeft).toBe(180);
-    expect($("board").scrollTop).toBe(420);
-    expect($("board").style.getPropertyValue("--board-zoom")).toBe("1.25");
-    expect(JSON.parse(localStorage.getItem(`harness:view:${PROJECT}`) || "null")).toEqual({
-      mode: "board",
-      scroll: { left: 180, top: 420 },
-    });
+    const restore = stubBoardExtent();
+    try {
+      await resetReport();
+      await showBoard();
+      localStorage.setItem(`harness:view:${PROJECT}`, JSON.stringify({ mode: "report", scroll: { left: 180, top: 420 } }));
+      localStorage.setItem(`harness:zoom:${PROJECT}`, JSON.stringify({ zoom: 1.25 }));
+      const select = $("board-select") as HTMLSelectElement;
+      select.value = "0";
+      select.dispatchEvent(new Event("change"));
+      await settle();
+      expect($("report-view").hidden).toBe(false);
+      expect($("board").hidden).toBe(true);
+      expect($("report-view").querySelector(".report-body")).not.toBeNull();
+      backButton().click();
+      await settle();
+      expect($("board").hidden).toBe(false);
+      expect($("report-view").hidden).toBe(true);
+      expect($("board").scrollLeft).toBe(180);
+      expect($("board").scrollTop).toBe(420);
+      expect($("board").style.getPropertyValue("--board-zoom")).toBe("1.25");
+      expect(JSON.parse(localStorage.getItem(`harness:view:${PROJECT}`) || "null")).toEqual({
+        mode: "board",
+        scroll: { left: 180, top: 420 },
+      });
+    } finally {
+      restore();
+    }
   });
 
   test("a saved panel active report migrates to report view", async () => {
@@ -3894,22 +3971,27 @@ describe("Report view wiring", () => {
   });
 
   test("palette Show board returns to the board with scroll and zoom restored", async () => {
-    localStorage.setItem(`harness:zoom:${PROJECT}`, JSON.stringify({ zoom: 1.25 }));
-    await resetReport();
-    await showBoard();
-    $("board").scrollLeft = 140;
-    $("board").scrollTop = 320;
-    await openReport();
-    expect($("board").hidden).toBe(true);
-    expect($("report-view").hidden).toBe(false);
-    await clickPaletteAction("board", "show-board");
-    expect($("board").hidden).toBe(false);
-    expect($("report-view").hidden).toBe(true);
-    expect($("zoom").hidden).toBe(false);
-    expect($("board").scrollLeft).toBe(140);
-    expect($("board").scrollTop).toBe(320);
-    expect($("board").style.getPropertyValue("--board-zoom")).toBe("1.25");
-    expect(JSON.parse(localStorage.getItem(`harness:view:${PROJECT}`) || "null").mode).toBe("board");
+    const restore = stubBoardExtent();
+    try {
+      localStorage.setItem(`harness:zoom:${PROJECT}`, JSON.stringify({ zoom: 1.25 }));
+      await resetReport();
+      await showBoard();
+      $("board").scrollLeft = 140;
+      $("board").scrollTop = 320;
+      await openReport();
+      expect($("board").hidden).toBe(true);
+      expect($("report-view").hidden).toBe(false);
+      await clickPaletteAction("board", "show-board");
+      expect($("board").hidden).toBe(false);
+      expect($("report-view").hidden).toBe(true);
+      expect($("zoom").hidden).toBe(false);
+      expect($("board").scrollLeft).toBe(140);
+      expect($("board").scrollTop).toBe(320);
+      expect($("board").style.getPropertyValue("--board-zoom")).toBe("1.25");
+      expect(JSON.parse(localStorage.getItem(`harness:view:${PROJECT}`) || "null").mode).toBe("board");
+    } finally {
+      restore();
+    }
   });
 
   test("opening a card or panel tab while Report is showing returns to the board", async () => {

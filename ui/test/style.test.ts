@@ -50,7 +50,7 @@ describe("report view", () => {
     expect(decl(".report-chart", "background")).toBe("var(--card)");
     expect(decl(".flow", "background")).toBe("var(--card)");
     const shell = indexHTML.slice(indexHTML.indexOf('<div id="board-shell">'), indexHTML.indexOf('<aside id="panel"'));
-    expect(shell).toContain('<main id="board"><div id="board-canvas"></div></main>');
+    expect(shell).toContain('<main id="board"><div id="board-sizer"><div id="board-canvas"></div></div></main>');
     expect(shell).toContain('id="report-view"');
     expect(shell).toContain('data-action="back-to-board"');
     expect(indexHTML).not.toContain('id="report-tab"');
@@ -413,7 +413,7 @@ describe("project panel shell", () => {
   test("the panel is a flex sibling of the board inside #app, never an overlay", () => {
     expect(indexHTML).toContain(`<div id="app">`);
     expect(indexHTML).toContain(`<div id="board-shell">`);
-    expect(indexHTML).toContain(`<main id="board"><div id="board-canvas"></div></main>`);
+    expect(indexHTML).toContain(`<main id="board"><div id="board-sizer"><div id="board-canvas"></div></div></main>`);
     expect(indexHTML).toContain(`<div id="zoom" class="zoom-ctl" role="group" aria-label="Board zoom"></div>`);
     expect(indexHTML).toContain(`<aside id="panel" hidden aria-label="Panel">`);
     expect(indexHTML).toContain(`id="panel-resize"`);
@@ -560,6 +560,7 @@ describe("board canvas and zoom control", () => {
     expect(decl("main", "display")).toBeUndefined();
     expect(decl("main", "gap")).toBeUndefined();
     expect(decl("main", "padding")).toBeUndefined();
+    expect(decl("#board-sizer", "overflow")).toBe("hidden");
     expect(decl("#board-canvas", "zoom")).toBe("var(--board-zoom)");
     expect(decl("#board-canvas", "display")).toBe("flex");
     expect(decl("#board-canvas", "gap")).toBe("12px");

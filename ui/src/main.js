@@ -30,7 +30,7 @@ import { icon } from "./icons";
 import { clampWidth, defaultPanel, loadPanel, savePanel } from "./panel";
 import { anchoredScroll, clampZoom, fitZoom, loadZoom, saveZoom, stepZoom, wheelZoom, zoomHTML } from "./zoom";
 import { defaultView, enterReport, leaveReport, loadView, saveView } from "./view";
-import { NAV_SIZE, clickScroll, defaultNavigator, dragScroll, laidOutContent, loadNavigator, navigatorSVG, navigatorShown, navigatorToggleHTML, panBy, saveNavigator, toggledNavigator, viewportRect, wholeBoardVisible } from "./navigator";
+import { NAV_SIZE, clampScroll, clickScroll, defaultNavigator, dragScroll, laidOutContent, loadNavigator, navigatorSVG, navigatorShown, navigatorToggleHTML, panBy, saveNavigator, toggledNavigator, viewportRect, wholeBoardVisible } from "./navigator";
 import { CLOSED_ID, closeTab as closeTabModel, openTab, panelTabs, reorderTabs, restoreTabs, tabKind, tabModel, tabStripHTML, tabsToIds, touchMru } from "./tabs";
 import { closedBodyHTML, closedCount, closedShellHTML } from "./closed";
 import { defaultTreeState, expandDir, toggleExpand, setChildren, setLoading, defaultChangesState, filesBodyHTML, filesShellHTML } from "./files";
@@ -275,6 +275,7 @@ async function selectBoard({ project, board }) {
   renderStrip();
   syncPanelChrome();
   applyViewMode({ restoreBoardScroll: true });
+  syncBoardExtent();
   if (isReportMode()) renderReportTab();
   connectChatSocket();
   fetchModels();
@@ -503,9 +504,25 @@ function boardContentSize() {
   });
 }
 
+function syncBoardExtent() {
+  const board = $("board");
+  const content = boardContentSize();
+  const sizer = $("board-sizer");
+  sizer.style.width = `${content.width}px`;
+  sizer.style.height = `${content.height}px`;
+  const next = clampScroll(
+    { left: board.scrollLeft, top: board.scrollTop },
+    content,
+    { width: board.clientWidth, height: board.clientHeight },
+  );
+  board.scrollLeft = next.left;
+  board.scrollTop = next.top;
+}
+
 function renderBoard() {
   $("board-canvas").innerHTML = boardHTML(state.data, { selected: state.activeTab, positions: state.positions });
   observeBoardLayout();
+  syncBoardExtent();
   paintFocus(false);
   syncCovers();
   paintThreads();
@@ -1420,6 +1437,7 @@ function applyZoom(next, point = null, persist = true) {
     scheduleThreads();
     scheduleNavigator(true);
   }
+  syncBoardExtent();
 }
 
 function zoomCommand(action) {
@@ -1601,6 +1619,7 @@ function observeBoardLayout() {
   if (boardResizeObserver) boardResizeObserver.disconnect();
   boardResizeObserver = new ResizeObserver(() => {
     if (isReportMode()) return;
+    syncBoardExtent();
     scheduleNavigator(true);
   });
   const canvas = $("board-canvas");

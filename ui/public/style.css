@@ -81,6 +81,7 @@ button:disabled { opacity: .5; cursor: default; }
 #app { flex: 1; min-height: 0; display: flex; }
 main { position: relative; flex: 1; min-width: 0; overflow: auto; --board-zoom: 1; }
 #board-shell { position: relative; flex: 1; min-width: 0; display: flex; }
+#board-sizer { overflow: hidden; }
 #board-canvas { display: flex; gap: 12px; align-items: flex-start; padding: var(--space-4); width: max-content; zoom: var(--board-zoom); }
 #navigator { position: absolute; right: var(--space-3); bottom: calc(var(--space-3) + 44px); width: 200px; height: 140px; z-index: 2; opacity: .9; background: var(--card); border: 1px solid var(--hairline); border-radius: var(--r-ctl); box-shadow: var(--shadow-raised); overflow: hidden; cursor: pointer; }
 #navigator:hover, #navigator:focus-visible { opacity: 1; }
