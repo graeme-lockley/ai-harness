@@ -2140,6 +2140,7 @@ func TestTechnicalDesignDocumentsCardFamilyAndReadOnlyShow(t *testing.T) {
 		"a card's children are derived by query over `cards.parent_id`, there is no `facts.emitted` or stored child-id list",
 		"ordinary content edits cannot change the parent",
 		"`PUT /cards/{ref}/parent` sets or clears it",
+		"refused with `stale_revision` (409) when the card has moved on or `parent_protected` (409) when the content tries to set, change or clear the parent",
 		"A `delivering` idea waits at its `children-close` `card` gate until every card whose `cards.parent_id` names it is `closed`",
 		"the coordinator closes the idea only through that gate and never closes a parent on emit",
 		"**Parent** (for any card with a parent, in every agent column: one read-only line naming the parent card id and title)",
