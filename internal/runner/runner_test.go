@@ -595,3 +595,22 @@ pi: settled (aborted)
 		t.Errorf("clip = %q", got)
 	}
 }
+
+func TestRunTransient_NoCardState(t *testing.T) {
+	h, logs := newHub(t, fake)
+	var changes atomic.Int32
+	h.SetOnStatus(func() { changes.Add(1) })
+	s, log := transientSpec(t, "ok")
+	if res, ok := h.RunTransient(context.Background(), s); !ok || res.Outcome != execute.OK {
+		t.Fatalf("RunTransient = %+v, %v", res, ok)
+	}
+	if h.Status("") != "" || h.Status(s.RunID) != "" || changes.Load() != 0 {
+		t.Fatalf("transient run changed seat status: %q changes=%d", h.Status(""), changes.Load())
+	}
+	if len(logs.records(t, "agent started")) != 0 || len(logs.records(t, "agent finished")) != 0 {
+		t.Fatalf("transient run wrote card log records: %s", logs.String())
+	}
+	if strings.Contains(log.String(), "harness: agent finished: ok") == false {
+		t.Fatalf("fixed log note missing: %q", log.String())
+	}
+}
