@@ -654,6 +654,15 @@ describe("project panel wiring", () => {
     expect(sockets.filter((p) => p === "/ws/session")).toHaveLength(1);
   });
 
+  test("the session stream connects with the active project and board", () => {
+    const ws = live.filter((s) => s.path === "/ws/session").at(-1)!;
+    const url = new URL(ws.url);
+    expect(url.pathname).toBe("/ws/session");
+    expect(url.searchParams.get("project")).toBe(PROJECT);
+    expect(url.searchParams.get("board")).toBe("build");
+    expect(ws.url).toContain("project=acme%2Ftools&board=build");
+  });
+
   test("the board renders cards inside #board-canvas while #board stays the scroll container", () => {
     expect($("board").querySelector(":scope > #board-sizer")).not.toBeNull();
     expect($("board-sizer").querySelector(":scope > #board-canvas")).not.toBeNull();
@@ -2668,6 +2677,72 @@ describe("project panel wiring", () => {
     input.dispatchEvent(new Event("input"));
     expect(localStorage.getItem(reviewKey)).toBeNull();
     await chooseBoard(PROJECT, "build");
+  });
+
+  test("switching board reconnects the session stream and resets chat state", async () => {
+    const buildKey = `harness:draft:${PROJECT}:build`;
+    const reviewKey = `harness:draft:${PROJECT}:review`;
+    const input = $("chat-input") as HTMLTextAreaElement;
+    localStorage.removeItem(buildKey);
+    localStorage.removeItem(reviewKey);
+    try {
+      await clickTab("chat");
+      await chooseBoard(PROJECT, "build");
+      const oldWs = live.filter((s) => s.path === "/ws/session").at(-1)!;
+      const oldOnMessage = oldWs.onmessage!;
+      oldWs.onopen?.();
+      const buildStatus = { project: PROJECT, live: true, busy: true, model: "reasoning", branch: "main", dirty: 2, files: [] };
+      oldWs.push({ type: "status", ts: "2026-12-24T05:00:00Z", data: buildStatus });
+      oldWs.push({ type: "entry", ts: "2026-12-24T05:00:00Z", data: { entry: { at: "2026-12-24T05:00:00Z", kind: "user", text: "build board message" } } });
+      await settle();
+      expect($("chat-transcript").textContent).toContain("build board message");
+      expect($("chat-branch").textContent).toBe("main");
+      expect($("chat-dirty").textContent).toBe("+2 dirty");
+
+      await clickTab("files");
+      oldWs.push({ type: "status", ts: "2026-12-24T05:00:01Z", data: buildStatus });
+      await settle();
+      expect(document.querySelector('#tabstrip .tab-item[data-id="chat"]')!.classList.contains("cue-working")).toBe(true);
+      (document.querySelector('#files-tab .tree-node[data-path="go.mod"]') as HTMLElement).click();
+      await settle();
+      expect(selected()).toEqual(["go.mod"]);
+      localStorage.setItem(reviewKey, "review draft");
+
+      await chooseBoard(PROJECT, "review");
+      const newWs = live.filter((s) => s.path === "/ws/session").at(-1)!;
+      expect(oldWs.closed).toBe(true);
+      expect(newWs).not.toBe(oldWs);
+      const newUrl = new URL(newWs.url);
+      expect(newUrl.searchParams.get("project")).toBe(PROJECT);
+      expect(newUrl.searchParams.get("board")).toBe("review");
+      expect(input.value).toBe("review draft");
+      expect(tabIdsInStrip()).not.toContain("go.mod");
+      expect($("chat-transcript").textContent).toBe("");
+      expect($("chat-branch").textContent).toBe("");
+      expect($("chat-branch").hidden).toBe(true);
+      expect($("chat-dirty").textContent).toBe("");
+      expect(document.querySelector('#tabstrip .tab-item[data-id="chat"]')!.classList.contains("cue-working")).toBe(false);
+
+      oldOnMessage({ data: JSON.stringify({ type: "entry", ts: "2026-12-24T05:00:02Z", data: { entry: { at: "2026-12-24T05:00:02Z", kind: "user", text: "stale build message" } } }) });
+      oldOnMessage({ data: JSON.stringify({ type: "status", ts: "2026-12-24T05:00:02Z", data: { ...buildStatus, branch: "stale-branch" } }) });
+      await settle();
+      expect($("chat-transcript").textContent).not.toContain("stale build message");
+      expect($("chat-branch").textContent).toBe("");
+
+      newWs.onopen?.();
+      newWs.push({ type: "status", ts: "2026-12-24T05:00:03Z", data: { project: PROJECT, live: true, busy: false, model: "reasoning", branch: "review-branch", dirty: 0, files: [] } });
+      newWs.push({ type: "entry", ts: "2026-12-24T05:00:03Z", data: { entry: { at: "2026-12-24T05:00:03Z", kind: "user", text: "review board message" } } });
+      await settle();
+      expect($("chat-transcript").textContent).toContain("review board message");
+      expect($("chat-transcript").textContent).not.toContain("build board message");
+      expect($("chat-branch").textContent).toBe("review-branch");
+      expect($("chat-dirty").textContent).toBe("clean");
+    } finally {
+      localStorage.removeItem(buildKey);
+      localStorage.removeItem(reviewKey);
+      await chooseBoard(PROJECT, "build");
+      await clickTab("chat");
+    }
   });
 });
 

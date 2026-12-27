@@ -397,6 +397,9 @@ async function selectBoard({ project, board }) {
   state.fileTabs = new Map();
   state.treeState = defaultTreeState();
   state.changesState = defaultChangesState();
+  state.sessionStatus = { live: false, model: "", branch: "", porcelain: [] };
+  state.sessionTouches = [];
+  resetChatState();
   state.activeEditors.clear();
   state.closedQuery = "";
   state.closedPositions = new Map();
@@ -4174,20 +4177,49 @@ function setChatConn(ok, why = "") {
   }
 }
 
+function resetChatState() {
+  state.chat.entries = [];
+  state.chat.toolEls = new Map();
+  state.chat.turnEls = [];
+  state.chat.folds = new Map();
+  state.chat.status = null;
+  state.chat.cue = null;
+  const transcript = $("chat-transcript");
+  if (transcript) transcript.innerHTML = "";
+  const branchEl = $("chat-branch");
+  if (branchEl) {
+    branchEl.textContent = "";
+    branchEl.hidden = true;
+  }
+  const dirtyEl = $("chat-dirty");
+  if (dirtyEl) dirtyEl.textContent = "";
+  const ctxEl = $("chat-context");
+  if (ctxEl) {
+    ctxEl.textContent = "";
+    ctxEl.hidden = true;
+  }
+  paintSessionSeat();
+}
+
 function connectChatSocket() {
   clearTimeout(state.chat.reconnectTimer);
   if (state.chat.ws) {
-    state.chat.ws.onclose = null;
-    state.chat.ws.close();
+    const old = state.chat.ws;
+    old.onopen = null;
+    old.onmessage = null;
+    old.onclose = null;
+    old.close();
     state.chat.ws = null;
   }
-  if (!state.project || state.restarting) return;
+  if (!state.project || !state.board || state.restarting) return;
 
-  const url = wsURL(`/ws/session?project=${encodeURIComponent(state.project)}`);
+  const query = new URLSearchParams({ project: state.project, board: state.board }).toString();
+  const url = wsURL(`/ws/session?${query}`);
   const ws = new WebSocket(url);
   state.chat.ws = ws;
 
   ws.onopen = () => {
+    if (state.chat.ws !== ws) return;
     // Every connect replays the bounded transcript, so start the view empty.
     state.chat.entries = [];
     state.chat.toolEls.clear();
@@ -4198,6 +4230,7 @@ function connectChatSocket() {
   };
 
   ws.onmessage = (ev) => {
+    if (state.chat.ws !== ws) return;
     let msg;
     try {
       msg = JSON.parse(ev.data);
@@ -4214,7 +4247,8 @@ function connectChatSocket() {
   };
 
   ws.onclose = () => {
-    if (state.chat.ws === ws) state.chat.ws = null;
+    if (state.chat.ws !== ws) return;
+    state.chat.ws = null;
     if (state.restarting) return;
     setChatConn(false, "session socket closed; reconnecting");
     state.chat.reconnectTimer = setTimeout(connectChatSocket, 2000);
