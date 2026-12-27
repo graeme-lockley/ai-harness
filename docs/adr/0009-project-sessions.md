@@ -13,14 +13,14 @@ may do anything the operator can, including mutating the board through the API a
 
 Board agents (Pi allocated to a card) are one-shot, card-scoped, and must not see the
 board (Conceptual invariant 5). The operator also needs a Cursor-like conversation
-*with the project*: a checked-out workspace, a Pi they talk to, files they can view
+*with a served board*: a checked-out workspace, a Pi they talk to, files they can view
 and edit, and the ability to create cards, run maintenance, and change `main` the way
 they would in this chat.
 
 A project serves more than one board (for example `build` and `ideation`), and boards have
-independent flows, definitions and cards. One conversation per project would mix those contexts,
-and one session workspace would let work for one board collide with another. The conversation
-must belong to a named `(project, board)` while still not being a card.
+independent flows, definitions and cards. A single conversation shared by every board would mix
+those contexts, and one shared workspace would let work for one board collide with another. The
+conversation must belong to a named `(project, board)` while still not being a card.
 
 That conversation is not a card. Putting it on a board would consume WIP and an
 agent slot, freshen-destroy uncommitted work on every start
@@ -80,9 +80,9 @@ tree.
   invariant 5 would have to die for every agent.
 - **One session per server** — simpler capacity. Rejected: the operator asked for
   a conversation *in the context of a project and board*.
-- **One session per project** — simpler identity and one workspace. Rejected: a project serves
-  multiple independent boards; one conversation would mix board contexts and one workspace
-  would collide across boards. The operator works on a named board.
+- **One session shared by every board of a project** — simpler identity and one workspace.
+  Rejected: a project serves multiple independent boards; one conversation would mix board
+  contexts and one workspace would collide across boards. The operator works on a named board.
 - **Count the session against N** — honest about CPU. Rejected: a long chat would
   starve the board; each board session is a different kind of seat.
 - **Pooled / ephemeral workspace** — cheaper disk. Rejected: the operator's

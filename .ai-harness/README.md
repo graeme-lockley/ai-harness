@@ -25,8 +25,10 @@ mapped in `$SYSTEM_HOME/server.yaml` (this host: `litellm/reasoning`, `litellm/f
 
 Each served board has its own session: the operator's interactive Pi with a persistent
 workspace at `workspaces/<project>/session/<board>/` (board id one path component) and its
-conversation under `runs/<project>/session/<board>/`. Its prompt lives at
-`.ai-harness/prompts/session.md` with the longer how-to in `.pi/skills/harness-session/`. The
+conversation under `runs/<project>/session/<board>/`, on its own session seat beside the board's
+N agent slots. `/new` affects only that board's conversation and `/reset [branch]` only that
+board's workspace. Its prompt lives at `.ai-harness/prompts/session.md` with the longer how-to
+in `.pi/skills/harness-session/`. The
 agent works on the named board through `$HARNESS_PROJECT` and `$HARNESS_BOARD` (`--project` and
 `--board` defaults); outside a session a board must be named explicitly.
 

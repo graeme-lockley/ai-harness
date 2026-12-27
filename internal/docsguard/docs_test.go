@@ -1733,6 +1733,173 @@ func TestSessionPromptAndSkillCiteOnlyShippedCommands(t *testing.T) {
 	}
 }
 
+func TestBoardScopedSessionDocs(t *testing.T) {
+	norm := func(rel string) string {
+		return strings.Join(strings.Fields(read(t, rel)), " ")
+	}
+	const adr = "docs/adr/0009-project-sessions.md"
+	assertContains(t, adr,
+		"# Board sessions: one interactive Pi per board",
+		"**Status:** accepted",
+	)
+	adrText := norm(adr)
+	for _, needle := range []string{
+		"A session is keyed by `(project, board)`",
+		"**One session per board.**",
+		"**Identity is explicit.**",
+		"Every session operation and stream names both the served project and the served board.",
+		"No endpoint guesses a board",
+		"`board_gone`",
+		"`project_removed`",
+		"**Dedicated seat per board.**",
+		"**Persistent board-session workspace.**",
+		"`workspaces/<project>/session/<board>/`",
+		"`runs/<project>/session/<board>/`",
+		"The board id is one path component: `.`, `..` or a path separator is refused and never joined.",
+		"`$HARNESS_PROJECT` and `$HARNESS_BOARD`",
+		"**`/reset` [branch] always pulls, only that board.**",
+		"**`/new` discards only that board's conversation.**",
+		"switching boards switches the session subscription after the unsaved-edit guard",
+	} {
+		if !strings.Contains(adrText, needle) {
+			t.Errorf("%s: missing %q", adr, needle)
+		}
+	}
+	assertContains(t, "docs/README.md",
+		"| [0009](adr/0009-project-sessions.md) | Board sessions: one interactive Pi per board (dedicated seat, persistent workspace) |",
+	)
+
+	checks := map[string][]string{
+		"docs/conceptual-design.md": {
+			"One session per board.",
+			"`(project, board)`",
+			"`workspaces/<project>/session/<board>/`",
+			"`runs/<project>/session/<board>/`",
+			"`$HARNESS_PROJECT`",
+			"`$HARNESS_BOARD`",
+			"`--board`",
+			"`/new` discards only that board's conversation",
+			"`/reset`",
+			"`board_gone`",
+			"one session Pi beside N",
+		},
+		"docs/architecture.md": {
+			"`(project, board)`",
+			"`workspaces/<project>/session/<board>/`",
+			"`runs/<project>/session/<board>/`",
+			"`$HARNESS_PROJECT`",
+			"`$HARNESS_BOARD`",
+			"`/new`",
+			"`/reset`",
+			"session seat",
+			"`board_gone`",
+		},
+		"docs/technical-design.md": {
+			"`(project, board)`",
+			"`$SYSTEM_HOME/workspaces/<owner>/<repo>/session/<board>`",
+			"`runs/<owner>/<repo>/session/<board>/",
+			"`GET /session?project=&board=`",
+			"`GET /ws/session?project=&board=`",
+			"missing or blank either is 400 `invalid_request`",
+			"404 `unknown_project`",
+			"404 `unknown_board`",
+			"409 `project_removed`",
+			"1008 `board_gone`",
+			"no endpoint guesses a board",
+			"`$HARNESS_PROJECT`",
+			"`$HARNESS_BOARD`",
+			"--board <id>",
+		},
+		"docs/ui-ux.md": {
+			"The session seat, Chat tab, Files tree and file operations follow the selected board",
+			"`project=<owner/repo>` and `board=<id>`",
+			"`/ws/session?project=<owner/repo>&board=<id>`",
+			"after the unsaved-edit guard",
+			"Panel layout and card tabs stay per project",
+			"Chat drafts and file edit buffers are scoped to `(project, board)` so no draft leaks",
+			"**Stop the harness, pull, rebuild and start it again? Running cards and board sessions will be interrupted.**",
+		},
+		"docs/agents.md": {
+			"`(project, board)`",
+			"`workspaces/<project>/session/<board>/`",
+			"`runs/<project>/session/<board>/`",
+			"session seat",
+			"`/new` discards only that board's conversation",
+			"`/reset [branch]` resets only that board's workspace",
+			"`$HARNESS_PROJECT`",
+			"`$HARNESS_BOARD`",
+			"outside a session a board must be named explicitly and no endpoint guesses one",
+		},
+		".ai-harness/README.md": {
+			"`workspaces/<project>/session/<board>/`",
+			"`runs/<project>/session/<board>/`",
+			"session seat",
+			"`/new` affects only that board's conversation",
+			"`/reset [branch]` only that board's workspace",
+			"`$HARNESS_PROJECT`",
+			"`$HARNESS_BOARD`",
+			"outside a session a board must be named explicitly",
+		},
+		".ai-harness/prompts/session.md": {
+			"board named by `$HARNESS_BOARD` in the project named by `$HARNESS_PROJECT`",
+			"`workspaces/<project>/session/<board>/`",
+			"`/new` discards only this board's conversation",
+			"`/reset [branch]` discards only this board's workspace",
+			"`--project owner/repo`",
+			"`--board <id>`",
+			"Outside a session a board must be named explicitly",
+			"Never assume, read or touch another board's workspace or conversation",
+		},
+		".pi/skills/harness-session/SKILL.md": {
+			"board session agent",
+			"`(project, board)`",
+			"`workspaces/<project>/session/<board>/`",
+			"`runs/<project>/session/<board>/`",
+			"board id as one path component",
+			"`$HARNESS_PROJECT`",
+			"`$HARNESS_BOARD`",
+			"`--project` and `--board`",
+			"`/new` discards only this board's conversation",
+			"`/reset [branch]` resets only this board's workspace",
+			"Outside a session a board must be named explicitly with `--board <id>`",
+			"Never assume, read or touch another board's workspace or conversation",
+		},
+	}
+	for rel, needles := range checks {
+		text := norm(rel)
+		for _, needle := range needles {
+			if !strings.Contains(text, needle) {
+				t.Errorf("%s: missing %q", rel, needle)
+			}
+		}
+	}
+
+	changed := append([]string{
+		adr,
+		"docs/README.md",
+		"docs/adr/0013-documentation-entry-paths-and-shipped-skills.md",
+	}, func() []string {
+		var files []string
+		for rel := range checks {
+			files = append(files, rel)
+		}
+		return files
+	}()...)
+	oldWording := []string{
+		"`workspaces/<project>/session/`",
+		"`runs/<project>/session/`",
+		"interactive project-session playbook",
+		"Running cards and the project session will be interrupted",
+		"The project session is",
+		"belongs to the project session",
+		"One conversation per project",
+		"One session per project",
+	}
+	for _, rel := range changed {
+		assertAbsent(t, rel, oldWording...)
+	}
+}
+
 func TestTechnicalDesignCardTextFieldsAndDependencies(t *testing.T) {
 	assertContains(t, "docs/technical-design.md",
 		"`string`, `url`, `enum` and `list` fields take their YAML scalar text as written (so `depends_on: [18360400]` stores `\"18360400\"`, not a number); `bool` fields, undeclared keys and an explicitly null value keep YAML's value.",

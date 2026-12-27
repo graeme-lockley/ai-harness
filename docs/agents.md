@@ -30,7 +30,9 @@ Each served board has its own session: one interactive Pi conversation keyed by
 `(project, board)`, in that board's persistent session workspace,
 `workspaces/<project>/session/<board>/`, with its conversation under
 `runs/<project>/session/<board>/`. The board id is one path component (`.`, `..` or a path
-separator is refused). It is not a board agent and is not bound to a card. The operator's prompt
+separator is refused). It has its own session seat beside the board's N agent slots, and
+`/new` discards only that board's conversation while `/reset [branch]` resets only that
+board's workspace. It is not a board agent and is not bound to a card. The operator's prompt
 lives at `.ai-harness/prompts/session.md`; the longer how-to is
 `.pi/skills/harness-session/SKILL.md`. A board session agent works on the named board using
 `$HARNESS_PROJECT` and `$HARNESS_BOARD`, which the CLI takes as the defaults for `--project` and

@@ -324,8 +324,9 @@ Ongoing channels. Used for:
 - **Agents stream** — which slots are live, which card each holds, liveness from the runner event
   stream (relayed, not invented by a timer alone).
 - **Log follow** — run log and gate evidence as bytes/events append (`logs -f`).
-- **Board session stream** — transcript entries as that board's session agent works; board
-  session status (live, model, branch, dirty) as it changes.
+- **Board session stream** — named by `(project, board)`: transcript entries as that board's
+  session agent works, and board session status (live, model, branch, dirty) as it changes. A
+  board that stops being served closes its stream with `board_gone`.
 
 Async does not replace sync commands. A UI that “clicks answer” still uses sync `answer`; the
 board stream then shows the effect.
@@ -375,7 +376,7 @@ file is gitignored. `land` merges **product** code only.
 | Actor | Responsibility |
 |---|---|
 | Board agent (card workspace) | Prepares product work on the card branch, and/or opens a PR, and/or pushes — according to the project’s `integration` mode and the column’s actions. Always in the card workspace. |
-| Session agent (board session workspace) | The operator's interactive Pi for that board: any branch, commit, push (including `main`), and every harness API command the operator can. Always in that board's session workspace. |
+| Session agent (board session workspace) | The operator's interactive Pi for that `(project, board)`: any branch, commit, push (including `main`), and every harness API command the operator can. Always in that board's session workspace, with `$HARNESS_PROJECT` and `$HARNESS_BOARD` naming the session. |
 | Coordinator | Runs `land` in the **card workspace** when integration is `branch`; pulls `repos/<project>/` after product arrives on the remote and before each pass that has work to dispatch; decides completion from **on-`main` evidence** read from that mirror (and forge metadata when a fact points there). |
 | Harness | Does **not** serialize agents behind a global lock on `main`. Does **not** use `repos/<project>/` as a land working tree. |
 
