@@ -1596,11 +1596,13 @@ The workspace skills are the directories under `.pi/skills`: `harness-gates`,
 `harness-planning`, `harness-session` and `ideation`. The harness also ships six
 harness-generic skills embedded under `internal/skills` (`conventional-commits`, `deep-modules`,
 `go-coverage`, `harness`, `incremental-commits` and `spec-spine`), reconciled into
-`$SYSTEM_HOME/skills` on start. Board runs pass `--approve` and `--no-skills` with one explicit
-`--skill .pi/skills/<name>` per workspace skill directory in name order, so Pi does not
-auto-discover global skills; `harness-session` is denied to board runs because it is the
-operator's interactive project-session playbook. Session agents discover `harness-session` and
-every other workspace skill. Column prompts are self-contained and carry their own rules; they
+`$SYSTEM_HOME/skills` on start. Board runs pass `--approve` and `--no-skills`, then deployed
+`--skill $SYSTEM_HOME/skills/<name>` entries in name order ahead of workspace
+`--skill .pi/skills/<name>` entries in name order, so Pi does not auto-discover global skills;
+workspace copies win name clashes with deployed skills, and `harness-session` is denied to board
+runs because it is the operator's interactive project-session playbook. An explicit `skills`
+list replaces both deployed and workspace discovery. Session agents discover `harness-session`
+and every other workspace skill. Column prompts are self-contained and carry their own rules; they
 do not tell an agent to read a skill file as a startup step. The exact inventory and entry paths
 are in [agents.md](agents.md), locked by
 [ADR-0013](adr/0013-documentation-entry-paths-and-shipped-skills.md).

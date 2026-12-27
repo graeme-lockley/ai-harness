@@ -60,29 +60,31 @@ The server spawns `bin/harness-runner` in the workspace and dials back over the 
 with:
 
 ```
-pi --mode rpc --no-session --approve --no-skills [--skill .pi/skills/<name> ...] [--model provider/id]
+pi --mode rpc --no-session --approve --no-skills [--skill $SYSTEM_HOME/skills/<name> ...] [--skill .pi/skills/<name> ...] [--model provider/id]
 ```
 
 - `--approve` trusts the workspace's `.pi/skills/` and `AGENTS.md`.
 - `--no-skills` suppresses Pi's auto-discovered global skill locations such as
   `~/.agents/skills` and `~/.pi/agent/skills`; `HOME` is still inherited for auth, models and
   settings.
-- The runner passes each directory under the workspace's `.pi/skills` explicitly with
-  `--skill .pi/skills/<name>` in name order, except `harness-session`, which is denied to board
-  runs and belongs to the project session.
+- The runner passes deployed skill directories from `$SYSTEM_HOME/skills` first with
+  `--skill <path>` in payload order, skipping `harness-session`, duplicate names and names
+  shadowed by a workspace skill (workspace copies win name clashes), then each directory under
+  the workspace's `.pi/skills` explicitly with `--skill .pi/skills/<name>` in name order, except
+  `harness-session`, which is denied to board runs and belongs to the project session.
 
 The `harness-session` exception keeps the operator's interactive playbook out of card work:
 board agents execute one card under their column prompt, while the session agent assists the
-operator across the project. An explicit skill list passed on the wire replaces workspace skill
-discovery; when no explicit skills are sent, the runner discovers the workspace directories as
-above.
+operator across the project. An explicit skill list passed on the wire replaces both deployed
+and workspace discovery; when no explicit skills are sent, the runner passes the deployed and
+workspace skills as above.
 
 ## Prompt ownership
 
 Column prompts under `.ai-harness/prompts/` are self-contained: each carries the rules its
 column's agent needs, and column prompts carry their own rules and do not tell an agent to read a
 skill file as a startup step. The harness appends card requirements, evidence and the harness
-contract to the prompt and passes the workspace skills explicitly. `.pi/skills/` stays the
+contract to the prompt and passes the deployed and workspace skills explicitly. `.pi/skills/` stays the
 session and human reference: the workspace skills document conventions and reusable procedures,
 they are not an extra mandatory startup step for board agents. When changing a prompt or skill,
 keep the matching docsguard pins in step with the text.
@@ -92,8 +94,10 @@ keep the matching docsguard pins in step with the text.
 The harness ships six harness-generic skills embedded under `internal/skills`; the server
 reconciles them into `$SYSTEM_HOME/skills` on start. This repository keeps four repo-only skills
 in `.pi/skills`: `harness-gates`, `harness-planning`, `harness-session` and `ideation`. Session
-agents discover `harness-session` and every other workspace skill; board agents receive every
-directory except `harness-session` through the explicit `--skill .pi/skills/<name>` allowlist.
+agents discover `harness-session` and every other workspace skill; board agents receive the
+deployed `$SYSTEM_HOME/skills` directories ahead of workspace skill directories through the
+explicit `--skill` allowlist, both except `harness-session`, with workspace copies winning name
+clashes.
 Humans and session agents read the matching `SKILL.md`.
 
 | Skill | Location | Purpose | Loaded for |

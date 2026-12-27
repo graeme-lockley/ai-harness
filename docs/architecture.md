@@ -60,10 +60,12 @@ definition clone; `harness.yaml` selects the served boards and each `.ai-harness
 declares its own columns, actions, gates and flow. The server reads and validates those files with
 `internal/board` and hard-codes no board layout; the schema and flow rules are in
 [board-reference.md](board-reference.md). The server spawns Pi through the runner for both board
-agents and session agents, with different workspace-skill loading: board runs receive every
-workspace `.pi/skills` directory through explicit `--skill .pi/skills/<name>` arguments except
-`harness-session`, because that skill is the operator's interactive project-session playbook,
-while session agents discover `harness-session` and every other workspace skill. Column prompts
+agents and session agents, with different skill loading: board runs receive deployed
+`$SYSTEM_HOME/skills` skill directories ahead of workspace `.pi/skills` directory entries,
+both through explicit `--skill` arguments except `harness-session`, because that skill is the
+operator's interactive project-session playbook, and workspace copies win name clashes with
+deployed skills; an explicit `skills` list replaces both, while session agents discover
+`harness-session` and every other workspace skill. Column prompts
 carry their own rules. The human, session and board-agent paths and the exact shipped-skill
 inventory are in [agents.md](agents.md), recorded by
 [ADR-0013](adr/0013-documentation-entry-paths-and-shipped-skills.md).

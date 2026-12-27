@@ -19,10 +19,12 @@ so a reference that copied the shipped delivery or ideation board would misstate
 The workspace skills are the directories under `.pi/skills`; the harness ships six
 harness-generic skills embedded under `internal/skills` and reconciles them into
 `$SYSTEM_HOME/skills` on server start (Technical design). Board runs pass `--approve` and
-`--no-skills` with one explicit `--skill .pi/skills/<name>` per workspace skill, denying
-`harness-session` to board agents because it teaches the operator's project-session role.
-Session agents discover every workspace skill, including `harness-session`. Column prompts are
-self-contained and do not tell an agent to read a skill file as a startup step.
+`--no-skills` with deployed `--skill $SYSTEM_HOME/skills/<name>` entries ahead of workspace
+`--skill .pi/skills/<name>` entries, denying `harness-session` to board agents because it
+teaches the operator's project-session role; workspace copies win name clashes with deployed
+skills, and an explicit `skills` list replaces both. Session agents discover every workspace
+skill, including `harness-session`. Column prompts are self-contained and do not tell an agent
+to read a skill file as a startup step.
 
 ## Decision
 
@@ -34,9 +36,11 @@ self-contained and do not tell an agent to read a skill file as a startup step.
 - **The skill inventory follows the workspace and the embedded shipped set.** `docs/agents.md`
   lists the workspace `.pi/skills` directories and the six harness-generic skills embedded under
   `internal/skills` (deployed to `$SYSTEM_HOME/skills`), and explains that board agents receive
-  every workspace skill through explicit `--skill .pi/skills/<name>` arguments except
-  `harness-session`, while session agents discover `harness-session` and the rest. The runner
-  passes `--approve` and `--no-skills` so Pi does not auto-discover global skills.
+  deployed `$SYSTEM_HOME/skills` directories ahead of workspace skills through explicit
+  `--skill` arguments, both except `harness-session`, with workspace copies winning name clashes
+  and explicit `skills` replacing both, while session agents discover `harness-session` and the
+  rest. The runner passes `--approve` and `--no-skills` so Pi does not auto-discover global
+  skills.
 - **Boards are documented from the parser and flow layer.** `docs/board-reference.md` covers
   `.ai-harness/harness.yaml`, `.ai-harness/boards/<id>.board.yaml`, every parsed board, column,
   action, gate, publish, rework, escalation and requirement field, the defaults, validation

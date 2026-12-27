@@ -1270,7 +1270,9 @@ func TestConceptualDescribesShippedSkills(t *testing.T) {
 		"The workspace skills are the directories under `.pi/skills`",
 		"`harness-gates`, `harness-planning`, `harness-session` and `ideation`",
 		"`conventional-commits`, `deep-modules`, `go-coverage`, `harness`, `incremental-commits` and `spec-spine`",
-		"Board runs pass `--approve` and `--no-skills` with one explicit `--skill .pi/skills/<name>` per workspace skill directory in name order",
+		"Board runs pass `--approve` and `--no-skills`, then deployed `--skill $SYSTEM_HOME/skills/<name>` entries in name order ahead of workspace `--skill .pi/skills/<name>` entries in name order",
+		"workspace copies win name clashes with deployed skills",
+		"An explicit `skills` list replaces both deployed and workspace discovery",
 		"`harness-session` is denied to board runs because it is the operator's interactive project-session playbook",
 		"Session agents discover `harness-session` and every other workspace skill",
 		"Column prompts are self-contained and carry their own rules",
@@ -1296,7 +1298,8 @@ func TestArchitectureDescribesEntryPathsAndConfigurableBoards(t *testing.T) {
 	for _, needle := range []string{
 		"Boards are configurable project configuration loaded from `.ai-harness/`",
 		"hard-codes no board layout",
-		"board runs receive every workspace `.pi/skills` directory through explicit `--skill .pi/skills/<name>` arguments except `harness-session`",
+		"board runs receive deployed `$SYSTEM_HOME/skills` skill directories ahead of workspace `.pi/skills` directory entries, both through explicit `--skill` arguments except `harness-session`",
+		"workspace copies win name clashes with deployed skills",
 		"session agents discover `harness-session` and every other workspace skill",
 		"Column prompts carry their own rules",
 	} {
@@ -1324,6 +1327,7 @@ func TestTechnicalDesignDescribesShippedSkills(t *testing.T) {
 		"`INFO` `skills synced` with `dir`, `installed`, `updated`, `unchanged`, `removed` and `unmanaged`",
 		"`ERROR` `skills sync failed`",
 		"aborts startup with exit code 1",
+		"board runs receive the deployed directories except `harness-session` ahead of workspace skills, with workspace copies winning name clashes",
 	} {
 		if !strings.Contains(text, needle) {
 			t.Errorf("%s: missing %q", rel, needle)
@@ -3289,7 +3293,8 @@ func TestADR0013RecordsDocsEntry(t *testing.T) {
 		"Root `README.md` is an entry map",
 		"`docs/agents.md` covers the human operator, the session agent and the board agent",
 		"`docs/board-reference.md` documents the configurable board format from `internal/board`",
-		"Board runs pass `--approve` and `--no-skills` with one explicit `--skill .pi/skills/<name>` per workspace skill, denying `harness-session` to board agents",
+		"Board runs pass `--approve` and `--no-skills` with deployed `--skill $SYSTEM_HOME/skills/<name>` entries ahead of workspace `--skill .pi/skills/<name>` entries, denying `harness-session` to board agents",
+		"workspace copies win name clashes with deployed skills",
 		"Projects configure their own boards; the schema is not hard-coded",
 	} {
 		if !strings.Contains(text, needle) {
@@ -3317,7 +3322,9 @@ func TestAgentsGuideListsEntryPathsAndShippedSkills(t *testing.T) {
 		"## Shipped skills",
 		"`--approve` trusts the workspace's `.pi/skills/` and `AGENTS.md`",
 		"`--no-skills` suppresses Pi's auto-discovered global skill locations",
-		"passes each directory under the workspace's `.pi/skills` explicitly with `--skill .pi/skills/<name>` in name order, except `harness-session`, which is denied to board runs",
+		"passes deployed skill directories from `$SYSTEM_HOME/skills` first with `--skill <path>` in payload order",
+		"then each directory under the workspace's `.pi/skills` explicitly with `--skill .pi/skills/<name>` in name order, except `harness-session`, which is denied to board runs",
+		"An explicit skill list passed on the wire replaces both deployed and workspace discovery",
 		"column prompts carry their own rules and do not tell an agent to read a skill file as a startup step",
 		"Session agents discover `harness-session` and every other workspace skill",
 		"Boards, templates, prompts and gates are project configuration, not hard-coded harness behaviour",
@@ -3469,7 +3476,7 @@ func TestGuidesLinkEntryDocsAndSkills(t *testing.T) {
 	mapText := strings.Join(strings.Fields(read(t, "docs/codebase-map.md")), " ")
 	for _, needle := range []string{
 		"Column prompts under `.ai-harness/prompts` are self-contained",
-		"Board agents receive one `--skill .pi/skills/<name>` per workspace skill directory except `harness-session`",
+		"Board agents receive deployed `$SYSTEM_HOME/skills` directories ahead of one `--skill .pi/skills/<name>` per workspace skill directory, both except `harness-session`, with workspace copies winning name clashes",
 		"session agents discover `harness-session` and every other workspace skill",
 		"Keep the inventory and loading rules in `docs/agents.md` in step when adding or removing a skill",
 	} {

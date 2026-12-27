@@ -15,10 +15,12 @@ configurable project definitions live under [`.ai-harness/`](.ai-harness/README.
 Pi skills come from two places. The harness embeds the harness-generic shipped skills under
 `internal/skills` and reconciles them into `$SYSTEM_HOME/skills` on server start; this
 repository keeps its repo-only board and session skills in [`.pi/skills/`](.pi/skills/). Board
-agents load each workspace skill directory in every agent run except `harness-session`, because
-the runner passes `--approve` (which trusts the workspace's `.pi/skills/` and `AGENTS.md`) and
-`--no-skills` with one `--skill .pi/skills/<name>` per directory, so Pi no longer
-auto-discovers global ones; column prompts carry their own rules and do not tell an agent to read a skill file as a startup step.
+agents load deployed skill directories under `$SYSTEM_HOME/skills` ahead of each workspace
+skill directory in every agent run except `harness-session`, because the runner passes
+`--approve` (which trusts the workspace's `.pi/skills/` and `AGENTS.md`) and `--no-skills` with
+`--skill <deployed path>` then one `--skill .pi/skills/<name>` per directory, so Pi no longer
+auto-discovers global ones; workspace copies win name clashes with deployed skills, and an
+explicit `skills` list replaces both; column prompts carry their own rules and do not tell an agent to read a skill file as a startup step.
 Session agents discover `harness-session` and every other workspace skill; session agents and
 humans read the matching `SKILL.md`:
 

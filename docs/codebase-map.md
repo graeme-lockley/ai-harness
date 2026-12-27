@@ -194,7 +194,7 @@ Use `rg` to find a row instead of reading the whole file.
 ### Change a prompt or skill
 1. Column prompts under `.ai-harness/prompts` are self-contained: each carries the rules its
    column's agent needs, and does not tell a board agent to read a skill file at startup.
-2. Harness-generic shipped skills live under `internal/skills/skills` and are reconciled into `$SYSTEM_HOME/skills` on server start. Repo-only workspace skills live under `.pi/skills`. Board agents receive one `--skill .pi/skills/<name>` per workspace skill directory except `harness-session`; session agents discover `harness-session` and every other workspace skill. Keep the inventory and loading rules in `docs/agents.md` in step when adding or removing a skill.
+2. Harness-generic shipped skills live under `internal/skills/skills` and are reconciled into `$SYSTEM_HOME/skills` on server start. Repo-only workspace skills live under `.pi/skills`. Board agents receive deployed `$SYSTEM_HOME/skills` directories ahead of one `--skill .pi/skills/<name>` per workspace skill directory, both except `harness-session`, with workspace copies winning name clashes; session agents discover `harness-session` and every other workspace skill. Keep the inventory and loading rules in `docs/agents.md` in step when adding or removing a skill.
 3. Edit the prompt/skill, then check `internal/docsguard/docs_test.go` — it pins shared
    sentences in both the column prompt and its skill, plus templates and design docs. Add
    text, do not reword pinned sentences; if a shared sentence must change, update both files
