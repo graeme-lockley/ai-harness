@@ -170,22 +170,23 @@ type TransientSpec struct {
 
 // runCall is one runner process and its connection, shared by card runs and transient runs.
 type runCall struct {
-	hub        *Hub
-	card       bool
-	project    string
-	runID      string
-	cardID     string
-	slot       int
-	model      string
-	prompt     string
-	dir        string
-	skills     []string
-	env        []string
-	budget     time.Duration
-	eventsPath string
-	log        io.Writer
-	transcript *transcript
-	render     *renderer
+	hub            *Hub
+	card           bool
+	project        string
+	runID          string
+	cardID         string
+	slot           int
+	model          string
+	prompt         string
+	dir            string
+	skills         []string
+	deployedSkills []string
+	env            []string
+	budget         time.Duration
+	eventsPath     string
+	log            io.Writer
+	transcript     *transcript
+	render         *renderer
 }
 
 // Run runs one card agent and returns its result, or false when ctx ends or the hub closes first.
@@ -194,8 +195,9 @@ func (h *Hub) Run(ctx context.Context, spec execute.AgentSpec) (execute.AgentRes
 	h.setStatus(spec.Card, Starting)
 	defer h.setStatus(spec.Card, Stopped)
 	c := &runCall{hub: h, card: true, project: spec.Project, runID: spec.RunID, cardID: spec.Card,
-		slot: spec.Slot, model: spec.Model, prompt: spec.Prompt, dir: spec.Dir, env: spec.Env,
-		budget: spec.Budget, eventsPath: spec.Events, log: spec.Log, transcript: tr, render: newRenderer(spec.Log)}
+		slot: spec.Slot, model: spec.Model, prompt: spec.Prompt, dir: spec.Dir, deployedSkills: spec.DeployedSkills,
+		env: spec.Env, budget: spec.Budget, eventsPath: spec.Events, log: spec.Log, transcript: tr,
+		render: newRenderer(spec.Log)}
 	return c.run(ctx)
 }
 
@@ -353,10 +355,11 @@ type conversation struct {
 }
 
 type runPayload struct {
-	Prompt string   `json:"prompt"`
-	Model  string   `json:"model,omitempty"`
-	Cwd    string   `json:"cwd"`
-	Skills []string `json:"skills,omitempty"`
+	Prompt         string   `json:"prompt"`
+	Model          string   `json:"model,omitempty"`
+	Cwd            string   `json:"cwd"`
+	Skills         []string `json:"skills,omitempty"`
+	DeployedSkills []string `json:"deployed_skills,omitempty"`
 }
 
 type resultPayload struct {
@@ -399,7 +402,10 @@ func (c *conversation) run(ctx context.Context, exited <-chan struct{}) (execute
 		}
 	}()
 
-	c.send(rctx, "run", "run", runPayload{Prompt: c.call.prompt, Model: c.call.model, Cwd: c.call.dir, Skills: c.call.skills})
+	c.send(rctx, "run", "run", runPayload{
+		Prompt: c.call.prompt, Model: c.call.model, Cwd: c.call.dir,
+		Skills: c.call.skills, DeployedSkills: c.call.deployedSkills,
+	})
 	budget := time.NewTimer(c.call.budget)
 	defer budget.Stop()
 	for {

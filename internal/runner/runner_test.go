@@ -352,6 +352,9 @@ func TestRunTransient_OK(t *testing.T) {
 	if payload.Prompt != s.Prompt || payload.Model != s.Model || payload.Cwd != s.Dir || len(payload.Skills) != 1 || payload.Skills[0] != s.Skills[0] {
 		t.Errorf("transient payload = %s", raw)
 	}
+	if strings.Contains(string(raw), `"deployed_skills"`) {
+		t.Errorf("transient payload carried deployed_skills: %s", raw)
+	}
 	started := logs.records(t, "onboarding agent started")
 	if len(started) != 1 || started[0]["project"] != "acme/tools" || started[0]["run_id"] != "ob-1" || started[0]["model"] != s.Model {
 		t.Errorf("onboarding agent started = %v", started)
@@ -385,8 +388,25 @@ func TestRunTransient_CardPayloadHasNoSkills(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(raw), `"skills"`) || !strings.Contains(string(raw), `"prompt":"Do the thing."`) ||
+	if strings.Contains(string(raw), `"skills"`) || strings.Contains(string(raw), `"deployed_skills"`) ||
+		!strings.Contains(string(raw), `"prompt":"Do the thing."`) ||
 		!strings.Contains(string(raw), `"model":"litellm/deepseek-v4-flash"`) {
+		t.Errorf("card run payload = %s", raw)
+	}
+}
+
+func TestRun_CardPayloadCarriesDeployedSkills(t *testing.T) {
+	h, _ := newHub(t, fake)
+	s := spec(t, "ok")
+	s.DeployedSkills = []string{"/sys/skills/alpha"}
+	if res, ok := h.Run(context.Background(), s); !ok || res.Outcome != execute.OK {
+		t.Fatalf("result = %+v %v", res, ok)
+	}
+	raw, err := os.ReadFile(filepath.Join(s.Dir, ".harness", "run-payload.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"deployed_skills":["/sys/skills/alpha"]`) || strings.Contains(string(raw), `"skills"`) {
 		t.Errorf("card run payload = %s", raw)
 	}
 }
