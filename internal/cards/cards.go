@@ -226,8 +226,9 @@ type Ref struct {
 // Positions lists cards by position, each list in rank order.
 type Positions map[Position][]Ref
 
-// NewRequest creates a card. Project may be empty when the board id is unique. Empty Content
-// starts the body from the template.
+// NewRequest creates a card. Project may be empty when the board id is unique. Content must
+// include a non-empty title in its frontmatter; the body comes from the content, not the
+// template.
 type NewRequest struct {
 	Project  string
 	Board    string

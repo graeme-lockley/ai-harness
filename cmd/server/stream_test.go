@@ -104,7 +104,7 @@ func TestRun_BoardStream(t *testing.T) {
 
 	snap := boardSnapshot(t, r.addr)
 	c := dialStream(t, r.addr, snap.Seq)
-	id := postCard(t, r.addr, "/cards", `{"board":"build","template":"story","submit":true}`, http.StatusCreated).Id
+	id := postCard(t, r.addr, "/cards", `{"board":"build","template":"story","submit":true,"content":"---\ntitle: Card\n---\n"}`, http.StatusCreated).Id
 	started := nextBoard(t, c, func(_ boardstream.Message, b api.Board) bool { return inColumn(b, "intake", "doing", id) })
 	if started.Type != boardstream.TypeBoard || started.Seq <= snap.Seq || started.Data.Project.Name != "acme/tools" {
 		t.Fatalf("coordinator's start = %+v", started)
@@ -157,7 +157,7 @@ func TestRun_SlowSubscriberDropped(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatalf("the slow subscriber was never dropped:\n%s", r.stderr.String())
 		}
-		last = postCard(t, r.addr, "/cards", `{"board":"build","template":"story","submit":true}`, http.StatusCreated).Id
+		last = postCard(t, r.addr, "/cards", `{"board":"build","template":"story","submit":true,"content":"---\ntitle: Card\n---\n"}`, http.StatusCreated).Id
 	}
 	waitBoards(t, r.addr, func(s api.BoardsSnapshot) bool { return inColumn(s.Projects[0].Boards[0], "intake", "doing", last) })
 	if closed := byMsg(jsonRecords(t, r.stderr.String()), "stream closed"); len(closed) != 1 || closed[0]["reason"] != "slow" ||

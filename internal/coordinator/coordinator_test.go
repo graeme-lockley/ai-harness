@@ -1380,11 +1380,11 @@ columns:
 	svc.SetAgents(1)
 	svc.SetWorkspaces(cards.Workspaces{Agents: 1, Dir: t.TempDir(), RunLogs: t.TempDir()})
 
-	dep, err := svc.New(ctx, cards.NewRequest{Board: "build", Template: "story", Submit: true, Content: "---\n---\n## Scope\n\nDependency.\n"})
+	dep, err := svc.New(ctx, cards.NewRequest{Board: "build", Template: "story", Submit: true, Content: "---\ntitle: Dependency\n---\n## Scope\n\nDependency.\n"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := fmt.Sprintf("---\ndepends_on: [\"%s\"]\n---\n## Scope\n\nDependent.\n", dep.ID)
+	body := fmt.Sprintf("---\ntitle: Dependent\ndepends_on: [\"%s\"]\n---\n## Scope\n\nDependent.\n", dep.ID)
 	waiting, err := svc.New(ctx, cards.NewRequest{Board: "build", Template: "story", Submit: true, Content: body})
 	if err != nil {
 		t.Fatal(err)

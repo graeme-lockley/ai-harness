@@ -229,7 +229,7 @@ func TestRun_ReposRegisteredAndServed(t *testing.T) {
 	}
 
 	resp, err = http.Post("http://"+r.addr+"/cards", "application/json",
-		strings.NewReader(`{"project":"acme/tools","board":"build","template":"story","submit":true}`))
+		strings.NewReader(`{"project":"acme/tools","board":"build","template":"story","submit":true,"content":"---\ntitle: Card\n---\n## Scope\n\n"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -394,7 +394,7 @@ columns:
 	r := start(t, []string{"-home", t.TempDir(), "-log-format", "json", "-repos", "https://github.com/acme/tools"}, d, addrs)
 	defer r.stop(t)
 
-	newCard := `{"board":"build","template":"story","submit":true}`
+	newCard := `{"board":"build","template":"story","submit":true,"content":"---\ntitle: Card\n---\n"}`
 	a := postCard(t, r.addr, "/cards", newCard, http.StatusCreated).Id
 	b := postCard(t, r.addr, "/cards", newCard, http.StatusCreated).Id
 	answer := func(id string) api.Card {
@@ -607,7 +607,7 @@ func TestRun_CardGates(t *testing.T) {
 	r := start(t, []string{"-home", home, "-log-format", "json", "-repos", "https://github.com/acme/tools"}, d, addrs)
 	defer r.stop(t)
 
-	id := postCard(t, r.addr, "/cards", `{"board":"build","template":"story","submit":true}`, http.StatusCreated).Id
+	id := postCard(t, r.addr, "/cards", `{"board":"build","template":"story","submit":true,"content":"---\ntitle: Card\n---\n## Scope\n\n"}`, http.StatusCreated).Id
 	waitCard(t, r.addr, id, func(c api.Card) bool { return c.Awaiting == "action" })
 	postCard(t, r.addr, "/cards/"+id+"/answer", `{"outcome":"pass","note":"go"}`, http.StatusOK)
 	c := waitCard(t, r.addr, id, func(c api.Card) bool { return c.Awaiting == "action" && c.LastRun != nil })
@@ -672,7 +672,7 @@ func TestRun_RestartRequeuesInterruptedRun(t *testing.T) {
 	args := []string{"-home", home, "-log-format", "json", "-repos", "https://github.com/acme/tools"}
 	d, addrs := testDeps(remotes)
 	r := start(t, args, d, addrs)
-	id := postCard(t, r.addr, "/cards", `{"board":"build","template":"story","submit":true}`, http.StatusCreated).Id
+	id := postCard(t, r.addr, "/cards", `{"board":"build","template":"story","submit":true,"content":"---\ntitle: Card\n---\n"}`, http.StatusCreated).Id
 	waitCard(t, r.addr, id, func(c api.Card) bool { return c.Awaiting == "action" })
 	postCard(t, r.addr, "/cards/"+id+"/answer", `{"outcome":"pass","note":"go"}`, http.StatusOK)
 	run := waitCard(t, r.addr, id, func(c api.Card) bool { return c.Running == "action" }).LastRun.Id
