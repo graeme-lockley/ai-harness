@@ -25,9 +25,10 @@ mapped in `$SYSTEM_HOME/server.yaml` (this host: `litellm/reasoning`, `litellm/f
 
 Each served board has its own session keyed by `(project, board)`: the operator's interactive Pi
 on its own session seat beside the board's N agent slots, with its conversation under
-`runs/<project>/boards/<board>/session/` (Pi session state, transcript, log, events). The
-project's persistent session workspace is `workspaces/<project>/session/` (shared by its boards
-in this slice; per-board clone deferred), and legacy `runs/<project>/session/` files are
+`runs/<project>/boards/<board>/session/` (Pi session state, transcript, log, events). Session
+agents work in the project's persistent session workspace `workspaces/<project>/session/`
+(shared by its boards in this slice), the operator files API uses each board's own clone at
+`workspaces/<owner>/<repo>/session/<board>/`, and legacy `runs/<project>/session/` files are
 untouched. `/new` affects only that board's conversation; `/reset [branch]` aborts only that
 board's turn and resets the session workspace clone to `origin/<branch>` while retaining its
 files. The board id is one path component (`.`, `..` or a path separator is refused). Its prompt

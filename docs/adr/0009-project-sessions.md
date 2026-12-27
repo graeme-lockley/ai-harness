@@ -4,9 +4,10 @@ Each served board of a project has at most **one session**: an interactive Pi in
 board-session workspace**, on a **dedicated seat** that does not count against the board's agent
 pool N. A session is keyed by `(project, board)`: the operator talks to one named served board,
 and its conversation, Pi state, transcript, subscribers and lifecycle are independent of every
-other board of the same project. The persistent session clone is shared per project at
-`workspaces/<project>/session/` in this slice; the board-scoped clone path is deferred to the
-session-workspace slice. It may do anything the operator can, including mutating the board
+other board of the same project. The session agent's persistent clone is shared per project at
+`workspaces/<project>/session/` in this slice; the board-scoped session-agent clone path is
+deferred to the session-workspace slice, while the operator files API is board-keyed and uses
+each board's own clone at `workspaces/<owner>/<repo>/session/<board>/`. It may do anything the operator can, including mutating the board
 through the API and pushing `main`. Closing the UI does not end it.
 
 **Status:** accepted
@@ -35,7 +36,8 @@ tree.
 - **One session per board.** A session is keyed by `(project, board)` and there is never a
   second conversation on the same board. Two UI tabs on that board share the session and either
   may send; another board has its own independent conversation, transcript, Pi state,
-  subscribers and lifecycle (the workspace clone is shared in this slice). A project with N
+  subscribers and lifecycle (the session-agent clone is shared in this slice; the files API
+  uses each board's own session clone). A project with N
   served boards may hold N board sessions.
 - **Identity is explicit.** Every session operation and stream names both the served project
   and the served board. No endpoint guesses a board, and a board that is not served cannot be
@@ -47,11 +49,13 @@ tree.
 - **Dedicated seat per board.** Each served board's session agent is not a board agent and does
   not hold a pool slot. One Pi may be live for each served board, beside the board's N slots, and
   chatting on one board must not starve that board or another board. N and WIP are unchanged.
-- **Persistent board-session workspace.** One persistent full clone per project at
-  `workspaces/<project>/session/`, shared by its boards in this slice (the board-scoped clone
-  path is deferred to the session-workspace slice), with each board's conversation under
-  `runs/<project>/boards/<board>/session/`; it is not a pooled card workspace and is not
-  freshened on card start. Legacy `runs/<project>/session/` files are neither read nor deleted,
+- **Persistent board-session workspace.** One persistent full clone per project for
+  session-agent work at `workspaces/<project>/session/`, shared by its boards in this slice (the
+  board-scoped session-agent clone path is deferred to the session-workspace slice), with each
+  board's conversation under `runs/<project>/boards/<board>/session/`; the operator files API
+  instead uses each board's own session clone at
+  `workspaces/<owner>/<repo>/session/<board>/`. The clone is not a pooled card workspace and is
+  not freshened on card start. Legacy `runs/<project>/session/` files are neither read nor deleted,
   so a rename leaves the old board's transcript, Pi directory, logs, events and workspace files
   on disk. The board id is one path component: `.`, `..` or a path separator is refused and
   never joined. Uncommitted work survives visits, idle Pi exit, and server restart. Directory
@@ -77,10 +81,11 @@ tree.
 - **Prompt selection follows the board.** Pi's appended prompt is the first regular
   `.ai-harness/prompts/session/<board>.md` then regular `.ai-harness/prompts/session.md`,
   otherwise none; another board's prompt is never used.
-- **Files stay inside the session clone.** Tree, read, write, status and diff are confined to
-  the project's session workspace clone at `workspaces/<project>/session/` (no path traversal,
-  no symlink escape); per-board file isolation is deferred to the session-files slice. Write
-  refuses when the file has changed since the client last read it.
+- **Files stay inside the board session clone.** Tree, read, write, status and diff operate on
+  the board's own session workspace clone at `workspaces/<owner>/<repo>/session/<board>/` and
+  never share it with another board (no path traversal, no symlink escape); the legacy project
+  session directory is never moved or overwritten. Write refuses when the file has changed since
+  the client last read it.
 - **The board stays on screen.** The UI's selected board owns the session seat, Chat tab, Files
   tree and file operations; switching boards switches the session subscription after the
   unsaved-edit guard. Presentation (the right-hand project panel, tabs, full-size board with zoom
@@ -114,10 +119,11 @@ tree.
   one session per board, a dedicated seat per served board, and a persistent board-session
   workspace; the Environment contract adds `$HARNESS_BOARD` and makes `$PROJECT_HOME` the
   project's session workspace for a session agent (shared by its boards in this slice).
-- Architecture owns the persistent project session clone at `workspaces/<project>/session/` as
-  a third clone kind beside `repos/<project>/` and pooled `workspaces/<project>/ws<n>` in this
-  slice (the board-scoped clone path is deferred); each board's conversation lives under
-  `runs/<project>/boards/<board>/session/`. Isolation still forbids board
+- Architecture owns the persistent project session clone at `workspaces/<project>/session/` for
+  session-agent work and the per-board session clone at
+  `workspaces/<owner>/<repo>/session/<board>/` for the files API as additional clone kinds beside
+  `repos/<project>/` and pooled `workspaces/<project>/ws<n>` in this slice; each board's
+  conversation lives under `runs/<project>/boards/<board>/session/`. Isolation still forbids board
   agents from mutating the store; a board session uses the same client API as the operator
   (loopback, no extra credentials).
 - [ADR-0002](0002-land-in-workspace-repos-pull-only.md) and

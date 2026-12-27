@@ -201,8 +201,9 @@ fetch, discard the tree and checkout `origin/<branch>` in the project session wo
 tree untouched), **`POST /session/compact`** (ask Pi to compact its context) and
 **`PUT /session/model`** (switch to a server-defined model name, 400 `unknown_model`; returns the
 session status),
-**`GET /session/tree?project=&board=&path=`** (one directory level of the project's session
-workspace: `entries` of `name`, `path`, `kind`, `size`, `git` and `ignored`; `.git` is never
+**`GET /session/tree?project=&board=&path=`** (one directory level of the board's session
+workspace clone at `workspaces/<owner>/<repo>/session/<board>/`: `entries` of `name`, `path`,
+`kind`, `size`, `git` and `ignored`; `.git` is never
 listed and directories sort first, then names), **`GET /session/file?project=&board=&path=[&raw=1]`**
 (`path`, `size`, `version` as the SHA-256 of the bytes, `binary`, `truncated` and at most 1 MiB
 of `content`; `raw=1` streams the bytes with a sniffed content type, `nosniff`, HTML/SVG as
@@ -213,7 +214,7 @@ returning the new `version`; `base_version: ""` creates and refuses an existing 
 `.git` is 403 `forbidden_path`), **`GET /session/status?project=&board=`** (the workspace's porcelain
 `entries`: `path`, `codes`, `renamed_from`) and **`GET /session/diff?project=&board=&path=`** (the
 unified diff against `HEAD` for one path or the whole tree, untracked files diffed against
-empty, capped at 1 MiB with `truncated`). A path escaping the session clone is 403
+empty, capped at 1 MiB with `truncated`). A path escaping that board's session clone is 403
 `forbidden_path`, a missing path or wrong kind is 404 `not_found`, an unserved project is
 404 `unknown_project`, and an unserved board is 404 `unknown_board`.
 

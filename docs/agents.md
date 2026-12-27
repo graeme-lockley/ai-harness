@@ -12,9 +12,10 @@ A person builds the binaries with `./scripts/build.sh` and runs the server and w
 `./scripts/start.sh`; the script forwards arguments to `bin/harness-server`, defaults
 `HARNESS_ADDR` to `127.0.0.1:8741` and the UI port `PORT` to `8742`, and needs a prior build. The
 `bin/` directory then holds the CLI (`bin/harness`), server, Pi runner and UI. The CLI and web UI
-are ordinary API clients; the server owns the store, definition clones, card workspaces and the
-project session workspace (`workspaces/<project>/session/`, shared by its boards in this slice;
-the per-board clone is deferred to the session-workspace slice).
+are ordinary API clients; the server owns the store, definition clones, card workspaces, the
+project session workspace for session agents (`workspaces/<project>/session/`, shared by its
+boards in this slice) and each board's own session files clone
+(`workspaces/<owner>/<repo>/session/<board>/`).
 
 The operator works on cards through the web UI or `bin/harness`, opens an interactive board
 session from the UI, starts and stops projects, and reviews board definitions under
@@ -30,9 +31,10 @@ harness behaviour: see [board-reference.md](board-reference.md) and the project'
 Each served board has its own session keyed by `(project, board)`: one interactive Pi
 conversation, transcript, Pi state, subscriber set and lifecycle independent of every other
 board. Its conversation lives under `runs/<project>/boards/<board>/session/` (legacy
-`runs/<project>/session/` files are untouched) and the project's persistent session workspace
-is `workspaces/<project>/session/`, shared by its boards in this slice (the per-board clone is
-deferred to the session-workspace slice). The board id is one path component (`.`, `..` or a
+`runs/<project>/session/` files are untouched) and session agents work in the project's
+persistent session workspace clone `workspaces/<project>/session/`, shared by its boards in this
+slice. The operator files API uses each board's own clone at
+`workspaces/<owner>/<repo>/session/<board>/`. The board id is one path component (`.`, `..` or a
 path separator is refused). It has its own session seat beside the board's N agent slots, and
 `/new` discards only that board's conversation while `/reset [branch]` aborts only that board's
 turn and resets the session workspace clone (retaining its files). Removing or renaming a board
@@ -45,10 +47,10 @@ using `$HARNESS_PROJECT` and `$HARNESS_BOARD` (inherited `HARNESS_BOARD` is stri
 CLI takes as the defaults for `--project` and `--board`; outside a session a board must be named
 explicitly and no endpoint guesses one. Session agents discover `harness-session` and every
 other workspace skill under `.pi/skills` and act through the same loopback operator API as a
-human, with file access confined to the project session workspace clone
-(`workspaces/<project>/session/`; per-board file isolation is deferred to the session-files
-slice). It may perform operator actions, including committing and pushing `main` when the
-operator asks, and it must not write the store directly.
+human, with session-agent work in the shared project session clone
+(`workspaces/<project>/session/`) and operator files API access confined to that board's clone
+(`workspaces/<owner>/<repo>/session/<board>/`). It may perform operator actions, including
+committing and pushing `main` when the operator asks, and it must not write the store directly.
 
 ## Board agent
 

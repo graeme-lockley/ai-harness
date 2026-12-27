@@ -1755,6 +1755,7 @@ func TestBoardScopedSessionDocs(t *testing.T) {
 		"**Dedicated seat per board.**",
 		"**Persistent board-session workspace.**",
 		"`workspaces/<project>/session/`",
+		"`workspaces/<owner>/<repo>/session/<board>/`",
 		"`runs/<project>/boards/<board>/session/`",
 		"Legacy `runs/<project>/session/` files are neither read nor deleted",
 		"The board id is one path component: `.`, `..` or a path separator is refused and never joined.",
@@ -1778,6 +1779,7 @@ func TestBoardScopedSessionDocs(t *testing.T) {
 			"One session per board.",
 			"`(project, board)`",
 			"`workspaces/<project>/session/`",
+			"`workspaces/<owner>/<repo>/session/<board>/`",
 			"`runs/<project>/boards/<board>/session/`",
 			"legacy `runs/<project>/session/` files are neither read nor deleted",
 			"`$HARNESS_PROJECT`",
@@ -1794,6 +1796,7 @@ func TestBoardScopedSessionDocs(t *testing.T) {
 		"docs/architecture.md": {
 			"`(project, board)`",
 			"`workspaces/<project>/session/`",
+			"`workspaces/<owner>/<repo>/session/<board>/`",
 			"`runs/<project>/boards/<board>/session/`",
 			"`$HARNESS_PROJECT`",
 			"`$HARNESS_BOARD`",
@@ -1837,6 +1840,7 @@ func TestBoardScopedSessionDocs(t *testing.T) {
 		"docs/agents.md": {
 			"`(project, board)`",
 			"`workspaces/<project>/session/`",
+			"`workspaces/<owner>/<repo>/session/<board>/`",
 			"`runs/<project>/boards/<board>/session/`",
 			"legacy `runs/<project>/session/` files are untouched",
 			"session seat",
@@ -1851,6 +1855,7 @@ func TestBoardScopedSessionDocs(t *testing.T) {
 		},
 		".ai-harness/README.md": {
 			"`workspaces/<project>/session/`",
+			"`workspaces/<owner>/<repo>/session/<board>/`",
 			"`runs/<project>/boards/<board>/session/`",
 			"legacy `runs/<project>/session/` files are untouched",
 			"session seat",
@@ -1866,6 +1871,7 @@ func TestBoardScopedSessionDocs(t *testing.T) {
 		".ai-harness/prompts/session.md": {
 			"board named by `$HARNESS_BOARD` in the project named by `$HARNESS_PROJECT`",
 			"`workspaces/<project>/session/`",
+			"`workspaces/<owner>/<repo>/session/<board>/`",
 			"`runs/<project>/boards/<board>/session/`",
 			"`/new` discards only this board's conversation",
 			"`/reset [branch]` aborts only this board's turn",
@@ -1881,6 +1887,7 @@ func TestBoardScopedSessionDocs(t *testing.T) {
 			"board session agent",
 			"`(project, board)`",
 			"`workspaces/<project>/session/`",
+			"`workspaces/<owner>/<repo>/session/<board>/`",
 			"`runs/<project>/boards/<board>/session/`",
 			"board id as one path component",
 			"`$HARNESS_PROJECT`",
@@ -1918,6 +1925,9 @@ func TestBoardScopedSessionDocs(t *testing.T) {
 	oldWording := []string{
 		"`workspaces/<project>/session/<board>/`",
 		"`runs/<project>/session/<board>/`",
+		"per-board file isolation is deferred",
+		"per-board clone deferred",
+		"per-board clone storage is deferred",
 		"interactive project-session playbook",
 		"Running cards and the project session will be interrupted",
 		"The project session is",
@@ -1980,6 +1990,7 @@ func TestBoardSessionDocs(t *testing.T) {
 		"**`GET /session/status?project=&board=`**",
 		"**`GET /session/diff?project=&board=&path=`**",
 		"**`/ws/session?project=&board=`**",
+		"`workspaces/<owner>/<repo>/session/<board>/`",
 	)
 
 	assertContains(t, "docs/technical-design.md",
@@ -1992,7 +2003,14 @@ func TestBoardSessionDocs(t *testing.T) {
 		"`ErrUnknownBoard`",
 		"`httpserver.SetSessionFiles(sessionFiles)`",
 	)
-	assertAbsent(t, "docs/technical-design.md", "`legacySessionFiles`", "target for that card")
+	assertContains(t, "docs/technical-design.md",
+		"an unserved board is 404 `unknown_board`; a removed project is unserved, so 404 `unknown_project`",
+	)
+	assertAbsent(t, "docs/technical-design.md",
+		"`legacySessionFiles`",
+		"target for that card",
+		"an unserved board is 404 `unknown_board`; a removed project is 409 `project_removed`",
+	)
 	assertAbsent(t, "docs/codebase-map.md", "`legacySessionFiles`", "newLegacySessionFiles")
 }
 
