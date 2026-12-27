@@ -361,7 +361,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 	}
 	srv.SetReport(reportSvc)
 	if sessionFiles != nil {
-		srv.SetSessionFiles(sessionFiles)
+		srv.SetSessionFiles(newLegacySessionFiles(sessionFiles))
 	}
 	if agentHub != nil {
 		agentHub.SetAddr(ln.Addr().String())

@@ -93,14 +93,15 @@ type Opened struct {
 // Workspaces is the part of the session workspace sessionfiles needs. A thin adapter in
 // cmd/server maps the landed sessionws onto it.
 type Workspaces interface {
-	// Resolve returns the confined path of rel with symlinks evaluated; escapes are
-	// ErrForbidden and dangling or looping symlinks are refused.
-	Resolve(project, rel string) (string, error)
-	// Path returns the confined path where a write to rel would land, without evaluating
-	// the final component so a symlink there stays visible to Lstat.
-	Path(project, rel string) (string, error)
-	// Status reports the workspace's dirty set.
-	Status(ctx context.Context, project string) (Status, error)
+	// Resolve returns the confined path of rel in the (project, board) workspace with symlinks
+	// evaluated; escapes are ErrForbidden and dangling or looping symlinks are refused.
+	Resolve(project, board, rel string) (string, error)
+	// Path returns the confined path where a write to rel would land in the (project, board)
+	// workspace, without evaluating the final component so a symlink there stays visible to
+	// Lstat.
+	Path(project, board, rel string) (string, error)
+	// Status reports the (project, board) workspace's dirty set.
+	Status(ctx context.Context, project, board string) (Status, error)
 }
 
 // Test seams — overridden in tests only.
@@ -161,16 +162,16 @@ func New(ws Workspaces, log *slog.Logger) *Service {
 	return &Service{ws: ws, log: log, git: runGit}
 }
 
-// Tree lists one directory level of the project's session workspace. The empty path is the
+// Tree lists one directory level of the board's session workspace. The empty path is the
 // clone root. `.git` is never listed; directories sort before everything else, then by name.
-func (s *Service) Tree(ctx context.Context, project, path string) ([]TreeEntry, error) {
-	root, err := s.ws.Path(project, "")
+func (s *Service) Tree(ctx context.Context, project, board, path string) ([]TreeEntry, error) {
+	root, err := s.ws.Path(project, board, "")
 	if err != nil {
 		return nil, err
 	}
 	dir := root
 	if path != "" {
-		dir, err = s.ws.Path(project, path)
+		dir, err = s.ws.Path(project, board, path)
 		if err != nil {
 			return nil, err
 		}
@@ -189,7 +190,7 @@ func (s *Service) Tree(ctx context.Context, project, path string) ([]TreeEntry, 
 	if err != nil {
 		return nil, err
 	}
-	status, err := s.Status(ctx, project)
+	status, err := s.Status(ctx, project, board)
 	if err != nil {
 		return nil, err
 	}
@@ -258,8 +259,8 @@ func (s *Service) ignored(ctx context.Context, root, rel string) (bool, error) {
 // Read streams one file once: hashing every byte for Version, keeping the first 8 KiB to
 // detect a NUL (Binary) and at most MaxContent bytes of text. A directory or missing file is
 // ErrNotFound.
-func (s *Service) Read(ctx context.Context, project, path string) (File, error) {
-	abs, err := s.ws.Resolve(project, path)
+func (s *Service) Read(ctx context.Context, project, board, path string) (File, error) {
+	abs, err := s.ws.Resolve(project, board, path)
 	if err != nil {
 		return File{}, err
 	}
@@ -324,8 +325,8 @@ func (w *readSink) Write(p []byte) (int, error) {
 }
 
 // Open opens one file for raw streaming. A directory or missing file is ErrNotFound.
-func (s *Service) Open(ctx context.Context, project, path string) (Opened, error) {
-	abs, err := s.ws.Resolve(project, path)
+func (s *Service) Open(ctx context.Context, project, board, path string) (Opened, error) {
+	abs, err := s.ws.Resolve(project, board, path)
 	if err != nil {
 		return Opened{}, err
 	}
@@ -351,11 +352,11 @@ func (s *Service) Open(ctx context.Context, project, path string) (Opened, error
 // Write writes content to path atomically (a temp file in the same directory renamed into
 // place, keeping the existing mode) and returns the new SHA-256 version. It never evaluates
 // the final path component, so writing through a symlink is refused.
-func (s *Service) Write(ctx context.Context, project, path, content, baseVersion string) (string, error) {
-	abs, err := s.ws.Path(project, path)
+func (s *Service) Write(ctx context.Context, project, board, path, content, baseVersion string) (string, error) {
+	abs, err := s.ws.Path(project, board, path)
 	if err != nil {
 		if errors.Is(err, ErrForbidden) {
-			s.refuse(ctx, project, path, "forbidden")
+			s.refuse(ctx, project, board, path, "forbidden")
 		}
 		return "", err
 	}
@@ -371,7 +372,7 @@ func (s *Service) Write(ctx context.Context, project, path, content, baseVersion
 	current := ""
 	if exists {
 		if info.Mode()&os.ModeSymlink != 0 {
-			s.refuse(ctx, project, path, "forbidden")
+			s.refuse(ctx, project, board, path, "forbidden")
 			return "", ErrForbidden
 		}
 		if info.IsDir() {
@@ -384,11 +385,11 @@ func (s *Service) Write(ctx context.Context, project, path, content, baseVersion
 		}
 	}
 	if baseVersion == "" && exists {
-		s.refuse(ctx, project, path, "exists")
+		s.refuse(ctx, project, board, path, "exists")
 		return "", ErrExists
 	}
 	if baseVersion != "" && baseVersion != current {
-		s.refuse(ctx, project, path, "stale")
+		s.refuse(ctx, project, board, path, "stale")
 		return "", &StaleError{Version: current}
 	}
 	dir := filepath.Dir(abs)
@@ -419,7 +420,7 @@ func (s *Service) Write(ctx context.Context, project, path, content, baseVersion
 		return "", err
 	}
 	version := sha256Hex([]byte(content))
-	s.log.InfoContext(ctx, "session file written", "project", project, "path", path, "bytes", len(content))
+	s.log.InfoContext(ctx, "session file written", "project", project, "board", board, "path", path, "bytes", len(content))
 	return version, nil
 }
 
@@ -442,13 +443,13 @@ func sha256Hex(b []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (s *Service) refuse(ctx context.Context, project, path, reason string) {
-	s.log.WarnContext(ctx, "session file refused", "project", project, "path", path, "reason", reason)
+func (s *Service) refuse(ctx context.Context, project, board, path, reason string) {
+	s.log.WarnContext(ctx, "session file refused", "project", project, "board", board, "path", path, "reason", reason)
 }
 
 // Status forwards the workspace's dirty set, always with a non-nil entries slice.
-func (s *Service) Status(ctx context.Context, project string) (Status, error) {
-	st, err := s.ws.Status(ctx, project)
+func (s *Service) Status(ctx context.Context, project, board string) (Status, error) {
+	st, err := s.ws.Status(ctx, project, board)
 	if err != nil {
 		return Status{}, err
 	}
@@ -460,8 +461,8 @@ func (s *Service) Status(ctx context.Context, project string) (Status, error) {
 
 // Diff returns a unified diff of the working tree against HEAD: the whole tree when path is
 // empty, else one path. An untracked file diffs against empty. Output is capped at MaxContent.
-func (s *Service) Diff(ctx context.Context, project, path string) (Diff, error) {
-	root, err := s.ws.Path(project, "")
+func (s *Service) Diff(ctx context.Context, project, board, path string) (Diff, error) {
+	root, err := s.ws.Path(project, board, "")
 	if err != nil {
 		return Diff{}, err
 	}
@@ -472,7 +473,7 @@ func (s *Service) Diff(ctx context.Context, project, path string) (Diff, error) 
 		}
 		return capDiff(out), nil
 	}
-	abs, err := s.ws.Resolve(project, path)
+	abs, err := s.ws.Resolve(project, board, path)
 	if err != nil {
 		return Diff{}, err
 	}

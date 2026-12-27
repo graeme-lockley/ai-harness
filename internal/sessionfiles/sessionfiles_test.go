@@ -68,25 +68,25 @@ func (w *confinedWS) eval(rel string) (string, error) {
 	return full, nil
 }
 
-func (w *confinedWS) Resolve(string, string) (string, error) {
+func (w *confinedWS) Resolve(string, string, string) (string, error) {
 	panic("use resolve")
 }
 
-func (w *confinedWS) resolve(project, rel string) (string, error) {
+func (w *confinedWS) resolve(project, board, rel string) (string, error) {
 	if w.resolveErr != nil {
 		return "", w.resolveErr
 	}
 	return w.eval(rel)
 }
 
-func (w *confinedWS) Path(project, rel string) (string, error) {
+func (w *confinedWS) Path(project, board, rel string) (string, error) {
 	if w.pathErr != nil {
 		return "", w.pathErr
 	}
-	return w.path(project, rel)
+	return w.path(project, board, rel)
 }
 
-func (w *confinedWS) path(project, rel string) (string, error) {
+func (w *confinedWS) path(project, board, rel string) (string, error) {
 	if rel == "" {
 		root, err := filepath.EvalSymlinks(w.root)
 		if err != nil {
@@ -104,7 +104,7 @@ func (w *confinedWS) path(project, rel string) (string, error) {
 	return filepath.Join(parent, filepath.Base(filepath.Clean(rel))), nil
 }
 
-func (w *confinedWS) Status(context.Context, string) (Status, error) {
+func (w *confinedWS) Status(context.Context, string, string) (Status, error) {
 	if w.statusErr != nil {
 		return Status{}, w.statusErr
 	}
@@ -114,7 +114,9 @@ func (w *confinedWS) Status(context.Context, string) (Status, error) {
 // serviceWS wraps confinedWS with the real Resolve method.
 type serviceWS struct{ *confinedWS }
 
-func (w serviceWS) Resolve(project, rel string) (string, error) { return w.resolve(project, rel) }
+func (w serviceWS) Resolve(project, board, rel string) (string, error) {
+	return w.resolve(project, board, rel)
+}
 
 func newWS(t *testing.T, files map[string]string) *serviceWS {
 	t.Helper()
@@ -298,7 +300,7 @@ func setCreateTemp(t *testing.T, fn func(string, string) (tempFile, error)) {
 func TestNewNilLogger(t *testing.T) {
 	ws := newWS(t, nil)
 	svc := New(ws, nil)
-	if _, err := svc.Status(context.Background(), "p"); err != nil {
+	if _, err := svc.Status(context.Background(), "p", "build"); err != nil {
 		t.Fatalf("Status: %v", err)
 	}
 }
@@ -322,7 +324,7 @@ func TestTreeRootAndSubdir(t *testing.T) {
 		{Path: "dir/inside.txt", Codes: "??"},
 	}}
 
-	got, err := svc.Tree(context.Background(), "p", "")
+	got, err := svc.Tree(context.Background(), "p", "build", "")
 	if err != nil {
 		t.Fatalf("Tree: %v", err)
 	}
@@ -364,7 +366,7 @@ func TestTreeRootAndSubdir(t *testing.T) {
 		t.Fatalf("order = %v, want %v", names, want)
 	}
 
-	sub, err := svc.Tree(context.Background(), "p", "dir/")
+	sub, err := svc.Tree(context.Background(), "p", "build", "dir/")
 	if err != nil {
 		t.Fatalf("Tree subdir: %v", err)
 	}
@@ -379,7 +381,7 @@ func TestTreeErrors(t *testing.T) {
 		ws := newWS(t, nil)
 		ws.pathErr = ErrUnknownProject
 		svc := New(ws, nil)
-		if _, err := svc.Tree(ctx, "p", ""); !errors.Is(err, ErrUnknownProject) {
+		if _, err := svc.Tree(ctx, "p", "build", ""); !errors.Is(err, ErrUnknownProject) {
 			t.Fatalf("err = %v", err)
 		}
 	})
@@ -389,21 +391,21 @@ func TestTreeErrors(t *testing.T) {
 		// Wrap Path to fail only for the subdir lookup.
 		failing := &failPathWS{Workspaces: svc.ws, rel: "dir", err: ErrForbidden}
 		svc.ws = failing
-		if _, err := svc.Tree(ctx, "p", "dir"); !errors.Is(err, ErrForbidden) {
+		if _, err := svc.Tree(ctx, "p", "build", "dir"); !errors.Is(err, ErrForbidden) {
 			t.Fatalf("err = %v", err)
 		}
 	})
 	t.Run("missing", func(t *testing.T) {
 		ws := newWS(t, map[string]string{"a": "a"})
 		svc := New(ws, nil)
-		if _, err := svc.Tree(ctx, "p", "nope"); !errors.Is(err, ErrNotFound) {
+		if _, err := svc.Tree(ctx, "p", "build", "nope"); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("err = %v", err)
 		}
 	})
 	t.Run("not a directory", func(t *testing.T) {
 		ws := newWS(t, map[string]string{"a": "a"})
 		svc := New(ws, nil)
-		if _, err := svc.Tree(ctx, "p", "a"); !errors.Is(err, ErrNotFound) {
+		if _, err := svc.Tree(ctx, "p", "build", "a"); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("err = %v", err)
 		}
 	})
@@ -411,7 +413,7 @@ func TestTreeErrors(t *testing.T) {
 		ws := newWS(t, nil)
 		svc := New(ws, nil)
 		setStat(t, func(string) (os.FileInfo, error) { return nil, errBoom })
-		if _, err := svc.Tree(ctx, "p", ""); !errors.Is(err, errBoom) {
+		if _, err := svc.Tree(ctx, "p", "build", ""); !errors.Is(err, errBoom) {
 			t.Fatalf("err = %v", err)
 		}
 	})
@@ -419,7 +421,7 @@ func TestTreeErrors(t *testing.T) {
 		ws := newWS(t, nil)
 		svc := New(ws, nil)
 		setReadDir(t, func(string) ([]os.DirEntry, error) { return nil, errBoom })
-		if _, err := svc.Tree(ctx, "p", ""); !errors.Is(err, errBoom) {
+		if _, err := svc.Tree(ctx, "p", "build", ""); !errors.Is(err, errBoom) {
 			t.Fatalf("err = %v", err)
 		}
 	})
@@ -427,7 +429,7 @@ func TestTreeErrors(t *testing.T) {
 		ws := newWS(t, map[string]string{"a": "a"})
 		ws.statusErr = errBoom
 		svc := New(ws, nil)
-		if _, err := svc.Tree(ctx, "p", ""); !errors.Is(err, errBoom) {
+		if _, err := svc.Tree(ctx, "p", "build", ""); !errors.Is(err, errBoom) {
 			t.Fatalf("err = %v", err)
 		}
 	})
@@ -437,7 +439,7 @@ func TestTreeErrors(t *testing.T) {
 		setReadDir(t, func(string) ([]os.DirEntry, error) {
 			return []os.DirEntry{badEntry{}}, nil
 		})
-		if _, err := svc.Tree(ctx, "p", ""); !errors.Is(err, errBoom) {
+		if _, err := svc.Tree(ctx, "p", "build", ""); !errors.Is(err, errBoom) {
 			t.Fatalf("err = %v", err)
 		}
 	})
@@ -447,7 +449,7 @@ func TestTreeErrors(t *testing.T) {
 		svc.git = func(context.Context, *slog.Logger, string, ...string) (string, error) {
 			return "", exitErr(t, 2)
 		}
-		if _, err := svc.Tree(ctx, "p", ""); err == nil {
+		if _, err := svc.Tree(ctx, "p", "build", ""); err == nil {
 			t.Fatal("expected error")
 		}
 	})
@@ -457,7 +459,7 @@ func TestTreeErrors(t *testing.T) {
 		svc.git = func(context.Context, *slog.Logger, string, ...string) (string, error) {
 			return "", errBoom
 		}
-		if _, err := svc.Tree(ctx, "p", ""); !errors.Is(err, errBoom) {
+		if _, err := svc.Tree(ctx, "p", "build", ""); !errors.Is(err, errBoom) {
 			t.Fatalf("err = %v", err)
 		}
 	})
@@ -467,7 +469,7 @@ func TestTreeErrors(t *testing.T) {
 		svc.git = func(context.Context, *slog.Logger, string, ...string) (string, error) {
 			return "other", nil
 		}
-		got, err := svc.Tree(ctx, "p", "")
+		got, err := svc.Tree(ctx, "p", "build", "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -483,11 +485,11 @@ type failPathWS struct {
 	err error
 }
 
-func (w *failPathWS) Path(project, rel string) (string, error) {
+func (w *failPathWS) Path(project, board, rel string) (string, error) {
 	if rel == w.rel {
 		return "", w.err
 	}
-	return w.Workspaces.Path(project, rel)
+	return w.Workspaces.Path(project, board, rel)
 }
 
 type badEntry struct{}
@@ -527,7 +529,7 @@ func TestRead(t *testing.T) {
 	})
 	svc := New(ws, nil)
 
-	got, err := svc.Read(ctx, "p", "text.txt")
+	got, err := svc.Read(ctx, "p", "build", "text.txt")
 	if err != nil {
 		t.Fatalf("Read: %v", err)
 	}
@@ -536,7 +538,7 @@ func TestRead(t *testing.T) {
 		t.Fatalf("got = %+v", got)
 	}
 
-	got, err = svc.Read(ctx, "p", "binary.bin")
+	got, err = svc.Read(ctx, "p", "build", "binary.bin")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -544,7 +546,7 @@ func TestRead(t *testing.T) {
 		t.Fatalf("binary got = %+v", got)
 	}
 
-	got, err = svc.Read(ctx, "p", "big.txt")
+	got, err = svc.Read(ctx, "p", "build", "big.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -556,7 +558,7 @@ func TestRead(t *testing.T) {
 		t.Fatal("unexpected prefix")
 	}
 
-	got, err = svc.Read(ctx, "p", "exact.txt")
+	got, err = svc.Read(ctx, "p", "build", "exact.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -564,7 +566,7 @@ func TestRead(t *testing.T) {
 		t.Fatalf("exact got truncated=%v len=%d", got.Truncated, len(got.Content))
 	}
 
-	got, err = svc.Read(ctx, "p", "late-nul")
+	got, err = svc.Read(ctx, "p", "build", "late-nul")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -572,7 +574,7 @@ func TestRead(t *testing.T) {
 		t.Fatal("NUL past the probe must not count as binary")
 	}
 
-	got, err = svc.Read(ctx, "p", "early-nul")
+	got, err = svc.Read(ctx, "p", "build", "early-nul")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -580,22 +582,22 @@ func TestRead(t *testing.T) {
 		t.Fatalf("early nul got = %+v", got)
 	}
 
-	if _, err := svc.Read(ctx, "p", "missing.txt"); !errors.Is(err, ErrNotFound) {
+	if _, err := svc.Read(ctx, "p", "build", "missing.txt"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("missing err = %v", err)
 	}
 	if err := os.Mkdir(filepath.Join(ws.root, "dir"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Read(ctx, "p", "dir"); !errors.Is(err, ErrNotFound) {
+	if _, err := svc.Read(ctx, "p", "build", "dir"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("dir err = %v", err)
 	}
-	if _, err := svc.Read(ctx, "p", "../escape"); !errors.Is(err, ErrForbidden) {
+	if _, err := svc.Read(ctx, "p", "build", "../escape"); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("escape err = %v", err)
 	}
 
 	t.Run("open error", func(t *testing.T) {
 		setOpen(t, func(string) (openedFile, error) { return nil, errBoom })
-		if _, err := svc.Read(ctx, "p", "text.txt"); !errors.Is(err, errBoom) {
+		if _, err := svc.Read(ctx, "p", "build", "text.txt"); !errors.Is(err, errBoom) {
 			t.Fatalf("err = %v", err)
 		}
 	})
@@ -607,7 +609,7 @@ func TestRead(t *testing.T) {
 			}
 			return &stubOpened{file: f, statErr: errBoom}, nil
 		})
-		if _, err := svc.Read(ctx, "p", "text.txt"); !errors.Is(err, errBoom) {
+		if _, err := svc.Read(ctx, "p", "build", "text.txt"); !errors.Is(err, errBoom) {
 			t.Fatalf("err = %v", err)
 		}
 	})
@@ -619,7 +621,7 @@ func TestRead(t *testing.T) {
 			}
 			return &stubOpened{file: f, readErr: errBoom}, nil
 		})
-		if _, err := svc.Read(ctx, "p", "text.txt"); !errors.Is(err, errBoom) {
+		if _, err := svc.Read(ctx, "p", "build", "text.txt"); !errors.Is(err, errBoom) {
 			t.Fatalf("err = %v", err)
 		}
 	})
@@ -633,7 +635,7 @@ func TestOpen(t *testing.T) {
 	}
 	svc := New(ws, nil)
 
-	opened, err := svc.Open(ctx, "p", "text.txt")
+	opened, err := svc.Open(ctx, "p", "build", "text.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -648,18 +650,18 @@ func TestOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := svc.Open(ctx, "p", "missing"); !errors.Is(err, ErrNotFound) {
+	if _, err := svc.Open(ctx, "p", "build", "missing"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("missing err = %v", err)
 	}
-	if _, err := svc.Open(ctx, "p", "dir"); !errors.Is(err, ErrNotFound) {
+	if _, err := svc.Open(ctx, "p", "build", "dir"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("dir err = %v", err)
 	}
-	if _, err := svc.Open(ctx, "p", "../escape"); !errors.Is(err, ErrForbidden) {
+	if _, err := svc.Open(ctx, "p", "build", "../escape"); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("escape err = %v", err)
 	}
 	t.Run("open error", func(t *testing.T) {
 		setOpen(t, func(string) (openedFile, error) { return nil, errBoom })
-		if _, err := svc.Open(ctx, "p", "text.txt"); !errors.Is(err, errBoom) {
+		if _, err := svc.Open(ctx, "p", "build", "text.txt"); !errors.Is(err, errBoom) {
 			t.Fatalf("err = %v", err)
 		}
 	})
@@ -671,7 +673,7 @@ func TestOpen(t *testing.T) {
 			}
 			return &stubOpened{file: f, statErr: errBoom}, nil
 		})
-		if _, err := svc.Open(ctx, "p", "text.txt"); !errors.Is(err, errBoom) {
+		if _, err := svc.Open(ctx, "p", "build", "text.txt"); !errors.Is(err, errBoom) {
 			t.Fatalf("err = %v", err)
 		}
 	})
@@ -687,7 +689,7 @@ func TestWriteCreateReplaceAndRefusals(t *testing.T) {
 	svc := New(ws, log)
 
 	// Create with missing parent directories.
-	version, err := svc.Write(ctx, "proj", "deep/new.txt", "hello", "")
+	version, err := svc.Write(ctx, "proj", "build", "deep/new.txt", "hello", "")
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -706,7 +708,7 @@ func TestWriteCreateReplaceAndRefusals(t *testing.T) {
 	if len(writes) != 1 {
 		t.Fatalf("writes = %+v", writes)
 	}
-	if writes[0]["project"] != "proj" || writes[0]["path"] != "deep/new.txt" || writes[0]["bytes"] != float64(5) {
+	if writes[0]["project"] != "proj" || writes[0]["board"] != "build" || writes[0]["path"] != "deep/new.txt" || writes[0]["bytes"] != float64(5) {
 		t.Fatalf("write record = %+v", writes[0])
 	}
 	if strings.Contains(buf.String(), "hello") {
@@ -717,7 +719,7 @@ func TestWriteCreateReplaceAndRefusals(t *testing.T) {
 	if err := os.Chmod(filepath.Join(ws.root, "existing.txt"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	version, err = svc.Write(ctx, "proj", "existing.txt", "new", sha("old"))
+	version, err = svc.Write(ctx, "proj", "build", "existing.txt", "new", sha("old"))
 	if err != nil {
 		t.Fatalf("replace: %v", err)
 	}
@@ -735,18 +737,18 @@ func TestWriteCreateReplaceAndRefusals(t *testing.T) {
 
 	// Existing file with empty base version.
 	buf.Reset()
-	if _, err := svc.Write(ctx, "proj", "existing.txt", "nope", ""); !errors.Is(err, ErrExists) {
+	if _, err := svc.Write(ctx, "proj", "build", "existing.txt", "nope", ""); !errors.Is(err, ErrExists) {
 		t.Fatalf("exists err = %v", err)
 	}
 	refused := recordsWithMsg(t, buf, "session file refused")
 	if len(refused) != 1 || refused[0]["reason"] != "exists" || refused[0]["project"] != "proj" ||
-		refused[0]["path"] != "existing.txt" {
+		refused[0]["board"] != "build" || refused[0]["path"] != "existing.txt" {
 		t.Fatalf("refused = %+v", refused)
 	}
 
 	// Stale base version.
 	buf.Reset()
-	_, err = svc.Write(ctx, "proj", "existing.txt", "nope", sha("old"))
+	_, err = svc.Write(ctx, "proj", "build", "existing.txt", "nope", sha("old"))
 	var stale *StaleError
 	if !errors.As(err, &stale) || stale.Version != sha("new") {
 		t.Fatalf("stale err = %v", err)
@@ -755,7 +757,7 @@ func TestWriteCreateReplaceAndRefusals(t *testing.T) {
 		t.Fatal("stale message empty")
 	}
 	refused = recordsWithMsg(t, buf, "session file refused")
-	if len(refused) != 1 || refused[0]["reason"] != "stale" {
+	if len(refused) != 1 || refused[0]["reason"] != "stale" || refused[0]["board"] != "build" {
 		t.Fatalf("refused = %+v", refused)
 	}
 	b, _ = os.ReadFile(filepath.Join(ws.root, "existing.txt"))
@@ -765,7 +767,7 @@ func TestWriteCreateReplaceAndRefusals(t *testing.T) {
 
 	// Missing file with a non-empty base version is stale with an empty version.
 	buf.Reset()
-	_, err = svc.Write(ctx, "proj", "gone.txt", "x", sha("old"))
+	_, err = svc.Write(ctx, "proj", "build", "gone.txt", "x", sha("old"))
 	stale = nil
 	if !errors.As(err, &stale) || stale.Version != "" {
 		t.Fatalf("missing stale err = %v", err)
@@ -775,7 +777,7 @@ func TestWriteCreateReplaceAndRefusals(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(ws.root, "adir"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Write(ctx, "proj", "adir", "x", ""); !errors.Is(err, ErrNotFound) {
+	if _, err := svc.Write(ctx, "proj", "build", "adir", "x", ""); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("dir err = %v", err)
 	}
 
@@ -786,16 +788,16 @@ func TestWriteCreateReplaceAndRefusals(t *testing.T) {
 		t.Fatal(err)
 	}
 	buf.Reset()
-	if _, err := svc.Write(ctx, "proj", "link", "x", ""); !errors.Is(err, ErrForbidden) {
+	if _, err := svc.Write(ctx, "proj", "build", "link", "x", ""); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("symlink err = %v", err)
 	}
 	refused = recordsWithMsg(t, buf, "session file refused")
-	if len(refused) != 1 || refused[0]["reason"] != "forbidden" {
+	if len(refused) != 1 || refused[0]["reason"] != "forbidden" || refused[0]["board"] != "build" {
 		t.Fatalf("refused = %+v", refused)
 	}
 
 	testgit.Write(t, filepath.Join(ws.root, "swap.txt"), "before")
-	before, err := svc.Read(ctx, "proj", "swap.txt")
+	before, err := svc.Read(ctx, "proj", "build", "swap.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -806,11 +808,11 @@ func TestWriteCreateReplaceAndRefusals(t *testing.T) {
 		t.Fatal(err)
 	}
 	buf.Reset()
-	if _, err := svc.Write(ctx, "proj", "swap.txt", "after", before.Version); !errors.Is(err, ErrForbidden) {
+	if _, err := svc.Write(ctx, "proj", "build", "swap.txt", "after", before.Version); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("swap err = %v", err)
 	}
 	refused = recordsWithMsg(t, buf, "session file refused")
-	if len(refused) != 1 || refused[0]["reason"] != "forbidden" {
+	if len(refused) != 1 || refused[0]["reason"] != "forbidden" || refused[0]["board"] != "build" {
 		t.Fatalf("swap refused = %+v", refused)
 	}
 	if b, _ := os.ReadFile(target); string(b) != "target" {
@@ -820,11 +822,11 @@ func TestWriteCreateReplaceAndRefusals(t *testing.T) {
 	// Paths the workspace refuses.
 	for _, rel := range []string{".git/config", "../outside", "/abs"} {
 		buf.Reset()
-		if _, err := svc.Write(ctx, "proj", rel, "x", ""); !errors.Is(err, ErrForbidden) {
+		if _, err := svc.Write(ctx, "proj", "build", rel, "x", ""); !errors.Is(err, ErrForbidden) {
 			t.Fatalf("%s err = %v", rel, err)
 		}
 		refused = recordsWithMsg(t, buf, "session file refused")
-		if len(refused) != 1 || refused[0]["reason"] != "forbidden" {
+		if len(refused) != 1 || refused[0]["reason"] != "forbidden" || refused[0]["board"] != "build" {
 			t.Fatalf("%s refused = %+v", rel, refused)
 		}
 	}
@@ -833,7 +835,7 @@ func TestWriteCreateReplaceAndRefusals(t *testing.T) {
 	wsErr := &confinedWS{root: ws.root, pathErr: ErrUnknownProject}
 	log2, buf2 := captureLog(t)
 	svc2 := New(serviceWS{wsErr}, log2)
-	if _, err := svc2.Write(ctx, "proj", "x.txt", "x", ""); !errors.Is(err, ErrUnknownProject) {
+	if _, err := svc2.Write(ctx, "proj", "build", "x.txt", "x", ""); !errors.Is(err, ErrUnknownProject) {
 		t.Fatalf("path err = %v", err)
 	}
 	if len(recordsWithMsg(t, buf2, "session file refused")) != 0 {
@@ -854,14 +856,14 @@ func TestWriteErrorPaths(t *testing.T) {
 	t.Run("lstat error", func(t *testing.T) {
 		svc, _, _ := newSvc(t, nil)
 		setLstat(t, func(string) (os.FileInfo, error) { return nil, errBoom })
-		if _, err := svc.Write(ctx, "p", "x", "", ""); !errors.Is(err, errBoom) {
+		if _, err := svc.Write(ctx, "p", "build", "x", "", ""); !errors.Is(err, errBoom) {
 			t.Fatalf("err = %v", err)
 		}
 	})
 	t.Run("hash open error", func(t *testing.T) {
 		svc, _, _ := newSvc(t, map[string]string{"a": "a"})
 		setOpen(t, func(string) (openedFile, error) { return nil, errBoom })
-		if _, err := svc.Write(ctx, "p", "a", "b", sha("a")); !errors.Is(err, errBoom) {
+		if _, err := svc.Write(ctx, "p", "build", "a", "b", sha("a")); !errors.Is(err, errBoom) {
 			t.Fatalf("err = %v", err)
 		}
 	})
@@ -874,21 +876,21 @@ func TestWriteErrorPaths(t *testing.T) {
 			}
 			return &stubOpened{file: f, readErr: errBoom}, nil
 		})
-		if _, err := svc.Write(ctx, "p", "a", "b", sha("a")); !errors.Is(err, errBoom) {
+		if _, err := svc.Write(ctx, "p", "build", "a", "b", sha("a")); !errors.Is(err, errBoom) {
 			t.Fatalf("err = %v", err)
 		}
 	})
 	t.Run("mkdir error", func(t *testing.T) {
 		svc, _, _ := newSvc(t, nil)
 		setMkdirAll(t, func(string, fs.FileMode) error { return errBoom })
-		if _, err := svc.Write(ctx, "p", "x", "hi", ""); !errors.Is(err, errBoom) {
+		if _, err := svc.Write(ctx, "p", "build", "x", "hi", ""); !errors.Is(err, errBoom) {
 			t.Fatalf("err = %v", err)
 		}
 	})
 	t.Run("create temp error", func(t *testing.T) {
 		svc, _, _ := newSvc(t, nil)
 		setCreateTemp(t, func(string, string) (tempFile, error) { return nil, errBoom })
-		if _, err := svc.Write(ctx, "p", "x", "hi", ""); !errors.Is(err, errBoom) {
+		if _, err := svc.Write(ctx, "p", "build", "x", "hi", ""); !errors.Is(err, errBoom) {
 			t.Fatalf("err = %v", err)
 		}
 	})
@@ -911,7 +913,7 @@ func TestWriteErrorPaths(t *testing.T) {
 			}
 			return ft, nil
 		})
-		_, err := svc.Write(ctx, "p", "x", "hi", "")
+		_, err := svc.Write(ctx, "p", "build", "x", "hi", "")
 		entries, _ := os.ReadDir(ws.root)
 		if len(entries) != 0 {
 			t.Fatalf("temp left behind: %v", entries)
@@ -936,7 +938,7 @@ func TestWriteErrorPaths(t *testing.T) {
 	t.Run("rename error", func(t *testing.T) {
 		svc, ws, _ := newSvc(t, nil)
 		setRename(t, func(string, string) error { return errBoom })
-		if _, err := svc.Write(ctx, "p", "x", "hi", ""); !errors.Is(err, errBoom) {
+		if _, err := svc.Write(ctx, "p", "build", "x", "hi", ""); !errors.Is(err, errBoom) {
 			t.Fatalf("err = %v", err)
 		}
 		entries, _ := os.ReadDir(ws.root)
@@ -951,17 +953,17 @@ func TestStatus(t *testing.T) {
 	ws := newWS(t, nil)
 	svc := New(ws, nil)
 	ws.status = Status{Entries: []StatusEntry{{Path: "a", Codes: "??"}}}
-	got, err := svc.Status(ctx, "p")
+	got, err := svc.Status(ctx, "p", "build")
 	if err != nil || len(got.Entries) != 1 {
 		t.Fatalf("got = %+v, %v", got, err)
 	}
 	ws.status = Status{}
-	got, err = svc.Status(ctx, "p")
+	got, err = svc.Status(ctx, "p", "build")
 	if err != nil || got.Entries == nil || len(got.Entries) != 0 {
 		t.Fatalf("empty got = %+v, %v", got, err)
 	}
 	ws.statusErr = errBoom
-	if _, err := svc.Status(ctx, "p"); !errors.Is(err, errBoom) {
+	if _, err := svc.Status(ctx, "p", "build"); !errors.Is(err, errBoom) {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -976,7 +978,7 @@ func TestDiffRealGit(t *testing.T) {
 	testgit.Write(t, filepath.Join(root, "untracked.txt"), "new\n")
 	testgit.Write(t, filepath.Join(root, "empty.txt"), "")
 
-	got, err := svc.Diff(ctx, "p", "")
+	got, err := svc.Diff(ctx, "p", "build", "")
 	if err != nil {
 		t.Fatalf("Diff whole: %v", err)
 	}
@@ -988,7 +990,7 @@ func TestDiffRealGit(t *testing.T) {
 		t.Fatalf("whole diff included untracked: %q", got.Content)
 	}
 
-	got, err = svc.Diff(ctx, "p", "tracked.txt")
+	got, err = svc.Diff(ctx, "p", "build", "tracked.txt")
 	if err != nil {
 		t.Fatalf("Diff tracked: %v", err)
 	}
@@ -996,7 +998,7 @@ func TestDiffRealGit(t *testing.T) {
 		t.Fatalf("tracked diff = %q", got.Content)
 	}
 
-	got, err = svc.Diff(ctx, "p", "untracked.txt")
+	got, err = svc.Diff(ctx, "p", "build", "untracked.txt")
 	if err != nil {
 		t.Fatalf("Diff untracked: %v", err)
 	}
@@ -1004,7 +1006,7 @@ func TestDiffRealGit(t *testing.T) {
 		t.Fatalf("untracked diff = %q", got.Content)
 	}
 
-	got, err = svc.Diff(ctx, "p", "./untracked.txt")
+	got, err = svc.Diff(ctx, "p", "build", "./untracked.txt")
 	if err != nil {
 		t.Fatalf("Diff normalized: %v", err)
 	}
@@ -1013,7 +1015,7 @@ func TestDiffRealGit(t *testing.T) {
 	}
 
 	// An untracked empty file still diffs as a new file against /dev/null.
-	got, err = svc.Diff(ctx, "p", "empty.txt")
+	got, err = svc.Diff(ctx, "p", "build", "empty.txt")
 	if err != nil {
 		t.Fatalf("Diff empty: %v", err)
 	}
@@ -1032,7 +1034,7 @@ func TestDiffNoIndexExitZero(t *testing.T) {
 		}
 		return "", nil
 	}
-	got, err := svc.Diff(ctx, "p", "a")
+	got, err := svc.Diff(ctx, "p", "build", "a")
 	if err != nil {
 		t.Fatalf("Diff: %v", err)
 	}
@@ -1046,12 +1048,12 @@ func TestDiffErrorsAndCap(t *testing.T) {
 	ws := newWS(t, map[string]string{"a": "a"})
 	svc := New(ws, nil)
 
-	if _, err := svc.Diff(ctx, "p", "../escape"); !errors.Is(err, ErrForbidden) {
+	if _, err := svc.Diff(ctx, "p", "build", "../escape"); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("resolve err = %v", err)
 	}
 
 	ws.pathErr = ErrUnknownProject
-	if _, err := svc.Diff(ctx, "p", ""); !errors.Is(err, ErrUnknownProject) {
+	if _, err := svc.Diff(ctx, "p", "build", ""); !errors.Is(err, ErrUnknownProject) {
 		t.Fatalf("root path err = %v", err)
 	}
 	ws.pathErr = nil
@@ -1060,7 +1062,7 @@ func TestDiffErrorsAndCap(t *testing.T) {
 	svc.git = func(context.Context, *slog.Logger, string, ...string) (string, error) {
 		return "", errBoom
 	}
-	if _, err := svc.Diff(ctx, "p", ""); !errors.Is(err, errBoom) {
+	if _, err := svc.Diff(ctx, "p", "build", ""); !errors.Is(err, errBoom) {
 		t.Fatalf("whole err = %v", err)
 	}
 
@@ -1071,7 +1073,7 @@ func TestDiffErrorsAndCap(t *testing.T) {
 		}
 		return "", nil
 	}
-	if _, err := svc.Diff(ctx, "p", "a"); !errors.Is(err, errBoom) {
+	if _, err := svc.Diff(ctx, "p", "build", "a"); !errors.Is(err, errBoom) {
 		t.Fatalf("ls-files err = %v", err)
 	}
 
@@ -1082,7 +1084,7 @@ func TestDiffErrorsAndCap(t *testing.T) {
 		}
 		return "partial", exitErr(t, 2)
 	}
-	if _, err := svc.Diff(ctx, "p", "a"); err == nil {
+	if _, err := svc.Diff(ctx, "p", "build", "a"); err == nil {
 		t.Fatal("expected no-index error")
 	}
 
@@ -1093,7 +1095,7 @@ func TestDiffErrorsAndCap(t *testing.T) {
 		}
 		return "", errBoom
 	}
-	if _, err := svc.Diff(ctx, "p", "a"); !errors.Is(err, errBoom) {
+	if _, err := svc.Diff(ctx, "p", "build", "a"); !errors.Is(err, errBoom) {
 		t.Fatalf("no-index err = %v", err)
 	}
 
@@ -1104,7 +1106,7 @@ func TestDiffErrorsAndCap(t *testing.T) {
 		}
 		return "", errBoom
 	}
-	if _, err := svc.Diff(ctx, "p", "a"); !errors.Is(err, errBoom) {
+	if _, err := svc.Diff(ctx, "p", "build", "a"); !errors.Is(err, errBoom) {
 		t.Fatalf("tracked err = %v", err)
 	}
 
@@ -1113,7 +1115,7 @@ func TestDiffErrorsAndCap(t *testing.T) {
 	svc.git = func(context.Context, *slog.Logger, string, ...string) (string, error) {
 		return big, nil
 	}
-	got, err := svc.Diff(ctx, "p", "")
+	got, err := svc.Diff(ctx, "p", "build", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1122,6 +1124,149 @@ func TestDiffErrorsAndCap(t *testing.T) {
 	}
 	if d := capDiff(strings.Repeat("d", MaxContent)); d.Truncated || len(d.Content) != MaxContent {
 		t.Fatalf("exact cap = %+v", d.Truncated)
+	}
+}
+
+// boardWS routes each (project, board) pair to its own confined root and records every call.
+type boardWS struct {
+	roots   map[string]*confinedWS
+	calls   []string
+	status  Status
+	statusE error
+}
+
+func (w *boardWS) root(project, board string) (*confinedWS, error) {
+	w.calls = append(w.calls, "workspace:"+project+"/"+board)
+	if ws, ok := w.roots[project+"/"+board]; ok {
+		return ws, nil
+	}
+	return nil, ErrUnknownProject
+}
+
+func (w *boardWS) Resolve(project, board, rel string) (string, error) {
+	w.calls = append(w.calls, "Resolve:"+project+"/"+board+":"+rel)
+	ws, err := w.root(project, board)
+	if err != nil {
+		return "", err
+	}
+	return ws.resolve(project, board, rel)
+}
+
+func (w *boardWS) Path(project, board, rel string) (string, error) {
+	w.calls = append(w.calls, "Path:"+project+"/"+board+":"+rel)
+	ws, err := w.root(project, board)
+	if err != nil {
+		return "", err
+	}
+	return ws.path(project, board, rel)
+}
+
+func (w *boardWS) Status(_ context.Context, project, board string) (Status, error) {
+	w.calls = append(w.calls, "Status:"+project+"/"+board)
+	if _, err := w.root(project, board); err != nil {
+		return Status{}, err
+	}
+	if w.statusE != nil {
+		return Status{}, w.statusE
+	}
+	return w.status, nil
+}
+
+func TestBoardScopedFileOperationsUseMatchingWorkspace(t *testing.T) {
+	ctx := context.Background()
+	alpha := newClone(t, map[string]string{"same.txt": "alpha\n", "only-alpha.txt": "a\n"})
+	beta := newClone(t, map[string]string{"same.txt": "beta\n", "only-beta.txt": "b\n"})
+	log, buf := captureLog(t)
+	ws := &boardWS{
+		roots: map[string]*confinedWS{
+			"acme/tools/alpha": {root: alpha},
+			"acme/tools/beta":  {root: beta},
+		},
+		status: Status{Entries: []StatusEntry{{Path: "same.txt", Codes: ".M"}}},
+	}
+	svc := New(ws, log)
+
+	if body, err := svc.Read(ctx, "acme/tools", "alpha", "same.txt"); err != nil || body.Content != "alpha\n" {
+		t.Fatalf("Read alpha = %+v, %v", body, err)
+	}
+	if body, err := svc.Read(ctx, "acme/tools", "beta", "same.txt"); err != nil || body.Content != "beta\n" {
+		t.Fatalf("Read beta = %+v, %v", body, err)
+	}
+	if _, err := svc.Read(ctx, "acme/tools", "alpha", "only-beta.txt"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("alpha crossed into beta: %v", err)
+	}
+	opened, err := svc.Open(ctx, "acme/tools", "beta", "only-beta.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, err := io.ReadAll(opened.File); err != nil || string(b) != "b\n" {
+		t.Fatalf("Open beta = %q, %v", b, err)
+	}
+	if err := opened.File.Close(); err != nil {
+		t.Fatal(err)
+	}
+	tree, err := svc.Tree(ctx, "acme/tools", "alpha", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]bool{}
+	for _, e := range tree {
+		names[e.Name] = true
+	}
+	if !names["only-alpha.txt"] || names["only-beta.txt"] {
+		t.Fatalf("Tree alpha = %+v", tree)
+	}
+	st, err := svc.Status(ctx, "acme/tools", "beta")
+	if err != nil || len(st.Entries) != 1 {
+		t.Fatalf("Status beta = %+v, %v", st, err)
+	}
+	testgit.Write(t, filepath.Join(alpha, "same.txt"), "alpha changed\n")
+	diffA, err := svc.Diff(ctx, "acme/tools", "alpha", "same.txt")
+	if err != nil || !strings.Contains(diffA.Content, "alpha changed") {
+		t.Fatalf("Diff alpha = %+v, %v", diffA, err)
+	}
+	diffB, err := svc.Diff(ctx, "acme/tools", "beta", "same.txt")
+	if err != nil || diffB.Content != "" {
+		t.Fatalf("Diff beta = %+v, %v", diffB, err)
+	}
+	buf.Reset()
+	if _, err := svc.Write(ctx, "acme/tools", "alpha", "beta-write.txt", "written", ""); err != nil {
+		t.Fatal(err)
+	}
+	if body, err := os.ReadFile(filepath.Join(alpha, "beta-write.txt")); err != nil || string(body) != "written" {
+		t.Fatalf("Write alpha = %q, %v", body, err)
+	}
+	if _, err := os.Stat(filepath.Join(beta, "beta-write.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("Write alpha crossed into beta: %v", err)
+	}
+	writes := recordsWithMsg(t, buf, "session file written")
+	if len(writes) != 1 || writes[0]["project"] != "acme/tools" || writes[0]["board"] != "alpha" ||
+		writes[0]["path"] != "beta-write.txt" {
+		t.Fatalf("write log = %+v", writes)
+	}
+	buf.Reset()
+	if _, err := svc.Write(ctx, "acme/tools", "beta", "same.txt", "nope", ""); !errors.Is(err, ErrExists) {
+		t.Fatalf("refusal = %v", err)
+	}
+	refused := recordsWithMsg(t, buf, "session file refused")
+	if len(refused) != 1 || refused[0]["project"] != "acme/tools" || refused[0]["board"] != "beta" ||
+		refused[0]["path"] != "same.txt" {
+		t.Fatalf("refusal log = %+v", refused)
+	}
+	seenAlpha, seenBeta := false, false
+	for _, call := range ws.calls {
+		if strings.Contains(call, "acme/tools/alpha") {
+			seenAlpha = true
+		}
+		if strings.Contains(call, "acme/tools/beta") {
+			seenBeta = true
+		}
+	}
+	if !seenAlpha || !seenBeta {
+		t.Fatalf("workspace calls = %v", ws.calls)
+	}
+	if _, err := svc.Status(ctx, "acme/tools", "missing"); !errors.Is(err, ErrUnknownProject) {
+		t.Fatalf("unknown board status = %v", err)
 	}
 }
 
@@ -1139,19 +1284,19 @@ func TestTraversalAndSymlinkConfinement(t *testing.T) {
 	svc := New(ws, nil)
 
 	for _, rel := range []string{"../secret.txt", "/etc/passwd", ".git/config", "dir/.git/config", "out/secret.txt", "loop", "loop/file"} {
-		if _, err := svc.Read(ctx, "p", rel); !errors.Is(err, ErrForbidden) {
+		if _, err := svc.Read(ctx, "p", "build", rel); !errors.Is(err, ErrForbidden) {
 			t.Fatalf("Read(%q) err = %v", rel, err)
 		}
-		if _, err := svc.Open(ctx, "p", rel); !errors.Is(err, ErrForbidden) {
+		if _, err := svc.Open(ctx, "p", "build", rel); !errors.Is(err, ErrForbidden) {
 			t.Fatalf("Open(%q) err = %v", rel, err)
 		}
-		if _, err := svc.Diff(ctx, "p", rel); !errors.Is(err, ErrForbidden) {
+		if _, err := svc.Diff(ctx, "p", "build", rel); !errors.Is(err, ErrForbidden) {
 			t.Fatalf("Diff(%q) err = %v", rel, err)
 		}
-		if _, err := svc.Write(ctx, "p", rel, "x", ""); !errors.Is(err, ErrForbidden) {
+		if _, err := svc.Write(ctx, "p", "build", rel, "x", ""); !errors.Is(err, ErrForbidden) {
 			t.Fatalf("Write(%q) err = %v", rel, err)
 		}
-		if _, err := svc.Tree(ctx, "p", rel); !errors.Is(err, ErrForbidden) {
+		if _, err := svc.Tree(ctx, "p", "build", rel); !errors.Is(err, ErrForbidden) {
 			t.Fatalf("Tree(%q) err = %v", rel, err)
 		}
 	}
@@ -1159,7 +1304,7 @@ func TestTraversalAndSymlinkConfinement(t *testing.T) {
 	if err := os.Symlink(filepath.Join(ws.root, "dir"), filepath.Join(ws.root, "in")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Read(ctx, "p", "in/file.txt"); err != nil {
+	if _, err := svc.Read(ctx, "p", "build", "in/file.txt"); err != nil {
 		t.Fatalf("inside symlink: %v", err)
 	}
 }
