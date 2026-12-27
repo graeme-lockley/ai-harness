@@ -767,14 +767,18 @@ func renderStatus(snap api.BoardsSnapshot) string {
 			fmt.Fprintf(tw, "  no boards\n")
 		}
 		for _, b := range p.Boards {
+			frozen := ""
+			if b.Frozen {
+				frozen = " (frozen)"
+			}
 			if b.State == api.BoardStateInvalid {
-				fmt.Fprintf(tw, "  %s (priority %d) invalid:\n", b.Id, b.Priority)
+				fmt.Fprintf(tw, "  %s (priority %d)%s invalid:\n", b.Id, b.Priority, frozen)
 				for _, e := range b.Errors {
 					fmt.Fprintf(tw, "    - %s\n", e)
 				}
 				continue
 			}
-			fmt.Fprintf(tw, "  %s (priority %d)\n", b.Id, b.Priority)
+			fmt.Fprintf(tw, "  %s (priority %d)%s\n", b.Id, b.Priority, frozen)
 			for _, c := range b.Columns {
 				wip := "unlimited"
 				if c.Wip != nil {

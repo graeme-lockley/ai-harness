@@ -3,12 +3,15 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/coder/websocket"
 
 	"github.com/graeme-lockley/ai-harness/api"
 )
@@ -299,5 +302,82 @@ func TestRenderBoardFreeze(t *testing.T) {
 	want := "resumed acme/tools/build: 0 agents in flight\nresumed acme/tools/ideas: 1 agent in flight\nresumed acme/other/build: 3 agents in flight\n"
 	if got != want {
 		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestStatus_MarksFrozenBoards(t *testing.T) {
+	body := `{"projects":[{"id":"6e492a7c-bb12-46a1-bf88-c96427f02a33","name":"acme/tools","boards":[
+		{"id":"build","priority":2,"state":"valid","frozen":true,"errors":[],"entry":"intake","draft":[],"closed":[],"stranded":[],"columns":[]},
+		{"id":"ideas","priority":1,"state":"invalid","frozen":true,"errors":["bad"],"entry":"","draft":[],"closed":[],"stranded":[],"columns":[]}]}]}`
+	ts := boardsServer(t, http.StatusOK, body)
+	var stdout bytes.Buffer
+	if code := run([]string{"status", "--addr", ts.URL}, nil, &stdout, io.Discard, getenvEmpty, ts.Client()); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	want := `acme/tools
+  build (priority 2) (frozen)
+    draft 0  closed 0  stranded 0
+  ideas (priority 1) (frozen) invalid:
+    - bad
+`
+	if stdout.String() != want {
+		t.Errorf("stdout = %q, want %q", stdout.String(), want)
+	}
+}
+
+func TestRun_StatusJSONFrozen(t *testing.T) {
+	ts := boardsServer(t, http.StatusOK, `{"projects":[{"id":"6e492a7c-bb12-46a1-bf88-c96427f02a33","name":"acme/tools","boards":[
+		{"id":"build","priority":1,"state":"valid","frozen":true,"errors":[],"entry":"intake","draft":[],"closed":[],"stranded":[],"columns":[]},
+		{"id":"ideas","priority":1,"state":"valid","frozen":false,"errors":[],"entry":"intake","draft":[],"closed":[],"stranded":[],"columns":[]}]}]}`)
+	var stdout bytes.Buffer
+	if code := run([]string{"status", "--json", "--addr", ts.URL}, nil, &stdout, io.Discard, getenvEmpty, ts.Client()); code != 0 {
+		t.Fatalf("code = %d", code)
+	}
+	var snap api.BoardsSnapshot
+	if err := json.Unmarshal(stdout.Bytes(), &snap); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(snap.Projects) != 1 || len(snap.Projects[0].Boards) != 2 ||
+		!snap.Projects[0].Boards[0].Frozen || snap.Projects[0].Boards[1].Frozen {
+		t.Errorf("frozen values = %+v", snap)
+	}
+	if !strings.Contains(stdout.String(), `"frozen": true`) || !strings.Contains(stdout.String(), `"frozen": false`) {
+		t.Errorf("json missing frozen: %s", stdout.String())
+	}
+}
+
+func TestRun_StatusWatchFrozen(t *testing.T) {
+	_, _ = stubWatch(t, 1)
+	frozenBoard := `{"id":"build","priority":1,"state":"valid","frozen":true,"errors":[],"entry":"intake","draft":[],"closed":[],"stranded":[],"columns":[
+	 {"id":"intake","wip":null,"action":"human","gates":[],"ready":[],"doing":[],"done":[],"published":[],"full":false}]}`
+	srv := &watchServer{}
+	srv.boards = func(round int, w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, watchSnapshot(round, "[]"))
+	}
+	srv.stream = func(round int, w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		ctx := r.Context()
+		msg := fmt.Sprintf(`{"type":"board","ts":"2026-12-20T00:00:00Z","seq":8,"data":{"project":{"id":"p","name":"acme/tools"},"board":%s}}`, frozenBoard)
+		_ = c.Write(ctx, websocket.MessageText, []byte(msg))
+		_ = c.Close(websocket.StatusNormalClosure, "done")
+	}
+	ts := srv.start(t)
+	var stdout, stderr bytes.Buffer
+	if code := run(append(watchArgs, "--addr", ts.URL), nil, &stdout, &stderr, getenvEmpty, ts.Client()); code != 0 {
+		t.Fatalf("code = %d stderr = %s", code, stderr.String())
+	}
+	frames := strings.Split(stdout.String(), "\033[H\033[2J")
+	if len(frames) != 3 {
+		t.Fatalf("frames = %q", frames)
+	}
+	if strings.Contains(frames[1], "build (priority 1) (frozen)") {
+		t.Errorf("initial active frame marked frozen: %q", frames[1])
+	}
+	if !strings.Contains(frames[2], "build (priority 1) (frozen)") {
+		t.Errorf("streamed frozen frame missing marker: %q", frames[2])
 	}
 }
