@@ -2,7 +2,7 @@
 // long-lived project session: start Pi on `session`, keep it alive until `end`.
 
 import { readdirSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { startPi, type Pi, type SpawnPi } from "./pi";
 import { classifyOutcome } from "./outcome";
 import {
@@ -31,29 +31,48 @@ export interface Options {
 
 export const DefaultGraceMs = 10_000;
 
-// workspaceSkillArgs lists the workspace skill directories a board run loads explicitly, except
+// workspaceSkillNames lists the workspace skill directory names a board run loads, except
 // harness-session, which belongs to the project session agent.
-function workspaceSkillArgs(cwd: string): string[] {
+function workspaceSkillNames(cwd: string): string[] {
   let entries;
   try {
     entries = readdirSync(join(cwd, ".pi", "skills"), { withFileTypes: true });
   } catch {
     return [];
   }
-  const names = entries
+  return entries
     .filter((entry) => entry.isDirectory() && entry.name !== "harness-session")
     .map((entry) => entry.name)
     .sort();
-  return names.flatMap((name) => ["--skill", `.pi/skills/${name}`]);
+}
+
+// deployedSkillArgs lists the server-deployed skill arguments, skipping harness-session,
+// workspace-shadowed names and duplicates so workspace copies win name clashes.
+function deployedSkillArgs(deployed: string[] | undefined, workspace: string[]): string[] {
+  if (!deployed) return [];
+  const passed = new Set<string>();
+  const args: string[] = [];
+  for (const entry of deployed) {
+    const name = basename(entry);
+    if (name === "harness-session" || workspace.includes(name) || passed.has(name)) continue;
+    passed.add(name);
+    args.push("--skill", entry);
+  }
+  return args;
 }
 
 // skillArgs lists the explicit --skill arguments for a run: the payload's skills verbatim when
-// present and non-empty, otherwise the board workspace's discovered skills.
+// present and non-empty, otherwise the deployed skills followed by the board workspace's
+// discovered skills.
 function skillArgs(payload: RunPayload): string[] {
   if (payload.skills && payload.skills.length > 0) {
     return payload.skills.flatMap((skill) => ["--skill", skill]);
   }
-  return workspaceSkillArgs(payload.cwd);
+  const names = workspaceSkillNames(payload.cwd);
+  return [
+    ...deployedSkillArgs(payload.deployed_skills, names),
+    ...names.flatMap((name) => ["--skill", `.pi/skills/${name}`]),
+  ];
 }
 
 // optionsFromEnv reads the runner's environment, as the server sets it.
@@ -107,8 +126,9 @@ export function runSession(opts: Options): Promise<number> {
     const start = (p: RunPayload) => {
       // --approve trusts project AGENTS.md/settings in the card workspace (the registered
       // project's clone); RPC cannot prompt for project trust. --no-skills disables Pi's skill
-      // discovery; explicit payload skills are passed verbatim, otherwise the workspace's skill
-      // directories except harness-session are passed explicitly.
+      // discovery; explicit payload skills are passed verbatim, otherwise deployed skills are
+      // passed before workspace skill directories except harness-session, and workspace copies
+      // win name clashes.
       const args = [...opts.pi, "--mode", "rpc", "--no-session", "--approve", "--no-skills", ...skillArgs(p)];
       if (p.model) args.push("--model", p.model);
       try {

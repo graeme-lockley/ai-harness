@@ -13,6 +13,7 @@ export interface RunPayload {
   model?: string;
   cwd: string;
   skills?: string[];
+  deployed_skills?: string[];
 }
 
 export interface SessionPayload {
