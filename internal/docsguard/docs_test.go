@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 
@@ -3184,4 +3185,81 @@ func TestADR0013RecordsDocsEntry(t *testing.T) {
 		"| **[Board reference](board-reference.md)** |",
 		"| [0013](adr/0013-documentation-entry-paths-and-shipped-skills.md) | Documentation entry paths and shipped skills |",
 	)
+}
+
+func TestAgentsGuideListsEntryPathsAndShippedSkills(t *testing.T) {
+	const rel = "docs/agents.md"
+	raw := read(t, rel)
+	text := strings.Join(strings.Fields(raw), " ")
+	for _, needle := range []string{
+		"## Human operator",
+		"## Session agent",
+		"## Board agent",
+		"## Runner invocation and skill loading",
+		"## Prompt ownership",
+		"## Shipped skills",
+		"`--approve` trusts the workspace's `.pi/skills/` and `AGENTS.md`",
+		"`--no-skills` suppresses Pi's auto-discovered global skill locations",
+		"passes each directory under the workspace's `.pi/skills` explicitly with `--skill .pi/skills/<name>` in name order, except `harness-session`, which is denied to board runs",
+		"column prompts carry their own rules and do not tell an agent to read a skill file as a startup step",
+		"Session agents discover `harness-session` and every other workspace skill",
+		"Boards, templates, prompts and gates are project configuration, not hard-coded harness behaviour",
+	} {
+		if !strings.Contains(text, needle) {
+			t.Errorf("%s: missing %q", rel, needle)
+		}
+	}
+	for _, link := range []string{
+		"(board-reference.md)",
+		"(conceptual-design.md)",
+		"(architecture.md)",
+		"(technical-design.md)",
+		"(README.md)",
+		"(../.ai-harness/README.md)",
+		"(../.ai-harness/prompts/)",
+		"(../.ai-harness/gates/)",
+		"(../.ai-harness/boards/)",
+		"(runner/README.md)",
+		"(codebase-map.md)",
+		"(../README.md)",
+	} {
+		if !strings.Contains(raw, link) {
+			t.Errorf("%s: missing link %q", rel, link)
+		}
+	}
+	assertAbsent(t, rel, "TBD")
+
+	shipped, err := filepath.Glob(filepath.Join("..", "..", ".pi", "skills", "*", "SKILL.md"))
+	if err != nil {
+		t.Fatalf("glob shipped skills: %v", err)
+	}
+	if len(shipped) == 0 {
+		t.Fatal("no shipped .pi/skills/*/SKILL.md found")
+	}
+	var want []string
+	for _, path := range shipped {
+		want = append(want, filepath.Base(filepath.Dir(path)))
+	}
+	sort.Strings(want)
+
+	start := strings.Index(raw, "## Shipped skills")
+	if start < 0 {
+		t.Fatal("docs/agents.md: missing Shipped skills section")
+	}
+	section := raw[start:]
+	if end := strings.Index(section[len("## Shipped skills"):], "\n## "); end >= 0 {
+		section = section[:len("## Shipped skills")+end]
+	}
+	var got []string
+	for _, line := range strings.Split(section, "\n") {
+		if !strings.HasPrefix(line, "| `") {
+			continue
+		}
+		cell := strings.TrimSpace(strings.Split(line, "|")[1])
+		got = append(got, strings.Trim(cell, "`"))
+	}
+	sort.Strings(got)
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("docs/agents.md shipped skills = %v, want exactly .pi/skills %v", got, want)
+	}
 }

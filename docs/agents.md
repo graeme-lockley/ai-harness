@@ -1,0 +1,107 @@
+# Agent entry guide
+
+The harness has three entry paths: a human operator, a project session agent and a board agent.
+They share one server, one API and the same store; they differ in who drives them, what workspace
+they act in and which workspace skills they load. Start at [README.md](../README.md) for the
+checkout map, [docs/README.md](README.md) for the design spine and ADRs, and
+[board-reference.md](board-reference.md) for the configurable board format.
+
+## Human operator
+
+A person builds the binaries with `./scripts/build.sh` and runs the server and web UI with
+`./scripts/start.sh`; the script forwards arguments to `bin/harness-server`, defaults
+`HARNESS_ADDR` to `127.0.0.1:8741` and the UI port `PORT` to `8742`, and needs a prior build. The
+`bin/` directory then holds the CLI (`bin/harness`), server, Pi runner and UI. The CLI and web UI
+are ordinary API clients; the server owns the store, definition clones, card workspaces and the
+project session workspace.
+
+The operator works on cards through the web UI or `bin/harness`, opens an interactive project
+session from the UI, starts and stops projects, and reviews board definitions under
+`.ai-harness/`. Boards, templates, prompts and gates are project configuration, not hard-coded
+harness behaviour: see [board-reference.md](board-reference.md) and the project's own
+[ai-harness definitions](../.ai-harness/README.md). Design and wire references live in
+[docs/README.md](README.md), [conceptual design](conceptual-design.md),
+[architecture](architecture.md), [technical design](technical-design.md) and
+[the codebase map](codebase-map.md).
+
+## Session agent
+
+The project session is one interactive Pi conversation in the project's persistent session
+workspace, `workspaces/<project>/session/`. It is not a board agent and is not bound to a card.
+The operator's prompt lives at `.ai-harness/prompts/session.md`; the longer how-to is
+`.pi/skills/harness-session/SKILL.md`. A session agent discovers `harness-session` and every
+other workspace skill under `.pi/skills` and acts through the same loopback operator API as a
+human, with file access confined to the session workspace. It may perform operator actions,
+including committing and pushing `main` when the operator asks, and it must not write the store
+directly.
+
+## Board agent
+
+A board agent is a one-shot Pi run dispatched by the coordinator for a card and a column. It
+runs in a reusable card workspace clone with the harness environment: `$HARNESS_CARD` is the
+materialized card, `$HARNESS_OUTPUT` is where it writes `{"summary", "facts"}` (or an outcome)
+and `$HARNESS_FACTS` is the facts JSON itself. It does not see other cards, receives no board
+mutation credentials and never writes the store; the coordinator harvests its card edit and
+records the result. Its prompt is the column's action prompt plus the harness appendix (card
+requirements, parent pointer, previous attempt or rework evidence, dependencies and the card).
+
+Board flow comes from the project's configurable boards, not from fixed harness columns. See
+[board-reference.md](board-reference.md) for actions, gates, publishes, `next` and rework. The
+shipped project's column prompts are under [`.ai-harness/prompts/`](../.ai-harness/prompts/), its
+deterministic gates under [`.ai-harness/gates/`](../.ai-harness/gates/) and its board definitions
+under [`.ai-harness/boards/`](../.ai-harness/boards/); the design spine's
+[conceptual design](conceptual-design.md), [architecture](architecture.md) and
+[technical design](technical-design.md) are the authority for behaviour.
+
+## Runner invocation and skill loading
+
+The server spawns `bin/harness-runner` in the workspace and dials back over the runner protocol
+([runner README](runner/README.md)). For a board `run`, the runner starts Pi in the workspace
+with:
+
+```
+pi --mode rpc --no-session --approve --no-skills [--skill .pi/skills/<name> ...] [--model provider/id]
+```
+
+- `--approve` trusts the workspace's `.pi/skills/` and `AGENTS.md`.
+- `--no-skills` suppresses Pi's auto-discovered global skill locations such as
+  `~/.agents/skills` and `~/.pi/agent/skills`; `HOME` is still inherited for auth, models and
+  settings.
+- The runner passes each directory under the workspace's `.pi/skills` explicitly with
+  `--skill .pi/skills/<name>` in name order, except `harness-session`, which is denied to board
+  runs and belongs to the project session.
+
+The `harness-session` exception keeps the operator's interactive playbook out of card work:
+board agents execute one card under their column prompt, while the session agent assists the
+operator across the project. An explicit skill list passed on the wire replaces workspace skill
+discovery; when no explicit skills are sent, the runner discovers the workspace directories as
+above.
+
+## Prompt ownership
+
+Column prompts under `.ai-harness/prompts/` are self-contained: each carries the rules its
+column's agent needs, and column prompts carry their own rules and do not tell an agent to read a
+skill file as a startup step. The harness appends card requirements, evidence and the harness
+contract to the prompt and passes the workspace skills explicitly. `.pi/skills/` stays the
+session and human reference: the shipped skills document conventions and reusable procedures,
+they are not an extra mandatory startup step for board agents. When changing a prompt or skill,
+keep the matching docsguard pins in step with the text.
+
+## Shipped skills
+
+The shipped skills are exactly the directories under `.pi/skills`. Session agents discover
+`harness-session` and every other workspace skill; board agents receive every directory except
+`harness-session` through the explicit `--skill .pi/skills/<name>` allowlist. Humans and session
+agents read the matching `SKILL.md`.
+
+| Skill | Purpose | Loaded for |
+|---|---|---|
+| `conventional-commits` | Format git commits as Conventional Commits 1.0.0 with a `Card: <guid>` footer | Board runs and session agents; use when creating commits on a card branch |
+| `deep-modules` | Design deep modules behind a small interface at a clean seam, tested through that interface | Board runs and session agents; use when planning or building a change that adds or moves a seam |
+| `go-coverage` | Enforce 100% Go statement coverage and explain the focused test rules | Board runs and session agents; use for any Go or runner change |
+| `harness-gates` | Explain columns, gates, facts, keep-publish and how not to duplicate a gate | Board runs and session agents; use when planning or building |
+| `harness-planning` | Fill a story card to Cursor-plan quality in the plan column | Board runs and session agents; use in the plan column, not to implement |
+| `harness-session` | Operator guide for the interactive session agent: board commands, card writing, maintenance and workspace etiquette | Session agents only; denied to board runs |
+| `ideation` | Move an idea card through the ideation board and emit children onto the build board | Board runs and session agents; session and human reference for ideas |
+| `incremental-commits` | Walk a mermaid Task graph as small green commits, one node per commit | Board runs and session agents; use when building a released card |
+| `spec-spine` | Keep conceptual, architecture, technical design and the API package consistent with code | Board runs and session agents; use when behaviour, restart, land, evidence or wire fields change |
