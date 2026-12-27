@@ -24,6 +24,7 @@ import (
 	"github.com/graeme-lockley/ai-harness/internal/project"
 	"github.com/graeme-lockley/ai-harness/internal/serverconfig"
 	"github.com/graeme-lockley/ai-harness/internal/store"
+	"github.com/graeme-lockley/ai-harness/internal/template"
 )
 
 var (
@@ -119,6 +120,9 @@ type Card struct {
 	Slot *int
 	// WaitingOn is the dependencies of the card that are not yet closed.
 	WaitingOn []string
+	// TemplateViews is the card's resolved template views; nil when the template is unknown,
+	// invalid, viewless or no longer served.
+	TemplateViews []template.View
 }
 
 // Run is a record of one command step run for a card.
@@ -630,8 +634,11 @@ func (s *Service) draft(ctx context.Context, ref string) (Card, error) {
 // longer served, so the file then lists fields alphabetically.
 func (s *Service) decorate(ctx context.Context, c *Card) {
 	var order []string
+	c.TemplateViews = nil
 	if d, err := s.defs.Lookup(ctx, c.ProjectID, c.Board); err == nil {
-		order = d.Templates[c.Template].Template.FieldOrder()
+		tmpl := d.Templates[c.Template]
+		order = tmpl.Template.FieldOrder()
+		c.TemplateViews = tmpl.Views()
 		c.Awaiting = awaiting(d.Board.Board, *c)
 	}
 	c.WaitingOn = s.waitingOn(ctx, *c)

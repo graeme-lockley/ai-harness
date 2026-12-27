@@ -737,3 +737,100 @@ func TestWaitingOn_ErrorPaths(t *testing.T) {
 		t.Errorf("closed store = %v, want nil", got)
 	}
 }
+
+const storyViewsTemplate = `---
+id: story
+version: 1
+sections:
+  - { heading: Scope }
+  - { heading: Tasks }
+  - { heading: Risks }
+views:
+  - { id: plan, label: Plan, sections: [Scope, Tasks] }
+  - { id: shape, label: Shape, sections: [Risks] }
+---
+## Scope
+`
+
+func TestCardCarriesTemplateViews(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	tp, errs := template.Parse("story", []byte(storyViewsTemplate))
+	if len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	f.defs.d.Templates = map[string]template.Loaded{"story": {Template: tp}}
+	want := []template.View{
+		{ID: "plan", Label: "Plan", Sections: []string{"Scope", "Tasks"}},
+		{ID: "shape", Label: "Shape", Sections: []string{"Risks"}},
+	}
+	check := func(verb string, c Card) {
+		t.Helper()
+		if !reflect.DeepEqual(c.TemplateViews, want) {
+			t.Errorf("%s views = %+v, want %+v", verb, c.TemplateViews, want)
+		}
+	}
+	created, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("new", created)
+	got, err := f.svc.Get(ctx, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("get", got)
+	edited, err := f.svc.Edit(ctx, created.ID, EditRequest{Content: "---\n---\nbody\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("edit", edited)
+	submitted, err := f.svc.Submit(ctx, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("submit", submitted)
+}
+
+func TestCardWithoutValidTemplateHasNoViews(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	tp, errs := template.Parse("story", []byte(storyViewsTemplate))
+	if len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	f.defs.d.Templates["story"] = template.Loaded{Template: tp}
+
+	unknown, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "nosuch"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unknown.TemplateViews != nil {
+		t.Errorf("unknown template views = %+v", unknown.TemplateViews)
+	}
+	if got, err := f.svc.Get(ctx, unknown.ID); err != nil || got.TemplateViews != nil {
+		t.Errorf("unknown template get = %+v, %v", got.TemplateViews, err)
+	}
+
+	f.defs.d.Templates["broken"] = template.Loaded{Template: tp, Errors: []string{"bad"}}
+	invalid, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "broken"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if invalid.TemplateViews != nil {
+		t.Errorf("invalid template views = %+v", invalid.TemplateViews)
+	}
+
+	valid, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+	if err != nil || len(valid.TemplateViews) != 2 {
+		t.Fatalf("valid template = %+v, %v", valid.TemplateViews, err)
+	}
+	f.defs.err = errors.New("gone")
+	unserved, err := f.svc.Get(ctx, valid.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unserved.TemplateViews != nil {
+		t.Errorf("failed lookup views = %+v", unserved.TemplateViews)
+	}
+}
