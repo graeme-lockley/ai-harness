@@ -3263,3 +3263,40 @@ func TestAgentsGuideListsEntryPathsAndShippedSkills(t *testing.T) {
 		t.Errorf("docs/agents.md shipped skills = %v, want exactly .pi/skills %v", got, want)
 	}
 }
+
+func TestReadmeRoutesEveryEntryPath(t *testing.T) {
+	const rel = "README.md"
+	raw := read(t, rel)
+	for _, needle := range []string{
+		"./scripts/build.sh",
+		"./scripts/start.sh",
+		"`bin/harness`",
+		"`bin/harness-server`",
+		"`bin/harness-runner`",
+		"`bin/harness-ui`",
+		"`HARNESS_ADDR` defaults to `127.0.0.1:8741`",
+		"`PORT` defaults to `8742`",
+		"Boards are configurable",
+		"the harness hard-codes no board",
+		"`.ai-harness/`",
+		"`.pi/skills/`",
+		"`docs/`",
+	} {
+		if !strings.Contains(raw, needle) {
+			t.Errorf("%s: missing %q", rel, needle)
+		}
+	}
+	for _, link := range []string{
+		"(docs/agents.md)",
+		"(docs/board-reference.md)",
+		"(docs/README.md)",
+		"(docs/adr/0013-documentation-entry-paths-and-shipped-skills.md)",
+		"(.ai-harness/README.md)",
+		"(docs/codebase-map.md)",
+	} {
+		if !strings.Contains(raw, link) {
+			t.Errorf("%s: missing link %q", rel, link)
+		}
+	}
+	assertAbsent(t, rel, "harness server", "TBD")
+}
