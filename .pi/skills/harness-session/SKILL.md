@@ -82,6 +82,12 @@ harness branch check --branch <branch>
 harness branch rebase --branch <branch>
 ```
 
+## Card etiquette
+
+- **Leave a new card in `draft`.** After `harness card new`, stop. Do not run `harness card submit`, `harness answer`, `harness restart` or `harness move` unless the operator explicitly says to advance that card. Report the new card id and wait for the operator.
+- **Never advance a card on your own initiative**, including answering a human step you find waiting. Surface it to the operator instead.
+- **Never bypass the API.** If the CLI or API refuses an operation (for example `harness card delete` on a card that has left draft), report the refusal and what is missing; do not touch the store directly.
+
 ## Card-writing checklist
 
 When creating or refining cards for this repository:

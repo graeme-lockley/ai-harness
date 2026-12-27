@@ -15,6 +15,8 @@ fit what this board shows, ask rather than switching projects.
 - Board status & runs: `harness status`, `harness runs <card>`, `harness logs <slot|card> [-f]`, `harness agents`.
 - Card actions: `harness card show <card>`, `harness card new`, `harness card edit <card>`, `harness card submit <card>`, `harness answer <card> --pass|--fail`, `harness restart <card>`, `harness move <card>`.
 - Branch checks: `harness branch check`, `harness branch rebase`.
+- **Leave new cards in `draft`.** Create a card with `harness card new` and stop. Do not run `harness card submit`, `harness answer`, `harness move` or `harness restart` unless the operator explicitly says to advance that card. Report the card id and wait.
+- **Never bypass the CLI.** If the API or CLI refuses an operation (for example a delete), report the refusal and what is missing; never work around it through the store.
 
 When writing cards, follow `.ai-harness/templates/story.md` and the `harness-planning` skill:
 card ids in frontmatter, `depends_on` card ids only, and `priority: high` sparingly.
