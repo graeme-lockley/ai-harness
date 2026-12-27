@@ -7435,8 +7435,17 @@ describe("board freeze controls wiring", () => {
       expect($("board-popover").hidden).toBe(false);
       expect(boardTrigger().getAttribute("aria-expanded")).toBe("true");
       const groups = [...document.querySelectorAll("#board-popover .board-group")];
-      expect(groups.map((g) => g.getAttribute("aria-label"))).toEqual([PROJECT]);
-      expect(document.querySelector("#board-popover .board-group-head")!.textContent).toBe(PROJECT);
+      expect(groups.length).toBeGreaterThan(0);
+      for (const group of groups) {
+        const label = group.getAttribute("aria-label");
+        expect(group.querySelector(".board-group-head")!.textContent).toBe(label);
+        const projects = [...group.querySelectorAll(".board-row-select")].map((r) => (r as HTMLElement).dataset.project);
+        expect(projects.length).toBeGreaterThan(0);
+        expect(projects.every((p) => p === label)).toBe(true);
+      }
+      const toolGroup = groups.find((g) => g.getAttribute("aria-label") === PROJECT);
+      expect(toolGroup).toBeDefined();
+      expect([...toolGroup!.querySelectorAll(".board-row-select")].map((r) => (r as HTMLElement).dataset.board)).toEqual(["build", "review"]);
       const current = row!.querySelector(".board-row-select") as HTMLElement;
       expect(current.classList.contains("current")).toBe(true);
       expect(current.getAttribute("aria-current")).toBe("true");
