@@ -7,10 +7,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/graeme-lockley/ai-harness/internal/board"
+	"github.com/graeme-lockley/ai-harness/internal/requirements"
+	"github.com/graeme-lockley/ai-harness/internal/template"
 )
 
 // read returns the text of a file in the repo, named relative to the repo root.
@@ -336,6 +339,75 @@ func TestBuildBoardFoldsRaceIntoCoverage(t *testing.T) {
 		"The `coverage` gate sets `GO_RACE=1` so the same `go test ./...` pass runs under the race detector with no separate `race` gate, and CI's `go` job sets `GO_RACE=1` too.",
 	)
 	assertContains(t, ".github/workflows/ci.yml", `GO_RACE: "1"`)
+}
+
+func TestBuildBoardShapeRequiresTitle(t *testing.T) {
+	b := boardDef(t)
+	var plan board.Column
+	found := false
+	for _, c := range b.Columns {
+		if c.ID == "plan" {
+			plan = c
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("plan column missing")
+	}
+	var planIDs []string
+	var shape board.Gate
+	shapeFound := false
+	for _, g := range plan.Gates {
+		planIDs = append(planIDs, g.ID)
+		if g.ID == "shape" {
+			shape = g
+			shapeFound = true
+		}
+	}
+	if want := []string{"shape", "task-graph", "named-tests", "pr-title"}; !reflect.DeepEqual(planIDs, want) {
+		t.Errorf("plan gates = %v, want %v", planIDs, want)
+	}
+	if !shapeFound {
+		t.Fatal("plan shape gate missing")
+	}
+	if shape.Require == nil {
+		t.Fatal("plan shape gate has no require block")
+	}
+	if got := shape.Require.Header; !reflect.DeepEqual(got, []string{"title"}) {
+		t.Errorf("plan shape require.header = %v, want [title]", got)
+	}
+	if got := shape.Require.Fields; !reflect.DeepEqual(got, []string{"estimate", "kind", "pr_title"}) {
+		t.Errorf("plan shape require.fields = %v", got)
+	}
+	wantSections := []string{"Scope", "Context", "Solution", "Approach", "Task graph", "Tasks", "Acceptance criteria", "Risks"}
+	if got := shape.Require.Sections; !reflect.DeepEqual(got, wantSections) {
+		t.Errorf("plan shape require.sections = %v, want %v", got, wantSections)
+	}
+	if got := shape.Require.Resolved; !reflect.DeepEqual(got, []string{"depends_on"}) {
+		t.Errorf("plan shape require.resolved = %v, want [depends_on]", got)
+	}
+
+	loaded, ok := template.LoadDir(filepath.Join("..", ".."))["story"]
+	if !ok {
+		t.Fatal("story template missing")
+	}
+	r := requirements.For(plan, "story", loaded, true)
+	if got := r.CheckAll(map[string]any{}, "", ""); !slicesContains(got, "shape: title: missing") {
+		t.Errorf("blank title CheckAll = %v, want shape: title: missing", got)
+	}
+	if got := r.CheckAll(map[string]any{}, "", "Plan the card"); slicesContains(got, "shape: title: missing") {
+		t.Errorf("titled card CheckAll = %v, must not report shape: title: missing", got)
+	}
+}
+
+func slicesContains(list []string, want string) bool {
+	for _, v := range list {
+		if v == want {
+			return true
+		}
+	}
+	return false
 }
 
 func TestBuildBoardDescribesEveryRule(t *testing.T) {

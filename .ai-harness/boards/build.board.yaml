@@ -20,8 +20,9 @@ columns:
     gates:
       - id: shape
         type: card
-        description: "The plan is complete: every required field and section is present and `depends_on` resolves to existing cards."
+        description: "The plan is complete: the card has a title, every required field and section is present and `depends_on` resolves to existing cards."
         require:
+          header: [title]
           fields: [estimate, kind, pr_title]
           sections: [Scope, Context, Solution, Approach, Task graph, Tasks, Acceptance criteria, Risks]
           resolved: [depends_on]
