@@ -4538,6 +4538,412 @@ describe("agent seat hover detail wiring", () => {
   });
 });
 
+describe("card tab progress detail wiring", () => {
+  const boardWS = () => live.filter((s) => s.path === "/ws/board").at(-1)!;
+  const agentsWS = () => live.find((s) => s.path === "/ws/agents")!;
+  const detail = () => $("card-progress");
+  const btn = () => document.querySelector('#d-actions button[data-act="progress"]') as HTMLButtonElement | null;
+  const seat = () => document.querySelector(`.seat.held[data-id="${ACTIVE}"]`) as HTMLButtonElement | null;
+  const progress = btn;
+  const PROGRESS_CARD = {
+    ...ACTIVE_CARD,
+    created_at: "2026-12-21T19:47:00Z",
+    project: { name: PROJECT },
+    last_run: { started_at: "2026-12-21T19:50:00Z", ended_at: "" },
+  };
+  const running = [{ slot: 0, cardId: ACTIVE, piStatus: "running" }];
+  let seq = 9600;
+  const stubRect = (el: HTMLElement, left: number, top: number) => {
+    const rect = { left, right: left + 30, top, bottom: top + 30, width: 30, height: 30, x: left, y: top, toJSON: () => ({}) };
+    el.getBoundingClientRect = () => rect as DOMRect;
+  };
+  const reportBody = (events = [
+    { kind: "transition", at: "2026-12-21T19:48:00Z", to: "review", sub_column: "waiting" },
+    { kind: "transition", at: "2026-12-21T19:49:00Z", to: "build", sub_column: "ready" },
+  ]) => ({
+    from: "2026-12-21T19:47:00Z",
+    to: "2026-12-26T08:00:00Z",
+    columns: ["build", "review", "closed"],
+    markers: [],
+    markers_error: "",
+    cards: [
+      {
+        id: ACTIVE,
+        opening_column: "build",
+        created_at: "2026-12-21T19:47:00Z",
+        column: "build",
+        sub_column: "ready",
+        events,
+      },
+    ],
+  });
+  const setup = async ({ withAgents = false, card = PROGRESS_CARD, events }: { withAgents?: boolean; card?: typeof PROGRESS_CARD; events?: unknown[] } = {}) => {
+    activeCard = card;
+    reportFailure = null;
+    reportPayload = () => reportBody(events as never);
+    boardWS().push({ type: "board", seq: seq++, data: { board: BOARD } });
+    agentsWS().push({ type: "agents", data: { slots: withAgents ? 1 : 0, held: withAgents ? 1 : 0, running: withAgents ? running : [] } });
+    await settle();
+    (document.querySelector(`#board .card[data-id="${ACTIVE}"]`) as HTMLElement).click();
+    await settle();
+    requests.length = 0;
+    reportRequests.length = 0;
+  };
+  const cleanup = async () => {
+    if (!detail().hidden) {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      await settle();
+    }
+    const tabClose = document.querySelector(`#tabstrip .tab-item[data-id="${ACTIVE}"] .tab-close`) as HTMLElement | null;
+    if (tabClose) {
+      tabClose.click();
+      await settle();
+    }
+    const active = document.activeElement as HTMLElement | null;
+    if (active && typeof active.blur === "function") active.blur();
+    activeCard = ACTIVE_CARD;
+    reportPayload = null;
+    reportFailure = null;
+    cardFailure = null;
+    agentsWS().push({ type: "agents", data: { slots: 1, held: 0, running: [] } });
+    boardWS().push({ type: "board", seq: seq++, data: { board: BOARD } });
+    await settle();
+    const s = $("board-select") as HTMLSelectElement;
+    if (s.value !== "0") {
+      s.value = "0";
+      s.dispatchEvent(new Event("change"));
+      await settle();
+    }
+    const panelOpen = document.querySelector("#panel-toggle")!.getAttribute("aria-expanded");
+    if (panelOpen === "false") $("panel-toggle").click();
+    await settle();
+    requests.length = 0;
+    reportRequests.length = 0;
+  };
+  const cardCalls = () => requests.filter((r) => r === `/api/cards/${ACTIVE}`).length;
+  const key = (k: string) => document.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+  const hover = (el: HTMLElement) => el.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+  const leave = (el: HTMLElement) => el.dispatchEvent(new MouseEvent("mouseout", { bubbles: true, relatedTarget: document.body }));
+
+  test("card progress opens from the card tab info button and renders report stages", async () => {
+    await setup();
+    try {
+      const trigger = btn()!;
+      expect(trigger).not.toBeNull();
+      expect(trigger.getAttribute("aria-expanded")).toBe("false");
+      expect(trigger.getAttribute("aria-haspopup")).toBe("dialog");
+      expect(detail().hidden).toBe(true);
+      const beforeEdit = localStorage.getItem(`harness:panel:${PROJECT}`);
+      const beforeCard = (document.querySelector(`#board .card[data-id="${ACTIVE}"]`) as HTMLElement).outerHTML;
+      const beforeActions = [...document.querySelectorAll("#d-actions button")].map((b) => (b as HTMLElement).dataset.act);
+      const beforeSelected = selected();
+      const beforeShown = shown();
+      stubRect(trigger, 100, 100);
+
+      (document.querySelector('.tabs button[data-tab="edit"]') as HTMLElement).click();
+      await settle();
+      const edit = $("d-edit") as HTMLTextAreaElement;
+      edit.value = "unsaved edit text";
+
+      trigger.click();
+      expect(detail().hidden).toBe(false);
+      expect(detail().innerHTML).toContain("Loading card progress…");
+      expect(trigger.getAttribute("aria-expanded")).toBe("true");
+      expect(reportRequests).toHaveLength(1);
+      await settle();
+
+      const html = detail().innerHTML;
+      expect(html).toContain("Build the Closed tab");
+      expect(html).toContain("386573dd");
+      expect(html).toContain(`${PROJECT} / build`);
+      expect(html).toContain("build / ready");
+      expect(html).toContain("seat-detail-stages");
+      expect(html).toContain("build / ready");
+      expect(html).toContain("review / waiting");
+      expect(html).toContain("seat-detail-live");
+      expect(html).not.toContain(">Pi<");
+      expect(html).not.toContain(ACTIVE);
+      expect(detail().style.left).toBe("100px");
+      expect(detail().style.top).toBe("136px");
+      expect(detail().style.width).toBe("360px");
+      expect(reportRequests).toHaveLength(1);
+      expect(cardCalls()).toBe(0);
+      expect(requests.some((r) => r.startsWith("/api/runs") || r.startsWith("/api/logs"))).toBe(false);
+      expect(edit.value).toBe("unsaved edit text");
+      expect(document.querySelector('.tabs button[data-tab="edit"]')!.classList.contains("active")).toBe(true);
+      expect(selected()).toEqual(beforeSelected);
+      expect(shown()).toEqual(beforeShown);
+      expect((document.querySelector(`#board .card[data-id="${ACTIVE}"]`) as HTMLElement).outerHTML).toBe(beforeCard);
+      expect([...document.querySelectorAll("#d-actions button")].map((b) => (b as HTMLElement).dataset.act)).toEqual(beforeActions);
+      expect(localStorage.getItem(`harness:panel:${PROJECT}`)).toBe(beforeEdit);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("card progress keeps repeated build visits after a review rework", async () => {
+    await setup({
+      events: [
+        { kind: "transition", at: "2026-12-21T19:48:00Z", to: "review", sub_column: "waiting" },
+        { kind: "rework", at: "2026-12-21T19:49:00Z", to: "build", sub_column: "ready" },
+      ],
+    });
+    try {
+      btn()!.click();
+      await settle();
+      const rows = [...detail().querySelectorAll(".seat-detail-stage")];
+      expect(rows).toHaveLength(3);
+      const cols = rows.map((r) => r.querySelector(".seat-detail-stage-col")!.textContent);
+      expect(cols).toEqual(["build", "review / waiting", "build / ready"]);
+      const builds = rows.filter((r) => r.querySelector(".seat-detail-stage-col")!.textContent!.startsWith("build"));
+      expect(builds).toHaveLength(2);
+      expect(builds[1].classList.contains("rework")).toBe(true);
+      expect(builds[1].classList.contains("live")).toBe(true);
+      expect(builds[1].querySelector(".seat-detail-rework")!.textContent).toBe("rework");
+      expect(detail().innerHTML).not.toContain("History unavailable or incomplete.");
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("card progress reuses a fresh cached report with seat hover and refetches after expiry", async () => {
+    await setup({ withAgents: true });
+    try {
+      const trigger = btn()!;
+      trigger.click();
+      await settle();
+      expect(reportRequests).toHaveLength(1);
+      expect(cardCalls()).toBe(0);
+      trigger.click();
+      expect(detail().hidden).toBe(true);
+
+      requests.length = 0;
+      reportRequests.length = 0;
+      hover(seat()!);
+      await settle();
+      expect(detail().hidden).toBe(true);
+      expect($("seat-detail").hidden).toBe(false);
+      expect($("seat-detail").innerHTML).toContain("Build the Closed tab");
+      expect(cardCalls()).toBe(0);
+      expect(reportRequests).toHaveLength(0);
+      leave(seat()!);
+
+      const realNow = Date.now;
+      Date.now = () => realNow() + 20_000;
+      try {
+        btn()!.click();
+        await settle();
+        expect(detail().hidden).toBe(false);
+        expect(reportRequests).toHaveLength(1);
+        expect(cardCalls()).toBe(0);
+        expect(detail().innerHTML).toContain("Build the Closed tab");
+      } finally {
+        Date.now = realNow;
+      }
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("card progress toggles and dismisses on Escape, outside pointerdown, tab switch and card close", async () => {
+    await setup();
+    try {
+      const trigger = btn()!;
+      trigger.click();
+      await settle();
+      expect(detail().hidden).toBe(false);
+      trigger.click();
+      expect(detail().hidden).toBe(true);
+      expect(detail().innerHTML).toBe("");
+      expect(trigger.getAttribute("aria-expanded")).toBe("false");
+
+      trigger.click();
+      await settle();
+      trigger.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+      detail().dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+      expect(detail().hidden).toBe(false);
+      document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+      expect(detail().hidden).toBe(true);
+      expect(trigger.getAttribute("aria-expanded")).toBe("false");
+
+      trigger.focus();
+      trigger.click();
+      await settle();
+      expect(detail().hidden).toBe(false);
+      key("Escape");
+      await settle();
+      expect(detail().hidden).toBe(true);
+      expect(detail().innerHTML).toBe("");
+      expect(trigger.getAttribute("aria-expanded")).toBe("false");
+      expect(document.activeElement).toBe(trigger);
+
+      trigger.click();
+      await settle();
+      (document.querySelector('#tabstrip .tab-item[data-id="chat"]') as HTMLElement).click();
+      await settle();
+      expect(detail().hidden).toBe(true);
+      expect(trigger.getAttribute("aria-expanded")).toBe("false");
+
+      await clickTab(ACTIVE);
+      btn()!.click();
+      await settle();
+      expect(detail().hidden).toBe(false);
+      (document.querySelector(`#tabstrip .tab-item[data-id="${ACTIVE}"] .tab-close`) as HTMLElement).click();
+      await settle();
+      expect(detail().hidden).toBe(true);
+      expect(document.querySelector(`#tabstrip .tab-item[data-id="${ACTIVE}"]`)).toBeNull();
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("card progress dismisses on panel close and board switch", async () => {
+    await setup();
+    try {
+      btn()!.click();
+      await settle();
+      expect(detail().hidden).toBe(false);
+      $("panel-toggle").click();
+      await settle();
+      expect(detail().hidden).toBe(true);
+
+      $("panel-toggle").click();
+      await settle();
+      await clickTab(ACTIVE);
+      btn()!.click();
+      await settle();
+      expect(detail().hidden).toBe(false);
+      const s = $("board-select") as HTMLSelectElement;
+      s.value = "1";
+      s.dispatchEvent(new Event("change"));
+      await settle();
+      expect(detail().hidden).toBe(true);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("card progress repositions on resize and re-anchors across a card re-render", async () => {
+    await setup();
+    try {
+      const old = btn()!;
+      stubRect(old, 40, 80);
+      old.click();
+      await settle();
+      expect(detail().hidden).toBe(false);
+      expect(detail().style.left).toBe("40px");
+      expect(detail().style.top).toBe("116px");
+      expect(detail().style.width).toBe("360px");
+
+      old.getBoundingClientRect = () => ({ left: 200, right: 230, top: 200, bottom: 230, width: 30, height: 30, x: 200, y: 200, toJSON: () => ({}) }) as DOMRect;
+      window.dispatchEvent(new Event("resize"));
+      await settle();
+      expect(detail().style.left).toBe("200px");
+      expect(detail().style.top).toBe("236px");
+
+      (document.querySelector('#d-actions button[data-act="refresh"]') as HTMLElement).click();
+      await settle();
+      const fresh = btn()!;
+      expect(fresh).not.toBe(old);
+      expect(old.getAttribute("aria-expanded")).toBe("false");
+      expect(fresh.getAttribute("aria-expanded")).toBe("true");
+      expect(detail().hidden).toBe(false);
+      expect(detail().innerHTML).toContain("Build the Closed tab");
+      expect(detail().style.left).toBe("16px");
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("card progress tick updates run elapsed and live stage without refetching", async () => {
+    const base = Date.now();
+    const started = new Date(base - 61000).toISOString();
+    const created = new Date(base - 125000).toISOString();
+    const tickCard = {
+      ...PROGRESS_CARD,
+      created_at: created,
+      last_run: { started_at: started, ended_at: "" },
+    };
+    await setup({ card: tickCard, events: [] });
+    try {
+      stubRect(btn()!, 40, 80);
+      btn()!.click();
+      await settle();
+      expect(detail().hidden).toBe(false);
+      const body = detail().querySelector(".card-progress-body") as HTMLElement;
+      body.scrollTop = 42;
+      const beforeRun = detail().querySelector(".seat-detail-elapsed")!.textContent;
+      const beforeStage = [...detail().querySelectorAll(".seat-detail-duration")].at(-1)!.textContent;
+      const beforeRequests = requests.length;
+      const beforeReports = reportRequests.length;
+      await new Promise((r) => setTimeout(r, 2200));
+      expect(detail().hidden).toBe(false);
+      expect(detail().querySelector(".card-progress-body")).not.toBeNull();
+      expect(detail().querySelector(".seat-detail-elapsed")!.textContent).not.toBe(beforeRun);
+      expect([...detail().querySelectorAll(".seat-detail-duration")].at(-1)!.textContent).not.toBe(beforeStage);
+      expect((detail().querySelector(".card-progress-body") as HTMLElement).scrollTop).toBe(42);
+      expect(requests.length).toBe(beforeRequests);
+      expect(reportRequests.length).toBe(beforeReports);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("card progress ignores stale fetch results and shows report fetch errors", async () => {
+    await setup();
+    try {
+      const trigger = btn()!;
+      trigger.click();
+      expect(detail().hidden).toBe(false);
+      expect(detail().innerHTML).toContain("Loading card progress…");
+      trigger.click();
+      expect(detail().hidden).toBe(true);
+      await settle();
+      expect(detail().hidden).toBe(true);
+      expect(detail().innerHTML).toBe("");
+      expect(trigger.getAttribute("aria-expanded")).toBe("false");
+
+      trigger.click();
+      await settle();
+      expect(detail().hidden).toBe(false);
+      (document.querySelector('#tabstrip .tab-item[data-id="chat"]') as HTMLElement).click();
+      (document.querySelector('#tabstrip .tab-item[data-id="chat"]') as HTMLElement).click();
+      await settle();
+      expect(shown()).toEqual(["chat-tab"]);
+      expect(detail().hidden).toBe(true);
+
+      await clickTab(ACTIVE);
+      agentsWS().push({ type: "agents", data: { slots: 0, held: 0, running: [] } });
+      await settle();
+      reportFailure = "report offline";
+      reportRequests.length = 0;
+      btn()!.click();
+      expect(detail().hidden).toBe(false);
+      expect(detail().innerHTML).toContain("Loading card progress…");
+      await settle();
+      expect(detail().hidden).toBe(false);
+      expect(detail().innerHTML).toContain("Build the Closed tab");
+      expect(detail().innerHTML).toContain("386573dd");
+      expect(detail().innerHTML).toContain("Details unavailable");
+      expect(detail().innerHTML).not.toContain("Loading card progress…");
+      expect(detail().innerHTML).not.toContain("History unavailable or incomplete.");
+      expect(reportRequests).toHaveLength(1);
+
+      btn()!.click();
+      await settle();
+      reportFailure = null;
+      btn()!.click();
+      await settle();
+      expect(detail().hidden).toBe(false);
+      expect(detail().innerHTML).toContain("seat-detail-stages");
+      expect(detail().innerHTML).not.toContain("Details unavailable");
+      expect(reportRequests).toHaveLength(2);
+    } finally {
+      await cleanup();
+    }
+  });
+});
+
 describe("agent seat selection wiring", () => {
   const agentsWS = () => live.find((s) => s.path === "/ws/agents")!;
   const boardSockets = () => live.filter((s) => s.path === "/ws/board");

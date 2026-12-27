@@ -14,7 +14,7 @@ import { drawerMeta, drawerTitle, evidenceHTML, nowStrip, planHTML, tailLines } 
 import { overlayRect, threadEdges, threadsSVG } from "./threads";
 import { cardIndex, poolStep, seatModel, seatTarget } from "./seats";
 import { elapsedText, timedRun } from "./elapsed";
-import { hoverRange, seatDetailHTML } from "./seathover";
+import { cardProgressHTML, hoverRange, seatDetailHTML } from "./seathover";
 import { api, health, isStale, report as reportApi, restartSystem, saveCard, sessionAbort, sessionCompact, sessionModel, sessionNew, sessionReset, sessionSend, sessionStatus, wsURL } from "./api";
 import { editView, guard, setAsk } from "./edits";
 import { confirmHTML, confirmSpec } from "./confirm";
@@ -101,6 +101,7 @@ const state = {
   seatHover: null, // { slot, cardId, anchor, hover, focus, status, card, report } | null
   seatHoverCache: new Map(), // cardId -> { at, card, report, promise }
   seatNav: 0, // held-seat activation and explicit board changes win over stale seat lookups
+  cardProgress: null, // { cardId, card, anchor, status, report, reportFailed } | null
   boardEpoch: 0, // bumped by selectBoard so a stale seat lookup drops its planned switch
   paletteHits: [],
   paletteActive: 0,
@@ -229,6 +230,7 @@ async function selectBoard({ project, board }) {
   state.project = project;
   state.board = board;
   closeColumnInfo();
+  closeCardProgress();
   localStorage.setItem("board", `${project}/${board}`);
   state.positions.clear();
   stopLog(activeState());
@@ -343,6 +345,7 @@ function applyBoard(board) {
   renderStrip();
   paintAgents();
   refreshSeatHover();
+  refreshCardProgress();
   if (isClosedTab(state.activeTab)) renderClosedTab();
   if (state.activeTab && activeState()) refreshCard();
 
@@ -767,15 +770,18 @@ window.addEventListener("resize", () => {
   if (state.panel.open) applyPanelWidth();
   if (state.openInfo) placeColumnInfo(infoBtn(state.openInfo.column));
   if (state.seatHover) placeSeatDetail();
+  if (state.cardProgress) placeCardProgress();
 });
 document.addEventListener("pointerdown", (e) => {
   const target = e.target;
+  const closest = (selector) => target && typeof target.closest === "function" ? target.closest(selector) : null;
   if (state.seatHover) {
-    const onSeat = target && typeof target.closest === "function" && target.closest(".seat.held[data-id]");
+    const onSeat = closest(".seat.held[data-id]");
     if (!onSeat) dismissSeatHover();
   }
+  if (state.cardProgress && !closest("#card-progress") && !closest('[data-act="progress"]')) closeCardProgress();
   if (!state.openInfo) return;
-  if (target && typeof target.closest === "function" && (target.closest("#col-info") || target.closest('[data-act="col-info"]'))) return;
+  if (closest("#col-info") || closest('[data-act="col-info"]')) return;
   closeColumnInfo();
 });
 
@@ -916,37 +922,43 @@ function syncSeatHover() {
   placeSeatDetail();
 }
 
-function loadSeatDetail(cardId) {
+function loadCardDetail(cardId, knownCard = null) {
   const now = Date.now();
   const existing = state.seatHoverCache.get(cardId);
   if (existing?.promise) return existing.promise;
   if (existing && now - existing.at < SEAT_HOVER_TTL) return Promise.resolve(existing);
   const promise = (async () => {
-    const card = await api("GET", `/cards/${encodeURIComponent(cardId)}`);
+    const card = knownCard || (await api("GET", `/cards/${encodeURIComponent(cardId)}`));
     let report = null;
+    let reportFailed = false;
     const range = hoverRange(card, Date.now());
     if (range && card?.project?.name && card?.board) {
       try {
         report = await reportApi(card.project.name, card.board, { from: range.from, to: range.to });
       } catch {
         report = null;
+        reportFailed = true;
       }
     }
-    return { card, report };
+    return { card, report, reportFailed };
   })();
-  const pending = { at: 0, card: null, report: null, promise };
+  const pending = { at: 0, card: knownCard, report: null, promise };
   state.seatHoverCache.set(cardId, pending);
   promise.then(
     (result) => {
-      if (state.seatHoverCache.get(cardId) === pending) {
-        state.seatHoverCache.set(cardId, { at: Date.now(), card: result.card, report: result.report, promise: null });
-      }
+      if (state.seatHoverCache.get(cardId) !== pending) return;
+      if (result.reportFailed) state.seatHoverCache.delete(cardId);
+      else state.seatHoverCache.set(cardId, { at: Date.now(), card: result.card, report: result.report, promise: null });
     },
     () => {
       if (state.seatHoverCache.get(cardId) === pending) state.seatHoverCache.delete(cardId);
     },
   );
   return promise;
+}
+
+function loadSeatDetail(cardId) {
+  return loadCardDetail(cardId);
 }
 
 async function seatCardDetail(cardId) {
@@ -1029,6 +1041,144 @@ function paintSeatHoverTick() {
   if (state.seatHover) paintSeatDetail();
 }
 
+function progressBtn() {
+  return $("d-actions")?.querySelector('button[data-act="progress"]') || null;
+}
+
+function placeCardProgress() {
+  const el = $("card-progress");
+  const progress = state.cardProgress;
+  if (!el || !progress || !progress.anchor) return;
+  const rect = infoRect(
+    progress.anchor.getBoundingClientRect(),
+    { width: window.innerWidth, height: window.innerHeight },
+    { width: 360, minHeight: 140 },
+  );
+  el.style.left = `${rect.left}px`;
+  el.style.top = `${rect.top}px`;
+  el.style.width = `${rect.width}px`;
+  el.style.maxHeight = `${rect.maxHeight}px`;
+}
+
+function paintCardProgress() {
+  const el = $("card-progress");
+  const progress = state.cardProgress;
+  if (!el) return;
+  if (!progress) {
+    el.hidden = true;
+    el.innerHTML = "";
+    return;
+  }
+  const prevScroll = el.querySelector(".card-progress-body")?.scrollTop ?? 0;
+  el.innerHTML = cardProgressHTML({
+    card: progress.card,
+    report: progress.report,
+    now: Date.now(),
+    status: progress.status,
+  });
+  el.hidden = false;
+  const body = el.querySelector(".card-progress-body");
+  if (body) body.scrollTop = prevScroll;
+  placeCardProgress();
+}
+
+function closeCardProgress({ focus } = {}) {
+  const progress = state.cardProgress;
+  if (!progress) return;
+  state.cardProgress = null;
+  const el = $("card-progress");
+  if (el) {
+    el.hidden = true;
+    el.innerHTML = "";
+  }
+  const current = progressBtn();
+  if (progress.anchor) progress.anchor.setAttribute("aria-expanded", "false");
+  if (current && current !== progress.anchor) current.setAttribute("aria-expanded", "false");
+  if (focus) (current || progress.anchor)?.focus();
+}
+
+function syncCardProgress() {
+  const progress = state.cardProgress;
+  if (!progress) return;
+  if (state.activeTab !== progress.cardId) {
+    closeCardProgress();
+    return;
+  }
+  const btn = progressBtn();
+  if (!btn) {
+    closeCardProgress();
+    return;
+  }
+  if (progress.anchor && progress.anchor !== btn) progress.anchor.setAttribute("aria-expanded", "false");
+  progress.anchor = btn;
+  btn.setAttribute("aria-expanded", "true");
+  placeCardProgress();
+}
+
+async function loadCardProgress(progress) {
+  const current = () => state.cardProgress === progress && state.activeTab === progress.cardId;
+  try {
+    const entry = await loadCardDetail(progress.cardId, progress.card);
+    if (!current()) return;
+    progress.card = entry.card || progress.card;
+    progress.report = entry.report;
+    progress.reportFailed = !!entry.reportFailed;
+    progress.status = entry.reportFailed ? "error" : "ready";
+    paintCardProgress();
+  } catch {
+    if (!current()) return;
+    progress.report = null;
+    progress.reportFailed = true;
+    progress.status = "error";
+    paintCardProgress();
+  }
+}
+
+function refreshCardProgress() {
+  const progress = state.cardProgress;
+  if (!progress) return;
+  if (state.activeTab !== progress.cardId) {
+    closeCardProgress();
+    return;
+  }
+  syncCardProgress();
+  if (state.cardProgress !== progress) return;
+  void loadCardProgress(progress);
+}
+
+function openCardProgress(btn) {
+  const cardId = state.activeTab;
+  const card = activeState()?.card;
+  if (!cardId || !card || !btn) return;
+  closeColumnInfo();
+  dismissSeatHover();
+  const progress = {
+    cardId,
+    card,
+    anchor: btn,
+    status: "loading",
+    report: null,
+    reportFailed: false,
+  };
+  state.cardProgress = progress;
+  btn.setAttribute("aria-expanded", "true");
+  paintCardProgress();
+  void loadCardProgress(progress);
+}
+
+function toggleCardProgress(btn) {
+  if (state.cardProgress?.cardId === state.activeTab) {
+    closeCardProgress();
+    return;
+  }
+  if (state.cardProgress) closeCardProgress();
+  openCardProgress(btn);
+}
+
+function paintCardProgressTick() {
+  if (state.cardProgress?.status === "ready") paintCardProgress();
+}
+
 function paintSessionSeat() {
   const container = $("session-seat-container");
   if (!container) return;
@@ -1064,6 +1214,7 @@ function renderAgents(a) {
   state.seatHoverCache.clear();
   paintAgents();
   refreshSeatHover();
+  refreshCardProgress();
 }
 
 $("agents").addEventListener("mouseover", (e) => {
@@ -1527,6 +1678,7 @@ function rememberEdit(t) {
 function activateTab(toId) {
   const prevId = state.activeTab;
   const prev = activeState();
+  if (prevId !== toId) closeCardProgress();
   if (prev && prevId !== toId) {
     rememberEdit(prev);
     stopLog(prev);
@@ -2709,6 +2861,7 @@ function togglePanel() {
     const t = activeState();
     if (t && !t.card) refreshCard();
   } else {
+    closeCardProgress();
     stopLog(activeState());
   }
   persistPanel();
@@ -2892,6 +3045,7 @@ function renderCard() {
     $("d-edit").value = t?.editText ?? "";
     $("run-picker").innerHTML = "";
     $("run-head").innerHTML = "";
+    syncCardProgress();
     return;
   }
   $("d-title").innerHTML = drawerTitle(c);
@@ -2917,6 +3071,7 @@ function renderCard() {
 function renderActions() {
   const t = activeState();
   $("d-actions").innerHTML = t?.card ? actionsHTML(t.card) : "";
+  syncCardProgress();
 }
 
 function confirmInApp(spec) {
@@ -2968,8 +3123,13 @@ async function runAction(act, id, card) {
 }
 
 async function onActionClick(e) {
-  const act = e.target.closest("button")?.dataset.act;
+  const btn = e.target.closest("button");
+  const act = btn?.dataset.act;
   if (!act) return;
+  if (act === "progress") {
+    toggleCardProgress(btn);
+    return;
+  }
   await runAction(act, state.activeTab, activeState()?.card);
 }
 $("d-actions").addEventListener("click", onActionClick);
@@ -4584,6 +4744,11 @@ document.addEventListener("keydown", async (e) => {
       closeColumnInfo({ focus: true });
       return;
     }
+    if (state.cardProgress) {
+      e.preventDefault();
+      closeCardProgress({ focus: true });
+      return;
+    }
     if (!$("keys").hidden) {
       $("keys").hidden = true;
       return;
@@ -4611,6 +4776,11 @@ document.addEventListener("keydown", async (e) => {
     }
     if (state.openInfo) {
       closeColumnInfo({ focus: true });
+      return;
+    }
+    if (state.cardProgress) {
+      e.preventDefault();
+      closeCardProgress({ focus: true });
       return;
     }
     if (!$("keys").hidden) {
@@ -4750,6 +4920,6 @@ function paintLogElapsed() {
   if (text && el.textContent !== text) el.textContent = text;
 }
 
-state.tickTimer = setInterval(() => { paintSeatElapsed(); paintSeatHoverTick(); paintCardElapsed(); paintRunElapsed(); paintLogElapsed(); paintChatElapsed(); }, 1000);
+state.tickTimer = setInterval(() => { paintSeatElapsed(); paintSeatHoverTick(); paintCardProgressTick(); paintCardElapsed(); paintRunElapsed(); paintLogElapsed(); paintChatElapsed(); }, 1000);
 loadBoards().catch((e) => { setConn(false, e.message); $("board-canvas").innerHTML = `<p class="message err">${esc(e.message)}</p>`; });
 connectAgents();
