@@ -1513,6 +1513,9 @@ type HealthProjectMirrorState string
 
 // HealthSession defines model for HealthSession.
 type HealthSession struct {
+	// Board Board id
+	Board string `json:"board"`
+
 	// Busy Whether a turn is in flight
 	Busy bool `json:"busy"`
 
@@ -2182,6 +2185,9 @@ type TranscriptEntryMode string
 // CardRefParam defines model for CardRefParam.
 type CardRefParam = string
 
+// SessionBoardParam defines model for SessionBoardParam.
+type SessionBoardParam = string
+
 // SessionProjectParam defines model for SessionProjectParam.
 type SessionProjectParam = string
 
@@ -2243,18 +2249,27 @@ type GetReportParams struct {
 type GetSessionParams struct {
 	// Project Project name, owner/repo
 	Project SessionProjectParam `form:"project" json:"project"`
+
+	// Board Board id served by the project
+	Board SessionBoardParam `form:"board" json:"board"`
 }
 
 // AbortSessionParams defines parameters for AbortSession.
 type AbortSessionParams struct {
 	// Project Project name, owner/repo
 	Project SessionProjectParam `form:"project" json:"project"`
+
+	// Board Board id served by the project
+	Board SessionBoardParam `form:"board" json:"board"`
 }
 
 // CompactSessionParams defines parameters for CompactSession.
 type CompactSessionParams struct {
 	// Project Project name, owner/repo
 	Project SessionProjectParam `form:"project" json:"project"`
+
+	// Board Board id served by the project
+	Board SessionBoardParam `form:"board" json:"board"`
 }
 
 // GetSessionDiffParams defines parameters for GetSessionDiff.
@@ -2291,24 +2306,36 @@ type PutSessionFileParams struct {
 type SendSessionMessageParams struct {
 	// Project Project name, owner/repo
 	Project SessionProjectParam `form:"project" json:"project"`
+
+	// Board Board id served by the project
+	Board SessionBoardParam `form:"board" json:"board"`
 }
 
 // SetSessionModelParams defines parameters for SetSessionModel.
 type SetSessionModelParams struct {
 	// Project Project name, owner/repo
 	Project SessionProjectParam `form:"project" json:"project"`
+
+	// Board Board id served by the project
+	Board SessionBoardParam `form:"board" json:"board"`
 }
 
 // NewSessionParams defines parameters for NewSession.
 type NewSessionParams struct {
 	// Project Project name, owner/repo
 	Project SessionProjectParam `form:"project" json:"project"`
+
+	// Board Board id served by the project
+	Board SessionBoardParam `form:"board" json:"board"`
 }
 
 // ResetSessionParams defines parameters for ResetSession.
 type ResetSessionParams struct {
 	// Project Project name, owner/repo
 	Project SessionProjectParam `form:"project" json:"project"`
+
+	// Board Board id served by the project
+	Board SessionBoardParam `form:"board" json:"board"`
 }
 
 // GetSessionStatusParams defines parameters for GetSessionStatus.
@@ -3006,9 +3033,9 @@ type ClientInterface interface {
 	// Corresponds with GET /report (the `GetReport` operationId).
 	GetReport(ctx context.Context, params *GetReportParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// GetSession One project's session status
+	// GetSession One board's session status
 	//
-	// The status of the served project's session: whether Pi is live and busy, the model
+	// The status of the served board's session: whether Pi is live and busy, the model
 	// name, the session workspace's git state, and the context usage from Pi's
 	// `get_session_stats` while live. A project whose session was never used reports
 	// `live: false`, empty git fields and no `context`, without cloning its workspace.
@@ -3083,7 +3110,7 @@ type ClientInterface interface {
 
 	// SendSessionMessageWithBody Send one message to the project session
 	//
-	// Sends a message to the served project's session. With no live Pi it ensures the
+	// Sends a message to the served board's session. With no live Pi it ensures the
 	// session workspace, starts Pi on the dedicated session seat (resuming a saved
 	// conversation when one exists) and sends the prompt. While a turn is in flight the
 	// message is delivered as `steer`, or as `follow_up` when `mode` says so, never queued
@@ -3097,7 +3124,7 @@ type ClientInterface interface {
 
 	// SendSessionMessage Send one message to the project session
 	//
-	// Sends a message to the served project's session. With no live Pi it ensures the
+	// Sends a message to the served board's session. With no live Pi it ensures the
 	// session workspace, starts Pi on the dedicated session seat (resuming a saved
 	// conversation when one exists) and sends the prompt. While a turn is in flight the
 	// message is delivered as `steer`, or as `follow_up` when `mode` says so, never queued
@@ -4148,9 +4175,9 @@ func (c *Client) GetReport(ctx context.Context, params *GetReportParams, reqEdit
 	return c.Client.Do(req)
 }
 
-// GetSession One project's session status
+// GetSession One board's session status
 //
-// The status of the served project's session: whether Pi is live and busy, the model
+// The status of the served board's session: whether Pi is live and busy, the model
 // name, the session workspace's git state, and the context usage from Pi's
 // `get_session_stats` while live. A project whose session was never used reports
 // `live: false`, empty git fields and no `context`, without cloning its workspace.
@@ -4295,7 +4322,7 @@ func (c *Client) PutSessionFile(ctx context.Context, params *PutSessionFileParam
 
 // SendSessionMessageWithBody Send one message to the project session
 //
-// Sends a message to the served project's session. With no live Pi it ensures the
+// Sends a message to the served board's session. With no live Pi it ensures the
 // session workspace, starts Pi on the dedicated session seat (resuming a saved
 // conversation when one exists) and sends the prompt. While a turn is in flight the
 // message is delivered as `steer`, or as `follow_up` when `mode` says so, never queued
@@ -4319,7 +4346,7 @@ func (c *Client) SendSessionMessageWithBody(ctx context.Context, params *SendSes
 
 // SendSessionMessage Send one message to the project session
 //
-// Sends a message to the served project's session. With no live Pi it ensures the
+// Sends a message to the served board's session. With no live Pi it ensures the
 // session workspace, starts Pi on the dedicated session seat (resuming a saved
 // conversation when one exists) and sends the prompt. While a turn is in flight the
 // message is delivered as `steer`, or as `follow_up` when `mode` says so, never queued
@@ -5712,6 +5739,14 @@ func NewGetSessionRequest(server string, params *GetSessionParams) (*http.Reques
 			}
 		}
 
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "board", params.Board, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
 		if encoded := queryValues.Encode(); encoded != "" {
 			rawQueryFragments = append(rawQueryFragments, encoded)
 		}
@@ -5762,6 +5797,14 @@ func NewAbortSessionRequest(server string, params *AbortSessionParams) (*http.Re
 			}
 		}
 
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "board", params.Board, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
 		if encoded := queryValues.Encode(); encoded != "" {
 			rawQueryFragments = append(rawQueryFragments, encoded)
 		}
@@ -5805,6 +5848,14 @@ func NewCompactSessionRequest(server string, params *CompactSessionParams) (*htt
 		var rawQueryFragments []string
 
 		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "project", params.Project, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "board", params.Board, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
 			return nil, err
 		} else {
 			for _, qp := range strings.Split(queryFrag, "&") {
@@ -6076,6 +6127,14 @@ func NewSendSessionMessageRequestWithBody(server string, params *SendSessionMess
 			}
 		}
 
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "board", params.Board, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
 		if encoded := queryValues.Encode(); encoded != "" {
 			rawQueryFragments = append(rawQueryFragments, encoded)
 		}
@@ -6139,6 +6198,14 @@ func NewSetSessionModelRequestWithBody(server string, params *SetSessionModelPar
 			}
 		}
 
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "board", params.Board, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
 		if encoded := queryValues.Encode(); encoded != "" {
 			rawQueryFragments = append(rawQueryFragments, encoded)
 		}
@@ -6184,6 +6251,14 @@ func NewNewSessionRequest(server string, params *NewSessionParams) (*http.Reques
 		var rawQueryFragments []string
 
 		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "project", params.Project, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "board", params.Board, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
 			return nil, err
 		} else {
 			for _, qp := range strings.Split(queryFrag, "&") {
@@ -6245,6 +6320,14 @@ func NewResetSessionRequestWithBody(server string, params *ResetSessionParams, c
 		var rawQueryFragments []string
 
 		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "project", params.Project, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "board", params.Board, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
 			return nil, err
 		} else {
 			for _, qp := range strings.Split(queryFrag, "&") {
@@ -7034,9 +7117,9 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /report (the `GetReport` operationId).
 	GetReportWithResponse(ctx context.Context, params *GetReportParams, reqEditors ...RequestEditorFn) (*GetReportResponse, error)
 
-	// GetSessionWithResponse One project's session status
+	// GetSessionWithResponse One board's session status
 	//
-	// The status of the served project's session: whether Pi is live and busy, the model
+	// The status of the served board's session: whether Pi is live and busy, the model
 	// name, the session workspace's git state, and the context usage from Pi's
 	// `get_session_stats` while live. A project whose session was never used reports
 	// `live: false`, empty git fields and no `context`, without cloning its workspace.
@@ -7121,7 +7204,7 @@ type ClientWithResponsesInterface interface {
 
 	// SendSessionMessageWithBodyWithResponse Send one message to the project session
 	//
-	// Sends a message to the served project's session. With no live Pi it ensures the
+	// Sends a message to the served board's session. With no live Pi it ensures the
 	// session workspace, starts Pi on the dedicated session seat (resuming a saved
 	// conversation when one exists) and sends the prompt. While a turn is in flight the
 	// message is delivered as `steer`, or as `follow_up` when `mode` says so, never queued
@@ -7135,7 +7218,7 @@ type ClientWithResponsesInterface interface {
 
 	// SendSessionMessageWithResponse Send one message to the project session
 	//
-	// Sends a message to the served project's session. With no live Pi it ensures the
+	// Sends a message to the served board's session. With no live Pi it ensures the
 	// session workspace, starts Pi on the dedicated session seat (resuming a saved
 	// conversation when one exists) and sends the prompt. While a turn is in flight the
 	// message is delivered as `steer`, or as `follow_up` when `mode` says so, never queued
@@ -11228,9 +11311,9 @@ func (c *ClientWithResponses) GetReportWithResponse(ctx context.Context, params 
 	return ParseGetReportResponse(rsp)
 }
 
-// GetSessionWithResponse One project's session status
+// GetSessionWithResponse One board's session status
 //
-// The status of the served project's session: whether Pi is live and busy, the model
+// The status of the served board's session: whether Pi is live and busy, the model
 // name, the session workspace's git state, and the context usage from Pi's
 // `get_session_stats` while live. A project whose session was never used reports
 // `live: false`, empty git fields and no `context`, without cloning its workspace.
@@ -11357,7 +11440,7 @@ func (c *ClientWithResponses) PutSessionFileWithResponse(ctx context.Context, pa
 
 // SendSessionMessageWithBodyWithResponse Send one message to the project session
 //
-// Sends a message to the served project's session. With no live Pi it ensures the
+// Sends a message to the served board's session. With no live Pi it ensures the
 // session workspace, starts Pi on the dedicated session seat (resuming a saved
 // conversation when one exists) and sends the prompt. While a turn is in flight the
 // message is delivered as `steer`, or as `follow_up` when `mode` says so, never queued
@@ -11377,7 +11460,7 @@ func (c *ClientWithResponses) SendSessionMessageWithBodyWithResponse(ctx context
 
 // SendSessionMessageWithResponse Send one message to the project session
 //
-// Sends a message to the served project's session. With no live Pi it ensures the
+// Sends a message to the served board's session. With no live Pi it ensures the
 // session workspace, starts Pi on the dedicated session seat (resuming a saved
 // conversation when one exists) and sends the prompt. While a turn is in flight the
 // message is delivered as `steer`, or as `follow_up` when `mode` says so, never queued

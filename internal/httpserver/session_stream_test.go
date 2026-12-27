@@ -190,7 +190,7 @@ func TestSessionStream_ReplayAndFollow(t *testing.T) {
 	}
 
 	waitForString(t, e.logs.String, `"stream subscribed"`)
-	if !strings.Contains(e.logs.String(), `"stream":"session"`) || !strings.Contains(e.logs.String(), `"project":"acme/tools"`) {
+	if !strings.Contains(e.logs.String(), `"stream":"session"`) || !strings.Contains(e.logs.String(), `"project":"acme/tools"`) || !strings.Contains(e.logs.String(), `"board":"build"`) {
 		t.Errorf("subscription log:\n%s", e.logs.String())
 	}
 	if err := c.Close(websocket.StatusNormalClosure, "done"); err != nil {
@@ -220,6 +220,30 @@ func TestSessionStream_GuardRejectsBadOrigin(t *testing.T) {
 	}
 }
 
+func TestSessionStream_RequiresBoard(t *testing.T) {
+	hub := boardstream.New(loggingDiscard())
+	t.Cleanup(hub.Close)
+	for _, path := range []string{
+		"/ws/session?project=acme/tools",
+		"/ws/session?project=acme/tools&board=",
+		"/ws/session?project=acme/tools&board=%20",
+	} {
+		sessions := &stubSessions{}
+		srv := httpserver.New(runtime.New("", 1, "", ""), nil, nil, nil, loggingDiscard())
+		srv.SetHub(hub)
+		srv.SetSessions(sessions)
+		rec := get(t, srv, path)
+		var body api.Error
+		_ = json.Unmarshal(rec.Body.Bytes(), &body)
+		if got := fmt.Sprint(rec.Code, " ", body.Error.Code); got != "400 invalid_request" {
+			t.Errorf("%s: got %q, want 400 invalid_request", path, got)
+		}
+		if len(sessions.calls) != 0 {
+			t.Errorf("%s called service: %v", path, sessions.calls)
+		}
+	}
+}
+
 func TestSessionStream_Rejected(t *testing.T) {
 	hub := boardstream.New(loggingDiscard())
 	t.Cleanup(hub.Close)
@@ -244,10 +268,13 @@ func TestSessionStream_Rejected(t *testing.T) {
 		}, "/ws/session?project=acme/tools&board=build", "503 store_unavailable"},
 		{"no sessions", func() *httpserver.Server { return withSessions(nil) }, "/ws/session?project=acme/tools&board=build", "503 store_unavailable"},
 		{"no project", func() *httpserver.Server { return withSessions(&stubSessions{}) }, "/ws/session?board=build", "400 invalid_request"},
-		{"no board", func() *httpserver.Server { return withSessions(&stubSessions{}) }, "/ws/session?project=acme/tools", "400 invalid_request"},
+
 		{"unknown project", func() *httpserver.Server {
 			return withSessions(&stubSessions{watchErr: fmt.Errorf("%w: acme/web", session.ErrUnknownProject)})
 		}, "/ws/session?project=acme/web&board=build", "404 unknown_project"},
+		{"unknown board", func() *httpserver.Server {
+			return withSessions(&stubSessions{watchErr: fmt.Errorf("%w: build", session.ErrUnknownBoard)})
+		}, "/ws/session?project=acme/tools&board=build", "404 unknown_board"},
 		{"project removed", func() *httpserver.Server {
 			return withSessions(&stubSessions{watchErr: fmt.Errorf("%w: acme/tools", session.ErrProjectRemoved)})
 		}, "/ws/session?project=acme/tools&board=build", "409 project_removed"},

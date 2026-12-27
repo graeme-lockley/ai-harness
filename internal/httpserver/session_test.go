@@ -163,19 +163,6 @@ func TestSessionRoutes(t *testing.T) {
 			}
 		}
 	})
-	t.Run("missing board", func(t *testing.T) {
-		for _, rt := range routes {
-			sessions := &stubSessions{}
-			path := strings.Split(rt.path, "?")[0] + "?project=acme/tools"
-			rec := doSession(t, sessionResourceServer(sessions), rt.method, path, rt.body)
-			if rec.Code != http.StatusBadRequest || sessionErrorCode(t, rec) != "invalid_request" {
-				t.Errorf("%s %s = %d %s", rt.method, path, rec.Code, rec.Body.String())
-			}
-			if len(sessions.calls) != 0 {
-				t.Errorf("%s %s called service: %v", rt.method, path, sessions.calls)
-			}
-		}
-	})
 	t.Run("request validation", func(t *testing.T) {
 		cases := []route{
 			{http.MethodPost, "/session/messages?project=acme/tools&board=build", `{`},
@@ -257,6 +244,31 @@ func TestSessionRoutes(t *testing.T) {
 	})
 }
 
+func TestSessionRoutes_RequiresBoard(t *testing.T) {
+	routes := []struct{ method, path, body string }{
+		{http.MethodGet, "/session", ""},
+		{http.MethodPost, "/session/messages", `{"text":"hi"}`},
+		{http.MethodPost, "/session/abort", ""},
+		{http.MethodPost, "/session/new", ""},
+		{http.MethodPost, "/session/reset", ""},
+		{http.MethodPut, "/session/model", `{"model":"fast"}`},
+		{http.MethodPost, "/session/compact", ""},
+	}
+	for _, missing := range []string{"", "&board=", "&board=%20"} {
+		for _, rt := range routes {
+			sessions := &stubSessions{}
+			path := rt.path + "?project=acme/tools" + missing
+			rec := doSession(t, sessionResourceServer(sessions), rt.method, path, rt.body)
+			if rec.Code != http.StatusBadRequest || sessionErrorCode(t, rec) != "invalid_request" {
+				t.Errorf("%s %s = %d %s", rt.method, path, rec.Code, rec.Body.String())
+			}
+			if len(sessions.calls) != 0 {
+				t.Errorf("%s %s called service: %v", rt.method, path, sessions.calls)
+			}
+		}
+	}
+}
+
 func TestSessionResourceErrorMapping(t *testing.T) {
 	statusCases := []struct {
 		name   string
@@ -267,6 +279,7 @@ func TestSessionResourceErrorMapping(t *testing.T) {
 		{"invalid request", fmt.Errorf("%w: bad", session.ErrInvalidRequest), http.StatusBadRequest, "invalid_request"},
 		{"unknown model", fmt.Errorf("%w: fast", session.ErrUnknownModel), http.StatusBadRequest, "unknown_model"},
 		{"unknown project", fmt.Errorf("%w: x", session.ErrUnknownProject), http.StatusNotFound, "unknown_project"},
+		{"unknown board", fmt.Errorf("%w: build", session.ErrUnknownBoard), http.StatusNotFound, "unknown_board"},
 		{"unknown branch", fmt.Errorf("%w: x", session.ErrUnknownBranch), http.StatusNotFound, "unknown_branch"},
 		{"project removed", fmt.Errorf("%w: x", session.ErrProjectRemoved), http.StatusConflict, "project_removed"},
 		{"internal", errors.New("boom"), http.StatusInternalServerError, "internal"},
@@ -281,7 +294,15 @@ func TestSessionResourceErrorMapping(t *testing.T) {
 		})
 	}
 	t.Run("mutation errors", func(t *testing.T) {
-		err := fmt.Errorf("%w: acme/tools", session.ErrProjectRemoved)
+		cases := []struct {
+			name   string
+			err    error
+			status int
+			code   string
+		}{
+			{"project removed", fmt.Errorf("%w: acme/tools", session.ErrProjectRemoved), http.StatusConflict, "project_removed"},
+			{"unknown board", fmt.Errorf("%w: build", session.ErrUnknownBoard), http.StatusNotFound, "unknown_board"},
+		}
 		routes := []struct{ method, path, body string }{
 			{http.MethodPost, "/session/messages?project=acme/tools&board=build", `{"text":"hi"}`},
 			{http.MethodPost, "/session/abort?project=acme/tools&board=build", ""},
@@ -290,11 +311,13 @@ func TestSessionResourceErrorMapping(t *testing.T) {
 			{http.MethodPut, "/session/model?project=acme/tools&board=build", `{"model":"fast"}`},
 			{http.MethodPost, "/session/compact?project=acme/tools&board=build", ""},
 		}
-		for _, rt := range routes {
-			sessions := &stubSessions{err: err, modelErr: err}
-			rec := doSession(t, sessionResourceServer(sessions), rt.method, rt.path, rt.body)
-			if rec.Code != http.StatusConflict || sessionErrorCode(t, rec) != "project_removed" {
-				t.Errorf("%s %s = %d %s", rt.method, rt.path, rec.Code, rec.Body.String())
+		for _, tc := range cases {
+			for _, rt := range routes {
+				sessions := &stubSessions{err: tc.err, modelErr: tc.err}
+				rec := doSession(t, sessionResourceServer(sessions), rt.method, rt.path, rt.body)
+				if rec.Code != tc.status || sessionErrorCode(t, rec) != tc.code {
+					t.Errorf("%s %s %s = %d %s, want %d %s", tc.name, rt.method, rt.path, rec.Code, rec.Body.String(), tc.status, tc.code)
+				}
 			}
 		}
 	})

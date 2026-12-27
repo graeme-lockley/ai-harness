@@ -1899,14 +1899,15 @@ paths:
     get:
       tags: [session]
       operationId: getSession
-      summary: One project's session status
+      summary: One board's session status
       description: |
-        The status of the served project's session: whether Pi is live and busy, the model
+        The status of the served board's session: whether Pi is live and busy, the model
         name, the session workspace's git state, and the context usage from Pi's
         `get_session_stats` while live. A project whose session was never used reports
         `live: false`, empty git fields and no `context`, without cloning its workspace.
       parameters:
         - $ref: "#/components/parameters/SessionProjectParam"
+        - $ref: "#/components/parameters/SessionBoardParam"
       responses:
         "403":
           $ref: "#/components/responses/Forbidden"
@@ -1917,13 +1918,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/ProjectSessionStatus"
         "400":
-          description: "`invalid_request` — project is missing"
+          description: "`invalid_request` — project or board is missing or blank"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
         "404":
-          description: "`unknown_project` — no registered project has that name"
+          description: "`unknown_project` or `unknown_board` — project or board is not served"
           content:
             application/json:
               schema:
@@ -1953,7 +1954,7 @@ paths:
       operationId: sendSessionMessage
       summary: Send one message to the project session
       description: |
-        Sends a message to the served project's session. With no live Pi it ensures the
+        Sends a message to the served board's session. With no live Pi it ensures the
         session workspace, starts Pi on the dedicated session seat (resuming a saved
         conversation when one exists) and sends the prompt. While a turn is in flight the
         message is delivered as `steer`, or as `follow_up` when `mode` says so, never queued
@@ -1961,6 +1962,7 @@ paths:
         file path) and never inlines card bodies or file contents.
       parameters:
         - $ref: "#/components/parameters/SessionProjectParam"
+        - $ref: "#/components/parameters/SessionBoardParam"
       requestBody:
         required: true
         content:
@@ -1973,13 +1975,13 @@ paths:
         "202":
           description: Accepted
         "400":
-          description: "`invalid_request` — malformed body, empty text, unknown mode or bad context"
+          description: "`invalid_request` — project or board is missing or blank, malformed body, empty text, unknown mode or bad context"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
         "404":
-          description: "`unknown_project`"
+          description: "`unknown_project` or `unknown_board`"
           content:
             application/json:
               schema:
@@ -2011,19 +2013,20 @@ paths:
       description: Asks Pi to stop the current turn; Pi stays alive.
       parameters:
         - $ref: "#/components/parameters/SessionProjectParam"
+        - $ref: "#/components/parameters/SessionBoardParam"
       responses:
         "403":
           $ref: "#/components/responses/Forbidden"
         "202":
           description: Accepted
         "400":
-          description: "`invalid_request`"
+          description: "`invalid_request` — project or board is missing or blank"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
         "404":
-          description: "`unknown_project`"
+          description: "`unknown_project` or `unknown_board`"
           content:
             application/json:
               schema:
@@ -2057,19 +2060,20 @@ paths:
         workspace is untouched.
       parameters:
         - $ref: "#/components/parameters/SessionProjectParam"
+        - $ref: "#/components/parameters/SessionBoardParam"
       responses:
         "403":
           $ref: "#/components/responses/Forbidden"
         "202":
           description: Accepted
         "400":
-          description: "`invalid_request`"
+          description: "`invalid_request` — project or board is missing or blank"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
         "404":
-          description: "`unknown_project`"
+          description: "`unknown_project` or `unknown_board`"
           content:
             application/json:
               schema:
@@ -2105,6 +2109,7 @@ paths:
         untouched (`unknown_branch`, 404). A status is emitted on the session stream.
       parameters:
         - $ref: "#/components/parameters/SessionProjectParam"
+        - $ref: "#/components/parameters/SessionBoardParam"
       requestBody:
         required: false
         content:
@@ -2117,13 +2122,13 @@ paths:
         "202":
           description: Accepted
         "400":
-          description: "`invalid_request` — malformed body"
+          description: "`invalid_request` — project or board is missing or blank, or malformed body"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
         "404":
-          description: "`unknown_project` or `unknown_branch` (the tree is untouched)"
+          description: "`unknown_project`, `unknown_board` or `unknown_branch` (the tree is untouched)"
           content:
             application/json:
               schema:
@@ -2158,6 +2163,7 @@ paths:
         returned and a status is emitted on the session stream.
       parameters:
         - $ref: "#/components/parameters/SessionProjectParam"
+        - $ref: "#/components/parameters/SessionBoardParam"
       requestBody:
         required: true
         content:
@@ -2174,13 +2180,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/ProjectSessionStatus"
         "400":
-          description: "`invalid_request` (malformed body) or `unknown_model` (not defined in server.yaml)"
+          description: "`invalid_request` (project or board is missing or blank, or malformed body) or `unknown_model` (not defined in server.yaml)"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
         "404":
-          description: "`unknown_project`"
+          description: "`unknown_project` or `unknown_board`"
           content:
             application/json:
               schema:
@@ -2212,19 +2218,20 @@ paths:
       description: Sends Pi `compact`; the tree is unchanged.
       parameters:
         - $ref: "#/components/parameters/SessionProjectParam"
+        - $ref: "#/components/parameters/SessionBoardParam"
       responses:
         "403":
           $ref: "#/components/responses/Forbidden"
         "202":
           description: Accepted
         "400":
-          description: "`invalid_request`"
+          description: "`invalid_request` — project or board is missing or blank"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
         "404":
-          description: "`unknown_project`"
+          description: "`unknown_project` or `unknown_board`"
           content:
             application/json:
               schema:
@@ -2297,6 +2304,14 @@ components:
       in: query
       required: true
       description: Project name, owner/repo
+      schema:
+        type: string
+
+    SessionBoardParam:
+      name: board
+      in: query
+      required: true
+      description: Board id served by the project
       schema:
         type: string
 
@@ -4038,11 +4053,14 @@ components:
 
     HealthSession:
       type: object
-      required: [project, model, busy, started_at, last_activity]
+      required: [project, board, model, busy, started_at, last_activity]
       properties:
         project:
           type: string
           description: Project name, owner/repo
+        board:
+          type: string
+          description: Board id
         model:
           type: string
           description: The session's model name

@@ -570,7 +570,7 @@ func TestStatus_LiveGitLifecycleUsageAndHealth(t *testing.T) {
 	}
 
 	health := h.svc.Health()
-	if len(health) != 1 || health[0].Project != "acme/tools" || health[0].Model != "fast" ||
+	if len(health) != 1 || health[0].Project != "acme/tools" || health[0].Board != testBoard || health[0].Model != "fast" ||
 		!health[0].Busy || !health[0].StartedAt.Equal(fixed) || !health[0].LastActivity.Equal(fixed) {
 		t.Errorf("health = %+v", health)
 	}

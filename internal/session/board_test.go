@@ -419,3 +419,36 @@ func TestSession_BoardLogsCarryBoard(t *testing.T) {
 		}
 	}
 }
+
+func TestSession_HealthReportsBoardAndSortsByProjectThenBoard(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t, "acme/tools", "acme/other")
+	for _, name := range []string{"acme/tools", "acme/other"} {
+		p := h.projects.projects[name]
+		p.Boards = []string{"zeta", "alpha"}
+		h.projects.projects[name] = p
+	}
+	for _, tc := range []struct{ project, board string }{
+		{"acme/tools", "zeta"},
+		{"acme/tools", "alpha"},
+		{"acme/other", "zeta"},
+	} {
+		if err := h.svc.Send(ctx, tc.project, tc.board, MessageRequest{Text: "hi"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	health := h.svc.Health()
+	want := []struct{ project, board string }{
+		{"acme/other", "zeta"},
+		{"acme/tools", "alpha"},
+		{"acme/tools", "zeta"},
+	}
+	if len(health) != len(want) {
+		t.Fatalf("health = %+v, want %d entries", health, len(want))
+	}
+	for i, w := range want {
+		if health[i].Project != w.project || health[i].Board != w.board || health[i].Model != "fast" {
+			t.Errorf("health[%d] = %+v, want %s/%s model fast", i, health[i], w.project, w.board)
+		}
+	}
+}

@@ -169,7 +169,7 @@ func TestHealth_Sessions(t *testing.T) {
 		t.Errorf("no sessions = %v, want empty non-nil", h.Sessions)
 	}
 	live := []api.HealthSession{{
-		Project: "acme/tools", Model: "reasoning", Busy: true,
+		Project: "acme/tools", Board: "build", Model: "reasoning", Busy: true,
 		StartedAt:    time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC),
 		LastActivity: time.Date(2026, 3, 4, 5, 7, 8, 0, time.UTC),
 	}}

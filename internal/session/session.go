@@ -366,7 +366,7 @@ func (s *Service) publishStatusLocked(ctx context.Context, e *entry) {
 	s.publish(e.key, Update{Status: &status})
 }
 
-// Health lists live project sessions, without message content.
+// Health lists live board sessions sorted by project then board, without message content.
 func (s *Service) Health() []api.HealthSession {
 	s.mu.Lock()
 	entries := make([]*entry, 0, len(s.entries))
@@ -380,6 +380,7 @@ func (s *Service) Health() []api.HealthSession {
 		if !e.removed && e.live != nil {
 			out = append(out, api.HealthSession{
 				Project:      e.project,
+				Board:        e.key.Board,
 				Model:        e.model,
 				Busy:         e.busy,
 				StartedAt:    e.startedAt,
@@ -388,7 +389,12 @@ func (s *Service) Health() []api.HealthSession {
 		}
 		e.mu.Unlock()
 	}
-	slices.SortFunc(out, func(a, b api.HealthSession) int { return strings.Compare(a.Project, b.Project) })
+	slices.SortFunc(out, func(a, b api.HealthSession) int {
+		if c := strings.Compare(a.Project, b.Project); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Board, b.Board)
+	})
 	return out
 }
 

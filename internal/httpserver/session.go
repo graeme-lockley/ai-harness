@@ -58,6 +58,8 @@ func writeSessionError(w http.ResponseWriter, err error) bool {
 		writeError(w, http.StatusBadRequest, "unknown_model", err.Error())
 	case errors.Is(err, session.ErrUnknownProject):
 		writeError(w, http.StatusNotFound, "unknown_project", err.Error())
+	case errors.Is(err, session.ErrUnknownBoard):
+		writeError(w, http.StatusNotFound, "unknown_board", err.Error())
 	case errors.Is(err, session.ErrUnknownBranch):
 		writeError(w, http.StatusNotFound, "unknown_branch", err.Error())
 	case errors.Is(err, session.ErrProjectRemoved):

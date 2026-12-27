@@ -108,7 +108,7 @@ func TestHealthSessionJSONRoundTrip(t *testing.T) {
 		Agents: api.HealthAgents{Running: []api.HealthAgentRun{}}, Pi: api.HealthPi{},
 		Logs: api.HealthLogs{Root: nil}, Store: api.HealthStore{State: api.HealthStoreStateOpen},
 		Projects: []api.HealthProject{},
-		Sessions: []api.HealthSession{{Project: "acme/tools", Model: "reasoning", Busy: true,
+		Sessions: []api.HealthSession{{Project: "acme/tools", Board: "build", Model: "reasoning", Busy: true,
 			StartedAt: mustTime(t, "2026-01-01T00:00:00Z"), LastActivity: mustTime(t, "2026-01-01T00:01:00Z")}},
 	}
 	b, err := json.Marshal(in)
@@ -119,7 +119,7 @@ func TestHealthSessionJSONRoundTrip(t *testing.T) {
 	if err := json.Unmarshal(b, &out); err != nil {
 		t.Fatal(err)
 	}
-	if len(out.Sessions) != 1 || out.Sessions[0].Project != "acme/tools" || !out.Sessions[0].Busy ||
+	if len(out.Sessions) != 1 || out.Sessions[0].Project != "acme/tools" || out.Sessions[0].Board != "build" || !out.Sessions[0].Busy ||
 		out.Sessions[0].StartedAt.IsZero() || out.Sessions[0].LastActivity.IsZero() {
 		t.Fatalf("sessions = %+v", out.Sessions)
 	}
