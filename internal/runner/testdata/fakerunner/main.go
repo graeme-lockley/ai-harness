@@ -3,7 +3,8 @@
 //
 // FAKE_RUNNER is a comma-separated list of scripts; with FAKE_RUNNER_STATE naming a counter
 // file, each run plays the next script (the last one repeats), else every run plays the first.
-// Every run writes the prompt it was sent to $PROJECT_HOME/.harness/prompt.md.
+// Every run writes the prompt it was sent to $PROJECT_HOME/.harness/prompt.md and the raw run
+// payload to run-payload.json there (or under the run cwd when PROJECT_HOME is unset).
 //
 // Scripts:
 //
@@ -147,8 +148,14 @@ func run() int {
 	var p struct{ Prompt, Model, Cwd string }
 	json.Unmarshal(m.Payload, &p)
 	send("ack", m.ID, nil)
-	harness := filepath.Join(os.Getenv("PROJECT_HOME"), ".harness")
+	home := os.Getenv("PROJECT_HOME")
+	if home == "" {
+		home = p.Cwd
+	}
+	harness := filepath.Join(home, ".harness")
+	os.MkdirAll(harness, 0o755)
 	os.WriteFile(filepath.Join(harness, "prompt.md"), []byte(p.Prompt), 0o644)
+	os.WriteFile(filepath.Join(harness, "run-payload.json"), m.Payload, 0o644)
 
 	switch mode {
 	case "hang":

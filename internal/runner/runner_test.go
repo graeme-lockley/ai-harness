@@ -304,6 +304,207 @@ func TestRun_SetupFailures(t *testing.T) {
 	}
 }
 
+func transientSpec(t *testing.T, script string) (TransientSpec, *syncBuffer) {
+	t.Helper()
+	t.Setenv("FAKE_RUNNER", script)
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, ".harness"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	log := &syncBuffer{}
+	return TransientSpec{
+		Project: "acme/tools", RunID: "ob-1", Model: "litellm/deepseek-v4-flash", Prompt: "Propose setup.",
+		Dir: dir, Skills: []string{"/outside/skill/harness-onboarding"}, Events: filepath.Join(dir, ".harness", "events.jsonl"),
+		Log: log, Budget: time.Minute,
+	}, log
+}
+
+func TestRunTransient_OK(t *testing.T) {
+	h, logs := newHub(t, fake)
+	var changes atomic.Int32
+	h.SetOnStatus(func() { changes.Add(1) })
+	s, log := transientSpec(t, "ok")
+	res, ok := h.RunTransient(context.Background(), s)
+	if !ok || res != (execute.AgentResult{Outcome: execute.OK}) {
+		t.Fatalf("result = %+v %v\n%s", res, ok, log.String())
+	}
+	if got := log.String(); got != "harness: agent finished: ok\n" {
+		t.Errorf("transient log = %q, want only fixed harness note", got)
+	}
+	events, _ := os.ReadFile(s.Events)
+	lines := strings.Split(strings.TrimSpace(string(events)), "\n")
+	if len(lines) != 7 || !strings.Contains(lines[0], `"agent_start"`) || !strings.Contains(lines[6], `"agent_settled"`) {
+		t.Errorf("events =\n%s", events)
+	}
+	raw, err := os.ReadFile(filepath.Join(s.Dir, ".harness", "run-payload.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload struct {
+		Prompt string   `json:"prompt"`
+		Model  string   `json:"model"`
+		Cwd    string   `json:"cwd"`
+		Skills []string `json:"skills"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Prompt != s.Prompt || payload.Model != s.Model || payload.Cwd != s.Dir || len(payload.Skills) != 1 || payload.Skills[0] != s.Skills[0] {
+		t.Errorf("transient payload = %s", raw)
+	}
+	started := logs.records(t, "onboarding agent started")
+	if len(started) != 1 || started[0]["project"] != "acme/tools" || started[0]["run_id"] != "ob-1" || started[0]["model"] != s.Model {
+		t.Errorf("onboarding agent started = %v", started)
+	}
+	if _, hasPID := started[0]["pid"]; hasPID {
+		t.Errorf("transient started log carries pid: %v", started[0])
+	}
+	fin := logs.records(t, "onboarding agent finished")
+	if len(fin) != 1 || fin[0]["project"] != "acme/tools" || fin[0]["run_id"] != "ob-1" || fin[0]["outcome"] != "ok" {
+		t.Errorf("onboarding agent finished = %v", fin)
+	}
+	if len(logs.records(t, "agent started")) != 0 || len(logs.records(t, "agent finished")) != 0 {
+		t.Errorf("transient run used card log records: %s", logs.String())
+	}
+	if h.Status("c1") != "" || h.Status("") != "" || changes.Load() != 0 {
+		t.Errorf("transient run touched card status: c1=%q empty=%q changes=%d", h.Status("c1"), h.Status(""), changes.Load())
+	}
+	if strings.Contains(logs.String(), s.Prompt) || strings.Contains(logs.String(), "Working on it") ||
+		strings.Contains(logs.String(), "TOKEN") {
+		t.Error("the server log carries prompt, assistant text or token")
+	}
+}
+
+func TestRunTransient_CardPayloadHasNoSkills(t *testing.T) {
+	h, _ := newHub(t, fake)
+	s := spec(t, "ok")
+	if res, ok := h.Run(context.Background(), s); !ok || res.Outcome != execute.OK {
+		t.Fatalf("result = %+v %v", res, ok)
+	}
+	raw, err := os.ReadFile(filepath.Join(s.Dir, ".harness", "run-payload.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), `"skills"`) || !strings.Contains(string(raw), `"prompt":"Do the thing."`) ||
+		!strings.Contains(string(raw), `"model":"litellm/deepseek-v4-flash"`) {
+		t.Errorf("card run payload = %s", raw)
+	}
+}
+
+func TestRunTransient_NilLogAndNoSkills(t *testing.T) {
+	h, _ := newHub(t, fake)
+	s, _ := transientSpec(t, "ok")
+	s.Log = nil
+	s.Skills = nil
+	res, ok := h.RunTransient(context.Background(), s)
+	if !ok || res.Outcome != execute.OK {
+		t.Fatalf("result = %+v %v", res, ok)
+	}
+	raw, err := os.ReadFile(filepath.Join(s.Dir, ".harness", "run-payload.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), `"skills"`) {
+		t.Errorf("empty transient skills were sent: %s", raw)
+	}
+	if _, err := os.Stat(s.Events); err != nil {
+		t.Errorf("events not written: %v", err)
+	}
+	if h.Status("") != "" {
+		t.Errorf("transient run touched status: %q", h.Status(""))
+	}
+}
+
+func TestRunTransient_Outcomes(t *testing.T) {
+	cases := []struct {
+		script string
+		budget time.Duration
+		want   execute.AgentResult
+	}{
+		{"stuck", time.Minute, execute.AgentResult{Outcome: execute.Stuck, Summary: "the model fell over"}},
+		{"unavailable", time.Minute, execute.AgentResult{Outcome: execute.Unavailable, Summary: "gateway down (UND_ERR_CONNECT_TIMEOUT)"}},
+		{"odd", time.Minute, execute.AgentResult{Outcome: execute.Stuck}},
+		{"hang", 300 * time.Millisecond, execute.AgentResult{Outcome: execute.Stuck, Summary: "budget 300ms exceeded"}},
+		{"disconnect", time.Minute, execute.AgentResult{Outcome: execute.Stuck, Summary: "runner disconnected before it reported"}},
+		{"exit", time.Minute, execute.AgentResult{Outcome: execute.Stuck, Summary: "runner exited before it connected"}},
+	}
+	for _, tc := range cases {
+		h, logs := newHub(t, fake)
+		s, log := transientSpec(t, tc.script)
+		s.Budget = tc.budget
+		res, ok := h.RunTransient(context.Background(), s)
+		if !ok || res != tc.want {
+			t.Errorf("%s: %+v %v\n%s", tc.script, res, ok, log.String())
+		}
+		for _, line := range strings.Split(strings.TrimSuffix(log.String(), "\n"), "\n") {
+			if !strings.HasPrefix(line, "harness: ") {
+				t.Errorf("%s: transient log leaked non-harness line %q", tc.script, line)
+			}
+		}
+		if log.String() == "" {
+			t.Errorf("%s: transient log is empty", tc.script)
+		}
+		if tc.want.Summary != "" && strings.Contains(log.String(), tc.want.Summary) {
+			t.Errorf("%s: transient log leaked result summary: %q", tc.script, log.String())
+		}
+		if strings.Contains(log.String(), "Working on it") {
+			t.Errorf("%s: transient log rendered assistant text: %q", tc.script, log.String())
+		}
+		fin := logs.records(t, "onboarding agent finished")
+		if len(fin) != 1 || fin[0]["outcome"] != tc.want.Outcome {
+			t.Errorf("%s: onboarding agent finished = %v", tc.script, fin)
+		}
+	}
+}
+
+func TestRunTransient_ConnectFailure(t *testing.T) {
+	h, logs := newHub(t, fake)
+	h.connect = 100 * time.Millisecond
+	s, log := transientSpec(t, "silent")
+	res, ok := h.RunTransient(context.Background(), s)
+	if !ok || res.Outcome != execute.Stuck || res.Summary != "runner did not connect within 100ms" {
+		t.Fatalf("result = %+v %v", res, ok)
+	}
+	if got := log.String(); got != "harness: agent failed\n" {
+		t.Errorf("transient log = %q", got)
+	}
+	w := logs.records(t, "agent failed to connect")
+	if len(w) != 1 || w[0]["level"] != "WARN" || w[0]["project"] != "acme/tools" ||
+		w[0]["run_id"] != "ob-1" || w[0]["after"] != "100ms" {
+		t.Errorf("warn = %v", w)
+	}
+	if _, hasCard := w[0]["card"]; hasCard {
+		t.Errorf("transient connect warning carries card: %v", w[0])
+	}
+}
+
+func TestRunTransient_Stopped(t *testing.T) {
+	h, logs := newHub(t, fake)
+	s, log := transientSpec(t, "silent")
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan bool)
+	go func() {
+		_, ok := h.RunTransient(ctx, s)
+		done <- ok
+	}()
+	for deadline := time.Now().Add(10 * time.Second); len(logs.records(t, "onboarding agent started")) == 0; {
+		if time.Now().After(deadline) {
+			t.Fatal("transient runner never started")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	if <-done {
+		t.Error("a stopped transient run reports nothing")
+	}
+	if len(logs.records(t, "onboarding agent finished")) != 0 {
+		t.Errorf("stopped transient run logged finished: %s", logs.String())
+	}
+	if log.String() != "" {
+		t.Errorf("stopped transient log = %q", log.String())
+	}
+}
+
 // waitStatus polls until card's status is want.
 func waitStatus(t *testing.T, h *Hub, card, want string) {
 	t.Helper()

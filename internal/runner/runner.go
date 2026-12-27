@@ -153,23 +153,111 @@ func token() string {
 	return hex.EncodeToString(b)
 }
 
-// Run runs one agent and returns its result, or false when ctx ends or the hub closes first.
+// TransientSpec describes one cardless onboarding agent run: no card, slot, status or card
+// log, and no transcript. Its events go only to Events; Log receives fixed harness notes only.
+type TransientSpec struct {
+	Project string
+	RunID   string
+	Model   string
+	Prompt  string
+	Dir     string
+	Skills  []string
+	Events  string
+	Log     io.Writer
+	Budget  time.Duration
+}
+
+// runCall is one runner process and its connection, shared by card runs and transient runs.
+type runCall struct {
+	hub        *Hub
+	card       bool
+	project    string
+	runID      string
+	cardID     string
+	slot       int
+	model      string
+	prompt     string
+	dir        string
+	skills     []string
+	env        []string
+	budget     time.Duration
+	eventsPath string
+	log        io.Writer
+	transcript *transcript
+	render     *renderer
+}
+
+// Run runs one card agent and returns its result, or false when ctx ends or the hub closes first.
 func (h *Hub) Run(ctx context.Context, spec execute.AgentSpec) (execute.AgentResult, bool) {
 	tr := newTranscript(spec.Transcript, h.now)
-	note := func(s string) {
-		fmt.Fprintf(spec.Log, "harness: %s\n", s)
-		tr.note(s)
-	}
-	stuck := func(format string, args ...any) (execute.AgentResult, bool) {
-		summary := fmt.Sprintf(format, args...)
-		note(summary)
-		h.finished(ctx, spec, execute.Stuck)
-		return execute.AgentResult{Outcome: execute.Stuck, Summary: summary}, true
-	}
 	h.setStatus(spec.Card, Starting)
 	defer h.setStatus(spec.Card, Stopped)
+	c := &runCall{hub: h, card: true, project: spec.Project, runID: spec.RunID, cardID: spec.Card,
+		slot: spec.Slot, model: spec.Model, prompt: spec.Prompt, dir: spec.Dir, env: spec.Env,
+		budget: spec.Budget, eventsPath: spec.Events, log: spec.Log, transcript: tr, render: newRenderer(spec.Log)}
+	return c.run(ctx)
+}
 
-	events, err := os.OpenFile(spec.Events, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+// RunTransient runs one onboarding agent without a card, workspace, card log, transcript or
+// status entry. It returns its result, or false when ctx ends or the hub closes first.
+func (h *Hub) RunTransient(ctx context.Context, spec TransientSpec) (execute.AgentResult, bool) {
+	log := spec.Log
+	if log == nil {
+		log = io.Discard
+	}
+	c := &runCall{hub: h, project: spec.Project, runID: spec.RunID, model: spec.Model, prompt: spec.Prompt,
+		dir: spec.Dir, skills: spec.Skills, budget: spec.Budget, eventsPath: spec.Events, log: log,
+		transcript: newTranscript(io.Discard, h.now), render: newRenderer(io.Discard)}
+	return c.run(ctx)
+}
+
+func (c *runCall) note(s string) {
+	fmt.Fprintf(c.log, "harness: %s\n", s)
+	c.transcript.note(s)
+}
+
+func (c *runCall) safeNote(s string) {
+	fmt.Fprintf(c.log, "harness: %s\n", s)
+}
+
+func (c *runCall) started(ctx context.Context, pid int) {
+	if c.card {
+		c.hub.log.InfoContext(ctx, "agent started", "project", c.project, "card", c.cardID, "run_id", c.runID,
+			"slot", c.slot, "model", c.model, "pid", pid)
+		return
+	}
+	c.hub.log.InfoContext(ctx, "onboarding agent started", "project", c.project, "run_id", c.runID, "model", c.model)
+}
+
+func (c *runCall) finished(ctx context.Context, outcome string) {
+	if c.card {
+		c.hub.log.InfoContext(ctx, "agent finished", "project", c.project, "card", c.cardID, "run_id", c.runID, "outcome", outcome)
+		return
+	}
+	c.hub.log.InfoContext(ctx, "onboarding agent finished", "project", c.project, "run_id", c.runID, "outcome", outcome)
+}
+
+func (c *runCall) connectFailed(ctx context.Context) {
+	if c.card {
+		c.hub.log.WarnContext(ctx, "agent failed to connect", "card", c.cardID, "run_id", c.runID, "after", c.hub.connect.String())
+		return
+	}
+	c.hub.log.WarnContext(ctx, "agent failed to connect", "project", c.project, "run_id", c.runID, "after", c.hub.connect.String())
+}
+
+func (c *runCall) run(ctx context.Context) (execute.AgentResult, bool) {
+	stuck := func(format string, args ...any) (execute.AgentResult, bool) {
+		summary := fmt.Sprintf(format, args...)
+		if c.card {
+			c.note(summary)
+		} else {
+			c.safeNote("agent failed")
+		}
+		c.finished(ctx, execute.Stuck)
+		return execute.AgentResult{Outcome: execute.Stuck, Summary: summary}, true
+	}
+
+	events, err := os.OpenFile(c.eventsPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
 		return stuck("events file: %v", err)
 	}
@@ -177,22 +265,26 @@ func (h *Hub) Run(ctx context.Context, spec execute.AgentSpec) (execute.AgentRes
 
 	tok := token()
 	s := &session{conn: make(chan *websocket.Conn, 1), done: make(chan struct{})}
-	h.mu.Lock()
-	h.sessions[tok] = s
-	url := h.url
-	h.mu.Unlock()
+	c.hub.mu.Lock()
+	c.hub.sessions[tok] = s
+	url := c.hub.url
+	c.hub.mu.Unlock()
 	defer func() {
-		h.mu.Lock()
-		delete(h.sessions, tok)
-		h.mu.Unlock()
+		c.hub.mu.Lock()
+		delete(c.hub.sessions, tok)
+		c.hub.mu.Unlock()
 		close(s.done)
 	}()
 
-	cmd := exec.Command(h.binary)
-	cmd.Dir = spec.Dir
-	cmd.Env = append(execute.ChildEnv(spec.Env),
-		"HARNESS_RUNNER_URL="+url, "HARNESS_RUNNER_TOKEN="+tok, "HARNESS_RUN_ID="+spec.RunID)
-	cmd.Stdout, cmd.Stderr = spec.Log, spec.Log
+	cmd := exec.Command(c.hub.binary)
+	cmd.Dir = c.dir
+	cmd.Env = append(execute.ChildEnv(c.env),
+		"HARNESS_RUNNER_URL="+url, "HARNESS_RUNNER_TOKEN="+tok, "HARNESS_RUN_ID="+c.runID)
+	stdout := io.Writer(io.Discard)
+	if c.card {
+		stdout = c.log
+	}
+	cmd.Stdout, cmd.Stderr = stdout, stdout
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
 		return stuck("runner did not start: %v", err)
@@ -208,37 +300,36 @@ func (h *Hub) Run(ctx context.Context, spec execute.AgentSpec) (execute.AgentRes
 		syscall.Kill(-pid, syscall.SIGKILL)
 		<-exited
 	}()
-	h.log.InfoContext(ctx, "agent started", "project", spec.Project, "card", spec.Card, "run_id", spec.RunID,
-		"slot", spec.Slot, "model", spec.Model, "pid", pid)
+	c.started(ctx, pid)
 
 	var conn *websocket.Conn
-	timer := time.NewTimer(h.connect)
+	timer := time.NewTimer(c.hub.connect)
 	defer timer.Stop()
 	select {
 	case conn = <-s.conn:
 	case <-exited:
 		return stuck("runner exited before it connected")
 	case <-timer.C:
-		h.log.WarnContext(ctx, "agent failed to connect", "card", spec.Card, "run_id", spec.RunID, "after", h.connect.String())
-		return stuck("runner did not connect within %s", h.connect)
+		c.connectFailed(ctx)
+		return stuck("runner did not connect within %s", c.hub.connect)
 	case <-ctx.Done():
 		return execute.AgentResult{}, false
-	case <-h.stop:
+	case <-c.hub.stop:
 		return execute.AgentResult{}, false
 	}
 	defer conn.CloseNow()
 
-	c := &conversation{hub: h, spec: spec, conn: conn, events: events, render: newRenderer(spec.Log), transcript: tr}
-	res, ok := c.run(ctx, exited)
+	conv := &conversation{hub: c.hub, call: c, conn: conn, events: events, render: c.render, transcript: c.transcript}
+	res, ok := conv.run(ctx, exited)
 	if ok {
-		note(fmt.Sprintf("agent finished: %s%s", res.Outcome, suffix(res.Summary)))
-		h.finished(ctx, spec, res.Outcome)
+		if c.card {
+			c.note(fmt.Sprintf("agent finished: %s%s", res.Outcome, suffix(res.Summary)))
+		} else {
+			c.safeNote("agent finished: " + res.Outcome)
+		}
+		c.finished(ctx, res.Outcome)
 	}
 	return res, ok
-}
-
-func (h *Hub) finished(ctx context.Context, spec execute.AgentSpec, outcome string) {
-	h.log.InfoContext(ctx, "agent finished", "project", spec.Project, "card", spec.Card, "run_id", spec.RunID, "outcome", outcome)
 }
 
 func suffix(summary string) string {
@@ -251,7 +342,7 @@ func suffix(summary string) string {
 // conversation is the protocol with one connected runner.
 type conversation struct {
 	hub        *Hub
-	spec       execute.AgentSpec
+	call       *runCall
 	conn       *websocket.Conn
 	events     io.Writer
 	render     *renderer
@@ -259,9 +350,10 @@ type conversation struct {
 }
 
 type runPayload struct {
-	Prompt string `json:"prompt"`
-	Model  string `json:"model,omitempty"`
-	Cwd    string `json:"cwd"`
+	Prompt string   `json:"prompt"`
+	Model  string   `json:"model,omitempty"`
+	Cwd    string   `json:"cwd"`
+	Skills []string `json:"skills,omitempty"`
 }
 
 type resultPayload struct {
@@ -270,7 +362,7 @@ type resultPayload struct {
 }
 
 func (c *conversation) send(ctx context.Context, typ, id string, payload any) {
-	m := Message{Type: typ, TS: c.hub.now().UTC().Format(time.RFC3339Nano), RunID: c.spec.RunID, ID: id}
+	m := Message{Type: typ, TS: c.hub.now().UTC().Format(time.RFC3339Nano), RunID: c.call.runID, ID: id}
 	if payload != nil {
 		m.Payload, _ = json.Marshal(payload)
 	}
@@ -304,8 +396,8 @@ func (c *conversation) run(ctx context.Context, exited <-chan struct{}) (execute
 		}
 	}()
 
-	c.send(rctx, "run", "run", runPayload{Prompt: c.spec.Prompt, Model: c.spec.Model, Cwd: c.spec.Dir})
-	budget := time.NewTimer(c.spec.Budget)
+	c.send(rctx, "run", "run", runPayload{Prompt: c.call.prompt, Model: c.call.model, Cwd: c.call.dir, Skills: c.call.skills})
+	budget := time.NewTimer(c.call.budget)
 	defer budget.Stop()
 	for {
 		select {
@@ -315,8 +407,8 @@ func (c *conversation) run(ctx context.Context, exited <-chan struct{}) (execute
 			}
 			switch m.Type {
 			case "ack":
-				if m.ID == "run" {
-					c.hub.setStatus(c.spec.Card, Running)
+				if m.ID == "run" && c.call.card {
+					c.hub.setStatus(c.call.cardID, Running)
 				}
 			case "pi_event":
 				c.events.Write(append(append([]byte(nil), m.Payload...), '\n'))
@@ -340,7 +432,7 @@ func (c *conversation) run(ctx context.Context, exited <-chan struct{}) (execute
 		case <-budget.C:
 			c.send(rctx, "cancel", "cancel", nil)
 			c.wait(exited)
-			return c.end(execute.Stuck, fmt.Sprintf("budget %s exceeded", c.spec.Budget))
+			return c.end(execute.Stuck, fmt.Sprintf("budget %s exceeded", c.call.budget))
 		case <-ctx.Done():
 			return execute.AgentResult{}, false
 		case <-c.hub.stop:
