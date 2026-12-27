@@ -62,6 +62,10 @@ Spec spine applies only when the card moves behaviour, restart, land, evidence, 
 Never `echo` a `$HARNESS_*` variable, never `cat $HARNESS_CARD`, and never `cat` or `sed` a file over ~200 lines (`docs/*.md`, `docs/api/openapi.yaml`, `api/api.gen.go`); use `read` with offset/limit or `rg`.
 The codebase map is one row, not the whole file: `rg` the owner row you need.
 
+## Parent link
+
+A card with a parent gets a one-line Parent pointer in its appendix: the parent's title, id, board, position and `harness card show <id> --json`. The planner may run only that read-only `harness card show <id> --json` to check the parent's Scope, Decisions, Solution and Children instead of copying them into the child. Dependency discovery still uses the appendix's `Dependencies` section and `## Other open cards`; the spine rule above still forbids running `harness status` or `harness card show` for that. Re-state the parent card id in `Builds on:` and `depends_on` as the existing rules require.
+
 ## Dependencies
 
 If Solution touches a spine file (`docs/conceptual-design.md`, `docs/architecture.md`, `docs/technical-design.md`, `docs/ui-ux.md`, `docs/codebase-map.md`, `ui/src/main.js`), add `depends_on` on any open card from `## Other open cards` whose title claims it; do not run `harness status` or `harness card show`.

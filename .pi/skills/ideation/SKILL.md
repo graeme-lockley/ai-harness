@@ -29,7 +29,11 @@ Chat stays the ideation conversation. The idea card is the record. Session agent
 
 ## Emit
 
-The server has no emit publish yet. `refine` publish runs `.ai-harness/gates/emit-children.sh`, which creates each child through the card API, sets `parent`, submits the child to `build` `plan`, and records `facts.emitted`. A retry reuses a child that already has this parent and title.
+The `refine` command publish runs `.ai-harness/gates/emit-children.sh`, which creates each child through the card API with the top-level `parent` field, submits it to `build` `plan`, and writes only a summary. A retry reuses a child that already has this parent and title.
+
+## Parent link
+
+Children point at the idea with the top-level `parent` field. Every child agent's appendix shows a one-line Parent pointer with the idea's title, id, board, position and `harness card show <id> --json`. A session or human follows it with the read-only `harness card show <id> --json` instead of copying the idea's context into the child; mutating `harness` commands stay forbidden.
 
 ## Skills stay few
 

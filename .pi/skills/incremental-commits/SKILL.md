@@ -17,6 +17,10 @@ The **Task graph** on the card is the program. You are the interpreter.
 5. Tick that one box on `$HARNESS_CARD`.
 6. Repeat until the checklist is complete.
 
+## Parent link
+
+When the appendix has a `## Parent` pointer, use read-only `harness card show <id> --json` to check the parent's scope or decisions referenced by a Task. Do not copy the parent's context into commits or the card, and do not run mutating `harness` commands.
+
 If a node is blocked by a missing fact in the plan, stop with stuck naming the node. If a gate
 fails outside the graph (another package, the environment, the harness), stop with stuck and
 the evidence — do not add an off-graph commit. A `card-commits` or dirty-tree failure caused by a commit this branch carries after `rebase-onto-main.sh` is inside the card's scope: retitle it, add its missing `Card: <id>` footer, or drop a foreign commit from `facts.branch` rather than writing stuck. Do not

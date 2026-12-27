@@ -1090,6 +1090,33 @@ func TestBuildBoardReleaseAutoApproves(t *testing.T) {
 	t.Fatal("release column missing")
 }
 
+func TestAgentSkillsExplainFollowingParentLinksReadOnly(t *testing.T) {
+	assertContains(t, ".pi/skills/ideation/SKILL.md",
+		"creates each child through the card API with the top-level `parent` field",
+		"A retry reuses a child that already has this parent and title",
+		"## Parent link",
+		"one-line Parent pointer",
+		"read-only `harness card show <id> --json`",
+		"mutating `harness` commands stay forbidden",
+	)
+	assertAbsent(t, ".pi/skills/ideation/SKILL.md", "facts.emitted")
+	assertContains(t, ".pi/skills/harness-planning/SKILL.md",
+		"## Parent link",
+		"one-line Parent pointer",
+		"read-only `harness card show <id> --json`",
+		"Scope, Decisions, Solution and Children",
+		"do not run `harness status` or `harness card show`",
+	)
+	assertContains(t, ".pi/skills/incremental-commits/SKILL.md",
+		"## Parent link",
+		"read-only `harness card show <id> --json`",
+		"Do not copy the parent's context into commits or the card",
+		"do not run mutating `harness` commands",
+		"If a node is blocked by a missing fact in the plan, stop with stuck naming the node.",
+		"A `card-commits` or dirty-tree failure caused by a commit this branch carries after `rebase-onto-main.sh` is inside the card's scope",
+	)
+}
+
 func TestIdeationBoardIsServedAndWorkable(t *testing.T) {
 	cfg, boards, err := board.LoadProject(filepath.Join("..", ".."))
 	if err != nil {
