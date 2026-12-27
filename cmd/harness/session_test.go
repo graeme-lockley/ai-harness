@@ -589,6 +589,15 @@ func TestRun_SessionUsage(t *testing.T) {
 	if code := run([]string{"session", "-h"}, nil, &stdout, io.Discard, getenvEmpty, nil); code != 0 || !strings.Contains(stdout.String(), "Usage: harness session") {
 		t.Errorf("help: code=%d stdout=%q", code, stdout.String())
 	}
+	help := stdout.String()
+	if got := strings.Count(help, "--board <id>"); got != 6 {
+		t.Errorf("session help has %d --board <id> forms, want 6:\n%s", got, help)
+	}
+	for _, want := range []string{"$HARNESS_BOARD", "only served board", "usage error"} {
+		if !strings.Contains(help, want) {
+			t.Errorf("session help missing %q:\n%s", want, help)
+		}
+	}
 	var stderr bytes.Buffer
 	if code := run([]string{"health", "--"}, nil, io.Discard, &stderr, getenvEmpty, nil); code != 2 || !strings.Contains(stderr.String(), "unknown argument: --") {
 		t.Errorf("dash on health: code=%d stderr=%q", code, stderr.String())

@@ -46,6 +46,15 @@ func TestRun_HelpVariants(t *testing.T) {
 	}
 }
 
+func TestUsageDocumentsHarnessBoard(t *testing.T) {
+	var stdout bytes.Buffer
+	usage(&stdout)
+	want := "HARNESS_BOARD         default --board for session commands (set by the harness in a board session)"
+	if !strings.Contains(stdout.String(), want) {
+		t.Errorf("root usage missing %q:\n%s", want, stdout.String())
+	}
+}
+
 func TestRun_UnknownCommand(t *testing.T) {
 	var stderr bytes.Buffer
 	if code := run([]string{"nope"}, nil, io.Discard, &stderr, getenvEmpty, http.DefaultClient); code != 2 || !strings.Contains(stderr.String(), "unknown command") {

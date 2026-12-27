@@ -77,12 +77,13 @@ is refused)`,
        harness session abort|new|compact --project owner/repo --board <id>
        harness session reset --project owner/repo --board <id> [--branch <name>]
        harness session model <name> --project owner/repo --board <id>
-       harness session cat|ls|diff [--project owner/repo] [path] [--addr host:port]
+       harness session cat|ls|diff [--project owner/repo] --board <id> [path] [--addr host:port]
 (status prints the session; -f follows the session stream and prints transcript text until
 Ctrl-C. send joins the text after -- with spaces. cat needs a path; ls lists a directory and
 diff shows changes against HEAD; an omitted path is the session root or the whole tree. Without
---project cat/ls/diff resolve the single served project. Session commands default --project and
---board to HARNESS_PROJECT and HARNESS_BOARD and need both outside a session)`,
+--project cat/ls/diff resolve the single served project. --project defaults to HARNESS_PROJECT;
+--board falls back to $HARNESS_BOARD, then the project's only served board; an ambiguous or empty
+board set is a usage error)`,
 	"status": `Usage: harness status [--project owner/repo] [--board <id>] [--json | --watch] [--addr host:port]
 (--watch needs --project and --board: it redraws the board on every change, reconnecting when the
 stream closes, until Ctrl-C)`,
@@ -488,12 +489,12 @@ Commands:
   session abort|new|compact --project ... --board <id>  stop the turn, discard the conversation, compact
   session reset --project ... --board <id> [--branch <name>]  fetch, discard the tree, checkout origin/<branch>
   session model <name> --project ... --board <id>  switch the session model
-  session cat|ls|diff [--project p] [path]     read the session workspace (cat needs a path)
+  session cat|ls|diff [--project p] --board <id> [path]  read the session workspace (cat needs a path)
 
 Environment:
   HARNESS_ADDR          default server address (default %s)
   HARNESS_PROJECT       default --project (set by the harness in a project session)
-  HARNESS_BOARD         default --board (set by the harness in a board session)
+  HARNESS_BOARD         default --board for session commands (set by the harness in a board session)
   HARNESS_REQUIREMENTS  the card requirements card check reads (set by the harness in a command step)
   HARNESS_CARD          the card file card check reads without --file (set by the harness)
   HARNESS_FACTS         the card's facts JSON, for facts.branch in branch check and branch rebase
