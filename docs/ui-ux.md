@@ -1031,7 +1031,9 @@ The pool is the heartbeat. It is a presence strip, not a GitHub label row.
   pool, visually distinct (not numbered with N; `sparkles` icon). Clicking it opens the panel on
   Chat. When the panel is closed, that board's session mark in the header carries the same idle
   outline, working breath, and ochre "replied" cue. Another served board has its own seat and
-  mark; one board's seat never stands in for another.
+  mark; one board's seat never stands in for another. The seat's `aria-label` and `title` name
+  the active board (`Session idle · <board>`, `Session working · <board>`, `Session replied ·
+  <board>`).
 - The occupied seat and the hero card on the board are the same object
   visually (same breath, same elapsed). Do not repeat the UUID in both.
 - Model is on the card, not on the seat.
@@ -1074,7 +1076,15 @@ the unsaved-edit guard first; on acceptance the session stream resubscribes to
 `/ws/session?project=<owner/repo>&board=<id>` and the Chat and Files views refetch that board's
 conversation, status and tree. Panel layout and card tabs stay per project, while Chat drafts
 and file edit buffers are scoped to `(project, board)` so no draft leaks from one board to
-another.
+another. Selecting another board closes the old `/ws/session` socket, opens one with both
+`project` and `board`, clears the old transcript/status/cue/files state, ignores stale
+old-socket messages and loads the new board's draft and stream. Chat drafts are keyed exactly
+`harness:draft:<project>:<board>`, and a missing project or board reads and writes nothing.
+Every session helper in `ui/src/api.js` and `ui/src/session.js` sends both `project` and `board`,
+including raw file URLs and URL-encoded board ids; every session call site in `ui/src/main.js`
+uses the active board. The Chat header names the active board as `project · board` in a
+`#chat-board` pill before the branch pill; the session seat's `aria-label` and `title` name the
+active board (`Session idle · <board>`, `Session working · <board>`, `Session replied · <board>`).
 
 ```
   [ board, or full-width report view ] │ [ tabs: Chat · Closed <n> · Files · foo.ts · card title ]
