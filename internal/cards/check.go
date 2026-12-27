@@ -82,7 +82,6 @@ func (s *Service) Check(ctx context.Context, id string) error {
 	}
 	now := s.now().UTC()
 	var ws string
-	var reworked bool
 	if _, err := s.store.Mutate(ctx, func(tx *sql.Tx, seq int64) error {
 		at := now.Format(time.RFC3339Nano)
 		if _, err := tx.ExecContext(ctx,
@@ -109,7 +108,7 @@ func (s *Service) Check(ctx context.Context, id string) error {
 		}
 		events := []event{{"run", run}}
 		if rework != "" {
-			if events, ws, reworked, err = s.applyRework(ctx, tx, &c, rework, events); err != nil {
+			if events, ws, err = s.applyRework(ctx, tx, &c, rework, events); err != nil {
 				return err
 			}
 		}
@@ -119,7 +118,7 @@ func (s *Service) Check(ctx context.Context, id string) error {
 	}
 	s.log.InfoContext(ctx, "card checked", "card", c.ID, "column", col.ID, "step", st.Name, "outcome", res.Outcome,
 		"unmet", len(unmet))
-	s.logRework(ctx, c, fromPos, rework, ws, reworked)
+	s.logRework(ctx, c, fromPos, rework, ws)
 	s.logFailure(ctx, c)
 	s.notify(c.ProjectID)
 	return nil

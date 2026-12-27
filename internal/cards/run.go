@@ -472,7 +472,6 @@ func (s *Service) Complete(ctx context.Context, res execute.Result) error {
 
 	now := s.now().UTC()
 	var ws string
-	var reworked bool
 	if _, err := s.store.Mutate(ctx, func(tx *sql.Tx, seq int64) error {
 		if err := endRun(ctx, tx, now, res); err != nil {
 			return err
@@ -514,7 +513,7 @@ func (s *Service) Complete(ctx context.Context, res execute.Result) error {
 			}})
 		}
 		if rework != "" {
-			if events, ws, reworked, err = s.applyRework(ctx, tx, &c, rework, events); err != nil {
+			if events, ws, err = s.applyRework(ctx, tx, &c, rework, events); err != nil {
 				return err
 			}
 		}
@@ -542,7 +541,7 @@ func (s *Service) Complete(ctx context.Context, res execute.Result) error {
 		s.log.WarnContext(ctx, "land closed with invalid board", "project", c.ProjectName, "board", c.Board,
 			"card", c.ID, "run_id", res.RunID, "reason", "board_invalid", "err", colErr)
 	}
-	s.logRework(ctx, c, from, rework, ws, reworked)
+	s.logRework(ctx, c, from, rework, ws)
 	s.logFailure(ctx, c)
 	s.notify(c.ProjectID)
 	return nil

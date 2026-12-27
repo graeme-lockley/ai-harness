@@ -509,7 +509,6 @@ func (s *Service) Answer(ctx context.Context, ref string, req AnswerRequest) (Ca
 	at := s.now().UTC().Format(time.RFC3339)
 	fromPos := c.Position
 	var ws string
-	var reworked bool
 	if _, err := s.store.Mutate(ctx, func(tx *sql.Tx, seq int64) error {
 		err := tx.QueryRowContext(ctx,
 			`UPDATE cards SET facts = ?, step = ?, attempts = ?, failed = ?
@@ -530,7 +529,7 @@ func (s *Service) Answer(ctx context.Context, ref string, req AnswerRequest) (Ca
 		}
 		events = append(events, factsEvent("answer", keys)...)
 		if rework != "" {
-			events, ws, reworked, err = s.applyRework(ctx, tx, &c, rework, events)
+			events, ws, err = s.applyRework(ctx, tx, &c, rework, events)
 			if errors.Is(err, ErrWrongPosition) {
 				return fmt.Errorf("%w: card %s moved", ErrNotAwaitingAnswer, c.ID)
 			}
@@ -543,8 +542,8 @@ func (s *Service) Answer(ctx context.Context, ref string, req AnswerRequest) (Ca
 		return Card{}, err
 	}
 	s.log.InfoContext(ctx, "card answered", "card", c.ID, "column", fromPos.Column, "step", step, "outcome", outcome)
-	s.logRework(ctx, c, fromPos, rework, ws, reworked)
-	if reworked {
+	s.logRework(ctx, c, fromPos, rework, ws)
+	if rework != "" {
 		c.Slot = nil
 	}
 	s.logFailure(ctx, c)
@@ -573,35 +572,11 @@ func reworkCount(c Card) int {
 	return n
 }
 
-// errReworkFull reports that a rework target had no room, so the card was failed in place.
-var errReworkFull = errors.New("rework target full")
-
 // reworkTo sends c to the bottom of to's ready after its column exhausted its attempts. It
-// re-checks to's WIP, writes the rework facts, clears the card's state and releases its
-// workspace and agent slot; when to is full it marks c failed in place and returns
-// errReworkFull.
+// writes the rework facts, clears the card's state and releases its workspace and agent slot.
+// The target may be at or over its WIP; the coordinator starts the queued card when capacity
+// frees.
 func (s *Service) reworkTo(ctx context.Context, tx *sql.Tx, c Card, to string) (ws string, err error) {
-	d, err := s.defs.Lookup(ctx, c.ProjectID, c.Board)
-	if err != nil {
-		return "", err
-	}
-	target, _, _ := d.Board.Board.Column(to)
-	total, err := countColumn(ctx, tx, c.ProjectID, c.Board, to)
-	if err != nil {
-		return "", err
-	}
-	if !target.Open(total) {
-		err := tx.QueryRowContext(ctx,
-			`UPDATE cards SET failed = 1 WHERE id = ? AND column_id = ? AND sub_column = ? AND step = ? AND failed = 0 AND run_id IS NULL
-			 RETURNING id`, c.ID, c.Position.Column, c.Position.SubColumn, c.Step).Scan(new(string))
-		if errors.Is(err, sql.ErrNoRows) {
-			return "", fmt.Errorf("%w: card %s moved", ErrWrongPosition, c.ID)
-		}
-		if err != nil {
-			return "", err
-		}
-		return "", errReworkFull
-	}
 	c.Facts["rework_from"] = c.Position.Column
 	c.Facts["rework_count"] = float64(reworkCount(c) + 1)
 	err = tx.QueryRowContext(ctx,
@@ -621,16 +596,12 @@ func (s *Service) reworkTo(ctx context.Context, tx *sql.Tx, c Card, to string) (
 }
 
 // applyRework hands c to its rework target, appending the transition and rework events to
-// events; when the target is full it marks c failed in place and returns events unchanged.
-func (s *Service) applyRework(ctx context.Context, tx *sql.Tx, c *Card, to string, events []event) ([]event, string, bool, error) {
+// events.
+func (s *Service) applyRework(ctx context.Context, tx *sql.Tx, c *Card, to string, events []event) ([]event, string, error) {
 	from := c.Position
 	ws, err := s.reworkTo(ctx, tx, *c, to)
-	switch {
-	case errors.Is(err, errReworkFull):
-		c.Failed = true
-		return events, "", false, nil
-	case err != nil:
-		return nil, "", false, err
+	if err != nil {
+		return nil, "", err
 	}
 	c.Position = Position{Column: to, SubColumn: Ready}
 	c.Step, c.Attempts, c.Failed = 0, 0, false
@@ -640,16 +611,12 @@ func (s *Service) applyRework(ctx context.Context, tx *sql.Tx, c *Card, to strin
 		}},
 		event{"rework", map[string]any{"column": from.Column, "to": to, "count": reworkCount(*c)}},
 	)
-	return events, ws, true, nil
+	return events, ws, nil
 }
 
-// logRework records a rework that moved c, or that was refused because its target was full.
-func (s *Service) logRework(ctx context.Context, c Card, from Position, to, ws string, reworked bool) {
+// logRework records a rework that moved c.
+func (s *Service) logRework(ctx context.Context, c Card, from Position, to, ws string) {
 	if to == "" {
-		return
-	}
-	if !reworked {
-		s.log.WarnContext(ctx, "rework refused", "card", c.ID, "column", from.Column, "to", to)
 		return
 	}
 	moved := c
