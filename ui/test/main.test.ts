@@ -2272,6 +2272,44 @@ describe("project panel wiring", () => {
     }
   });
 
+  test("a drawer diagram renders only once its view tab is visible", async () => {
+    const boardWS = live.find((s) => s.path === "/ws/board")!;
+    try {
+      activeCard = {
+        ...ACTIVE_CARD,
+        body: "## Plan\n\n```mermaid\nflowchart TD\n  A --> B\n```\n\n## Review\n\n```mermaid\nflowchart TD\n  C --> D\n```\n",
+        template_views: [
+          { label: "Plan", sections: ["Plan"] },
+          { label: "Review", sections: ["Review"] },
+        ],
+      };
+      (document.querySelector(`#board .card[data-id="${ACTIVE}"]`) as HTMLElement).click();
+      await settle();
+      await settle();
+      await settle();
+      const plan = cardPane("tab-view-0")!;
+      const review = cardPane("tab-view-1")!;
+      expect(plan.hidden).toBe(false);
+      expect(review.hidden).toBe(true);
+      expect(plan.querySelector(".mermaid-error")).not.toBeNull();
+      expect(plan.querySelectorAll(".mermaid-error")).toHaveLength(1);
+      expect(review.querySelector("pre.mermaid")).not.toBeNull();
+      expect(review.querySelector(".mermaid-error")).toBeNull();
+
+      cardTabButtons()[1].click();
+      await settle();
+      await settle();
+      await settle();
+      expect(plan.hidden).toBe(true);
+      expect(review.hidden).toBe(false);
+      expect(review.querySelector(".mermaid-error")).not.toBeNull();
+      expect(review.querySelectorAll(".mermaid-error")).toHaveLength(1);
+    } finally {
+      activeCard = ACTIVE_CARD;
+      await resetCardFixtures(boardWS);
+    }
+  });
+
   test("stale saved card tab falls back to the first view on refresh", async () => {
     const boardWS = live.find((s) => s.path === "/ws/board")!;
     try {

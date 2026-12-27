@@ -3286,7 +3286,6 @@ function renderCard() {
   const active = cardTab(c, state.tab);
   $("card-tabs").innerHTML = cardTabsHTML(c, active);
   $("card-views").innerHTML = cardViewsHTML(c);
-  renderDiagrams($("card-views"));
   paintLogTail();
 
   const edit = editView(t, c);
@@ -3504,6 +3503,7 @@ function switchTab(tab) {
   for (const b of document.querySelectorAll("#card-tabs button")) b.classList.toggle("active", b.dataset.tab === next);
   for (const pane of document.querySelectorAll("#card-tab .tab")) pane.hidden = pane.dataset.tab !== next;
   if (!t) return;
+  renderDiagrams($("card-views"));
   if (next === "log") startLog();
   else if (timedRun(t.card)) { if (!t.logWS) startLog(); }
   else stopLog(t);
