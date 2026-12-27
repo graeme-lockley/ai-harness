@@ -24,6 +24,93 @@ describe("makeDiagrams", () => {
     expect(el.querySelectorAll("pre.mermaid")).toHaveLength(2);
   });
 
+  test("skips a diagram inside a hidden pane until the pane is shown", async () => {
+    let loads = 0;
+    let parses = 0;
+    const seen: unknown[] = [];
+    const renderDiagrams = makeDiagrams(async () => {
+      loads++;
+      return {
+        parse: async () => {
+          parses++;
+          return true;
+        },
+        run: async (opts: { nodes: unknown[] }) => {
+          seen.push(...opts.nodes);
+        },
+      };
+    });
+    const el = root('<div hidden><pre class="mermaid">graph TD\n  A-->B</pre></div>');
+    const pane = el.querySelector("div")!;
+    await renderDiagrams(el);
+    expect(loads).toBe(0);
+    expect(parses).toBe(0);
+    expect(seen).toHaveLength(0);
+
+    pane.removeAttribute("hidden");
+    await renderDiagrams(el);
+    expect(loads).toBe(1);
+    expect(parses).toBe(1);
+    expect(seen).toHaveLength(1);
+  });
+
+  test("does not parse a node mermaid already processed", async () => {
+    let loads = 0;
+    let parses = 0;
+    const seen: unknown[] = [];
+    const renderDiagrams = makeDiagrams(async () => {
+      loads++;
+      return {
+        parse: async () => {
+          parses++;
+          return true;
+        },
+        run: async (opts: { nodes: unknown[] }) => {
+          seen.push(...opts.nodes);
+        },
+      };
+    });
+    const el = root(
+      '<pre class="mermaid" data-processed="true">graph TD\n  A-->B</pre><pre class="mermaid">graph TD\n  C-->D</pre>',
+    );
+    await renderDiagrams(el);
+    expect(loads).toBe(1);
+    expect(parses).toBe(1);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toBe(el.querySelectorAll("pre.mermaid")[1]);
+  });
+
+  test("claims a node so overlapping renders parse it once", async () => {
+    let loads = 0;
+    let parses = 0;
+    const seen: unknown[] = [];
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const renderDiagrams = makeDiagrams(async () => {
+      loads++;
+      return {
+        parse: async () => {
+          parses++;
+          await gate;
+          return true;
+        },
+        run: async (opts: { nodes: unknown[] }) => {
+          seen.push(...opts.nodes);
+        },
+      };
+    });
+    const el = root('<pre class="mermaid">graph TD\n  A-->B</pre>');
+    const first = renderDiagrams(el);
+    const second = renderDiagrams(el);
+    release();
+    await Promise.all([first, second]);
+    expect(loads).toBe(1);
+    expect(parses).toBe(1);
+    expect(seen).toHaveLength(1);
+  });
+
   test("replaces an unparseable diagram with .mermaid-error", async () => {
     const renderDiagrams = makeDiagrams(async () => ({
       parse: async (src: string) => {

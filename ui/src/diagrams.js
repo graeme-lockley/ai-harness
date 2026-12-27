@@ -3,14 +3,22 @@
 // Mermaid is loaded at most once and only when the root actually contains a pre.mermaid.
 export function makeDiagrams(load, { quiet = false } = {}) {
   let loading;
+  const claimed = new WeakSet();
   const loadOnce = () => {
     if (!loading) loading = Promise.resolve().then(load);
     return loading;
   };
 
   return async function renderDiagrams(root) {
-    const pres = Array.from(root.querySelectorAll("pre.mermaid"));
+    // cardViewsHTML hides panes with the hidden attribute; a future CSS-class-only hider must
+    // update this filter or diagrams inside it would render before their pane is shown.
+    const pres = Array.from(root.querySelectorAll("pre.mermaid")).filter(
+      (pre) => !pre.hasAttribute("data-processed") && !pre.closest("[hidden]") && !claimed.has(pre),
+    );
     if (!pres.length) return;
+    // Claim accepted nodes before the first await so overlapping renders parse each node once;
+    // skipped nodes stay unclaimed and render when their pane is revealed later.
+    for (const pre of pres) claimed.add(pre);
 
     const showError = (pre, heading, why) => {
       if (quiet) {
