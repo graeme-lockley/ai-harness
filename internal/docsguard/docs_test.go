@@ -1930,6 +1930,72 @@ func TestBoardScopedSessionDocs(t *testing.T) {
 	}
 }
 
+func TestBoardSessionDocs(t *testing.T) {
+	openapi := read(t, "docs/api/openapi.yaml")
+	for _, needle := range []string{
+		"  version: 0.2.0",
+		"  - name: session\n    description: Board-keyed project sessions",
+		"    SessionBoardParam:",
+		"      name: board",
+		"      required: true",
+		"      description: Board id served by the project",
+		"`invalid_request` — project or board is missing or blank",
+		"`invalid_request` — project, board or path is missing or blank",
+		"`unknown_project` or `unknown_board` — project or board is not served",
+		"`unknown_project` or `unknown_board` (project or board not served), or `not_found`",
+		"required: [project, board, live, busy, model, branch, commit, ahead, behind, dirty, files]",
+		"required: [project, board, model, busy, started_at, last_activity]",
+	} {
+		if !strings.Contains(openapi, needle) {
+			t.Errorf("docs/api/openapi.yaml: missing %q", needle)
+		}
+	}
+	if got := strings.Count(openapi, `$ref: "#/components/parameters/SessionBoardParam"`); got != 12 {
+		t.Errorf("docs/api/openapi.yaml: SessionBoardParam refs = %d, want 12", got)
+	}
+	if got := strings.Count(openapi, "`unknown_board`"); got < 12 {
+		t.Errorf("docs/api/openapi.yaml: unknown_board mentions = %d, want at least 12", got)
+	}
+
+	assertContains(t, "docs/api/asyncapi.yaml",
+		"  version: 0.2.0",
+		"`GET /ws/session?project=<owner/repo>&board=<id>`",
+		"400 `invalid_request` when project or board is missing or blank",
+		"404 `unknown_project` or",
+		"`unknown_board`",
+		"Board id served by the project (query parameter)",
+	)
+
+	assertContains(t, "docs/api/README.md",
+		"live session list `sessions`, each with required `project`, `board`",
+		"**`GET /session?project=&board=`**",
+		"`project`, `board`, `live`, `busy`",
+		"All session endpoints\nrequire both `project` and `board` query parameters",
+		"missing or blank is 400 `invalid_request`",
+		"an unserved project is 404 `unknown_project`",
+		"404 `unknown_board`",
+		"**`GET /session/tree?project=&board=&path=`**",
+		"**`GET /session/file?project=&board=&path=[&raw=1]`**",
+		"**`PUT /session/file?project=&board=&path=`**",
+		"**`GET /session/status?project=&board=`**",
+		"**`GET /session/diff?project=&board=&path=`**",
+		"**`/ws/session?project=&board=`**",
+	)
+
+	assertContains(t, "docs/technical-design.md",
+		"`GET /session?project=&board=`",
+		"`GET /ws/session?project=&board=`",
+		"`Status` requires both identities, returns required `project` and `board`",
+		"`GET /health` lists live sessions with required `board`",
+		"The board-scoped contract below is the shipped wire",
+		"`sessionProjects.Boards`",
+		"`ErrUnknownBoard`",
+		"`httpserver.SetSessionFiles(sessionFiles)`",
+	)
+	assertAbsent(t, "docs/technical-design.md", "`legacySessionFiles`", "target for that card")
+	assertAbsent(t, "docs/codebase-map.md", "`legacySessionFiles`", "newLegacySessionFiles")
+}
+
 func TestTechnicalDesignDescribesBoardKeyedSessionWorkspaces(t *testing.T) {
 	assertContains(t, "docs/technical-design.md",
 		"`$SYSTEM_HOME/workspaces/<owner>/<repo>/session/<board>`",
@@ -1937,19 +2003,23 @@ func TestTechnicalDesignDescribesBoardKeyedSessionWorkspaces(t *testing.T) {
 		"`EnsureBoard`",
 		"`ErrInvalidBoard`",
 		"`ErrNotServed`",
+		"`ErrUnknownBoard`",
 		"never deletes, moves or overwrites an existing legacy `session` directory",
 		"`Resolve(project, board, rel)`",
 		"`Path(project, board, rel)`",
 		"`Status(ctx, project, board)`",
-		"`legacySessionFiles` calls the service with an empty board",
+		"`sessionProjects.Boards`",
+		"`httpserver.SetSessionFiles(sessionFiles)`",
 	)
 	assertContains(t, "docs/codebase-map.md",
 		"`EnsureBoard`",
 		"`ErrInvalidBoard`",
+		"`ErrUnknownBoard`",
+		"`sessionProjects.Boards`",
+		"`sessionScope`",
 		"`workspaces/<owner>/<repo>/session/<board>`",
 		"`Workspaces` `Resolve(project, board, rel)`",
-		"`srv.SetSessionFiles(newLegacySessionFiles(sessionFiles))`",
-		"`legacySessionFiles` empty-board HTTP adapter",
+		"`srv.SetSessionFiles(sessionFiles)`",
 		"preserved per-project legacy workspace",
 	)
 }

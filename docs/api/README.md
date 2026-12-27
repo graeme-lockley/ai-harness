@@ -56,7 +56,7 @@ Same-host only (Architecture). No cluster auth in this package.
 ## Status
 
 Shipped paths: **`GET /health`** (liveness and runtime detail — agent slots, Pi, logs,
-store, registered projects and live session list `sessions`; 503 when the store is unavailable), **`POST /projects`**
+store, registered projects and live session list `sessions`, each with required `project`, `board`, `model`, `busy`, `started_at` and `last_activity`; 503 when the store is unavailable), **`POST /projects`**
 (register a project from its GitHub URL), **`POST /projects/inspect`** (read-only preflight of a
 GitHub URL before registration: canonical `url`, `name`, `registered`, `main`, `harness`
 (`valid`, `missing` or `invalid`) and non-null `errors`, with `project` present only when
@@ -185,7 +185,7 @@ the read-only `CommitsTouching` git verb; a refresh or git failure keeps the car
 `invalid_request`, 404 `unknown_project` or `unknown_board`, 409 `ambiguous_board` or
 `invalid_board`, 503 `store_unavailable`),
 **`GET /session?project=&board=`** (a served board-keyed session named by `(project, board)`:
-`live`, `busy`, model, branch, commit, ahead/behind, porcelain `files`, optional `context` and
+`project`, `board`, `live`, `busy`, model, branch, commit, ahead/behind, porcelain `files`, optional `context` and
 timestamps; `live: false` and no git fields for a never-used board). All session endpoints
 require both `project` and `board` query parameters: missing or blank is 400 `invalid_request`,
 an unserved project is 404 `unknown_project`, and a board absent from the loaded board list or
@@ -201,21 +201,21 @@ fetch, discard the tree and checkout `origin/<branch>` in the project session wo
 tree untouched), **`POST /session/compact`** (ask Pi to compact its context) and
 **`PUT /session/model`** (switch to a server-defined model name, 400 `unknown_model`; returns the
 session status),
-**`GET /session/tree?project=&path=`** (one directory level of the project's session
+**`GET /session/tree?project=&board=&path=`** (one directory level of the project's session
 workspace: `entries` of `name`, `path`, `kind`, `size`, `git` and `ignored`; `.git` is never
-listed and directories sort first, then names), **`GET /session/file?project=&path=[&raw=1]`**
+listed and directories sort first, then names), **`GET /session/file?project=&board=&path=[&raw=1]`**
 (`path`, `size`, `version` as the SHA-256 of the bytes, `binary`, `truncated` and at most 1 MiB
 of `content`; `raw=1` streams the bytes with a sniffed content type, `nosniff`, HTML/SVG as
-`text/plain` and inline disposition for images and PDFs), **`PUT /session/file?project=&path=`**
+`text/plain` and inline disposition for images and PDFs), **`PUT /session/file?project=&board=&path=`**
 (atomic write of `{content, base_version}` keeping the file mode, creating parents and
 returning the new `version`; `base_version: ""` creates and refuses an existing file with 409
 `file_exists`, a mismatch is 409 `stale_file` carrying the current version, and a symlink or
-`.git` is 403 `forbidden_path`), **`GET /session/status?project=`** (the workspace's porcelain
-`entries`: `path`, `codes`, `renamed_from`) and **`GET /session/diff?project=&path=`** (the
+`.git` is 403 `forbidden_path`), **`GET /session/status?project=&board=`** (the workspace's porcelain
+`entries`: `path`, `codes`, `renamed_from`) and **`GET /session/diff?project=&board=&path=`** (the
 unified diff against `HEAD` for one path or the whole tree, untracked files diffed against
 empty, capped at 1 MiB with `truncated`). A path escaping the session clone is 403
-`forbidden_path`, a missing path or wrong kind is 404 `not_found`, and an unserved project is
-404 `unknown_project`.
+`forbidden_path`, a missing path or wrong kind is 404 `not_found`, an unserved project is
+404 `unknown_project`, and an unserved board is 404 `unknown_board`.
 
 **`POST /system/restart`** (restart and rebuild the harness from its source checkout; no request
 body — the server never accepts paths, argv, shell text or request-body commands, and the

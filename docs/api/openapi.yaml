@@ -29,7 +29,7 @@ tags:
   - name: agents
     description: The agent slot pool and run logs
   - name: session
-    description: The project session and the files and git state of its workspace
+    description: Board-keyed project sessions — status, conversation control, workspace files and git state of the served `(project, board)`
 
 paths:
   /health:
