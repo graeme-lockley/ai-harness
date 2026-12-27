@@ -1270,11 +1270,14 @@ func TestConceptualDescribesShippedSkills(t *testing.T) {
 		"`harness-session` is denied to board runs because it is the operator's interactive project-session playbook",
 		"Session agents discover `harness-session` and every other workspace skill",
 		"Column prompts are self-contained and carry their own rules",
+		"The server embeds the harness-generic skills and reconciles them into `$SYSTEM_HOME/skills` on start: managed files are written atomically, stale managed files are removed, and unmanaged files are kept and warned about.",
+		"The deployed directory keeps a `manifest.json` of managed files; reconciliation logs `WARN` `skills unmanaged file` for each unmanaged file and `INFO` `skills synced` with the `installed`, `updated`, `unchanged`, `removed` and `unmanaged` counts.",
 	} {
 		if !strings.Contains(text, needle) {
 			t.Errorf("%s: missing %q", rel, needle)
 		}
 	}
+	assertContains(t, rel, "├── skills/                         # embedded harness-generic skills and manifest.json")
 }
 
 func TestArchitectureDescribesEntryPathsAndConfigurableBoards(t *testing.T) {
@@ -1297,6 +1300,44 @@ func TestArchitectureDescribesEntryPathsAndConfigurableBoards(t *testing.T) {
 			t.Errorf("%s: missing %q", rel, needle)
 		}
 	}
+}
+
+func TestTechnicalDesignDescribesShippedSkills(t *testing.T) {
+	const rel = "docs/technical-design.md"
+	assertContains(t, rel,
+		"`store/`, `repos/`, `workspaces/`, `runs/`, `skills/` and `logs/` are created on start",
+		"| **Shipped skills** |",
+	)
+	text := strings.Join(strings.Fields(read(t, rel)), " ")
+	for _, needle := range []string{
+		"internal/skills/skills/<name>/SKILL.md",
+		"skills.Reconcile",
+		"manifest.json",
+		"version: 1",
+		"written atomically",
+		"stale manifest-listed files and their empty skill directories are removed",
+		"`WARN` `skills unmanaged file`",
+		"`INFO` `skills synced` with `dir`, `installed`, `updated`, `unchanged`, `removed` and `unmanaged`",
+		"`ERROR` `skills sync failed`",
+		"aborts startup with exit code 1",
+	} {
+		if !strings.Contains(text, needle) {
+			t.Errorf("%s: missing %q", rel, needle)
+		}
+	}
+}
+
+func TestCodebaseMapNamesSkillsOwner(t *testing.T) {
+	const rel = "docs/codebase-map.md"
+	assertContains(t, rel,
+		"| `internal/skills` | Embeds the harness-generic skills under `internal/skills/skills`, returns sorted names and reconciles them into a `skills` directory with `manifest.json`",
+		"`Reconcile`, `parseManifest`, `atomicWrite`",
+		"| `internal/syshome` | Resolves `$SYSTEM_HOME` and its directory layout, including `skills/` and `logs/restart.log`",
+		"`SkillsDir`",
+		"`Ensure` creates the `skills` directory",
+		"`deps.syncSkills` defaults to `skills.Reconcile`",
+		"`ERROR` `skills sync failed`",
+	)
 }
 
 func TestTechnicalDesignDescribesParentPointerAndReadOnlyContract(t *testing.T) {

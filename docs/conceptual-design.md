@@ -269,9 +269,12 @@ harness-server --repos https://github.com/acme/aurora,https://github.com/acme/ri
 ├── workspaces/<project>/session/   # persistent session workspace — not in the pool (ADR-0009)
 ├── runs/<project>/<card>/          # run records, logs, gate evidence — never committed
 ├── runs/<project>/session/         # session conversation (Pi session file, transcript)
+├── skills/                         # embedded harness-generic skills and manifest.json
 ├── logs/server.log                 # the server's own operational log
 └── logs/restart.log                # detached updater's record of each restart
 ```
+
+The server embeds the harness-generic skills and reconciles them into `$SYSTEM_HOME/skills` on start: managed files are written atomically, stale managed files are removed, and unmanaged files are kept and warned about. The deployed directory keeps a `manifest.json` of managed files; reconciliation logs `WARN` `skills unmanaged file` for each unmanaged file and `INFO` `skills synced` with the `installed`, `updated`, `unchanged`, `removed` and `unmanaged` counts.
 
 The store engine is **SQLite** with goose migrations ([ADR-0007](adr/0007-sqlite-goose-store.md);
 schema detail is Technical design). Ownership and the clocks are Conceptual. Workspace pooling
