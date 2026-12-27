@@ -141,6 +141,9 @@ type AgentSpec struct {
 	Dir     string
 	Env     []string
 	Budget  time.Duration
+	// DeployedSkills are the server-deployed generic skill directories, sorted by name, with
+	// harness-session excluded.
+	DeployedSkills []string
 	// Log receives the rendered events and the harness's notes; Events is the raw events file
 	// and Transcript the structured transcript writer.
 	Log        io.Writer
@@ -324,13 +327,31 @@ func (e *Executor) runAgent(ctx context.Context, job Job, logf io.Writer, env []
 	default:
 		out, ok := e.agents.Run(ctx, AgentSpec{
 			RunID: job.RunID, Project: job.Project, Card: job.Card, Slot: job.Slot, Model: job.Model, Prompt: prompt,
-			Dir: job.Dir, Env: env, Budget: job.Timeout, Log: logf, Events: EventsFile(job.Log), Transcript: tf,
+			Dir: job.Dir, Env: env, Budget: job.Timeout, DeployedSkills: e.deployedSkills(),
+			Log: logf, Events: EventsFile(job.Log), Transcript: tf,
 		})
 		res.Outcome, res.Summary = out.Outcome, out.Summary
 		return ok
 	}
 	note(res.Summary)
 	return true
+}
+
+// deployedSkills lists the server-deployed generic skill directories under $SYSTEM_HOME/skills,
+// sorted by name and omitting harness-session. A missing or unreadable root yields none.
+func (e *Executor) deployedSkills() []string {
+	root := filepath.Join(e.home, "skills")
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, entry := range entries {
+		if entry.IsDir() && entry.Name() != "harness-session" {
+			out = append(out, filepath.Join(root, entry.Name()))
+		}
+	}
+	return out
 }
 
 // prompt is the agent's prompt file followed by its appendix. The file's path may use

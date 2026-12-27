@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -109,6 +110,42 @@ func TestRun_Agent(t *testing.T) {
 	}
 	if !strings.Contains(readLog(t, j), "assistant: hello") {
 		t.Errorf("log = %q", readLog(t, j))
+	}
+}
+
+func TestRun_AgentDeployedSkills(t *testing.T) {
+	log, _ := logger()
+	home := t.TempDir()
+	for _, name := range []string{"zeta", "alpha", "harness-session"} {
+		if err := os.MkdirAll(filepath.Join(home, "skills", name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(home, "skills", "plain-file"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e := New(withPrompt("p"), home, log)
+	agents := &fakeAgents{res: AgentResult{Outcome: OK}, ok: true}
+	e.SetAgents(agents)
+	got := runAgent(t, e, agentJob(t))
+	if got.Outcome != OK {
+		t.Errorf("result = %+v", got)
+	}
+	want := []string{filepath.Join(home, "skills", "alpha"), filepath.Join(home, "skills", "zeta")}
+	if !slices.Equal(agents.spec.DeployedSkills, want) {
+		t.Errorf("deployed skills = %v, want %v", agents.spec.DeployedSkills, want)
+	}
+
+	// A missing deployed root yields no skills and does not fail the run.
+	log, _ = logger()
+	e = New(withPrompt("p"), t.TempDir(), log)
+	agents = &fakeAgents{res: AgentResult{Outcome: OK}, ok: true}
+	e.SetAgents(agents)
+	if got := runAgent(t, e, agentJob(t)); got.Outcome != OK {
+		t.Errorf("missing root result = %+v", got)
+	}
+	if len(agents.spec.DeployedSkills) != 0 {
+		t.Errorf("missing root deployed skills = %v", agents.spec.DeployedSkills)
 	}
 }
 
