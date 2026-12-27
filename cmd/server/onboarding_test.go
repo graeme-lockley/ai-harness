@@ -13,6 +13,7 @@ import (
 	"github.com/graeme-lockley/ai-harness/internal/gitclient"
 	"github.com/graeme-lockley/ai-harness/internal/httpserver"
 	"github.com/graeme-lockley/ai-harness/internal/onboarding"
+	"github.com/graeme-lockley/ai-harness/internal/project"
 	"github.com/graeme-lockley/ai-harness/internal/runner"
 )
 
@@ -24,6 +25,14 @@ type fakeOnboardingManager struct {
 func (f *fakeOnboardingManager) Start(context.Context, onboarding.StartRequest) (onboarding.Session, error) {
 	f.started++
 	return onboarding.Session{}, errors.New("not used")
+}
+
+func (f *fakeOnboardingManager) Apply(context.Context, string) (onboarding.ApplyResult, error) {
+	return onboarding.ApplyResult{}, errors.New("not used")
+}
+
+func (f *fakeOnboardingManager) Finish(context.Context, string) (project.Project, error) {
+	return project.Project{}, errors.New("not used")
 }
 
 func (f *fakeOnboardingManager) Get(string) (onboarding.Session, bool) {
@@ -62,7 +71,7 @@ func TestServerWiresOnboardingAndShutsItDown(t *testing.T) {
 	if fake.shutdown != 1 {
 		t.Fatalf("shutdown calls = %d, want 1", fake.shutdown)
 	}
-	if got.Git == nil || got.Projects == nil || got.Transient == nil || got.Models == nil || got.RemoteFor == nil || gotLog == nil {
+	if got.Git == nil || got.Projects == nil || got.Register == nil || got.Transient == nil || got.Models == nil || got.RemoteFor == nil || gotLog == nil {
 		t.Fatalf("onboarding config missing seams: %+v", got)
 	}
 	g, ok := got.Git.(gitclient.Exec)

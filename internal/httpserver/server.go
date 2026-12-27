@@ -34,10 +34,12 @@ type ProjectInspector interface {
 	Inspect(ctx context.Context, rawURL string) (project.ProjectInspect, error)
 }
 
-// Onboarder starts, reads and cancels onboarding setup proposal sessions. Nil when the
-// store is unavailable.
+// Onboarder starts, applies, finishes, reads and cancels onboarding setup sessions. Nil when
+// the store is unavailable.
 type Onboarder interface {
 	Start(ctx context.Context, req onboarding.StartRequest) (onboarding.Session, error)
+	Apply(ctx context.Context, id string) (onboarding.ApplyResult, error)
+	Finish(ctx context.Context, id string) (project.Project, error)
 	Get(id string) (onboarding.Session, bool)
 	Cancel(id string) (bool, error)
 	Shutdown()
@@ -104,6 +106,8 @@ func New(snap *runtime.Snapshot, projects ProjectRegistrar, boards BoardLister, 
 	s.mux.HandleFunc("POST /projects", s.handleAddProject)
 	s.mux.HandleFunc("POST /projects/inspect", s.handleInspectProject)
 	s.mux.HandleFunc("POST /projects/setup", s.handleStartSetup)
+	s.mux.HandleFunc("POST /projects/setup/{id}/apply", s.handleApplySetup)
+	s.mux.HandleFunc("POST /projects/setup/{id}/finish", s.handleFinishSetup)
 	s.mux.HandleFunc("GET /projects/setup/{id}", s.handleGetSetup)
 	s.mux.HandleFunc("DELETE /projects/setup/{id}", s.handleCancelSetup)
 	s.mux.HandleFunc("POST /projects/refresh", s.handleRefreshProject)
@@ -329,6 +333,70 @@ func (s *Server) handleStartSetup(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, toAPISetupSession(sess))
 }
 
+func (s *Server) handleApplySetup(w http.ResponseWriter, r *http.Request) {
+	if s.onboarder == nil {
+		writeError(w, http.StatusServiceUnavailable, "store_unavailable", "the store is not open")
+		return
+	}
+	res, err := s.onboarder.Apply(r.Context(), r.PathValue("id"))
+	if err != nil {
+		detail := githubrepo.RedactText(err.Error())
+		switch {
+		case errors.Is(err, onboarding.ErrUnknownSetup):
+			writeError(w, http.StatusNotFound, "unknown_setup", "no setup session has that id")
+		case errors.Is(err, onboarding.ErrInvalidState):
+			writeError(w, http.StatusConflict, "invalid_state", detail)
+		case errors.Is(err, onboarding.ErrMainChanged):
+			writeError(w, http.StatusConflict, "main_changed", detail)
+		case errors.Is(err, onboarding.ErrInvalidProposal):
+			writeError(w, http.StatusUnprocessableEntity, "invalid_proposal", detail)
+		case errors.Is(err, onboarding.ErrGit):
+			writeError(w, http.StatusBadGateway, "git_failed", detail)
+		case errors.Is(err, onboarding.ErrStoreUnavailable):
+			writeError(w, http.StatusServiceUnavailable, "store_unavailable", detail)
+		default:
+			writeError(w, http.StatusInternalServerError, "internal", detail)
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, api.SetupApplyResult{
+		Branch: res.Branch, Commit: res.Commit, CompareUrl: res.CompareURL,
+	})
+}
+
+func (s *Server) handleFinishSetup(w http.ResponseWriter, r *http.Request) {
+	if s.onboarder == nil {
+		writeError(w, http.StatusServiceUnavailable, "store_unavailable", "the store is not open")
+		return
+	}
+	p, err := s.onboarder.Finish(r.Context(), r.PathValue("id"))
+	if err != nil {
+		detail := githubrepo.RedactText(err.Error())
+		switch {
+		case errors.Is(err, onboarding.ErrUnknownSetup):
+			writeError(w, http.StatusNotFound, "unknown_setup", "no setup session has that id")
+		case errors.Is(err, onboarding.ErrInvalidState):
+			writeError(w, http.StatusConflict, "invalid_state", detail)
+		case errors.Is(err, onboarding.ErrNotMerged):
+			writeError(w, http.StatusConflict, "not_merged", detail)
+		case errors.Is(err, onboarding.ErrInvalidURL):
+			writeError(w, http.StatusBadRequest, "invalid_url", detail)
+		case errors.Is(err, project.ErrNotHarnessProject):
+			writeError(w, http.StatusUnprocessableEntity, "not_a_harness_project", detail)
+		case errors.Is(err, onboarding.ErrInvalidHarnessConfig), errors.Is(err, project.ErrInvalidConfig):
+			writeError(w, http.StatusUnprocessableEntity, "invalid_harness_config", detail)
+		case errors.Is(err, onboarding.ErrGit):
+			writeError(w, http.StatusBadGateway, "git_failed", detail)
+		case errors.Is(err, onboarding.ErrStoreUnavailable):
+			writeError(w, http.StatusServiceUnavailable, "store_unavailable", detail)
+		default:
+			writeError(w, http.StatusInternalServerError, "internal", detail)
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, toAPIProject(p))
+}
+
 func (s *Server) handleGetSetup(w http.ResponseWriter, r *http.Request) {
 	if s.onboarder == nil {
 		writeError(w, http.StatusServiceUnavailable, "store_unavailable", "the store is not open")
@@ -360,7 +428,10 @@ func (s *Server) handleCancelSetup(w http.ResponseWriter, r *http.Request) {
 }
 
 func toAPISetupSession(s onboarding.Session) api.SetupSession {
-	out := api.SetupSession{Id: s.ID, Project: s.Project, Url: s.URL, State: api.SetupSessionState(s.State), Error: s.Error}
+	out := api.SetupSession{
+		Id: s.ID, Project: s.Project, Url: s.URL, State: api.SetupSessionState(s.State), Error: s.Error,
+		Branch: s.Branch, Commit: s.Commit, CompareUrl: s.CompareURL,
+	}
 	if s.Proposal != nil {
 		p := &api.SetupProposal{
 			Board: s.Proposal.Board, Integration: s.Proposal.Integration,

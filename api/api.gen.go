@@ -606,6 +606,7 @@ func (e SetupPreferencesIntegration) Valid() bool {
 
 // Defines values for SetupSessionState.
 const (
+	SetupSessionStateApplied SetupSessionState = "applied"
 	SetupSessionStateFailed  SetupSessionState = "failed"
 	SetupSessionStateReady   SetupSessionState = "ready"
 	SetupSessionStateRunning SetupSessionState = "running"
@@ -614,6 +615,8 @@ const (
 // Valid indicates whether the value is a known member of the SetupSessionState enum.
 func (e SetupSessionState) Valid() bool {
 	switch e {
+	case SetupSessionStateApplied:
+		return true
 	case SetupSessionStateFailed:
 		return true
 	case SetupSessionStateReady:
@@ -1823,6 +1826,18 @@ type SessionTreeEntry struct {
 // SessionTreeEntryKind defines model for SessionTreeEntry.Kind.
 type SessionTreeEntryKind string
 
+// SetupApplyResult defines model for SetupApplyResult.
+type SetupApplyResult struct {
+	// Branch Published setup branch name
+	Branch string `json:"branch"`
+
+	// Commit Commit published on the setup branch
+	Commit string `json:"commit"`
+
+	// CompareUrl Canonical GitHub compare URL from main to the setup branch
+	CompareUrl string `json:"compare_url"`
+}
+
 // SetupCommand defines model for SetupCommand.
 type SetupCommand struct {
 	// Command Proposed command
@@ -1893,6 +1908,15 @@ type SetupProposal struct {
 
 // SetupSession defines model for SetupSession.
 type SetupSession struct {
+	// Branch Published setup branch name, present when applied
+	Branch string `json:"branch,omitempty"`
+
+	// Commit Commit published on the setup branch, present when applied
+	Commit string `json:"commit,omitempty"`
+
+	// CompareUrl Canonical GitHub compare URL from main to the setup branch, present when applied
+	CompareUrl string `json:"compare_url,omitempty"`
+
 	// Error Fixed safe failure reason code, present only when failed
 	Error string `json:"error,omitempty"`
 
@@ -2639,6 +2663,30 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /projects/setup/{id} (the `GetSetup` operationId).
 	GetSetup(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ApplySetup Publish a ready setup proposal to its setup branch
+	//
+	// Publishes the validated proposal of a `ready` setup session to the setup branch
+	// `harness-setup-<session-id>` based on latest `origin/main`, after re-validating it in a
+	// detached worktree. Repeated calls on an `applied` session return the stored result
+	// without another git call, log or push. The server never writes `main`, force-pushes,
+	// merges or deletes a remote branch. On git failure the session stays `ready` with its
+	// pending commit so the operator can retry. The request has no body.
+	//
+	// Corresponds with POST /projects/setup/{id}/apply (the `ApplySetup` operationId).
+	ApplySetup(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// FinishSetup Register a merged project from an applied setup session
+	//
+	// Re-fetches `origin/main` and inspects it in a detached worktree. If it is absent,
+	// returns `not_merged`; if `.ai-harness/harness.yaml` is invalid or loads no boards,
+	// returns `invalid_harness_config`; both leave the session `applied` so the operator can
+	// retry. Otherwise registers the repository through the existing project registry,
+	// removes the setup session directory, forgets the session and returns the registered
+	// project. Never merges, re-pushes or writes `main`. The request has no body.
+	//
+	// Corresponds with POST /projects/setup/{id}/finish (the `FinishSetup` operationId).
+	FinishSetup(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetReport Board card history for a date window
 	//
@@ -3520,6 +3568,50 @@ func (c *Client) CancelSetup(ctx context.Context, id string, reqEditors ...Reque
 // Corresponds with GET /projects/setup/{id} (the `GetSetup` operationId).
 func (c *Client) GetSetup(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetSetupRequest(c.Server, id)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ApplySetup Publish a ready setup proposal to its setup branch
+//
+// Publishes the validated proposal of a `ready` setup session to the setup branch
+// `harness-setup-<session-id>` based on latest `origin/main`, after re-validating it in a
+// detached worktree. Repeated calls on an `applied` session return the stored result
+// without another git call, log or push. The server never writes `main`, force-pushes,
+// merges or deletes a remote branch. On git failure the session stays `ready` with its
+// pending commit so the operator can retry. The request has no body.
+//
+// Corresponds with POST /projects/setup/{id}/apply (the `ApplySetup` operationId).
+func (c *Client) ApplySetup(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewApplySetupRequest(c.Server, id)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// FinishSetup Register a merged project from an applied setup session
+//
+// Re-fetches `origin/main` and inspects it in a detached worktree. If it is absent,
+// returns `not_merged`; if `.ai-harness/harness.yaml` is invalid or loads no boards,
+// returns `invalid_harness_config`; both leave the session `applied` so the operator can
+// retry. Otherwise registers the repository through the existing project registry,
+// removes the setup session directory, forgets the session and returns the registered
+// project. Never merges, re-pushes or writes `main`. The request has no body.
+//
+// Corresponds with POST /projects/setup/{id}/finish (the `FinishSetup` operationId).
+func (c *Client) FinishSetup(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewFinishSetupRequest(c.Server, id)
 	if err != nil {
 		return nil, err
 	}
@@ -4811,6 +4903,74 @@ func NewGetSetupRequest(server string, id string) (*http.Request, error) {
 	return req, nil
 }
 
+// NewApplySetupRequest constructs an http.Request for the ApplySetup method
+func NewApplySetupRequest(server string, id string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/projects/setup/" + pathParam0 + "/apply"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewFinishSetupRequest constructs an http.Request for the FinishSetup method
+func NewFinishSetupRequest(server string, id string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/projects/setup/" + pathParam0 + "/finish"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewGetReportRequest constructs an http.Request for the GetReport method
 func NewGetReportRequest(server string, params *GetReportParams) (*http.Request, error) {
 	var err error
@@ -6062,6 +6222,34 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /projects/setup/{id} (the `GetSetup` operationId).
 	GetSetupWithResponse(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*GetSetupResponse, error)
+
+	// ApplySetupWithResponse Publish a ready setup proposal to its setup branch
+	//
+	// Publishes the validated proposal of a `ready` setup session to the setup branch
+	// `harness-setup-<session-id>` based on latest `origin/main`, after re-validating it in a
+	// detached worktree. Repeated calls on an `applied` session return the stored result
+	// without another git call, log or push. The server never writes `main`, force-pushes,
+	// merges or deletes a remote branch. On git failure the session stays `ready` with its
+	// pending commit so the operator can retry. The request has no body.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /projects/setup/{id}/apply (the `ApplySetup` operationId).
+	ApplySetupWithResponse(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*ApplySetupResponse, error)
+
+	// FinishSetupWithResponse Register a merged project from an applied setup session
+	//
+	// Re-fetches `origin/main` and inspects it in a detached worktree. If it is absent,
+	// returns `not_merged`; if `.ai-harness/harness.yaml` is invalid or loads no boards,
+	// returns `invalid_harness_config`; both leave the session `applied` so the operator can
+	// retry. Otherwise registers the repository through the existing project registry,
+	// removes the setup session directory, forgets the session and returns the registered
+	// project. Never merges, re-pushes or writes `main`. The request has no body.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /projects/setup/{id}/finish (the `FinishSetup` operationId).
+	FinishSetupWithResponse(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*FinishSetupResponse, error)
 
 	// GetReportWithResponse Board card history for a date window
 	//
@@ -7920,6 +8108,207 @@ func (r GetSetupResponse) ContentType() string {
 	return ""
 }
 
+type ApplySetupResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *SetupApplyResult
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *Error
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *Error
+	// JSON502 the response for an HTTP 502 `application/json` response
+	JSON502 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ApplySetupResponse) GetJSON200() *SetupApplyResult {
+	return r.JSON200
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ApplySetupResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ApplySetupResponse) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r ApplySetupResponse) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r ApplySetupResponse) GetJSON422() *Error {
+	return r.JSON422
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r ApplySetupResponse) GetJSON500() *Error {
+	return r.JSON500
+}
+
+// GetJSON502 returns the response for an HTTP 502 `application/json` response
+func (r ApplySetupResponse) GetJSON502() *Error {
+	return r.JSON502
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r ApplySetupResponse) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ApplySetupResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ApplySetupResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ApplySetupResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ApplySetupResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ApplySetupResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type FinishSetupResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Project
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *Error
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *Error
+	// JSON502 the response for an HTTP 502 `application/json` response
+	JSON502 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r FinishSetupResponse) GetJSON200() *Project {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r FinishSetupResponse) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r FinishSetupResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r FinishSetupResponse) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r FinishSetupResponse) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r FinishSetupResponse) GetJSON422() *Error {
+	return r.JSON422
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r FinishSetupResponse) GetJSON500() *Error {
+	return r.JSON500
+}
+
+// GetJSON502 returns the response for an HTTP 502 `application/json` response
+func (r FinishSetupResponse) GetJSON502() *Error {
+	return r.JSON502
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r FinishSetupResponse) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r FinishSetupResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r FinishSetupResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r FinishSetupResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r FinishSetupResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r FinishSetupResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetReportResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -9601,6 +9990,46 @@ func (c *ClientWithResponses) GetSetupWithResponse(ctx context.Context, id strin
 	return ParseGetSetupResponse(rsp)
 }
 
+// ApplySetupWithResponse Publish a ready setup proposal to its setup branch
+//
+// Publishes the validated proposal of a `ready` setup session to the setup branch
+// `harness-setup-<session-id>` based on latest `origin/main`, after re-validating it in a
+// detached worktree. Repeated calls on an `applied` session return the stored result
+// without another git call, log or push. The server never writes `main`, force-pushes,
+// merges or deletes a remote branch. On git failure the session stays `ready` with its
+// pending commit so the operator can retry. The request has no body.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /projects/setup/{id}/apply (the `ApplySetup` operationId).
+func (c *ClientWithResponses) ApplySetupWithResponse(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*ApplySetupResponse, error) {
+	rsp, err := c.ApplySetup(ctx, id, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseApplySetupResponse(rsp)
+}
+
+// FinishSetupWithResponse Register a merged project from an applied setup session
+//
+// Re-fetches `origin/main` and inspects it in a detached worktree. If it is absent,
+// returns `not_merged`; if `.ai-harness/harness.yaml` is invalid or loads no boards,
+// returns `invalid_harness_config`; both leave the session `applied` so the operator can
+// retry. Otherwise registers the repository through the existing project registry,
+// removes the setup session directory, forgets the session and returns the registered
+// project. Never merges, re-pushes or writes `main`. The request has no body.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /projects/setup/{id}/finish (the `FinishSetup` operationId).
+func (c *ClientWithResponses) FinishSetupWithResponse(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*FinishSetupResponse, error) {
+	rsp, err := c.FinishSetup(ctx, id, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseFinishSetupResponse(rsp)
+}
+
 // GetReportWithResponse Board card history for a date window
 //
 // Read-only report of the cards on a board that had a reportable event inside
@@ -11239,6 +11668,177 @@ func ParseGetSetupResponse(rsp *http.Response) (*GetSetupResponse, error) {
 			return nil, err
 		}
 		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseApplySetupResponse parses an HTTP response from a ApplySetupWithResponse call
+func ParseApplySetupResponse(rsp *http.Response) (*ApplySetupResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ApplySetupResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SetupApplyResult
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 502:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON502 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseFinishSetupResponse parses an HTTP response from a FinishSetupWithResponse call
+func ParseFinishSetupResponse(rsp *http.Response) (*FinishSetupResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &FinishSetupResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Project
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 502:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON502 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
 		var dest Error

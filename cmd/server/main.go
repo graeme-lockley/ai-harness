@@ -264,6 +264,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 		onboarder = buildOnboarding(onboarding.Config{
 			Git:           gitclient.Exec{Log: log},
 			Projects:      reg,
+			Register:      reg,
 			Transient:     agentHub,
 			Models:        cfg,
 			RemoteFor:     d.remoteFor,

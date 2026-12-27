@@ -77,11 +77,24 @@ no proposal; 400 `invalid_request` or `invalid_url`, 409 `already_registered`, `
 bodies),
 **`GET /projects/setup/{id}`** (read a setup session: `running`, `ready` with the
 validated `SetupProposal` carrying sorted full `.ai-harness/` files and commands with static
-evidence, or `failed` with only a fixed safe reason code in `error`; 404 `unknown_setup`, 503
-`store_unavailable`),
+evidence, `failed` with only a fixed safe reason code in `error`, or `applied` with `branch`,
+`commit` and `compare_url`; 404 `unknown_setup`, 503 `store_unavailable`),
 **`DELETE /projects/setup/{id}`** (cancel and clean a setup session, removing its disposable
 setup and log directories and returning 204 with no body; 404 `unknown_setup`, 500 `internal`,
 503 `store_unavailable`),
+**`POST /projects/setup/{id}/apply`** (no request body; publish a `ready` proposal to
+`harness-setup-<session-id>` based on latest `origin/main` after detached-worktree revalidation,
+returning 200 `SetupApplyResult{branch, commit, compare_url}`; repeated calls on `applied`
+return the stored result without git, log or push; 404 `unknown_setup`, 409 `invalid_state` or
+`main_changed`, 422 `invalid_proposal`, 502 `git_failed` with credentials removed, 503
+`store_unavailable`, 500 `internal`; never writes `main`, force-pushes, merges or deletes a
+remote branch, and leaves the session `ready` with a pending commit on git failure),
+**`POST /projects/setup/{id}/finish`** (no request body; inspect latest `origin/main` in a
+detached worktree and register the merged project through the existing registry, returning 200
+`Project`; 404 `unknown_setup`, 409 `invalid_state` or `not_merged`, 400 `invalid_url`, 422
+`not_a_harness_project` or `invalid_harness_config`, 502 `git_failed` with credentials removed,
+503 `store_unavailable`, 500 `internal`; `not_merged` and invalid harness leave the session
+`applied` so the operator can retry; never merges, re-pushes or writes `main`),
 **`POST /projects/refresh?project=<owner/repo>`**
 (pull and reload only that project's board definitions with `git pull --ff-only origin main`,
 returning 204 with no body on success; 400 `invalid_request` when `project` is missing or

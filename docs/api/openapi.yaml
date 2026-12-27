@@ -341,6 +341,154 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /projects/setup/{id}/apply:
+    post:
+      tags: [projects]
+      operationId: applySetup
+      summary: Publish a ready setup proposal to its setup branch
+      description: |
+        Publishes the validated proposal of a `ready` setup session to the setup branch
+        `harness-setup-<session-id>` based on latest `origin/main`, after re-validating it in a
+        detached worktree. Repeated calls on an `applied` session return the stored result
+        without another git call, log or push. The server never writes `main`, force-pushes,
+        merges or deletes a remote branch. On git failure the session stays `ready` with its
+        pending commit so the operator can retry. The request has no body.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Setup session id
+      responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "200":
+          description: Setup branch published, or the stored result on repeat
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SetupApplyResult"
+        "404":
+          description: "`unknown_setup` — no setup session has that id"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "`invalid_state` (session is not `ready` or `applied`) or `main_changed` (latest `main` already has harness or proposed paths, or the setup branch is not based on it)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: "`invalid_proposal` — re-validation against refreshed `main` failed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: "`internal`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "502":
+          description: "`git_failed` — git failure with credentials removed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "`store_unavailable`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /projects/setup/{id}/finish:
+    post:
+      tags: [projects]
+      operationId: finishSetup
+      summary: Register a merged project from an applied setup session
+      description: |
+        Re-fetches `origin/main` and inspects it in a detached worktree. If it is absent,
+        returns `not_merged`; if `.ai-harness/harness.yaml` is invalid or loads no boards,
+        returns `invalid_harness_config`; both leave the session `applied` so the operator can
+        retry. Otherwise registers the repository through the existing project registry,
+        removes the setup session directory, forgets the session and returns the registered
+        project. Never merges, re-pushes or writes `main`. The request has no body.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Setup session id
+      responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "200":
+          description: Registered project
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+        "400":
+          description: "`invalid_url`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "`unknown_setup` — no setup session has that id"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "`invalid_state` (session is not `applied`) or `not_merged` (latest `main` has no harness)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          description: "`not_a_harness_project` or `invalid_harness_config`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: "`internal`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "502":
+          description: "`git_failed` — git failure with credentials removed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "`store_unavailable`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /projects/refresh:
     post:
       tags: [projects]
@@ -2891,7 +3039,8 @@ components:
           description: Canonical https://github.com/<owner>/<repo>
         state:
           type: string
-          enum: [running, ready, failed]
+          # grew from enum: [running, ready, failed]
+          enum: [running, ready, failed, applied]
           description: Setup session state
         error:
           type: string
@@ -2900,6 +3049,29 @@ components:
           $ref: "#/components/schemas/SetupProposal"
           x-go-type-skip-optional-pointer: false
           description: Validated proposal, present only when ready
+        branch:
+          type: string
+          description: Published setup branch name, present when applied
+        commit:
+          type: string
+          description: Commit published on the setup branch, present when applied
+        compare_url:
+          type: string
+          description: Canonical GitHub compare URL from main to the setup branch, present when applied
+
+    SetupApplyResult:
+      type: object
+      required: [branch, commit, compare_url]
+      properties:
+        branch:
+          type: string
+          description: Published setup branch name
+        commit:
+          type: string
+          description: Commit published on the setup branch
+        compare_url:
+          type: string
+          description: Canonical GitHub compare URL from main to the setup branch
 
     SetupProposal:
       type: object
