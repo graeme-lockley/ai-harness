@@ -3,6 +3,11 @@ import { readFileSync } from "node:fs";
 import {
   drawerMeta,
   drawerTitle,
+  cardTab,
+  cardTabs,
+  cardTabsHTML,
+  cardViews,
+  cardViewsHTML,
   evidenceHTML,
   factList,
   nowStrip,
@@ -266,6 +271,165 @@ Not part of the plan.`;
   });
 });
 
+
+describe("card views model and markup", () => {
+  const fallback = [{ id: "card", label: "Card", sections: null }];
+  const body = `Preamble dropped.
+
+## Task graph
+
+\`\`\`mermaid
+flowchart TD
+  A --> B
+\`\`\`
+
+## Tasks
+
+- [x] shipped
+- [ ] waiting
+
+## Scope
+
+Scope text.
+
+## Risks
+
+- None`;
+
+  test("cardViews maps declared template views and falls back when absent, empty or malformed", () => {
+    expect(
+      cardViews({
+        template_views: [
+          { id: "plan", label: "Plan", sections: ["Tasks", 7, "Risks"] },
+          { id: "shape", label: "Shape", sections: ["Scope"] },
+        ],
+      }),
+    ).toEqual([
+      { id: "view-0", label: "Plan", sections: ["Tasks", "Risks"] },
+      { id: "view-1", label: "Shape", sections: ["Scope"] },
+    ]);
+    expect(cardViews(undefined)).toEqual(fallback);
+    expect(cardViews({})).toEqual(fallback);
+    expect(cardViews({ template_views: [] })).toEqual(fallback);
+    expect(cardViews({ template_views: "nope" })).toEqual(fallback);
+    expect(cardViews({ template_views: [null, "x", { label: 1, sections: [] }, { label: "Bad", sections: "x" }] })).toEqual(fallback);
+    expect(cardViews({ template_views: [null, { label: "Good", sections: ["Scope"] }] })).toEqual([
+      { id: "view-0", label: "Good", sections: ["Scope"] },
+    ]);
+  });
+
+  test("cardTabs lists view tabs before the fixed Edit, Log and Raw tabs", () => {
+    expect(cardTabs({ template_views: [{ label: "Plan", sections: ["Tasks"] }] })).toEqual([
+      { id: "view-0", label: "Plan", sections: ["Tasks"] },
+      { id: "edit", label: "Edit" },
+      { id: "log", label: "Log" },
+      { id: "raw", label: "Raw" },
+    ]);
+    expect(cardTabs({})).toEqual([
+      { id: "card", label: "Card", sections: null },
+      { id: "edit", label: "Edit" },
+      { id: "log", label: "Log" },
+      { id: "raw", label: "Raw" },
+    ]);
+  });
+
+  test("cardTab falls back to the first tab when the saved tab is missing", () => {
+    const declared = {
+      template_views: [
+        { label: "Plan", sections: ["Tasks"] },
+        { label: "Shape", sections: ["Scope"] },
+      ],
+    };
+    expect(cardTab(declared, "view-1")).toBe("view-1");
+    expect(cardTab(declared, "log")).toBe("log");
+    expect(cardTab(declared, "plan")).toBe("view-0");
+    expect(cardTab(declared, null)).toBe("view-0");
+    expect(cardTab({}, "plan")).toBe("card");
+    expect(cardTab({}, "raw")).toBe("raw");
+    expect(cardTab({}, "view-0")).toBe("card");
+  });
+
+  test("cardTabsHTML escapes labels and marks the active tab", () => {
+    const html = cardTabsHTML(
+      {
+        template_views: [
+          { label: "<img src=x>", sections: [] },
+          { label: "Shape", sections: ["Scope"] },
+        ],
+      },
+      "view-1",
+    );
+    expect(html).toContain(`<button data-tab="view-0">&lt;img src=x&gt;</button>`);
+    expect(html).toContain(`<button data-tab="view-1" class="active">Shape</button>`);
+    expect(html).toContain(`<button data-tab="edit">Edit</button>`);
+    expect(html).toContain(`<button data-tab="log">Log</button>`);
+    expect(html).toContain(`<button data-tab="raw">Raw</button>`);
+    expect(html.match(/class="active"/g)?.length).toBe(1);
+    expect(cardTabsHTML({}, "card")).toContain(`<button data-tab="card" class="active">Card</button>`);
+    expect(cardTabsHTML({}, "edit")).toContain(`<button data-tab="edit" class="active">Edit</button>`);
+    expect(cardTabsHTML({}, "edit")).toContain(`<button data-tab="card">Card</button>`);
+  });
+
+  test("cardViewsHTML renders named sections in view order and keeps mermaid checkboxes", () => {
+    const html = cardViewsHTML({
+      body,
+      template_views: [
+        { label: "Plan", sections: ["Task graph", "Tasks", "Risks"] },
+        { label: "Shape", sections: ["Scope"] },
+      ],
+    });
+    expect(html).toContain(`<section id="tab-view-0" class="tab prose" data-tab="view-0" hidden>`);
+    expect(html).toContain(`<section id="tab-view-1" class="tab prose" data-tab="view-1" hidden>`);
+    expect(html).toContain(`<section class="view-section"><h2>Task graph</h2>`);
+    expect(html).toContain(`<pre class="mermaid">`);
+    expect(html).toContain("flowchart TD");
+    expect(html).toContain(`type="checkbox"`);
+    expect(html).toContain("shipped");
+    expect(html).toContain("waiting");
+    const first = html.slice(html.indexOf(`id="tab-view-0"`), html.indexOf(`id="tab-view-1"`));
+    expect(first.indexOf("<h2>Task graph</h2>")).toBeLessThan(first.indexOf("<h2>Tasks</h2>"));
+    expect(first.indexOf("<h2>Tasks</h2>")).toBeLessThan(first.indexOf("<h2>Risks</h2>"));
+    expect(first).not.toContain("Scope");
+    expect(first).not.toContain("Preamble");
+    const second = html.slice(html.indexOf(`id="tab-view-1"`));
+    expect(second).toContain("<h2>Scope</h2>");
+    expect(second).not.toContain("Task graph");
+  });
+
+  test("cardViewsHTML skips missing sections and shows an empty state", () => {
+    const html = cardViewsHTML({
+      body: "## Tasks\n\nOne.\n\n## <img src=x>\n\nHostile heading.\n",
+      template_views: [
+        { label: "Plan", sections: ["Missing", "Tasks"] },
+        { label: "Empty", sections: ["Nope"] },
+        { label: "Hostile", sections: ["<img src=x>"] },
+      ],
+    });
+    const first = html.slice(html.indexOf(`id="tab-view-0"`), html.indexOf(`id="tab-view-1"`));
+    expect(first).toContain("<h2>Tasks</h2>");
+    expect(first).not.toContain("Missing");
+    expect(first).not.toContain(`class="empty"`);
+    const second = html.slice(html.indexOf(`id="tab-view-1"`), html.indexOf(`id="tab-view-2"`));
+    expect(second).toContain(`<div class="empty">This card has no sections yet.</div>`);
+    const third = html.slice(html.indexOf(`id="tab-view-2"`));
+    expect(third).toContain("<h2>&lt;img src=x&gt;</h2>");
+    expect(third).not.toContain("<img");
+  });
+
+  test("cardViewsHTML falls back to every body section in card order", () => {
+    const html = cardViewsHTML({ body });
+    expect(html).toContain(`<section id="tab-card" class="tab prose" data-tab="card" hidden>`);
+    expect(html).toContain(`<section class="view-section"><h2>Task graph</h2>`);
+    const order = ["Task graph", "Tasks", "Scope", "Risks"].map((h) => html.indexOf(`<h2>${h}</h2>`));
+    expect(order.every((i) => i >= 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    expect(html).not.toContain("Preamble");
+    expect(cardViewsHTML({ body: "no headings" })).toContain(
+      `<div class="empty">This card has no sections yet.</div>`,
+    );
+    expect(cardViewsHTML({})).toContain(`<div class="empty">This card has no sections yet.</div>`);
+  });
+});
 
 describe("index.html project panel", () => {
   const indexHTML = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");

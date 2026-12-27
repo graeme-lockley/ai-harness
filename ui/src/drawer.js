@@ -114,6 +114,65 @@ export function sections(body) {
   return out;
 }
 
+// cardViews resolves the template-declared views on a card payload into tab descriptors.
+// Entries with a string label and an array of sections are kept; malformed payloads fall
+// back to one Card view that shows every body section in card order.
+export function cardViews(card) {
+  const raw = card?.template_views;
+  const views = Array.isArray(raw)
+    ? raw
+        .filter((v) => v && typeof v === "object" && typeof v.label === "string" && Array.isArray(v.sections))
+        .map((v, index) => ({
+          id: `view-${index}`,
+          label: v.label,
+          sections: v.sections.filter((s) => typeof s === "string"),
+        }))
+    : [];
+  if (!views.length) return [{ id: "card", label: "Card", sections: null }];
+  return views;
+}
+
+export function cardTabs(card) {
+  return [
+    ...cardViews(card),
+    { id: "edit", label: "Edit" },
+    { id: "log", label: "Log" },
+    { id: "raw", label: "Raw" },
+  ];
+}
+
+// cardTab resolves a saved tab id against this card's current tabs so stale values fall back
+// to the first tab instead of leaving a dead pane selected.
+export function cardTab(card, wanted) {
+  const tabs = cardTabs(card);
+  return tabs.some((t) => t.id === wanted) ? wanted : tabs[0].id;
+}
+
+export function cardTabsHTML(card, active) {
+  return cardTabs(card)
+    .map((t) => `<button data-tab="${esc(t.id)}"${t.id === active ? ' class="active"' : ""}>${esc(t.label)}</button>`)
+    .join("");
+}
+
+const viewSectionHTML = (s) => `<section class="view-section"><h2>${esc(s.heading)}</h2>${renderMarkdown(s.markdown)}</section>`;
+
+export function cardViewsHTML(card) {
+  const bodySections = sections(card?.body);
+  const byHeading = new Map(bodySections.map((s) => [s.heading, s]));
+  return cardViews(card)
+    .map((view) => {
+      const picked =
+        view.sections === null
+          ? bodySections
+          : view.sections.map((heading) => byHeading.get(heading)).filter(Boolean);
+      const inner = picked.length
+        ? picked.map(viewSectionHTML).join("")
+        : `<div class="empty">This card has no sections yet.</div>`;
+      return `<section id="tab-${esc(view.id)}" class="tab prose" data-tab="${esc(view.id)}" hidden>${inner}</section>`;
+    })
+    .join("");
+}
+
 const PLAN_HEADINGS = ["Task graph", "Tasks", "Acceptance criteria", "Risks"];
 
 export function planHTML(body) {
