@@ -1216,7 +1216,7 @@ func TestIdeationDocsDescribeDeliveringAndParentRelation(t *testing.T) {
 		"`refine` → `delivering` → `closed`",
 		"`children-closed` `card` gate requiring `children_closed: true`",
 		"top-level `parent`",
-		"no `facts.emitted`",
+		"writes only a summary",
 		"relation endpoint across every column",
 	)
 }
