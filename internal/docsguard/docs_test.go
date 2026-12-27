@@ -3363,3 +3363,64 @@ func TestReadmeRoutesEveryEntryPath(t *testing.T) {
 	}
 	assertAbsent(t, rel, "harness server", "TBD")
 }
+
+func TestGuidesLinkEntryDocsAndSkills(t *testing.T) {
+	guides := map[string][]string{
+		"AGENTS.md": {
+			"(README.md)",
+			"(docs/agents.md)",
+			"(docs/board-reference.md)",
+			"(docs/README.md)",
+			"(docs/adr/0013-documentation-entry-paths-and-shipped-skills.md)",
+			"(.pi/skills/)",
+			"(docs/codebase-map.md)",
+			"(.ai-harness/README.md)",
+		},
+		".ai-harness/README.md": {
+			"(../README.md)",
+			"(../docs/agents.md)",
+			"(../docs/board-reference.md)",
+			"(../docs/README.md)",
+			"(../docs/adr/0013-documentation-entry-paths-and-shipped-skills.md)",
+			"(../.pi/skills/)",
+		},
+		"docs/codebase-map.md": {
+			"(../README.md)",
+			"(agents.md)",
+			"(board-reference.md)",
+			"(README.md)",
+			"(adr/0013-documentation-entry-paths-and-shipped-skills.md)",
+			"(../.pi/skills/)",
+			"(../.ai-harness/README.md)",
+		},
+	}
+	for rel, links := range guides {
+		raw := read(t, rel)
+		for _, link := range links {
+			if !strings.Contains(raw, link) {
+				t.Errorf("%s: missing entry link %q", rel, link)
+			}
+		}
+		text := strings.Join(strings.Fields(raw), " ")
+		for _, needle := range []string{
+			"configurable",
+			"shipped",
+		} {
+			if !strings.Contains(strings.ToLower(text), needle) {
+				t.Errorf("%s: missing guide content %q", rel, needle)
+			}
+		}
+		assertAbsent(t, rel, "TBD", "harness server")
+	}
+	mapText := strings.Join(strings.Fields(read(t, "docs/codebase-map.md")), " ")
+	for _, needle := range []string{
+		"Column prompts under `.ai-harness/prompts` are self-contained",
+		"Board agents receive one `--skill .pi/skills/<name>` per workspace skill directory except `harness-session`",
+		"session agents discover `harness-session` and every other workspace skill",
+		"Keep the inventory and loading rules in `docs/agents.md` in step when adding or removing a skill",
+	} {
+		if !strings.Contains(mapText, needle) {
+			t.Errorf("docs/codebase-map.md: missing prompt/skill recipe %q", needle)
+		}
+	}
+}

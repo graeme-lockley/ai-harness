@@ -1,6 +1,11 @@
 # ai-harness — project definitions
 
-This tree is the **definition clock** for dogfooding the harness against itself.
+This tree is the **definition clock** for dogfooding the harness against itself. It is
+configurable project configuration: the schema and flow rules for `harness.yaml` and board files
+are in the [board reference](../docs/board-reference.md), and the harness hard-codes no board
+layout. The [root README](../README.md) is the checkout entry map; the [agent entry guide](../docs/agents.md)
+covers the human, session and board-agent paths and shipped skills; the [docs index](../docs/README.md)
+lists the design spine and [ADR 0013](../docs/adr/0013-documentation-entry-paths-and-shipped-skills.md).
 
 | Path | Role |
 |---|---|
@@ -12,8 +17,10 @@ This tree is the **definition clock** for dogfooding the harness against itself.
 | `prompts/` | Agent and human instructions per column |
 | `gates/` | Deterministic command gates (and `create-branch.sh`) |
 
-Pi skills live in [`.pi/skills/`](../.pi/skills/) (not here). Models `reasoning` and `fast`
-must be mapped in `$SYSTEM_HOME/server.yaml` (this host: `litellm/reasoning`, `litellm/fast`).
+Pi skills live in [`.pi/skills/`](../.pi/skills/) (not here), with the shipped inventory and
+board-versus-session loading rule in the [agent entry guide](../docs/agents.md). Models `reasoning`
+and `fast` must be mapped in `$SYSTEM_HOME/server.yaml` (this host: `litellm/reasoning`,
+`litellm/fast`).
 
 The project session is the operator's interactive Pi in `workspaces/<project>/session/`,
 and its prompt lives at `.ai-harness/prompts/session.md` with the longer how-to in

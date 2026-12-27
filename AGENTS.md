@@ -4,6 +4,14 @@ Read [`docs/codebase-map.md`](docs/codebase-map.md) before exploring the code: i
 per package and module, the common recipes, and the traps. Update it in the same commit when
 you add, move or remove a package or module.
 
+The checkout entry map is the root [README.md](README.md). The human, session and board-agent
+paths, runner flags, prompt ownership and exact shipped-skill inventory are in the
+[agent entry guide](docs/agents.md); the configurable project config and board schema are in the
+[board reference](docs/board-reference.md). The [docs index](docs/README.md) lists the design
+spine and ADRs, including [ADR 0013](docs/adr/0013-documentation-entry-paths-and-shipped-skills.md)
+for the documentation entry paths and shipped-skill loading contract. This repository's own
+configurable project definitions live under [`.ai-harness/`](.ai-harness/README.md).
+
 Pi skills for this repo live in [`.pi/skills/`](.pi/skills/). Board agents load each
 workspace skill directory in every agent run except `harness-session`, because the runner
 passes `--approve` (which trusts the workspace's `.pi/skills/` and `AGENTS.md`) and

@@ -192,12 +192,13 @@ Use `rg` to find a row instead of reading the whole file.
 
 ### Change a prompt or skill
 1. Column prompts under `.ai-harness/prompts` are self-contained: each carries the rules its
-   column's agent needs. `.pi/skills` stays the session and human reference.
-2. Edit the prompt/skill, then check `internal/docsguard/docs_test.go` — it pins shared
+   column's agent needs, and does not tell a board agent to read a skill file at startup.
+2. Shipped workspace skills live under `.pi/skills`. Board agents receive one `--skill .pi/skills/<name>` per workspace skill directory except `harness-session`; session agents discover `harness-session` and every other workspace skill. Keep the inventory and loading rules in `docs/agents.md` in step when adding or removing a skill.
+3. Edit the prompt/skill, then check `internal/docsguard/docs_test.go` — it pins shared
    sentences in both the column prompt and its skill, plus templates and design docs. Add
    text, do not reword pinned sentences; if a shared sentence must change, update both files
    and the guard.
-3. Run `go test ./internal/docsguard -count=1`.
+4. Run `go test ./internal/docsguard -count=1`.
 
 ## Traps
 
@@ -229,6 +230,11 @@ Use `rg` to find a row instead of reading the whole file.
 
 ## Links
 
+- [Root README](../README.md) — checkout entry map, build/run scripts and entry paths.
+- [Agent entry guide](agents.md) — human, session and board-agent paths, runner flags, prompt ownership and shipped skills.
+- [Board reference](board-reference.md) — configurable `.ai-harness/` project config and board schema, defaults, validation and flow.
+- [Project definitions](../.ai-harness/README.md) — this repository's configurable boards, prompts, gates and session setup.
+- [Pi skills](../.pi/skills/) — shipped workspace skills loaded for the relevant agents.
 - [Conceptual design](conceptual-design.md) — domain, invariants, components.
 - [Architecture](architecture.md) — deployment, ownership, sync/async boundary.
 - [Technical design](technical-design.md) — realisation, store, server logging.
@@ -236,5 +242,6 @@ Use `rg` to find a row instead of reading the whole file.
 - [Runner protocol](runner/README.md) — runner wire (`docs/runner/protocol.yaml`).
 - [Web UI / UX](ui-ux.md) — presentation rules.
 - [Docs README](README.md) — authority order and ADRs under `docs/adr/`.
+- [Documentation entry paths ADR](adr/0013-documentation-entry-paths-and-shipped-skills.md) — `docs/adr/0013-documentation-entry-paths-and-shipped-skills.md` entry map, actor guide, board reference and shipped-skill loading.
 - [Setup branch ADR](adr/0011-project-onboarding-setup-branch.md) — `docs/adr/0011-project-onboarding-setup-branch.md` policy for publishing, merging and registering setup branches.
 - [Structural card family ADR](adr/0012-structural-card-family.md) — `docs/adr/0012-structural-card-family.md` `cards.parent_id` family, no close-on-emit and the declared `delivering` column.
