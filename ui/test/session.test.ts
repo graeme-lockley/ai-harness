@@ -4,6 +4,8 @@ import {
   file,
   rawFileURL,
   recheckPaths,
+  sessionBoardLabel,
+  sessionSeatLabel,
   status,
   statusReduce,
   tree,
@@ -320,3 +322,27 @@ describe("sessionSeatState", () => {
   });
 });
 
+
+describe("sessionBoardLabel", () => {
+  test("sessionBoardLabel joins project and board", () => {
+    expect(sessionBoardLabel("acme/tools", "build")).toBe("acme/tools · build");
+    expect(sessionBoardLabel("acme/tools", "team/review")).toBe("acme/tools · team/review");
+    expect(sessionBoardLabel("", "build")).toBe("build");
+    expect(sessionBoardLabel("acme/tools", "")).toBe("acme/tools");
+    expect(sessionBoardLabel("", "")).toBe("");
+    expect(sessionBoardLabel(undefined, undefined)).toBe("");
+  });
+});
+
+describe("sessionSeatLabel", () => {
+  test("sessionSeatLabel names the active board", () => {
+    expect(sessionSeatLabel("idle", "build")).toBe("Session idle · build");
+    expect(sessionSeatLabel("working", "team/review")).toBe("Session working · team/review");
+    expect(sessionSeatLabel("replied", "build")).toBe("Session replied · build");
+    expect(sessionSeatLabel("unknown", "build")).toBe("Session idle · build");
+    expect(sessionSeatLabel("idle")).toBe("Session idle");
+    expect(sessionSeatLabel("working", "")).toBe("Session working");
+    expect(sessionSeatLabel("replied", "")).toBe("Session replied");
+    expect(sessionSeatLabel()).toBe("Session idle");
+  });
+});

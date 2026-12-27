@@ -897,6 +897,15 @@ describe("focus, palette and confirmations", () => {
 });
 
 describe("chat model select", () => {
+  test("the chat header has an active board pill before the branch pill", () => {
+    const start = indexHTML.indexOf('<div class="chat-status-strip">');
+    const end = indexHTML.indexOf('<div class="chat-controls">', start);
+    const strip = indexHTML.slice(start, end);
+    expect(strip).toContain(`<span id="chat-board" class="chat-meta-pill" title="Active board"></span>`);
+    expect(strip.indexOf(`id="chat-board"`)).toBeGreaterThan(-1);
+    expect(strip.indexOf(`id="chat-board"`)).toBeLessThan(strip.indexOf(`id="chat-branch"`));
+  });
+
   test("the model select sits left of the connection pill in index.html", () => {
     const start = indexHTML.indexOf('<div class="chat-status-strip">');
     const end = indexHTML.indexOf('<div class="chat-controls">', start);

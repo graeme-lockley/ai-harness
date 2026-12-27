@@ -2744,6 +2744,98 @@ describe("project panel wiring", () => {
       await clickTab("chat");
     }
   });
+
+  test("the chat header labels the active board and session verbs send it", async () => {
+    const input = $("chat-input") as HTMLTextAreaElement;
+    const originalConfirm = window.confirm;
+    try {
+      await clickTab("chat");
+      await chooseBoard(PROJECT, "build");
+      expect($("chat-board").textContent).toBe(`${PROJECT} · build`);
+      await chooseBoard(PROJECT, "review");
+      expect($("chat-board").textContent).toBe(`${PROJECT} · review`);
+
+      const ws = live.filter((s) => s.path === "/ws/session").at(-1)!;
+      ws.onopen?.();
+      requests.length = 0;
+      const query = `project=${encodeURIComponent(PROJECT)}&board=review`;
+
+      ws.push({ type: "status", ts: "2026-12-24T06:00:00Z", data: { project: PROJECT, live: true, busy: true, model: "reasoning", branch: "review-branch", dirty: 0, files: [] } });
+      await settle();
+      input.value = "";
+      ($("chat-send") as HTMLButtonElement).click();
+      await settle();
+      expect(requests).toContain(`/api/session/abort?${query}`);
+
+      ws.push({ type: "status", ts: "2026-12-24T06:00:01Z", data: { project: PROJECT, live: true, busy: false, model: "reasoning", branch: "review-branch", dirty: 0, files: [] } });
+      await settle();
+      (window as any).confirm = () => true;
+
+      input.value = "/new";
+      ($("chat-send") as HTMLButtonElement).click();
+      await settle();
+      expect(requests).toContain(`/api/session/new?${query}`);
+
+      input.value = "/compact";
+      ($("chat-send") as HTMLButtonElement).click();
+      await settle();
+      expect(requests).toContain(`/api/session/compact?${query}`);
+
+      input.value = "/reset main";
+      ($("chat-send") as HTMLButtonElement).click();
+      await settle();
+      expect(requests).toContain(`/api/session/reset?${query}`);
+
+      input.value = "/model fast";
+      ($("chat-send") as HTMLButtonElement).click();
+      await settle();
+      expect(requests).toContain(`/api/session/model?${query}`);
+
+      input.value = "hello review board";
+      ($("chat-send") as HTMLButtonElement).click();
+      await settle();
+      expect(requests).toContain(`/api/session/messages?${query}`);
+    } finally {
+      window.confirm = originalConfirm;
+      await chooseBoard(PROJECT, "build");
+      await clickTab("chat");
+    }
+  });
+
+  test("the session seat names the active board", async () => {
+    const seat = () => $("session-seat-container").querySelector(".session-seat") as HTMLButtonElement;
+    try {
+      await clickTab("chat");
+      await chooseBoard(PROJECT, "build");
+      expect(seat().getAttribute("aria-label")).toBe("Session idle · build");
+      expect(seat().getAttribute("title")).toBe("Session idle · build");
+
+      const ws = live.filter((s) => s.path === "/ws/session").at(-1)!;
+      ws.onopen?.();
+      ws.push({ type: "status", ts: "2026-12-24T06:10:00Z", data: { project: PROJECT, live: true, busy: true, model: "reasoning", branch: "main", dirty: 0, files: [] } });
+      await settle();
+      expect(seat().className).toContain("working");
+      expect(seat().getAttribute("aria-label")).toBe("Session working · build");
+      expect(seat().getAttribute("title")).toBe("Session working · build");
+
+      await clickTab("files");
+      ws.push({ type: "status", ts: "2026-12-24T06:10:01Z", data: { project: PROJECT, live: true, busy: true, model: "reasoning", branch: "main", dirty: 0, files: [] } });
+      await settle();
+      ws.push({ type: "status", ts: "2026-12-24T06:10:02Z", data: { project: PROJECT, live: true, busy: false, model: "reasoning", branch: "main", dirty: 0, files: [] } });
+      await settle();
+      expect(seat().className).toContain("replied");
+      expect(seat().getAttribute("aria-label")).toBe("Session replied · build");
+      expect(seat().getAttribute("title")).toBe("Session replied · build");
+
+      await chooseBoard(PROJECT, "review");
+      expect(seat().className).toContain("idle");
+      expect(seat().getAttribute("aria-label")).toBe("Session idle · review");
+      expect(seat().getAttribute("title")).toBe("Session idle · review");
+    } finally {
+      await chooseBoard(PROJECT, "build");
+      await clickTab("chat");
+    }
+  });
 });
 
 describe("chat model select wiring", () => {

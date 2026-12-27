@@ -51,7 +51,7 @@ import { linkifyCardIds } from "./links";
 import { dirPathFromHref, filePathFromHref } from "./filelinks";
 import { dirAncestors } from "./mdlinks";
 import { loadLogView, logViewBodyHTML, logViewToggleHTML, saveLogView } from "./logview";
-import { sessionModels, sessionSeatState, sessionViewModel, streamEntry } from "./session";
+import { sessionBoardLabel, sessionModels, sessionSeatState, sessionViewModel, streamEntry } from "./session";
 import { contextFromMentions, mentionCandidates, mentionChipHTML, mentionToken, parseMentions } from "./mentions";
 import { harnessTouch, pulseClass, resolveTouch, touchesWithin } from "./pulse";
 import { crosshairHTML, seriesColour, tooltipHTML } from "./charts";
@@ -1396,7 +1396,7 @@ function paintSessionSeat() {
   const replied = state.chat.cue === "replied";
   const seen = state.panel.open && state.activeTab === "chat";
   const seatState = sessionSeatState({ live, busy, replied, seen });
-  container.innerHTML = sessionSeatHTML(seatState);
+  container.innerHTML = sessionSeatHTML(seatState, state.board);
 }
 
 $("session-seat-container")?.addEventListener("click", (e) => {
@@ -4186,6 +4186,8 @@ function resetChatState() {
   state.chat.cue = null;
   const transcript = $("chat-transcript");
   if (transcript) transcript.innerHTML = "";
+  const boardEl = $("chat-board");
+  if (boardEl) boardEl.textContent = sessionBoardLabel(state.project, state.board);
   const branchEl = $("chat-branch");
   if (branchEl) {
     branchEl.textContent = "";

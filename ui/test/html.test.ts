@@ -1007,22 +1007,27 @@ describe("seatsHTML", () => {
   });
 
   test("sessionSeatHTML renders distinct button with idle, working, replied states and sparkles icon", () => {
-    const idle = sessionSeatHTML("idle");
+    const idle = sessionSeatHTML("idle", "build");
     expect(idle).toContain(`class="session-seat idle"`);
-    expect(idle).toContain(`aria-label="Session idle"`);
+    expect(idle).toContain(`aria-label="Session idle · build"`);
+    expect(idle).toContain(`title="Session idle · build"`);
     expect(idle).toContain("lucide-sparkles");
     expect(idle).not.toContain("data-id");
 
-    const working = sessionSeatHTML("working");
+    const working = sessionSeatHTML("working", "build");
     expect(working).toContain(`class="session-seat working"`);
-    expect(working).toContain(`aria-label="Session working"`);
+    expect(working).toContain(`aria-label="Session working · build"`);
+    expect(working).toContain(`title="Session working · build"`);
 
-    const replied = sessionSeatHTML("replied");
+    const replied = sessionSeatHTML("replied", "build");
     expect(replied).toContain(`class="session-seat replied"`);
-    expect(replied).toContain(`aria-label="Session replied"`);
+    expect(replied).toContain(`aria-label="Session replied · build"`);
+    expect(replied).toContain(`title="Session replied · build"`);
 
     const fallback = sessionSeatHTML("unknown");
     expect(fallback).toContain(`class="session-seat idle"`);
+    expect(fallback).toContain(`aria-label="Session idle"`);
+    expect(sessionSeatHTML("unknown", "build")).toContain(`aria-label="Session idle · build"`);
   });
 });
 

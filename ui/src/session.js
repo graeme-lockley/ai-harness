@@ -139,3 +139,15 @@ export function sessionSeatState({ live = false, busy = false, replied = false, 
   return "idle";
 }
 
+// sessionBoardLabel names the active board as "<project> · <board>".
+export function sessionBoardLabel(project, board) {
+  return [project, board].filter(Boolean).join(" · ");
+}
+
+// sessionSeatLabel names the session seat state and the active board.
+export function sessionSeatLabel(state = "idle", board = "") {
+  const verb = state === "working" ? "working" : state === "replied" ? "replied" : "idle";
+  const label = `Session ${verb}`;
+  return board ? `${label} · ${board}` : label;
+}
+
