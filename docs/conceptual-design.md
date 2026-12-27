@@ -551,7 +551,7 @@ These are the load-bearing rules. Everything else is negotiable.
 | **Project** | One application, one git repo. Holds `.ai-harness/` definitions. |
 | **Store** | Server-owned board data for one project: card content and state. |
 | **Board** | Per-project flow: columns, WIP, actions, gates. Never shared. |
-| **Board freeze** | Per-board server-owned flag stored in the store, never board YAML; `POST /boards/freeze` and `POST /boards/resume` set it. This slice records and serves the flag only: existing runs are not stopped, manual actions are not blocked, and agents do not pick up frozen-board work only once the next card enforces it. |
+| **Board freeze** | Per-board server-owned flag stored in the store, never board YAML; `POST /boards/freeze` and `POST /boards/resume` set it. A frozen board withholds agent admission only: no `Start` into a column needing an agent slot and no agent `Dispatch`, while command, land, human, card, check, finish, publish, pull and diagnostic moves continue, in-flight agent runs finish normally, and `restart` is refused with `board frozen — resume the board first` because it can re-enter an agent action. |
 | **Card** | The unit of work. Content and position both in the store. |
 | **Card priority** | `high` or `normal`, default `normal`. Deliberately rare. Never creates room. |
 | **Template** | A card shape in `.ai-harness/templates/`: declared fields, declared sections, and guidance. Says what a card can hold, not when it must hold it. |
@@ -592,9 +592,21 @@ already served at first rollout active, records later first-seen boards as froze
 flags across restarts and a board disappearing and returning. `GET /boards` and the board stream
 carry required `frozen` (defaulting to frozen when no state is stored), and
 `POST /boards/freeze` and `POST /boards/resume` set one board or every served board and report
-each board's `in_flight` agent-run count. This slice only records and serves freeze: existing runs
-are not stopped, manual actions are not blocked, and agents do not pick up frozen-board work only
-once the next card enforces it.
+each board's `in_flight` agent-run count. Freeze is per board: another board of the same project
+keeps admitting agent work.
+
+On a frozen board the coordinator withholds `Start` into a column that needs an agent slot and
+withholds agent `Dispatch` at a card's current step, while command, land, human, check, finish,
+publish, pull and strand moves stay selectable in the same pass. Existing runs are not stopped:
+`Complete` accepts their result and the card's checks, finish, publishes, pulls and manual
+actions keep working. Agent runs already in flight finish normally; card create, edit, submit,
+delete, answer, move and diagnostics continue. `restart` is refused on a frozen board with
+`board frozen — resume the board first` before any card, fact or event write, because it can
+re-enter an agent action. The card service re-reads freeze state inside the write transaction, so
+a freeze landing after coordinator selection refuses the agent start or dispatch rather than
+starting a run; the coordinator treats that raced refusal as a quiet board-turn end and retries
+after resume or any wake. A successful freeze or resume wakes the coordinator after commit
+without writing card events, runs or report/cycle-time rows; a failed mutation does not wake it.
 
 ```yaml
 # .ai-harness/boards/delivery.board.yaml

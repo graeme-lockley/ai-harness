@@ -2433,7 +2433,8 @@ func TestBoardFreezeDocs(t *testing.T) {
 		"seeds the boards already served at first rollout active, records later first-seen boards as frozen",
 		"`GET /boards` and the board stream carry required `frozen`",
 		"`POST /boards/freeze` and `POST /boards/resume` set one board or every served board and report each board's `in_flight` agent-run count",
-		"This slice only records and serves freeze: existing runs are not stopped, manual actions are not blocked, and agents do not pick up frozen-board work only once the next card enforces it.",
+		"On a frozen board the coordinator withholds `Start` into a column that needs an agent slot and withholds agent `Dispatch` at a card's current step",
+		"`restart` is refused on a frozen board with `board frozen — resume the board first` before any card, fact or event write",
 	)
 	contains("docs/architecture.md",
 		"| Board freeze state (`board_state` per project and board, seeded-active marker) | Server | `store/harness.db`, owned by the store | Server board-state resource on freeze/resume; never in board YAML or client state |",
@@ -2536,4 +2537,42 @@ func TestCLIBoardFreezeDocs(t *testing.T) {
 		"the confirmation prints one line per returned board with its in-flight agent count (`no served boards` when empty)",
 		"`harness status` appends ` (frozen)` to frozen boards and `--json` passes through each board's `frozen` field",
 	)
+}
+
+func TestConceptualDescribesBoardFreeze(t *testing.T) {
+	const rel = "docs/conceptual-design.md"
+	text := strings.Join(strings.Fields(read(t, rel)), " ")
+	for _, needle := range []string{
+		"Freeze is per board: another board of the same project keeps admitting agent work.",
+		"On a frozen board the coordinator withholds `Start` into a column that needs an agent slot and withholds agent `Dispatch` at a card's current step",
+		"while command, land, human, check, finish, publish, pull and strand moves stay selectable in the same pass",
+		"Existing runs are not stopped: `Complete` accepts their result and the card's checks, finish, publishes, pulls and manual actions keep working.",
+		"`restart` is refused on a frozen board with `board frozen — resume the board first` before any card, fact or event write",
+		"The card service re-reads freeze state inside the write transaction",
+		"the coordinator treats that raced refusal as a quiet board-turn end and retries after resume or any wake",
+		"A successful freeze or resume wakes the coordinator after commit without writing card events, runs or report/cycle-time rows; a failed mutation does not wake it.",
+	} {
+		if !strings.Contains(text, needle) {
+			t.Errorf("%s: missing %q", rel, needle)
+		}
+	}
+	assertAbsent(t, rel, "agents do not pick up frozen-board work only once the next card enforces it")
+}
+
+func TestArchitectureDocumentsBoardFreeze(t *testing.T) {
+	const rel = "docs/architecture.md"
+	text := strings.Join(strings.Fields(read(t, rel)), " ")
+	for _, needle := range []string{
+		"**Board freeze is enforced at the server boundary.**",
+		"The card service reads freeze state inside its active `Store.Mutate` transaction before admitting an agent column (`Start`) or dispatching an agent step (`Dispatch`) and before `Restart`",
+		"returning `ErrFrozen` (`board frozen — resume the board first`), which HTTP maps to 409 `board_frozen`",
+		"the coordinator reads the same per-board flag to withhold only agent moves, treats a raced `ErrFrozen` as a quiet board-turn end",
+		"a post-commit freeze/resume notifier calls `Wake` so resume starts promptly",
+		"Existing runs are not stopped, command and manual actions keep working, and freeze/resume writes no card events or report rows.",
+	} {
+		if !strings.Contains(text, needle) {
+			t.Errorf("%s: missing %q", rel, needle)
+		}
+	}
+	assertAbsent(t, rel, "agents do not pick up frozen-board work only once the next card enforces it")
 }

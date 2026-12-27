@@ -190,9 +190,15 @@ it. The server seeds boards already served at first rollout active, records late
 boards as frozen, and keeps flags across restarts and a board disappearing and returning.
 `GET /boards` and `/ws/board` serve required `frozen` (missing state defaults frozen), and
 `POST /boards/freeze` / `POST /boards/resume` set flags through the server's board-state resource
-and log `INFO board frozen` / `board resumed` without card content or credentials. This slice
-only records and serves the flag: existing runs are not stopped, manual actions are not blocked,
-and agents do not pick up frozen-board work only once the next card enforces it.
+and log `INFO board frozen` / `board resumed` without card content or credentials. **Board freeze
+is enforced at the server boundary.** The card service reads freeze state inside its active
+`Store.Mutate` transaction before admitting an agent column (`Start`) or dispatching an agent
+step (`Dispatch`) and before `Restart`, returning `ErrFrozen` (`board frozen — resume the board
+first`), which HTTP maps to 409 `board_frozen`; the coordinator reads the same per-board flag to
+withhold only agent moves, treats a raced `ErrFrozen` as a quiet board-turn end, and a
+post-commit freeze/resume notifier calls `Wake` so resume starts promptly. Existing runs are not
+stopped, command and manual actions keep working, and freeze/resume writes no card events or
+report rows.
 
 ### Run records
 
