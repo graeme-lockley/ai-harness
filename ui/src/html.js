@@ -6,6 +6,7 @@ import { actionMark, displayName, fill, gateSummary, wipText } from "./column";
 import { face, factEntries, shortBranch, subOf, truncate } from "./card";
 import { icon } from "./icons";
 import { familyLabel, familyWhere } from "./family";
+import { WAITING_FROZEN_TEXT, readyCardWaiting } from "./boardpicker";
 
 export const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 export const short = (id) => id.slice(0, 8);
@@ -152,7 +153,7 @@ export function coverHTML({ graph, progress, ribbon } = {}) {
   return parts.join("");
 }
 
-export function cardHTML(c, where, { selected, positions, now = Date.now(), board = "" } = {}) {
+export function cardHTML(c, where, { selected, positions, now = Date.now(), board = "", columnAction, frozen } = {}) {
   const prev = positions.get(c.id);
   const moved = prev !== undefined && prev !== where;
   positions.set(c.id, where);
@@ -205,9 +206,12 @@ export function cardHTML(c, where, { selected, positions, now = Date.now(), boar
   }
   const metaHTML = meta ? `<div class="m">${meta}</div>` : "";
   const family = familyFaceHTML(c, board);
+  const waitCue = readyCardWaiting({ sub, columnAction, frozen })
+    ? `<div class="m cue waiting-frozen">${esc(WAITING_FROZEN_TEXT)}</div>`
+    : "";
   const cover = sub === "doing" ? `<div class="cover" data-id="${esc(c.id)}"></div>` : "";
   const prio = c.priority === "high" ? '<span class="prio" aria-label="high"></span>' : "";
-  return `<div class="${cls.join(" ")}" data-id="${c.id}" tabindex="0"><div class="t">${prio}${esc(c.title)}</div>${metaHTML}${family}${cover}</div>`;
+  return `<div class="${cls.join(" ")}" data-id="${c.id}" tabindex="0"><div class="t">${prio}${esc(c.title)}</div>${metaHTML}${family}${waitCue}${cover}</div>`;
 }
 
 // The per-state icon table. The header stepper carries the icons and counts; the body shows
@@ -228,7 +232,7 @@ function shownStates(col) {
 export function subHTML(col, sub, ctx) {
   const cards = col[sub] || [];
   if (!cards.length) return "";
-  return `<div class="sub sub-${sub}">${listHTML(cards, `${col.id}/${sub}`, ctx)}</div>`;
+  return `<div class="sub sub-${sub}">${listHTML(cards, `${col.id}/${sub}`, { ...ctx, columnAction: col.action })}</div>`;
 }
 
 export function listHTML(cards, where, ctx, empty = "nothing here") {

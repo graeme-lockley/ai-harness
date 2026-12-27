@@ -115,6 +115,16 @@ describe("cardHTML, listHTML, holdingHTML", () => {
     expect(cardHTML(card({ last_run: { ...unavailable, outcome: "stuck" } }), "build/doing", ctx())).not.toContain("Waiting for model");
   });
 
+  test("cardHTML shows the quiet Waiting — board frozen marker only on ready cards in frozen agent columns", () => {
+    const ready = card({ position: { column: "build", sub_column: "ready" } });
+    const doing = card({ running: "build" });
+    const waiting = `<div class="m cue waiting-frozen">Waiting — board frozen</div>`;
+    expect(cardHTML(ready, "build/ready", { ...ctx(), columnAction: "agent", frozen: true })).toContain(waiting);
+    expect(cardHTML(ready, "build/ready", { ...ctx(), columnAction: "human", frozen: true })).not.toContain(waiting);
+    expect(cardHTML(ready, "build/ready", { ...ctx(), columnAction: "agent", frozen: false })).not.toContain(waiting);
+    expect(cardHTML(doing, "build/doing", { ...ctx(), columnAction: "agent", frozen: true })).not.toContain(waiting);
+  });
+
   test("compact faces also cover doing cards without a live run and keep selection and flash", () => {
     const html = cardHTML(card({ running: "build" }), "build/doing", ctx(ID, { [ID]: "build/ready" }));
     expect(html).toContain(`class="card face-compact sel flash"`);
