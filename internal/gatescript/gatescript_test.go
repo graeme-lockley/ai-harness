@@ -1178,7 +1178,8 @@ func TestEmitChildrenCreatesAndReuses(t *testing.T) {
 	}
 	var mu sync.Mutex
 	cards := map[string]*stored{}
-	posts := 0
+	posts, relationLookups := 0, 0
+	postParent, postContent := "", ""
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -1236,12 +1237,25 @@ func TestEmitChildrenCreatesAndReuses(t *testing.T) {
 					},
 				},
 			})
+		case r.Method == http.MethodGet && r.URL.Path == "/cards/"+parent:
+			relationLookups++
+			kids := []map[string]any{}
+			for _, c := range cards {
+				if c.parent == parent {
+					kids = append(kids, map[string]any{
+						"id": c.id, "title": c.title, "board": "build", "column": c.column,
+						"sub_column": "ready", "position": map[string]any{"column": c.column, "sub_column": "ready"},
+					})
+				}
+			}
+			writeJSON(map[string]any{"id": parent, "title": "Idea", "parent": nil, "children": kids})
 		case r.Method == http.MethodPost && r.URL.Path == "/cards":
 			var req struct{ Content, Parent string }
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 				t.Errorf("decode new card: %v", err)
 			}
 			posts++
+			postParent, postContent = req.Parent, req.Content
 			id := fmt.Sprintf("11111111-2222-3333-4444-%012d", posts)
 			title := "Size the navigator"
 			cards[id] = &stored{id: id, title: title, column: "draft", parent: req.Parent, revision: 1, fields: map[string]any{}}
@@ -1287,7 +1301,13 @@ func TestEmitChildrenCreatesAndReuses(t *testing.T) {
 		t.Fatalf("decode output: %v: %s", err, raw)
 	}
 	if outJSON["summary"] != "emitted 1 children to build" || len(outJSON) != 1 {
-		t.Fatalf("output = %s, want summary only", raw)
+		t.Fatalf("output = %s, want summary only with no facts.emitted", raw)
+	}
+	if postParent != parent {
+		t.Errorf("POST parent = %q, want %q", postParent, parent)
+	}
+	if strings.Contains(postContent, "parent:") || strings.Contains(postContent, "Builds on:") {
+		t.Errorf("rendered content carries parent or Builds on line:\n%s", postContent)
 	}
 	stdout, stderr, exit = f.run(t, ".ai-harness/gates/emit-children.sh", "HARNESS_CARD="+card, "HARNESS_OUTPUT="+out, "HARNESS_ADDR="+addr)
 	if exit != 0 {
@@ -1295,6 +1315,9 @@ func TestEmitChildrenCreatesAndReuses(t *testing.T) {
 	}
 	if posts != 1 {
 		t.Fatalf("posts = %d, want 1", posts)
+	}
+	if relationLookups != 2 {
+		t.Errorf("relation lookups = %d, want 2 (one per emit)", relationLookups)
 	}
 }
 
@@ -1330,6 +1353,8 @@ func TestEmitChildrenUsesTopLevelParent(t *testing.T) {
 					map[string]any{"id": "build", "draft": []map[string]string{}, "columns": []any{map[string]any{"ready": []map[string]string{}}}},
 				},
 			}}})
+		case r.Method == http.MethodGet && r.URL.Path == "/cards/"+parent:
+			writeJSON(map[string]any{"id": parent, "title": "Idea", "parent": nil, "children": []any{}})
 		case r.Method == http.MethodPost && r.URL.Path == "/cards":
 			var req struct{ Content, Parent string }
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -1369,8 +1394,8 @@ func TestEmitChildrenUsesTopLevelParent(t *testing.T) {
 	if gotParent != parent {
 		t.Errorf("POST parent = %q, want %q", gotParent, parent)
 	}
-	if strings.Contains(gotContent, "parent:") || strings.Contains(gotContent, "\nparent:") {
-		t.Errorf("rendered content still carries parent header:\n%s", gotContent)
+	if strings.Contains(gotContent, "parent:") || strings.Contains(gotContent, "Builds on:") {
+		t.Errorf("rendered content still carries parent or Builds on line:\n%s", gotContent)
 	}
 	if !strings.Contains(gotContent, "kind: defect") || !strings.Contains(gotContent, "depends_on: []") {
 		t.Errorf("rendered content = %q", gotContent)
@@ -1382,7 +1407,7 @@ func TestEmitChildrenOmitsFactsEmitted(t *testing.T) {
 	const parent = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 	const childID = "11111111-2222-3333-4444-555555555555"
 	var mu sync.Mutex
-	revision, column, posts := 1, "draft", 0
+	revision, column, posts, updates, submits, relationLookups := 1, "closed", 0, 0, 0, 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -1392,7 +1417,7 @@ func TestEmitChildrenOmitsFactsEmitted(t *testing.T) {
 		}
 		card := map[string]any{
 			"id": childID, "title": "Size the navigator", "revision": revision,
-			"fields": map[string]any{"parent": parent}, "position": map[string]string{"column": column},
+			"fields": map[string]any{}, "position": map[string]string{"column": column},
 			"children": []any{},
 		}
 		switch {
@@ -1401,19 +1426,27 @@ func TestEmitChildrenOmitsFactsEmitted(t *testing.T) {
 				"name": "acme/tools",
 				"boards": []any{
 					map[string]any{"id": "ideation", "columns": []any{map[string]any{"ready": []map[string]string{{"id": parent}}}}},
-					map[string]any{"id": "build", "draft": []map[string]string{{"id": childID}}, "columns": []any{map[string]any{"ready": []map[string]string{}}}},
+					map[string]any{"id": "build", "draft": []map[string]string{}, "columns": []any{map[string]any{"ready": []map[string]string{}}}},
 				},
+			}}})
+		case r.Method == http.MethodGet && r.URL.Path == "/cards/"+parent:
+			relationLookups++
+			writeJSON(map[string]any{"id": parent, "title": "Idea", "parent": nil, "children": []any{map[string]any{
+				"id": childID, "title": "Size the navigator", "board": "build", "column": column,
+				"sub_column": "ready", "position": map[string]any{"column": column, "sub_column": "ready"},
 			}}})
 		case r.Method == http.MethodPost && r.URL.Path == "/cards":
 			posts++
-			http.Error(w, "must reuse legacy child", http.StatusInternalServerError)
+			http.Error(w, "must reuse relation child", http.StatusInternalServerError)
 		case r.Method == http.MethodGet && r.URL.Path == "/cards/"+childID:
 			writeJSON(card)
 		case r.Method == http.MethodPut && r.URL.Path == "/cards/"+childID+"/content":
+			updates++
 			revision++
 			card["revision"] = revision
 			writeJSON(card)
 		case r.Method == http.MethodPost && r.URL.Path == "/cards/"+childID+"/submit":
+			submits++
 			column = "plan"
 			card["position"] = map[string]string{"column": column}
 			writeJSON(card)
@@ -1432,7 +1465,10 @@ func TestEmitChildrenOmitsFactsEmitted(t *testing.T) {
 		t.Fatalf("emit exit = %d; stdout:\n%s\nstderr:\n%s", exit, stdout, stderr)
 	}
 	if posts != 0 {
-		t.Errorf("posts = %d, want 0 (legacy fields.parent child reused)", posts)
+		t.Errorf("posts = %d, want 0 (relation child reused)", posts)
+	}
+	if relationLookups != 1 || updates != 0 || submits != 0 {
+		t.Errorf("relation lookups = %d, updates = %d, submits = %d; want 1, 0, 0 (closed child is untouched)", relationLookups, updates, submits)
 	}
 	raw, err := os.ReadFile(out)
 	if err != nil {

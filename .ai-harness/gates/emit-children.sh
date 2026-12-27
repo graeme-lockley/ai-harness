@@ -61,7 +61,7 @@ def parse_children(text):
 def yaml_quote(value):
     return json.dumps(value)
 
-def render(child, parent, dep_ids):
+def render(child, dep_ids):
     deps = "[]" if not dep_ids else "[" + ", ".join(yaml_quote(d) for d in dep_ids) + "]"
     return (
         "---\n"
@@ -72,25 +72,9 @@ def render(child, parent, dep_ids):
         "---\n\n"
         "## Scope\n\n"
         f"{child['scope']}\n\n"
-        f"Builds on: idea {parent}\n\n"
         "## Context\n\n"
         f"{child['context']}\n"
     )
-
-def board_ids(snapshot, project, board):
-    ids = []
-    for proj in snapshot.get("projects") or []:
-        if proj.get("name") != project:
-            continue
-        for b in proj.get("boards") or []:
-            if b.get("id") != board:
-                continue
-            for key in ("draft", "closed", "stranded"):
-                ids.extend(card["id"] for card in b.get(key) or [])
-            for col in b.get("columns") or []:
-                for key in ("ready", "doing", "done", "published"):
-                    ids.extend(card["id"] for card in col.get(key) or [])
-    return ids
 
 text = pathlib.Path(card_path).read_text()
 parent = front_id(text)
@@ -109,18 +93,9 @@ for proj in snapshot.get("projects") or []:
 if not project:
     die("idea card is not on a served board")
 
-def card_parent(card):
-    summary = card.get("parent")
-    if isinstance(summary, dict) and summary.get("id"):
-        return str(summary["id"])
-    fields = card.get("fields") or {}
-    return str(fields.get("parent") or "")
-
 existing = {}
-for cid in board_ids(snapshot, project, "build"):
-    card = call("GET", "/cards/" + cid)
-    if card_parent(card) == parent:
-        existing[card.get("title")] = card
+for card in call("GET", "/cards/" + parent).get("children") or []:
+    existing[card.get("title")] = card
 
 created = []
 for child in children:
@@ -130,7 +105,7 @@ for child in children:
             "project": project,
             "board": "build",
             "template": "story",
-            "content": render(child, parent, []),
+            "content": render(child, []),
             "parent": parent,
         })
         existing[child["title"]] = found
@@ -142,7 +117,7 @@ for child, card in zip(children, created):
     dep_ids = []
     for dep in child["depends_on"]:
         dep_ids.append(title_ids.get(dep, dep))
-    content = render(child, parent, dep_ids)
+    content = render(child, dep_ids)
     current = call("GET", "/cards/" + card["id"])
     if current.get("position", {}).get("column") != "closed":
         call("PUT", "/cards/" + card["id"] + "/content", {"content": content, "revision": current.get("revision")})

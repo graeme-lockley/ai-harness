@@ -6,7 +6,7 @@ The card is `$HARNESS_CARD`. Edit that file. The harness harvests your edit.
 
 ## What done means
 
-Rewrite **Children** as the exact set a human will accept. After that human passes the card, publish creates each child on the `build` board and submits it to `plan`.
+Rewrite **Children** as the exact set a human will accept. After that human passes the card, publish creates each child on the `build` board, links it to this idea through the top-level card parent relation, and submits it to `plan`. The idea then waits in `delivering` until every emitted child is closed.
 
 Keep Intent, Scope, Questions, Decisions and Documents. Do not reopen answered questions.
 
@@ -38,6 +38,6 @@ Rules:
 - `depends_on` is `none`, or a comma-separated list of sibling titles or existing card ids.
 - `scope` and `context` are one line each and must not be `…`.
 - A docs child uses `kind: gap`.
-- Do not write card ids for children that do not exist yet. Publish assigns them and sets `parent` to this idea card.
+- Do not write card ids for children that do not exist yet. Publish assigns them and sets the top-level card parent relation to this idea card. Do not write a `parent:` header or a `Builds on:` line in child content: publish adds no content `parent` field and no `Builds on` line.
 
 Do not create the cards yourself. Do not run the delivery test suite.
