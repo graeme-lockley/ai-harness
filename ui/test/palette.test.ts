@@ -37,6 +37,7 @@ describe("paletteItems", () => {
       "restart-harness",
       "reload-board",
       "quick-open",
+      "add-project",
       "zoom-in",
       "zoom-out",
       "zoom-reset",
@@ -77,6 +78,22 @@ describe("paletteItems", () => {
     expect(items.find((i) => i.id === "toggle-panel")).toMatchObject({ label: "Toggle panel", hint: "panel" });
     const byQuery = paletteItems({ cards: new Map(), boards: [] }, "toggle panel");
     expect(byQuery[0]).toMatchObject({ id: "toggle-panel", kind: "action" });
+  });
+
+  test("paletteItems finds Add project from GitHub by add, project and github", () => {
+    for (const query of ["add", "project", "github"]) {
+      const rows = paletteItems({ cards: new Map(), boards: [] }, query);
+      expect(rows.find((i) => i.id === "add-project")).toMatchObject({
+        id: "add-project",
+        kind: "action",
+        label: "Add project from GitHub",
+        hint: "owner/repo or URL",
+      });
+    }
+    const blank = paletteItems({ cards: new Map(), boards: [] }, "");
+    const ids = blank.map((i) => i.id);
+    expect(ids.indexOf("add-project")).toBe(ids.indexOf("quick-open") + 1);
+    expect(ids.indexOf("zoom-in")).toBe(ids.indexOf("add-project") + 1);
   });
 
   test("the four zoom rows are searchable board actions", () => {
@@ -172,6 +189,7 @@ describe("paletteItems", () => {
       "restart-harness",
       "reload-board",
       "quick-open",
+      "add-project",
       "zoom-in",
       "zoom-out",
       "zoom-reset",

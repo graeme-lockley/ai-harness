@@ -179,7 +179,7 @@ button:focus-visible, [tabindex]:focus-visible, .card:focus-visible, .seat:focus
 .endcap.pine { stroke: var(--pine); fill: var(--pine); }
 .endcap.ochre { stroke: var(--ochre); fill: var(--ochre); }
 .endcap path { fill: none; }
-.empty { font-size: 11px; color: var(--faint); font-style: italic; }
+.empty { font-size: 11px; color: var(--faint); }
 
 #card-tab { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 #card-tab[hidden] { display: none; }
@@ -372,6 +372,10 @@ dialog input { padding: 4px 6px; font: inherit; }
 dialog menu { display: flex; justify-content: flex-end; gap: 8px; margin: 0; padding: 0; }
 dialog.confirm { width: min(420px, 90vw); padding: var(--space-4); background: var(--card); color: var(--ink); border: 1px solid var(--hairline); border-radius: var(--r-ctl); box-shadow: var(--shadow-overlay); }
 dialog.confirm::backdrop { background: var(--scrim); }
+dialog.add-project { width: min(480px, 90vw); padding: var(--space-4); background: var(--card); color: var(--ink); border: 1px solid var(--hairline); border-radius: var(--r-ctl); box-shadow: var(--shadow-overlay); }
+dialog.add-project::backdrop { background: var(--scrim); }
+.add-project-hint { margin: 0; font-size: 12px; color: var(--muted); }
+.add-project-error { margin: 0; font-size: 12px; color: var(--rust); }
 .confirm h3 { margin: 0 0 var(--space-2); font-size: 15px; }
 .confirm p { margin: 0 0 var(--space-3); color: var(--muted); font-size: 13px; }
 .confirm menu { margin-top: var(--space-2); }

@@ -1,7 +1,9 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
+  addProject,
   api,
   health,
+  inspectProject,
   isStale,
   reloadProject,
   report,
@@ -46,6 +48,11 @@ beforeAll(() => {
       }
       if (url.pathname === "/api/projects/refresh" && req.method === "POST") {
         return new Response(JSON.stringify({ project: url.searchParams.get("project"), method: req.method }), {
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if ((url.pathname === "/api/projects/inspect" || url.pathname === "/api/projects") && req.method === "POST") {
+        return new Response(JSON.stringify({ path: url.pathname, method: req.method, body: await req.json() }), {
           headers: { "content-type": "application/json" },
         });
       }
@@ -208,6 +215,19 @@ describe("session api wrappers", () => {
   test("reloadProject posts to the project refresh endpoint with an encoded project", async () => {
     const res = await reloadProject("acme/tools & more", { origin });
     expect(res).toEqual({ project: "acme/tools & more", method: "POST" });
+  });
+
+  test("inspectProject and addProject post canonical urls", async () => {
+    expect(await inspectProject("https://github.com/acme/tools", { origin })).toEqual({
+      path: "/api/projects/inspect",
+      method: "POST",
+      body: { url: "https://github.com/acme/tools" },
+    });
+    expect(await addProject("https://github.com/acme/tools", { origin })).toEqual({
+      path: "/api/projects",
+      method: "POST",
+      body: { url: "https://github.com/acme/tools" },
+    });
   });
 
   test("report() fetches /report with project, board and RFC 3339 window", async () => {

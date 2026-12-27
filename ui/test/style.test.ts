@@ -533,10 +533,10 @@ describe("rails and spacing", () => {
     expect(decl(".sub + .sub", "border-top")).toBe("1px solid var(--hairline)");
   });
 
-  test("columns are 296px and the empty placeholder is italic", () => {
+  test("columns are 296px and the empty placeholder is not italic", () => {
     expect(decl(".column", "width")).toBe("296px");
     expect(decl(".column", "min-width")).toBe("296px");
-    expect(decl(".empty", "font-style")).toBe("italic");
+    expect(decl(".empty", "font-style")).toBeUndefined();
     expect(css).not.toContain(".column.empty");
     expect(css).not.toContain("main.compact");
   });
@@ -548,6 +548,25 @@ describe("rails and spacing", () => {
     expect(decl(".card", "padding")).toBe("7px 9px");
     expect(decl(".card", "margin-bottom")).toBe("var(--space-2)");
     expect(decl(".card .m", "gap")).toBe("var(--space-1) var(--space-2)");
+  });
+});
+
+describe("add-project dialog styles", () => {
+  test("add-project dialog styles use tokens with no italic copy", () => {
+    expect(decl("dialog.add-project", "background")).toBe("var(--card)");
+    expect(decl("dialog.add-project", "color")).toBe("var(--ink)");
+    expect(decl("dialog.add-project", "border")).toBe("1px solid var(--hairline)");
+    expect(decl("dialog.add-project", "border-radius")).toBe("var(--r-ctl)");
+    expect(decl("dialog.add-project", "box-shadow")).toBe("var(--shadow-overlay)");
+    expect(decl("dialog.add-project::backdrop", "background")).toBe("var(--scrim)");
+    expect(decl(".add-project-hint", "color")).toBe("var(--muted)");
+    expect(decl(".add-project-error", "color")).toBe("var(--rust)");
+    expect(decl(".add-project-hint", "font-style")).toBeUndefined();
+    expect(decl(".add-project-error", "font-style")).toBeUndefined();
+    expect(indexHTML).toContain('id="dlg-add-project"');
+    expect(indexHTML).toContain('id="add-project-url"');
+    expect(indexHTML).toContain('role="alert"');
+    expect(indexHTML).not.toContain("italic");
   });
 });
 

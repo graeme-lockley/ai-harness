@@ -177,6 +177,16 @@
     </form>
   </dialog>
 
+  <dialog id="dlg-add-project" class="add-project">
+    <form id="add-project-form">
+      <h3>Add project from GitHub</h3>
+      <label>Repository <input id="add-project-url" type="text" autocomplete="off" placeholder="owner/repo or https://github.com/owner/repo" /></label>
+      <p class="add-project-hint">Enter owner/repo or a GitHub URL, for example https://github.com/owner/repo.</p>
+      <p id="add-project-error" class="add-project-error" role="alert" hidden></p>
+      <menu><button id="add-project-cancel" type="button">Cancel</button><button id="add-project-continue" type="submit">Continue</button></menu>
+    </form>
+  </dialog>
+
   <script type="module" src="/app.js"></script>
 </body>
 </html>

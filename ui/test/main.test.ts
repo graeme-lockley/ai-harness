@@ -2,6 +2,7 @@
 // WebSocket, so a merge that breaks the project panel fails here instead of in the browser.
 import { afterAll, beforeAll, describe, expect, jest, mock, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { emptyBoardsHTML } from "../src/addproject";
 
 const PROJECT = "acme/tools";
 const ID = "9b41c6e2-336a-4f5a-911d-4df84063e656";
@@ -104,6 +105,14 @@ const restartRequests: string[] = [];
 let refreshFailure: string | null = null;
 const refreshRequests: string[] = [];
 let reloadedBoards: { project: string; ids: string[] } | null = null;
+let inspectFailure: { status: number; code: string; message: string } | null = null;
+let addFailure: { status: number; code: string; message: string } | null = null;
+let inspectGate: Promise<void> | null = null;
+let addGate: Promise<void> | null = null;
+let inspectPayload: ((url: string) => unknown) | null = null;
+let addPayload: ((url: string) => unknown) | null = null;
+const inspectRequests: string[] = [];
+const addRequests: string[] = [];
 const healthPlan: string[] = [];
 const healthRequests: string[] = [];
 let reloadCalls = 0;
@@ -369,6 +378,32 @@ beforeAll(async () => {
       if (next === "down") {
         return Response.json({ error: { code: "health_down", message: "harness stopping" } }, { status: 503 });
       }
+    }
+    if (path === "/api/projects/inspect" && init?.method === "POST") {
+      const body = init.body ? JSON.parse(String(init.body)) : {};
+      inspectRequests.push(body.url);
+      if (inspectGate) await inspectGate;
+      if (inspectFailure) {
+        return Response.json({ error: { code: inspectFailure.code, message: inspectFailure.message } }, { status: inspectFailure.status });
+      }
+      const url = String(body.url ?? "");
+      const name = url.replace(/^https:\/\/github\.com\//, "").replace(/\.git$/, "").replace(/\/$/, "");
+      return Response.json(
+        inspectPayload
+          ? inspectPayload(url)
+          : { url, name, registered: false, main: true, harness: "valid", errors: [] },
+      );
+    }
+    if (path === "/api/projects" && init?.method === "POST") {
+      const body = init.body ? JSON.parse(String(init.body)) : {};
+      addRequests.push(body.url);
+      if (addGate) await addGate;
+      if (addFailure) {
+        return Response.json({ error: { code: addFailure.code, message: addFailure.message } }, { status: addFailure.status });
+      }
+      const url = String(body.url ?? "");
+      const name = url.replace(/^https:\/\/github\.com\//, "").replace(/\.git$/, "").replace(/\/$/, "");
+      return Response.json(addPayload ? addPayload(url) : { name, boards: ["build", "review"] });
     }
     if (path.startsWith("/api/projects/refresh?")) {
       refreshRequests.push(`${init?.method || "GET"} ${path}`);
@@ -5685,6 +5720,469 @@ describe("board reload palette action", () => {
       refreshFailure = null;
       await cleanup();
     }
+  });
+});
+
+describe("add project from the command palette", () => {
+  const sel = () => $("board-select") as HTMLSelectElement;
+  const optionTexts = () => [...sel().options].map((o) => o.textContent);
+  const errorText = () => $("add-project-error").textContent;
+  const openDialog = () => $("dlg-add-project") as HTMLDialogElement;
+  const input = () => $("add-project-url") as HTMLInputElement;
+  const cancel = () => $("add-project-cancel") as HTMLButtonElement;
+  const cont = () => $("add-project-continue") as HTMLButtonElement;
+  const submitAdd = async () => {
+    $("add-project-form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await settle();
+  };
+  const resetAdd = () => {
+    inspectFailure = null;
+    addFailure = null;
+    inspectGate = null;
+    addGate = null;
+    inspectPayload = null;
+    addPayload = null;
+  };
+  const setup = async () => {
+    resetAdd();
+    if (openDialog().open) openDialog().close();
+    await settle();
+    const idx = optionTexts().findIndex((t) => t === `${PROJECT} · build`);
+    if (idx >= 0 && sel().value !== String(idx)) {
+      sel().value = String(idx);
+      sel().dispatchEvent(new Event("change"));
+      await settle();
+    }
+    $("notice").hidden = true;
+    $("notice").textContent = "";
+    requests.length = 0;
+    inspectRequests.length = 0;
+    addRequests.length = 0;
+  };
+  const cleanupEdit = async () => {
+    const edit = $("d-edit") as HTMLTextAreaElement | null;
+    if (edit && document.querySelector(`#tabstrip .tab-item[data-id="${ACTIVE}"]`)) {
+      edit.value = activeCard.file;
+      edit.dispatchEvent(new Event("input"));
+      await settle();
+    }
+    for (const t of [...document.querySelectorAll("#tabstrip .tab-item")]) {
+      const id = (t as HTMLElement).dataset.id!;
+      if (["chat", "closed", "files"].includes(id)) continue;
+      await closeTabById(id);
+    }
+    await clickTab("chat");
+  };
+  const addable = (url: string, name: string) => ({
+    url,
+    name,
+    registered: false,
+    main: true,
+    harness: "valid",
+    errors: [],
+  });
+  const boardSockets = () => live.filter((s) => s.path === "/ws/board");
+  const openBoardSocket = () => boardSockets().filter((s) => !s.closed).at(-1)!;
+
+  test("palette offers Add project from GitHub after quick open and before zoom", () => {
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true }));
+    const pInput = $("palette-input") as HTMLInputElement;
+    pInput.value = "";
+    pInput.dispatchEvent(new Event("input"));
+    const ids = [...document.querySelectorAll("#palette-list .palette-item")].map((el) => (el as HTMLElement).dataset.id);
+    expect(ids.indexOf("add-project")).toBe(ids.indexOf("quick-open") + 1);
+    expect(ids.indexOf("zoom-in")).toBe(ids.indexOf("add-project") + 1);
+    expect(ids.indexOf("reload-board")).toBe(ids.indexOf("restart-harness") + 1);
+    expect(ids.indexOf("quick-open")).toBe(ids.indexOf("reload-board") + 1);
+    for (const [query, id] of [
+      ["add", "add-project"],
+      ["project", "add-project"],
+      ["github", "add-project"],
+      ["restart", "restart-harness"],
+      ["reload", "reload-board"],
+    ]) {
+      pInput.value = query;
+      pInput.dispatchEvent(new Event("input"));
+      expect(document.querySelector(`#palette-list .palette-item[data-id="${id}"]`)).not.toBeNull();
+    }
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  });
+
+  test("choosing Add project from GitHub opens the focused dialog and validates locally", async () => {
+    await setup();
+    try {
+      await clickPaletteAction("github", "add-project");
+      expect($("palette").hidden).toBe(true);
+      expect(openDialog().open).toBe(true);
+      expect(document.activeElement).toBe(input());
+      expect(input().disabled).toBe(false);
+      expect(cancel().disabled).toBe(false);
+      expect(cont().disabled).toBe(false);
+      expect(cont().textContent).toBe("Continue");
+      expect($("add-project-error").hidden).toBe(true);
+
+      await submitAdd();
+      expect(errorText()).toBe("Enter a GitHub repository, for example owner/repo.");
+      expect($("add-project-error").hidden).toBe(false);
+      expect(document.activeElement).toBe(input());
+      expect(inspectRequests).toHaveLength(0);
+      expect(addRequests).toHaveLength(0);
+
+      input().value = "https://bob:s3cret@github.com/acme/tools";
+      await submitAdd();
+      expect(errorText()).toBe("Use a GitHub repository like owner/repo or https://github.com/owner/repo.");
+      expect(errorText()).not.toContain("s3cret");
+      expect($("add-project-error").textContent).not.toContain("bob");
+      expect(inspectRequests).toHaveLength(0);
+      expect(openDialog().open).toBe(true);
+
+      cancel().click();
+      await settle();
+      expect(openDialog().open).toBe(false);
+      expect($("add-project-error").hidden).toBe(true);
+    } finally {
+      resetAdd();
+    }
+  });
+
+  test("adding a new repository checks, registers, merges boards and switches safely", async () => {
+    await setup();
+    try {
+      inspectPayload = (url) => addable(url, "acme/new");
+      addPayload = () => ({ name: "acme/new", boards: ["build", "review"] });
+      await clickPaletteAction("add", "add-project");
+      input().value = "acme/new";
+      await submitAdd();
+      expect(inspectRequests).toEqual(["https://github.com/acme/new"]);
+      expect(addRequests).toEqual(["https://github.com/acme/new"]);
+      expect(openDialog().open).toBe(false);
+      expect($("notice").hidden).toBe(true);
+      const texts = optionTexts();
+      expect(texts).toContain(`${PROJECT} · build`);
+      expect(texts).toContain(`${PROJECT} · review`);
+      expect(texts).toContain("acme/new · build");
+      expect(texts).toContain("acme/new · review");
+      expect(texts.filter((t) => t === "acme/new · build")).toHaveLength(1);
+      expect(texts.filter((t) => t === `${PROJECT} · build`)).toHaveLength(1);
+      const idx = texts.indexOf("acme/new · build");
+      expect(sel().value).toBe(String(idx));
+      expect(requests.filter((r) => r.startsWith("/api/projects"))).toEqual([
+        "/api/projects/inspect",
+        "/api/projects",
+      ]);
+      expect(requests).toContain(`/api/boards?project=${encodeURIComponent("acme/new")}&board=build`);
+      expect(requests.some((r) => r.startsWith("/api/projects/refresh"))).toBe(false);
+      expect(requests.some((r) => r.startsWith("/api/boards?project=acme%2Fnew") && !r.includes("board="))).toBe(false);
+      expect(openBoardSocket().url).toContain(`project=${encodeURIComponent("acme/new")}&board=build`);
+    } finally {
+      resetAdd();
+    }
+  });
+
+  test("adding an already registered project skips the second registration", async () => {
+    await setup();
+    try {
+      inspectPayload = (url) => ({
+        url,
+        name: "acme/reg",
+        registered: true,
+        main: true,
+        harness: "valid",
+        errors: [],
+        project: { name: "acme/reg", boards: ["ops"] },
+      });
+      await clickPaletteAction("project", "add-project");
+      input().value = "https://github.com/acme/reg";
+      await submitAdd();
+      expect(inspectRequests).toEqual(["https://github.com/acme/reg"]);
+      expect(addRequests).toHaveLength(0);
+      expect(optionTexts()).toContain("acme/reg · ops");
+      expect(optionTexts().filter((t) => t === "acme/reg · ops")).toHaveLength(1);
+      expect(sel().value).toBe(String(optionTexts().indexOf("acme/reg · ops")));
+      expect(requests).toContain(`/api/boards?project=${encodeURIComponent("acme/reg")}&board=ops`);
+      expect(openDialog().open).toBe(false);
+    } finally {
+      resetAdd();
+    }
+  });
+
+  test("adding the current registered project keeps its current board without a workspace reset", async () => {
+    await setup();
+    try {
+      (document.querySelector(`#board .card[data-id="${ACTIVE}"]`) as HTMLElement).click();
+      await settle();
+      expect(selected()).toContain(ACTIVE);
+      const oldWS = openBoardSocket();
+      inspectPayload = (url) => ({
+        url,
+        name: PROJECT,
+        registered: true,
+        main: true,
+        harness: "valid",
+        errors: [],
+        project: { name: PROJECT, boards: ["build", "review"] },
+      });
+      await clickPaletteAction("add", "add-project");
+      input().value = PROJECT;
+      await submitAdd();
+      expect(addRequests).toHaveLength(0);
+      expect(oldWS.closed).toBe(true);
+      expect(openBoardSocket()).not.toBe(oldWS);
+      expect(requests).toContain(`/api/boards?project=${encodeURIComponent(PROJECT)}&board=build`);
+      expect(selected()).toContain(ACTIVE);
+      expect(openDialog().open).toBe(false);
+      expect(requests.some((r) => r.startsWith("/api/projects/refresh"))).toBe(false);
+    } finally {
+      await cleanupEdit();
+      resetAdd();
+    }
+  });
+
+  test("add project keeps the current board and selector entries when the guard declines", async () => {
+    await setup();
+    const dlg = $("dlg-confirm") as any;
+    const hadOwn = Object.prototype.hasOwnProperty.call(dlg, "showModal");
+    const original = dlg.showModal;
+    try {
+      (document.querySelector(`#board .card[data-id="${ACTIVE}"]`) as HTMLElement).click();
+      await settle();
+      (document.querySelector('.tabs button[data-tab="edit"]') as HTMLElement).click();
+      await settle();
+      const edit = $("d-edit") as HTMLTextAreaElement;
+      edit.value = "unsaved add-project draft";
+      edit.dispatchEvent(new Event("input"));
+      $("panel-resize").dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 900 }));
+      window.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 900 }));
+      window.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 900 }));
+      await settle();
+      const width = $("panel").style.width;
+      const beforeSelected = selected();
+      const beforeShown = shown();
+      const beforeZoom = $("board").style.getPropertyValue("--board-zoom");
+      const boardWS = openBoardSocket();
+      inspectPayload = (url) => addable(url, "acme/guarded");
+      addPayload = () => ({ name: "acme/guarded", boards: ["build"] });
+      let prompts = 0;
+      dlg.showModal = () => {
+        prompts++;
+        dlg.returnValue = "";
+        dlg.onclose?.();
+      };
+      await clickPaletteAction("github", "add-project");
+      input().value = "acme/guarded";
+      await submitAdd();
+      expect(prompts).toBe(1);
+      expect(inspectRequests).toEqual(["https://github.com/acme/guarded"]);
+      expect(addRequests).toEqual(["https://github.com/acme/guarded"]);
+      expect(optionTexts()).toContain("acme/guarded · build");
+      expect(optionTexts()).toContain(`${PROJECT} · build`);
+      expect(sel().value).toBe(String(optionTexts().indexOf(`${PROJECT} · build`)));
+      expect(openBoardSocket()).toBe(boardWS);
+      expect(boardWS.closed).toBe(false);
+      expect(selected()).toEqual(beforeSelected);
+      expect(shown()).toEqual(beforeShown);
+      expect(edit.value).toBe("unsaved add-project draft");
+      expect($("panel").style.width).toBe(width);
+      expect($("board").style.getPropertyValue("--board-zoom")).toBe(beforeZoom);
+      expect(localStorage.getItem("board")).toBe(`${PROJECT}/build`);
+      expect(openDialog().open).toBe(false);
+    } finally {
+      if (hadOwn) dlg.showModal = original;
+      else delete dlg.showModal;
+      await cleanupEdit();
+      resetAdd();
+    }
+  });
+
+  test("add project blocks missing or invalid harness and missing main before registering", async () => {
+    await setup();
+    try {
+      await clickPaletteAction("add", "add-project");
+      input().value = "acme/blocked";
+      inspectPayload = (url) => ({ ...addable(url, "acme/blocked"), main: false, harness: "missing", registered: true });
+      await submitAdd();
+      expect(errorText()).toBe("This repository has no main branch. Push main and try again.");
+      expect($("add-project-error").hidden).toBe(false);
+      expect(input().disabled).toBe(false);
+      expect(cancel().disabled).toBe(false);
+      expect(cont().disabled).toBe(false);
+      expect(cont().textContent).toBe("Continue");
+      expect(document.activeElement).toBe(input());
+      expect(addRequests).toHaveLength(0);
+
+      inspectPayload = (url) => ({ ...addable(url, "acme/blocked"), harness: "missing" });
+      await submitAdd();
+      expect(errorText()).toBe(
+        "This repository is not an ai-harness project yet: add .ai-harness/harness.yaml on main.",
+      );
+      expect(addRequests).toHaveLength(0);
+
+      inspectPayload = (url) => ({
+        ...addable(url, "acme/blocked"),
+        harness: "invalid",
+        errors: ["harness.yaml: missing boards", "harness.yaml: bad column"],
+      });
+      await submitAdd();
+      expect(errorText()).toBe(
+        "This repository's harness.yaml is invalid: harness.yaml: missing boards; harness.yaml: bad column",
+      );
+      expect(inspectRequests).toHaveLength(3);
+      expect(addRequests).toHaveLength(0);
+      expect(openDialog().open).toBe(true);
+      cancel().click();
+      await settle();
+      expect(openDialog().open).toBe(false);
+    } finally {
+      resetAdd();
+    }
+  });
+
+  test("add project failure stays inline and allows retry", async () => {
+    await setup();
+    try {
+      await clickPaletteAction("add", "add-project");
+      input().value = "acme/retry";
+      inspectFailure = { status: 502, code: "git_failed", message: "git failed: fatal: repository not found" };
+      await submitAdd();
+      expect(errorText()).toBe("Could not reach the repository: fatal: repository not found");
+      expect(input().value).toBe("acme/retry");
+      expect(input().disabled).toBe(false);
+      expect(cont().textContent).toBe("Continue");
+      expect(addRequests).toHaveLength(0);
+      expect(openDialog().open).toBe(true);
+      expect(document.activeElement).toBe(input());
+
+      inspectFailure = null;
+      inspectPayload = (url) => addable(url, "acme/retry");
+      addFailure = { status: 422, code: "invalid_harness_config", message: "bad yaml" };
+      await submitAdd();
+      expect(errorText()).toBe(
+        "This repository's harness.yaml is invalid. Fix .ai-harness/harness.yaml on main and try again.",
+      );
+      expect(inspectRequests).toHaveLength(2);
+      expect(addRequests).toHaveLength(1);
+      expect(cont().textContent).toBe("Continue");
+      expect(openDialog().open).toBe(true);
+
+      addFailure = null;
+      addPayload = () => ({ name: "acme/retry", boards: ["build"] });
+      await submitAdd();
+      expect(inspectRequests).toHaveLength(3);
+      expect(addRequests).toHaveLength(2);
+      expect(openDialog().open).toBe(false);
+      expect(optionTexts()).toContain("acme/retry · build");
+      expect($("notice").hidden).toBe(true);
+    } finally {
+      resetAdd();
+    }
+  });
+
+  test("add project ignores stale responses after close and ignores Escape while pending", async () => {
+    await setup();
+    try {
+      let releaseInspect!: () => void;
+      inspectGate = new Promise<void>((resolve) => {
+        releaseInspect = resolve;
+      });
+      inspectPayload = (url) => ({ ...addable(url, "acme/escape"), main: false });
+      await clickPaletteAction("add", "add-project");
+      input().value = "acme/escape";
+      $("add-project-form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await settle();
+      expect(inspectRequests).toEqual(["https://github.com/acme/escape"]);
+      expect(input().disabled).toBe(true);
+      expect(cancel().disabled).toBe(true);
+      expect(cont().disabled).toBe(true);
+      expect(cont().textContent).toBe("Checking…");
+      const cancelEv = new Event("cancel", { cancelable: true });
+      openDialog().dispatchEvent(cancelEv);
+      expect(cancelEv.defaultPrevented).toBe(true);
+      expect(openDialog().open).toBe(true);
+      cancel().click();
+      await settle();
+      expect(openDialog().open).toBe(true);
+      $("add-project-form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await settle();
+      expect(inspectRequests).toHaveLength(1);
+      releaseInspect();
+      inspectGate = null;
+      await settle();
+      expect(errorText()).toBe("This repository has no main branch. Push main and try again.");
+      expect(openDialog().open).toBe(true);
+      cancel().click();
+      await settle();
+      expect(openDialog().open).toBe(false);
+
+      let releaseStaleInspect!: () => void;
+      inspectGate = new Promise<void>((resolve) => {
+        releaseStaleInspect = resolve;
+      });
+      inspectPayload = (url) => addable(url, "acme/stale");
+      const beforeOptions = optionTexts();
+      await clickPaletteAction("add", "add-project");
+      input().value = "acme/stale";
+      $("add-project-form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await settle();
+      expect(inspectRequests).toHaveLength(2);
+      openDialog().close();
+      await settle();
+      await clickPaletteAction("add", "add-project");
+      input().value = "acme/fresh";
+      releaseStaleInspect();
+      inspectGate = null;
+      await settle();
+      expect(inspectRequests).toHaveLength(2);
+      expect(addRequests).toHaveLength(0);
+      expect(openDialog().open).toBe(true);
+      expect(input().value).toBe("acme/fresh");
+      expect(input().disabled).toBe(false);
+      expect(cont().textContent).toBe("Continue");
+      expect($("add-project-error").hidden).toBe(true);
+      expect(optionTexts()).toEqual(beforeOptions);
+      cancel().click();
+      await settle();
+      expect(openDialog().open).toBe(false);
+
+      let releaseStaleAdd!: () => void;
+      inspectPayload = (url) => addable(url, "acme/staleadd");
+      addGate = new Promise<void>((resolve) => {
+        releaseStaleAdd = resolve;
+      });
+      addPayload = () => ({ name: "acme/staleadd", boards: ["build"] });
+      await clickPaletteAction("add", "add-project");
+      input().value = "acme/staleadd";
+      $("add-project-form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await settle();
+      expect(inspectRequests).toHaveLength(3);
+      expect(addRequests).toHaveLength(1);
+      expect(cont().textContent).toBe("Adding…");
+      openDialog().close();
+      await settle();
+      await clickPaletteAction("add", "add-project");
+      releaseStaleAdd();
+      addGate = null;
+      await settle();
+      expect(input().value).toBe("");
+      expect(input().disabled).toBe(false);
+      expect(openDialog().open).toBe(true);
+      expect(optionTexts()).not.toContain("acme/staleadd · build");
+      expect($("notice").hidden).toBe(true);
+      cancel().click();
+      await settle();
+    } finally {
+      resetAdd();
+    }
+  });
+
+  test("empty board state points to the command palette without a button", () => {
+    const host = document.createElement("div");
+    host.innerHTML = emptyBoardsHTML();
+    const p = host.querySelector(".empty")!;
+    expect(p.textContent).toBe("Nothing is served. Add a project from the command palette (⌘K).");
+    expect(host.querySelector("button")).toBeNull();
+    expect(host.querySelector("a")).toBeNull();
+    const css = readFileSync(new URL("../public/style.css", import.meta.url), "utf8");
+    expect(css).not.toMatch(/\.empty\s*\{[^}]*font-style\s*:\s*italic/);
   });
 });
 

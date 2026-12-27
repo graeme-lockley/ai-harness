@@ -17,6 +17,7 @@ const ACTIONS = [
   { id: "restart-harness", label: "Restart and rebuild harness", hint: "pull, build, restart" },
   { id: "reload-board", label: "Reload board definitions", hint: "pull and reload" },
   { id: "quick-open", label: "Quick open file", hint: "open" },
+  { id: "add-project", label: "Add project from GitHub", hint: "owner/repo or URL" },
   { id: "zoom-in", label: "Zoom in", hint: "board" },
   { id: "zoom-out", label: "Zoom out", hint: "board" },
   { id: "zoom-reset", label: "Reset zoom", hint: "board" },

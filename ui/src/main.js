@@ -16,13 +16,14 @@ import { defaultTemplate } from "./card";
 import { cardIndex, poolStep, seatModel, seatTarget } from "./seats";
 import { elapsedText, timedRun } from "./elapsed";
 import { cardProgressHTML, hoverRange, seatDetailHTML } from "./seathover";
-import { api, health, isStale, reloadProject, report as reportApi, restartSystem, saveCard, sessionAbort, sessionCompact, sessionModel, sessionNew, sessionReset, sessionSend, sessionStatus, wsURL } from "./api";
+import { addProject, api, health, inspectProject, isStale, reloadProject, report as reportApi, restartSystem, saveCard, sessionAbort, sessionCompact, sessionModel, sessionNew, sessionReset, sessionSend, sessionStatus, wsURL } from "./api";
 import { editView, guard, setAsk } from "./edits";
 import { confirmHTML, confirmSpec } from "./confirm";
 import { RESTART_POLL_MS, RESTART_TIMEOUT_MS, restartStep, restartView, startRestart } from "./restart";
 import { showNotice } from "./notice";
 import { actionTarget, paletteHTML, paletteItems } from "./palette";
 import { boardOptionsHTML, chooseReloadBoard, replaceProjectBoards } from "./reload";
+import { emptyBoardsHTML, inspectErrorText, inspectSummary, normalizeProjectInput, projectErrorText, projectInputError } from "./addproject";
 import { boardCards, moveColumn, moveFocus } from "./focus";
 import { keyAction, shortcutHTML } from "./keys";
 import { pickRun, runHeaderHTML, runPickerHTML, runState } from "./runs";
@@ -219,7 +220,7 @@ async function loadBoards() {
   const idx = Math.max(0, state.boards.findIndex((b) => `${b.project}/${b.board}` === saved));
   sel.value = String(idx);
   if (state.boards.length) selectBoard(state.boards[idx]);
-  else $("board-canvas").innerHTML = `<p class="empty">No boards served.</p>`;
+  else $("board-canvas").innerHTML = emptyBoardsHTML();
 }
 
 async function selectBoard({ project, board }) {
@@ -4421,6 +4422,144 @@ function openNewCardDialog() {
   dlg.showModal();
 }
 
+let addProjectBusy = false;
+let addProjectSeq = 0;
+
+function finishAddProjectPending() {
+  addProjectBusy = false;
+  $("add-project-url").disabled = false;
+  $("add-project-cancel").disabled = false;
+  const cont = $("add-project-continue");
+  cont.disabled = false;
+  cont.textContent = "Continue";
+}
+
+function resetAddProjectState() {
+  addProjectSeq++;
+  finishAddProjectPending();
+}
+
+function showAddProjectError(text) {
+  const el = $("add-project-error");
+  el.textContent = text || "";
+  el.hidden = !text;
+}
+
+function openAddProjectDialog() {
+  const dlg = $("dlg-add-project");
+  resetAddProjectState();
+  const input = $("add-project-url");
+  input.value = "";
+  showAddProjectError("");
+  dlg.returnValue = "";
+  dlg.showModal();
+  input.focus();
+}
+
+function closeAddProjectDialog() {
+  resetAddProjectState();
+  showAddProjectError("");
+  const dlg = $("dlg-add-project");
+  if (dlg.open) dlg.close();
+}
+
+async function mergeAddedProject(project) {
+  const name = project?.name;
+  if (!name) return;
+  const boards = Array.isArray(project.boards) ? project.boards : [];
+  const nextBoards = replaceProjectBoards(state.boards, name, boards);
+  state.boards = nextBoards;
+  const sel = $("board-select");
+  sel.innerHTML = boardOptionsHTML(nextBoards);
+  const currentIdx = nextBoards.findIndex((b) => b.project === state.project && b.board === state.board);
+  sel.value = currentIdx >= 0 ? String(currentIdx) : nextBoards.length ? "0" : "";
+  if (name === state.project && boards.includes(state.board)) {
+    closeColumnInfo();
+    closeCardProgress();
+    await snapshotAndStream();
+    return;
+  }
+  if (!boards.length) return;
+  const choice = { project: name, board: boards[0] };
+  if (!(await mayLeave())) return;
+  state.seatNav++;
+  await selectBoard(choice);
+}
+
+$("add-project-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (addProjectBusy) return;
+  const raw = $("add-project-url").value;
+  const inputError = projectInputError(raw);
+  if (inputError) {
+    showAddProjectError(inputError);
+    $("add-project-url").focus();
+    return;
+  }
+  const normalized = normalizeProjectInput(raw);
+  const seq = addProjectSeq;
+  addProjectBusy = true;
+  $("add-project-url").disabled = true;
+  $("add-project-cancel").disabled = true;
+  const cont = $("add-project-continue");
+  cont.disabled = true;
+  cont.textContent = "Checking…";
+  showAddProjectError("");
+  let inspect;
+  try {
+    inspect = await inspectProject(normalized);
+  } catch (err) {
+    if (seq !== addProjectSeq) return;
+    finishAddProjectPending();
+    showAddProjectError(inspectErrorText(err));
+    $("add-project-url").focus();
+    return;
+  }
+  if (seq !== addProjectSeq) return;
+  const blocked = inspectSummary(inspect);
+  if (blocked) {
+    finishAddProjectPending();
+    showAddProjectError(blocked);
+    $("add-project-url").focus();
+    return;
+  }
+  let project;
+  if (inspect.registered && inspect.project) {
+    project = inspect.project;
+  } else {
+    cont.textContent = "Adding…";
+    try {
+      project = await addProject(normalized);
+    } catch (err) {
+      if (seq !== addProjectSeq) return;
+      finishAddProjectPending();
+      showAddProjectError(projectErrorText(err));
+      $("add-project-url").focus();
+      return;
+    }
+    if (seq !== addProjectSeq) return;
+  }
+  closeAddProjectDialog();
+  await mergeAddedProject(project);
+});
+
+$("add-project-cancel").addEventListener("click", () => {
+  if (addProjectBusy) return;
+  closeAddProjectDialog();
+});
+
+$("dlg-add-project").addEventListener("cancel", (e) => {
+  if (addProjectBusy) {
+    e.preventDefault();
+    return;
+  }
+  resetAddProjectState();
+});
+
+$("dlg-add-project").addEventListener("close", () => {
+  resetAddProjectState();
+});
+
 $("board-select").addEventListener("change", async (e) => {
   state.seatNav++;
   if (!(await mayLeave())) {
@@ -4610,6 +4749,10 @@ async function choosePaletteItem(item) {
     case "quick-open":
       closePalette();
       await openQuickopen();
+      return;
+    case "add-project":
+      closePalette();
+      openAddProjectDialog();
       return;
     case "focus-chat":
       closePalette();

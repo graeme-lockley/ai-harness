@@ -48,6 +48,14 @@ export async function reloadProject(project, opts) {
   return api("POST", `/projects/refresh?project=${encodeURIComponent(project)}`, undefined, opts);
 }
 
+export async function inspectProject(url, opts) {
+  return api("POST", "/projects/inspect", { url }, opts);
+}
+
+export async function addProject(url, opts) {
+  return api("POST", "/projects", { url }, opts);
+}
+
 export async function sessionStatus(project, opts) {
   return api("GET", `/session?project=${encodeURIComponent(project)}`, undefined, opts);
 }
