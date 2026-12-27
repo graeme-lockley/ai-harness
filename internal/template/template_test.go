@@ -59,9 +59,29 @@ func TestParse_ThisRepo(t *testing.T) {
 		t.Error("this repo's story template must declare depends_on as an optional list")
 	}
 	text := tp.TextFields()
-	wantText := map[string]bool{"kind": true, "estimate": true, "pr_title": true, "depends_on": true}
+	wantText := map[string]bool{"kind": true, "estimate": true, "pr_title": true, "depends_on": true, "parent": true}
 	if !reflect.DeepEqual(text, wantText) {
 		t.Errorf("TextFields = %v, want %v", text, wantText)
+	}
+}
+
+func TestParse_ThisRepoIdea(t *testing.T) {
+	data, err := os.ReadFile("../../.ai-harness/templates/idea.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tp, errs := Parse("idea", data)
+	if len(errs) != 0 {
+		t.Fatalf("this repo's idea template: %v", errs)
+	}
+	var questions bool
+	for _, s := range tp.Sections {
+		if s.Heading == "Questions" && s.Kind == KindChecklist {
+			questions = true
+		}
+	}
+	if !questions {
+		t.Error("idea template Questions must be a checklist")
 	}
 }
 

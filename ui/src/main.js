@@ -12,6 +12,7 @@ import { columnInfoHTML, infoRect } from "./columninfo";
 import { appendTail, lastLogLine, taskGraph, taskProgress } from "./covers";
 import { drawerMeta, drawerTitle, evidenceHTML, nowStrip, planHTML, tailLines } from "./drawer";
 import { overlayRect, threadEdges, threadsSVG } from "./threads";
+import { defaultTemplate } from "./card";
 import { cardIndex, poolStep, seatModel, seatTarget } from "./seats";
 import { elapsedText, timedRun } from "./elapsed";
 import { cardProgressHTML, hoverRange, seatDetailHTML } from "./seathover";
@@ -4402,6 +4403,7 @@ function wireChat() {
 function openNewCardDialog() {
   const dlg = $("dlg-new");
   dlg.returnValue = "";
+  $("new-template").value = defaultTemplate(state.board);
   dlg.onclose = async () => {
     if (dlg.returnValue !== "ok") return;
     const body = { project: state.project, board: state.board, template: $("new-template").value.trim() || "story" };

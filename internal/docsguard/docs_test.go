@@ -837,6 +837,51 @@ func TestReleasePromptChecksDependencyChanges(t *testing.T) {
 	)
 }
 
+func TestIdeationBoardIsServedAndWorkable(t *testing.T) {
+	cfg, boards, err := board.LoadProject(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Integration != "branch" {
+		t.Errorf("integration = %q", cfg.Integration)
+	}
+	var sawIdeation, sawBuild bool
+	for _, ref := range cfg.Boards {
+		if ref.ID == "ideation" {
+			sawIdeation = true
+		}
+		if ref.ID == "build" {
+			sawBuild = true
+		}
+	}
+	if !sawIdeation || !sawBuild {
+		t.Fatalf("harness.yaml boards = %+v, want ideation and build", cfg.Boards)
+	}
+	var ideation board.Board
+	for _, loaded := range boards {
+		if loaded.Ref.ID != "ideation" {
+			continue
+		}
+		if !loaded.Valid() {
+			t.Fatalf("ideation board invalid: %v", loaded.Errors)
+		}
+		ideation = loaded.Board
+	}
+	if ideation.Entry != "capture" {
+		t.Fatalf("ideation entry = %q", ideation.Entry)
+	}
+	for _, col := range ideation.Columns {
+		if !col.Workable() {
+			t.Errorf("column %s is not workable", col.ID)
+		}
+	}
+	assertAbsent(t, ".ai-harness/prompts/shape.md", ".pi/skills", "SKILL.md")
+	assertAbsent(t, ".ai-harness/prompts/refine.md", ".pi/skills", "SKILL.md")
+	assertContains(t, ".ai-harness/prompts/shape.md", "do not spend a tool call reading skill files or AGENTS.md.")
+	assertContains(t, ".ai-harness/prompts/refine.md", "do not spend a tool call reading skill files or AGENTS.md.")
+	assertContains(t, ".pi/skills/ideation/SKILL.md", "Do not add a skill directory per column.")
+}
+
 func TestStoryTemplateSeparatesBuildsOnFromDependsOn(t *testing.T) {
 	const rel = ".ai-harness/templates/story.md"
 	assertContains(t, rel,

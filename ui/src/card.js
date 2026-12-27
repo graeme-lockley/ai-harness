@@ -1,6 +1,11 @@
 // Pure card-face vocabulary for the board. No DOM and no markup: `ui/src/html.js` composes
 // these descriptors into the five faces and the fact gems.
 
+// defaultTemplate is the New card template for a board: idea cards on ideation, story cards elsewhere.
+export function defaultTemplate(board) {
+  return board === "ideation" ? "idea" : "story";
+}
+
 // subOf takes a card's place on the board (`build/doing`, `draft`, `closed`, `stranded`) and
 // returns its sub-column, or `""` for a holding column with no sub-column.
 export function subOf(where) {

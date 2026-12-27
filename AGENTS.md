@@ -22,7 +22,9 @@ humans read the matching `SKILL.md`:
 | `conventional-commits` | Creating a commit |
 | `incremental-commits` | Walking the Task graph in the build column |
 | `harness-session` | Session agent work: board commands, card writing, maintenance, session etiquette |
+| `ideation` | Writing or judging an idea card, and how refine emits children onto the build board |
 
+The ideation board is `.ai-harness/boards/ideation.board.yaml`: capture → shape → release → refine.
 The delivery board is `.ai-harness/boards/build.board.yaml`: plan (reasoning) → human
 release → deps (wait for `depends_on` cards to be `closed`) → branch → build+QC (fast) →
 review (reasoning) → pr → land. Agents must not do a later column's job. Gates after build are exhaustive; the build prompt names the gate suites a build agent must not run.

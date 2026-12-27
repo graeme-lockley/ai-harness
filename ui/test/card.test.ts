@@ -1,7 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { face, factEntries, hostPath, shortBranch, subOf, truncate } from "../src/card";
+import { defaultTemplate, face, factEntries, hostPath, shortBranch, subOf, truncate } from "../src/card";
 
 describe("card face vocabulary", () => {
+  test("defaultTemplate picks idea on the ideation board", () => {
+    expect(defaultTemplate("ideation")).toBe("idea");
+    expect(defaultTemplate("build")).toBe("story");
+    expect(defaultTemplate("")).toBe("story");
+  });
+
   test("subOf reads the sub-column and leaves holding columns blank", () => {
     expect(subOf("build/doing")).toBe("doing");
     expect(subOf("review/ready")).toBe("ready");

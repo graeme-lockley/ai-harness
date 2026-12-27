@@ -6,11 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -121,6 +124,9 @@ func newFixture(t *testing.T) fixture {
 		".ai-harness/gates/rebase-onto-main.sh",
 		".ai-harness/gates/rebase-before-review.sh",
 		".ai-harness/gates/harness-env.sh",
+		".ai-harness/gates/questions-answered.sh",
+		".ai-harness/gates/children-ready.sh",
+		".ai-harness/gates/emit-children.sh",
 		"scripts/check-coverage.sh",
 	} {
 		src, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(rel)))
@@ -1104,6 +1110,170 @@ func TestRebaseBeforeReviewCleanDoesNotAbort(t *testing.T) {
 	}
 	if got := f.calls(t, "git"); len(got) != 0 {
 		t.Errorf("git calls = %v, want none", got)
+	}
+}
+
+func TestQuestionsAnsweredGate(t *testing.T) {
+	f := newFixture(t)
+	card := filepath.Join(f.root, "card.md")
+	write(t, card, "## Questions\n\n- [x] What changes?\n  Answer: The navigator uses the laid-out size.\n", 0o644)
+	stdout, stderr, exit := f.run(t, ".ai-harness/gates/questions-answered.sh", "HARNESS_CARD="+card)
+	if exit != 0 {
+		t.Fatalf("exit = %d, want 0; stdout:\n%s\nstderr:\n%s", exit, stdout, stderr)
+	}
+	write(t, card, "## Questions\n\n- [ ] What changes?\n  Answer:\n", 0o644)
+	_, stderr, exit = f.run(t, ".ai-harness/gates/questions-answered.sh", "HARNESS_CARD="+card)
+	if exit == 0 || !strings.Contains(stderr, "still unticked") || !strings.Contains(stderr, "Answer is empty") {
+		t.Fatalf("unanswered question: exit %d stderr %s", exit, stderr)
+	}
+}
+
+func TestChildrenReadyGate(t *testing.T) {
+	f := newFixture(t)
+	card := filepath.Join(f.root, "card.md")
+	write(t, card, `## Documents
+
+None.
+
+## Children
+
+### Size the navigator
+kind: defect
+docs: no
+depends_on: none
+scope: Use the laid-out board size.
+context: ui/src/navigator.js
+`, 0o644)
+	stdout, stderr, exit := f.run(t, ".ai-harness/gates/children-ready.sh", "HARNESS_CARD="+card)
+	if exit != 0 {
+		t.Fatalf("exit = %d, want 0; stdout:\n%s\nstderr:\n%s", exit, stdout, stderr)
+	}
+	write(t, card, `## Documents
+
+docs/ui-ux.md gains the navigator rule.
+
+## Children
+
+### Size the navigator
+kind: defect
+docs: no
+depends_on: none
+scope: Use the laid-out board size.
+context: ui/src/navigator.js
+`, 0o644)
+	_, stderr, exit = f.run(t, ".ai-harness/gates/children-ready.sh", "HARNESS_CARD="+card)
+	if exit == 0 || !strings.Contains(stderr, "exactly one child must have docs: yes") {
+		t.Fatalf("missing docs child: exit %d stderr %s", exit, stderr)
+	}
+}
+
+func TestEmitChildrenCreatesAndReuses(t *testing.T) {
+	f := newFixture(t)
+	const parent = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+	type stored struct {
+		id, title, column string
+		fields            map[string]any
+		revision          int
+	}
+	var mu sync.Mutex
+	cards := map[string]*stored{}
+	posts := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		writeJSON := func(v any) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(v)
+		}
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/boards":
+			draft := []map[string]string{}
+			plan := []map[string]string{}
+			for _, c := range cards {
+				ref := map[string]string{"id": c.id}
+				if c.column == "draft" {
+					draft = append(draft, ref)
+				} else {
+					plan = append(plan, ref)
+				}
+			}
+			writeJSON(map[string]any{
+				"projects": []any{
+					map[string]any{
+						"name": "acme/tools",
+						"boards": []any{
+							map[string]any{
+								"id": "ideation",
+								"columns": []any{
+									map[string]any{"ready": []map[string]string{{"id": parent}}},
+								},
+							},
+							map[string]any{
+								"id":    "build",
+								"draft": draft,
+								"columns": []any{
+									map[string]any{"ready": plan},
+								},
+							},
+						},
+					},
+				},
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/cards":
+			var req struct{ Content string }
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Errorf("decode new card: %v", err)
+			}
+			posts++
+			id := fmt.Sprintf("11111111-2222-3333-4444-%012d", posts)
+			title := "Size the navigator"
+			cards[id] = &stored{id: id, title: title, column: "draft", revision: 1, fields: map[string]any{"parent": parent}}
+			writeJSON(map[string]any{"id": id, "title": title, "revision": 1, "fields": cards[id].fields, "position": map[string]string{"column": "draft"}})
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/cards/"):
+			id := strings.TrimPrefix(r.URL.Path, "/cards/")
+			c := cards[id]
+			if c == nil {
+				http.NotFound(w, r)
+				return
+			}
+			writeJSON(map[string]any{"id": c.id, "title": c.title, "revision": c.revision, "fields": c.fields, "position": map[string]string{"column": c.column}})
+		case r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/content"):
+			id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/cards/"), "/content")
+			c := cards[id]
+			c.revision++
+			writeJSON(map[string]any{"id": c.id, "title": c.title, "revision": c.revision, "fields": c.fields, "position": map[string]string{"column": c.column}})
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/submit"):
+			id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/cards/"), "/submit")
+			c := cards[id]
+			c.column = "plan"
+			writeJSON(map[string]any{"id": c.id, "title": c.title, "revision": c.revision, "fields": c.fields, "position": map[string]string{"column": "plan"}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	card := filepath.Join(f.root, "card.md")
+	out := filepath.Join(f.root, "output.json")
+	write(t, card, "---\nid: "+parent+"\n---\n\n## Children\n\n### Size the navigator\nkind: defect\ndocs: no\ndepends_on: none\nscope: Use the laid-out board size.\ncontext: ui/src/navigator.js\n", 0o644)
+	addr := strings.TrimPrefix(srv.URL, "http://")
+	stdout, stderr, exit := f.run(t, ".ai-harness/gates/emit-children.sh", "HARNESS_CARD="+card, "HARNESS_OUTPUT="+out, "HARNESS_ADDR="+addr)
+	if exit != 0 {
+		t.Fatalf("first emit exit = %d; stdout:\n%s\nstderr:\n%s", exit, stdout, stderr)
+	}
+	raw, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"emitted"`) {
+		t.Fatalf("output missing emitted: %s", raw)
+	}
+	stdout, stderr, exit = f.run(t, ".ai-harness/gates/emit-children.sh", "HARNESS_CARD="+card, "HARNESS_OUTPUT="+out, "HARNESS_ADDR="+addr)
+	if exit != 0 {
+		t.Fatalf("retry emit exit = %d; stdout:\n%s\nstderr:\n%s", exit, stdout, stderr)
+	}
+	if posts != 1 {
+		t.Fatalf("posts = %d, want 1", posts)
 	}
 }
 

@@ -1,0 +1,107 @@
+# Ideation board: capture → shape → release → refine → closed.
+# Refine publishes by creating the accepted children on the build board's plan column.
+id: ideation
+version: 1
+entry: capture
+
+columns:
+  - id: capture
+    description: "A human captures the idea: intent, scope, and the questions that must be answered."
+    wip: unlimited
+    action:
+      type: human
+      description: "A person writes Intent, Scope and Questions, then passes the card."
+      prompt: >-
+        Read .ai-harness/prompts/capture.md in the project (this column has no
+        workspace). Pass only when Intent, Scope and Questions are filled. A
+        question needs a name, not an answer.
+    gates:
+      - id: captured
+        type: card
+        description: "The idea names its kind and has Intent, Scope and Questions."
+        require:
+          fields: [kind]
+          sections: [Intent, Scope, Questions]
+    publish:
+      type: keep
+      description: "Keep: the card moves to `published` and nothing is landed."
+
+  - id: shape
+    description: "Shape the idea: answer every question and propose decisions, documents and children."
+    wip: unlimited
+    action:
+      type: agent
+      description: "The shaping agent answers the questions and fills Decisions, Documents and Children."
+      prompt: .ai-harness/prompts/shape.md
+      budget: 45m
+      escalation:
+        - { attempts: 1, model: fast, description: "Try the fast model first." }
+        - { attempts: 1, model: reasoning, description: "Escalate to the reasoning model when the fast model fails." }
+    gates:
+      - id: shaped
+        type: card
+        description: "Decisions, Documents and Children are present, and every question is ticked."
+        require:
+          sections: [Decisions, Documents, Children]
+          checklists: [Questions]
+      - id: questions-answered
+        type: command
+        description: "Every question has a written answer. Sufficiency is not judged here."
+        run: bash .ai-harness/gates/questions-answered.sh
+        timeout: 30s
+    publish:
+      type: keep
+      description: "Keep: the card moves to `published` and nothing is landed."
+
+  - id: release
+    description: "A human accepts the shaped idea."
+    wip: 10
+    action:
+      type: human
+      description: "A person accepts the shaped idea or sends it back to shape."
+      prompt: >-
+        Read .ai-harness/prompts/idea-release.md in the project (this column has
+        no workspace). Judge the shaped idea. Do not reopen whether an answer is
+        sufficient. Fail sends the card back to shape.
+    rework: { column: shape, limit: 2 }
+    publish:
+      type: keep
+      description: "Keep: the card moves to `published` and nothing is landed."
+
+  - id: refine
+    description: "Write the exact child set, have a human accept it, then emit the children onto the build board."
+    wip: unlimited
+    action:
+      type: agent
+      description: "The refining agent writes the exact children the build board will receive."
+      prompt: .ai-harness/prompts/refine.md
+      budget: 45m
+      attempts: 2
+      escalation:
+        - { attempts: 1, model: fast, description: "Try the fast model first." }
+        - { attempts: 1, model: reasoning, description: "Escalate to the reasoning model when the fast model fails." }
+    gates:
+      - id: children
+        type: card
+        description: "Children is present."
+        require:
+          sections: [Children]
+      - id: children-ready
+        type: command
+        description: "Each child is a story card the emit step can create, and a document change has one docs child the others depend on."
+        run: bash .ai-harness/gates/children-ready.sh
+        timeout: 30s
+      - id: accept-children
+        type: human
+        description: "A person accepts the child set or rejects it so refine can rewrite it."
+        prompt: >-
+          Read the Children section. Pass only if this is the set you want on
+          the build board: each child has a title, kind, scope and context, and
+          a document change has one docs child that the other children depend
+          on. Fail with what to change. Sufficiency of the earlier answers is
+          not reopened here.
+    publish:
+      type: command
+      description: "Create each accepted child on the build board, submit it to plan, and record the child ids."
+      run: bash .ai-harness/gates/emit-children.sh
+      timeout: 2m

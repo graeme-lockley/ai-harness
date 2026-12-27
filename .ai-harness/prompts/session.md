@@ -18,6 +18,8 @@ fit what this board shows, ask rather than switching projects.
 
 When writing cards, follow `.ai-harness/templates/story.md` and the `harness-planning` skill:
 card ids in frontmatter, `depends_on` card ids only, and `priority: high` sparingly.
+An idea card uses `--board ideation --template idea` and `.ai-harness/templates/idea.md`.
+The ideation board is capture, shape, release, refine. Do not create its delivery children by hand; refine publish emits them.
 
 ## Maintenance
 - Stuck card: read `waiting_on`, last run, and run logs (`harness logs <slot|card>`).

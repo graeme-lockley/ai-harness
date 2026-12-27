@@ -1,3 +1,4 @@
 integration: branch
 boards:
+  - { id: ideation, priority: 2 }
   - { id: build, priority: 1 }

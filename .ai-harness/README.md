@@ -4,9 +4,11 @@ This tree is the **definition clock** for dogfooding the harness against itself.
 
 | Path | Role |
 |---|---|
-| `harness.yaml` | Project binding: `integration: branch`, board `build` |
+| `harness.yaml` | Project binding: `integration: branch`, boards `ideation` and `build` |
+| `boards/ideation.board.yaml` | Ideation path (capture → shape → release → refine) |
 | `boards/build.board.yaml` | Delivery path (plan → release → deps → branch → … → land) |
-| `templates/story.md` | Card shape (kind, estimate, plan/build/review sections) |
+| `templates/idea.md` | Idea card shape (Intent, Scope, Questions, Decisions, Documents, Children) |
+| `templates/story.md` | Delivery card shape (kind, estimate, plan/build/review sections) |
 | `prompts/` | Agent and human instructions per column |
 | `gates/` | Deterministic command gates (and `create-branch.sh`) |
 
@@ -16,6 +18,19 @@ must be mapped in `$SYSTEM_HOME/server.yaml` (this host: `litellm/reasoning`, `l
 The project session is the operator's interactive Pi in `workspaces/<project>/session/`,
 and its prompt lives at `.ai-harness/prompts/session.md` with the longer how-to in
 `.pi/skills/harness-session/`.
+
+## Ideation path
+
+Entry is `capture`. An idea card uses template `idea`. Chat stays the conversation; the card is the record.
+
+| Column | Who | What | After |
+|---|---|---|---|
+| `capture` | **human** | Intent, Scope, and named Questions. Answers are not required yet (`prompts/capture.md`) | `captured` gate |
+| `shape` | agent | Answer every question; fill Decisions, Documents, Children | `shaped`, `questions-answered` |
+| `release` | **human** | Accept the shaped idea. Do not reopen whether an answer is sufficient (`prompts/idea-release.md`) | rework `release → shape` |
+| `refine` | agent, then **human** | Exact children; a human accepts the set | `children`, `children-ready`, `accept-children`; publish creates the children on `build` `plan` |
+
+The questions gate checks that each answer is present. It does not judge sufficiency. When Documents is not `None.`, refine writes one docs child and the other children depend on it. Publish records the child ids in `facts.emitted` and the idea card then closes.
 
 ## Delivery path
 
@@ -46,9 +61,10 @@ non-deterministic quality step is the **review agent** (`llm` gates are not impl
 
 Cards live only in the harness store (`$SYSTEM_HOME/store`); there are no card files in this
 tree. Create them in the web UI (`./scripts/start.sh`, **New card**) or with the CLI, then
-submit to `plan`:
+submit. On the ideation board the template is `idea`; on the build board it is `story`.
 
 ```sh
+./bin/harness card new --board ideation --template idea --from <file>.md
 ./bin/harness card new --board build --template story --from <file>.md   # honours the file's id
 ./bin/harness card submit <id>
 ```

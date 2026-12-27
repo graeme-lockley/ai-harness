@@ -49,6 +49,7 @@ Cards are created from templates and submitted to the board:
 ```sh
 harness card new --board build --template story
 harness card new --board build --template story --from draft.md --submit
+harness card new --board ideation --template idea
 harness card show <card>
 harness card show <card> --json
 harness card edit <card> --from update.md
@@ -85,7 +86,7 @@ harness branch rebase --branch <branch>
 
 When creating or refining cards for this repository:
 
-1. **Template & shape**: Use `.ai-harness/templates/story.md`. Ensure all standard sections (Scope, Context, Solution, Approach, Task graph, Tasks, Acceptance, Risks) are complete and non-empty.
+1. **Template & shape**: Delivery cards use `.ai-harness/templates/story.md`. Ensure all standard sections (Scope, Context, Solution, Approach, Task graph, Tasks, Acceptance, Risks) are complete and non-empty. Idea cards use `.ai-harness/templates/idea.md` and `.pi/skills/ideation/SKILL.md`.
 2. **Planning skill**: Follow `.pi/skills/harness-planning/SKILL.md` strictly.
 3. **Dependencies**: `depends_on` must contain card ids or unique prefixes only — never commit SHAs, branch names, PR numbers, or issue numbers.
 4. **Priority**: Use `priority: high` sparingly; default is `normal`.
