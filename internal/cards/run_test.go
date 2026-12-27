@@ -117,7 +117,7 @@ func TestPositions_Enriched(t *testing.T) {
 	}
 	want := Ref{ID: id, Title: "Fix it", Priority: "high", Running: "action", Facts: map[string]any{"pr": "7"},
 		LastRun: &RefRun{ID: job.RunID, Column: "check", Step: "action", Kind: "action", Attempt: 1,
-			StartedAt: "2026-12-20T09:00:00Z"}}
+			StartedAt: "2026-12-20T09:00:00Z"}, Children: []Family{}}
 	if got := ref(); !reflect.DeepEqual(got, want) {
 		t.Errorf("running = %+v", got)
 	}

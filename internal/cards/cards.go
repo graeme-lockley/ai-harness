@@ -133,6 +133,20 @@ type Card struct {
 	// TemplateViews is the card's resolved template views; nil when the template is unknown,
 	// invalid, viewless or no longer served.
 	TemplateViews []template.View
+	// Parent is the structural parent summary, nil when the card has none.
+	Parent *Family
+	// Children are summaries of cards whose parent is this card; non-nil, ordered by
+	// created_at then id.
+	Children []Family
+}
+
+// Family is a compact relative of a card: enough to show and follow a parent or child link.
+type Family struct {
+	ID        string
+	Title     string
+	Board     string
+	Column    string
+	SubColumn string
 }
 
 // Run is a record of one command step run for a card.
@@ -185,6 +199,10 @@ type Ref struct {
 	DependsOn []string
 	WaitingOn []string
 	LastRun   *RefRun
+	// Parent is the structural parent summary, nil when the card has none.
+	Parent *Family
+	// Children are summarized children; non-nil, ordered by created_at then id.
+	Children []Family
 }
 
 // Positions lists cards by position, each list in rank order.
@@ -649,7 +667,9 @@ func (s *Service) Get(ctx context.Context, ref string) (Card, error) {
 	if c.LastRun, err = s.lastRun(ctx, c.ID); err != nil {
 		return Card{}, err
 	}
-	s.decorate(ctx, &c)
+	if err := s.decorateCard(ctx, &c); err != nil {
+		return Card{}, err
+	}
 	return c, nil
 }
 
@@ -732,10 +752,16 @@ func (s *Service) Positions(ctx context.Context, projectID, boardID string) (Pos
 			SubColumn: c.Position.SubColumn, DependsOn: r.DependsOn})
 		items = append(items, item{pos: c.Position, ref: r})
 	}
+	rows.Close()
+	idx, err := loadFamily(ctx, s.store.DB(), projectID)
+	if err != nil {
+		return nil, err
+	}
 	states := depends.Resolve(all)
 	out := Positions{}
 	for _, it := range items {
 		it.ref.WaitingOn = states[it.ref.ID].WaitingOn
+		it.ref.Parent, it.ref.Children = idx.attach(it.ref.ID)
 		out[it.pos] = append(out[it.pos], it.ref)
 	}
 	return out, rows.Err()
@@ -752,10 +778,65 @@ func (s *Service) draft(ctx context.Context, ref string) (Card, error) {
 	return c, nil
 }
 
+// familyIndex is one project's cards indexed for derived family summaries.
+type familyIndex struct {
+	byID     map[string]Family
+	parentOf map[string]string
+	children map[string][]Family
+}
+
+// loadFamily reads one project's cards in created_at, id order and indexes their parent links.
+func loadFamily(ctx context.Context, db *sql.DB, projectID string) (idx familyIndex, err error) {
+	rows, err := db.QueryContext(ctx,
+		`SELECT id, title, board, column_id, COALESCE(sub_column, ''), COALESCE(parent_id, '')
+		 FROM cards WHERE project_id = ? ORDER BY created_at, id`, projectID)
+	if err != nil {
+		return familyIndex{}, err
+	}
+	defer rows.Close()
+	idx = familyIndex{byID: map[string]Family{}, parentOf: map[string]string{}, children: map[string][]Family{}}
+	for rows.Next() {
+		var f Family
+		var parentID string
+		if err := rows.Scan(&f.ID, &f.Title, &f.Board, &f.Column, &f.SubColumn, &parentID); err != nil {
+			return familyIndex{}, err
+		}
+		idx.byID[f.ID] = f
+		if parentID != "" {
+			idx.parentOf[f.ID] = parentID
+			idx.children[parentID] = append(idx.children[parentID], f)
+		}
+	}
+	return idx, rows.Err()
+}
+
+// attach returns id's parent summary (nil when unset or unknown) and a non-nil copy of its
+// children in created_at, id order.
+func (idx familyIndex) attach(id string) (*Family, []Family) {
+	var parent *Family
+	if pid := idx.parentOf[id]; pid != "" {
+		if f, ok := idx.byID[pid]; ok {
+			p := f
+			parent = &p
+		}
+	}
+	src := idx.children[id]
+	children := make([]Family, len(src))
+	copy(children, src)
+	return parent, children
+}
+
 // decorate fills what is derived from the board: the rendered file, listing the template's
 // fields first, and the step a card in doing waits on. Neither is known once the board is no
-// longer served, so the file then lists fields alphabetically.
+// longer served, so the file then lists fields alphabetically. A family read failure leaves the
+// family summaries empty, like the dependency read.
 func (s *Service) decorate(ctx context.Context, c *Card) {
+	_ = s.decorateCard(ctx, c)
+}
+
+// decorateCard is decorate, returning a family read error. Get propagates it; other callers
+// ignore it through decorate.
+func (s *Service) decorateCard(ctx context.Context, c *Card) error {
 	var order []string
 	c.TemplateViews = nil
 	if d, err := s.defs.Lookup(ctx, c.ProjectID, c.Board); err == nil {
@@ -764,8 +845,16 @@ func (s *Service) decorate(ctx context.Context, c *Card) {
 		c.TemplateViews = tmpl.Views()
 		c.Awaiting = awaiting(d.Board.Board, *c)
 	}
+	var familyErr error
+	if idx, err := loadFamily(ctx, s.store.DB(), c.ProjectID); err != nil {
+		c.Parent, c.Children = nil, []Family{}
+		familyErr = err
+	} else {
+		c.Parent, c.Children = idx.attach(c.ID)
+	}
 	c.WaitingOn = s.waitingOn(ctx, *c)
 	c.File = string(cardfile.Render(c.Card, order))
+	return familyErr
 }
 
 // waitingOn resolves c's dependencies against every card on its board, including holding

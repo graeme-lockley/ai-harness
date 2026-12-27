@@ -242,7 +242,7 @@ func TestNew_Submit(t *testing.T) {
 	if seq, err := f.svc.Seq(ctx); err != nil || seq != 2 {
 		t.Errorf("seq = %d %v", seq, err)
 	}
-	want := []Ref{{ID: a.ID, Priority: "normal", Facts: map[string]any{}}, {ID: b.ID, Priority: "normal", Facts: map[string]any{}}}
+	want := []Ref{{ID: a.ID, Priority: "normal", Facts: map[string]any{}, Children: []Family{}}, {ID: b.ID, Priority: "normal", Facts: map[string]any{}, Children: []Family{}}}
 	if !reflect.DeepEqual(pos[Position{"intake", Ready}], want) {
 		t.Errorf("positions = %v", pos)
 	}
