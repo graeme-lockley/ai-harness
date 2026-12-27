@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/graeme-lockley/ai-harness/api"
 	"github.com/graeme-lockley/ai-harness/internal/httpserver"
@@ -484,6 +485,133 @@ func TestHTTPServerSetupApplyAndFinish(t *testing.T) {
 					t.Fatalf("credentials echoed: %s", rec.Body.String())
 				}
 			})
+		}
+	})
+}
+
+func TestSetupSession_ExposesActivity(t *testing.T) {
+	started := time.Date(2026, 1, 2, 4, 4, 5, 0, time.FixedZone("plus1", 3600))
+	last := time.Date(2026, 1, 2, 4, 4, 9, 0, time.FixedZone("plus1", 3600))
+	entryAt := time.Date(2026, 1, 2, 4, 4, 7, 0, time.FixedZone("plus1", 3600))
+	activityText := "tool read: <script>alert(\"x\")</script> & more"
+	running := onboarding.Session{
+		ID: "s1", Project: "acme/tools", URL: "https://github.com/acme/tools", State: onboarding.StateRunning,
+		Phase: onboarding.PhaseProposing, StartedAt: started, LastActivityAt: last,
+		Activity: []onboarding.ActivityEntry{{At: entryAt, Text: activityText}},
+	}
+	f := &fakeOnboarder{
+		startSes: running,
+		getOK:    true,
+		getSes:   running,
+	}
+	srv := newSetupServer(f, nil)
+
+	checkRunning := func(t *testing.T, rec *httptest.ResponseRecorder) {
+		t.Helper()
+		if rec.Code != http.StatusAccepted && rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+		}
+		var raw map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+			t.Fatalf("body = %s", rec.Body.String())
+		}
+		for _, key := range []string{"started_at", "last_activity_at", "phase", "activity"} {
+			if _, ok := raw[key]; !ok {
+				t.Fatalf("missing key %q in %s", key, rec.Body.String())
+			}
+		}
+		if raw["phase"] != "proposing" {
+			t.Fatalf("phase = %v", raw["phase"])
+		}
+		for _, key := range []string{"started_at", "last_activity_at"} {
+			rawTime, ok := raw[key].(string)
+			if !ok {
+				t.Fatalf("%s = %T, want string", key, raw[key])
+			}
+			parsed, err := time.Parse(time.RFC3339Nano, rawTime)
+			if err != nil {
+				t.Fatalf("%s = %q: %v", key, rawTime, err)
+			}
+			if parsed.Location() != time.UTC || !strings.HasSuffix(rawTime, "Z") {
+				t.Fatalf("%s = %q, want UTC RFC3339", key, rawTime)
+			}
+		}
+		if raw["started_at"] != "2026-01-02T03:04:05Z" || raw["last_activity_at"] != "2026-01-02T03:04:09Z" {
+			t.Fatalf("timestamps = %v / %v", raw["started_at"], raw["last_activity_at"])
+		}
+		items, ok := raw["activity"].([]any)
+		if !ok || len(items) != 1 {
+			t.Fatalf("activity = %v", raw["activity"])
+		}
+		item, ok := items[0].(map[string]any)
+		if !ok {
+			t.Fatalf("activity entry = %v", items[0])
+		}
+		if len(item) != 2 || item["at"] != "2026-01-02T03:04:07Z" || item["text"] != activityText {
+			t.Fatalf("activity entry = %v", item)
+		}
+		if strings.Contains(rec.Body.String(), "<script>") || !strings.Contains(rec.Body.String(), `\u003c`) {
+			t.Fatalf("activity text was not JSON HTML escaped: %s", rec.Body.String())
+		}
+		var got api.SetupSession
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatalf("body = %s", rec.Body.String())
+		}
+		if got.Phase != api.SetupPhaseProposing || len(got.Activity) != 1 || got.Activity[0].Text != activityText ||
+			!got.StartedAt.Equal(started) || !got.LastActivityAt.Equal(last) || !got.Activity[0].At.Equal(entryAt) {
+			t.Fatalf("session = %+v", got)
+		}
+	}
+
+	t.Run("running POST and GET expose activity", func(t *testing.T) {
+		checkRunning(t, post(t, srv, "/projects/setup", `{"url":"https://github.com/acme/tools"}`))
+		checkRunning(t, get(t, srv, "/projects/setup/s1"))
+	})
+
+	for _, tc := range []struct {
+		name string
+		ses  onboarding.Session
+	}{
+		{"ready omits phase and uses empty activity array", onboarding.Session{
+			ID: "s2", Project: "acme/tools", URL: "https://github.com/acme/tools", State: onboarding.StateReady,
+			StartedAt: started, LastActivityAt: last,
+		}},
+		{"failed omits phase and uses empty activity array", onboarding.Session{
+			ID: "s3", Project: "acme/tools", URL: "https://github.com/acme/tools", State: onboarding.StateFailed,
+			Error: onboarding.ReasonAgentFailed, StartedAt: started, LastActivityAt: last,
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeOnboarder{getOK: true, getSes: tc.ses}
+			rec := get(t, newSetupServer(f, nil), "/projects/setup/"+tc.ses.ID)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+			}
+			var raw map[string]any
+			if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+				t.Fatalf("body = %s", rec.Body.String())
+			}
+			if _, ok := raw["phase"]; ok {
+				t.Fatalf("terminal session included phase: %s", rec.Body.String())
+			}
+			activity, ok := raw["activity"].([]any)
+			if !ok || len(activity) != 0 {
+				t.Fatalf("activity = %#v, want empty array", raw["activity"])
+			}
+			if !strings.Contains(rec.Body.String(), `"activity": []`) {
+				t.Fatalf("activity did not encode as []: %s", rec.Body.String())
+			}
+		})
+	}
+
+	t.Run("unknown session still 404", func(t *testing.T) {
+		rec := get(t, newSetupServer(&fakeOnboarder{}, nil), "/projects/setup/missing")
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+		}
+		var e api.Error
+		if err := json.Unmarshal(rec.Body.Bytes(), &e); err != nil || e.Error.Code != "unknown_setup" {
+			t.Fatalf("body = %s", rec.Body.String())
 		}
 	})
 }

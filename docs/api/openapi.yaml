@@ -3326,9 +3326,27 @@ components:
           type: string
           description: Optional format command override
 
+    SetupActivityEntry:
+      type: object
+      required: [at, text]
+      properties:
+        at:
+          type: string
+          format: date-time
+          description: When this activity line was observed, RFC3339 UTC
+        text:
+          type: string
+          maxLength: 160
+          description: Safe single-line activity text, clipped to at most 160 runes
+
+    SetupPhase:
+      type: string
+      enum: [preparing, proposing, validating]
+      description: Current setup phase while the setup session is running
+
     SetupSession:
       type: object
-      required: [id, project, url, state]
+      required: [id, project, url, state, started_at, last_activity_at, activity]
       properties:
         id:
           type: string
@@ -3360,6 +3378,23 @@ components:
         compare_url:
           type: string
           description: Canonical GitHub compare URL from main to the setup branch, present when applied
+        started_at:
+          type: string
+          format: date-time
+          description: When the setup session started, RFC3339 UTC
+        last_activity_at:
+          type: string
+          format: date-time
+          description: When the most recent activity entry or phase note was recorded, RFC3339 UTC
+        phase:
+          $ref: "#/components/schemas/SetupPhase"
+          description: Current setup phase, present only while running
+        activity:
+          type: array
+          maxItems: 20
+          items:
+            $ref: "#/components/schemas/SetupActivityEntry"
+          description: Bounded oldest-first recent setup activity and phase notes
 
     SetupApplyResult:
       type: object

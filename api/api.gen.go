@@ -610,6 +610,27 @@ func (e SetupCommandName) Valid() bool {
 	}
 }
 
+// Defines values for SetupPhase.
+const (
+	SetupPhasePreparing  SetupPhase = "preparing"
+	SetupPhaseProposing  SetupPhase = "proposing"
+	SetupPhaseValidating SetupPhase = "validating"
+)
+
+// Valid indicates whether the value is a known member of the SetupPhase enum.
+func (e SetupPhase) Valid() bool {
+	switch e {
+	case SetupPhasePreparing:
+		return true
+	case SetupPhaseProposing:
+		return true
+	case SetupPhaseValidating:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SetupPreferencesIntegration.
 const (
 	SetupPreferencesIntegrationBranch SetupPreferencesIntegration = "branch"
@@ -1930,6 +1951,15 @@ type SessionTreeEntry struct {
 // SessionTreeEntryKind defines model for SessionTreeEntry.Kind.
 type SessionTreeEntryKind string
 
+// SetupActivityEntry defines model for SetupActivityEntry.
+type SetupActivityEntry struct {
+	// At When this activity line was observed, RFC3339 UTC
+	At time.Time `json:"at"`
+
+	// Text Safe single-line activity text, clipped to at most 160 runes
+	Text string `json:"text"`
+}
+
 // SetupApplyResult defines model for SetupApplyResult.
 type SetupApplyResult struct {
 	// Branch Published setup branch name
@@ -1981,6 +2011,9 @@ type SetupFile struct {
 	Path string `json:"path"`
 }
 
+// SetupPhase Current setup phase while the setup session is running
+type SetupPhase string
+
 // SetupPreferences defines model for SetupPreferences.
 type SetupPreferences struct {
 	// Board Board id to propose; defaults to build
@@ -2012,6 +2045,9 @@ type SetupProposal struct {
 
 // SetupSession defines model for SetupSession.
 type SetupSession struct {
+	// Activity Bounded oldest-first recent setup activity and phase notes
+	Activity []SetupActivityEntry `json:"activity"`
+
 	// Branch Published setup branch name, present when applied
 	Branch string `json:"branch,omitempty"`
 
@@ -2027,9 +2063,18 @@ type SetupSession struct {
 	// Id Setup session id
 	Id string `json:"id"`
 
+	// LastActivityAt When the most recent activity entry or phase note was recorded, RFC3339 UTC
+	LastActivityAt time.Time `json:"last_activity_at"`
+
+	// Phase Current setup phase while the setup session is running
+	Phase SetupPhase `json:"phase,omitempty"`
+
 	// Project GitHub owner/repo
 	Project  string         `json:"project"`
 	Proposal *SetupProposal `json:"proposal,omitempty"`
+
+	// StartedAt When the setup session started, RFC3339 UTC
+	StartedAt time.Time `json:"started_at"`
 
 	// State Setup session state
 	State SetupSessionState `json:"state"`

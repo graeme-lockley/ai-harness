@@ -436,6 +436,14 @@ func toAPISetupSession(s onboarding.Session) api.SetupSession {
 	out := api.SetupSession{
 		Id: s.ID, Project: s.Project, Url: s.URL, State: api.SetupSessionState(s.State), Error: s.Error,
 		Branch: s.Branch, Commit: s.Commit, CompareUrl: s.CompareURL,
+		StartedAt: s.StartedAt.UTC(), LastActivityAt: s.LastActivityAt.UTC(),
+		Activity: make([]api.SetupActivityEntry, 0, len(s.Activity)),
+	}
+	if s.Phase != "" {
+		out.Phase = api.SetupPhase(s.Phase)
+	}
+	for _, e := range s.Activity {
+		out.Activity = append(out.Activity, api.SetupActivityEntry{At: e.At.UTC(), Text: e.Text})
 	}
 	if s.Proposal != nil {
 		p := &api.SetupProposal{
