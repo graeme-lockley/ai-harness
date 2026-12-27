@@ -1552,7 +1552,11 @@ session({ model, workspace, session_dir }) → stream of events; further prompt 
 harness server --repos <github-url>,... --agents N # planned: start the server
 harness health                                     # liveness and runtime detail
 harness agents set <N>                             # pool size; lowering burns down (no kill)
-harness status                                     # boards, columns, full/failed/waiting
+harness status                                     # boards, columns, full/failed/waiting, frozen marker
+harness board freeze <board> [--project owner/repo]  # freeze one served board
+harness board freeze --all                         # freeze every currently served board
+harness board resume <board> [--project owner/repo]  # resume one served board
+harness board resume --all                         # resume every currently served board
 harness agents                                     # running agents and the card each holds
 harness logs <slot|card> -f                        # tail a run log
 harness logs --run <id> -f                         # tail one run's log by id

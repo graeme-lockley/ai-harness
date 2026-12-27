@@ -58,6 +58,13 @@ check runs inside a command step without the server: it reads $HARNESS_REQUIREME
 card at $HARNESS_CARD or --file, prints ok or what the column's card gates find unmet, and
 exits 0 when all are met, else 1)`,
 	"health": "Usage: harness health [--addr host:port]",
+	"board": `Usage: harness board freeze <board> [--project owner/repo] [--addr host:port]
+       harness board freeze --all [--addr host:port]
+       harness board resume <board> [--project owner/repo] [--addr host:port]
+       harness board resume --all [--addr host:port]
+(records a board's server-owned freeze state; --all targets every currently served board and cannot
+be combined with a board or --project, and --project disambiguates a board served by more than one
+project; does not stop runs)`,
 	"branch": `Usage: harness branch check [--branch <name>] [--dir <path>]
        harness branch rebase [--branch <name>] [--dir <path>]
 (check exits 0 when the branch rebases cleanly onto origin/main, 1 with the conflicted paths on
@@ -92,6 +99,8 @@ var commandFlags = map[string]map[string]bool{
 	"card edit":     {"--from": true},
 	"card show":     {"--json": false},
 	"card check":    {"--file": true},
+	"board freeze":  {"--project": true, "--all": false},
+	"board resume":  {"--project": true, "--all": false},
 	"branch check":  {"--branch": true, "--dir": true},
 	"branch rebase": {"--branch": true, "--dir": true},
 	"answer":        {"--pass": false, "--fail": false, "--note": true, "--fact": true},
@@ -134,7 +143,7 @@ func run(
 	}
 	rest := args[1:]
 	key := cmd
-	if (cmd == "card" || cmd == "branch") && len(rest) > 0 {
+	if (cmd == "card" || cmd == "branch" || cmd == "board") && len(rest) > 0 {
 		key = cmd + " " + rest[0]
 	}
 	var pos, facts []string
@@ -178,7 +187,7 @@ func run(
 	if v, ok := flags["--addr"]; ok {
 		addr = v
 	}
-	if _, ok := commandFlags[key]["--project"]; ok && flags["--project"] == "" {
+	if _, ok := commandFlags[key]["--project"]; ok && flags["--project"] == "" && flags["--all"] == "" {
 		if v := getenv("HARNESS_PROJECT"); v != "" {
 			flags["--project"] = v
 		}
@@ -232,6 +241,27 @@ func run(
 			fmt.Fprintln(stderr, commandUsage[cmd])
 			return 2
 		}
+	case "board":
+		if key != "board freeze" && key != "board resume" {
+			fmt.Fprintln(stderr, commandUsage[cmd])
+			return 2
+		}
+		all := flags["--all"] != ""
+		board := ""
+		if all {
+			_, hasProject := flags["--project"]
+			if len(pos) != 1 || hasProject {
+				fmt.Fprintln(stderr, commandUsage[cmd])
+				return 2
+			}
+		} else {
+			if len(pos) != 2 || strings.TrimSpace(pos[1]) == "" {
+				fmt.Fprintln(stderr, commandUsage[cmd])
+				return 2
+			}
+			board = pos[1]
+		}
+		err = cmdBoardFreeze(stdout, newClient(client, addr), key == "board resume", board, flags["--project"], all)
 	case "branch":
 		switch {
 		case key == "branch check" && len(pos) == 1:
@@ -387,6 +417,8 @@ Commands:
   project add <github-url> [--addr host:port]  register a project
   status [--json] [--addr host:port]           boards and columns of every project
                                                (--project, --board filter; --watch follows one board)
+  board freeze <board>|--all [--project p]      freeze one served board or every served board
+  board resume <board>|--all [--project p]      resume one served board or every served board
   card new --board <id> --template <id>        create a draft card (--submit to send it to ready)
   card submit <card>                           move a draft to its board's entry column
   card delete <card>                           delete a draft card and its events
@@ -520,6 +552,85 @@ func cmdProjectAdd(stdout io.Writer, client *http.Client, addr, githubURL string
 		return fmt.Errorf("decode project: not JSON\n%s", resp.Body)
 	}
 	return printJSON(stdout, p)
+}
+
+func cmdBoardFreeze(stdout io.Writer, c *api.ClientWithResponses, resume bool, board, project string, all bool) error {
+	op := "POST /boards/freeze"
+	if resume {
+		op = "POST /boards/resume"
+	}
+	req := api.BoardFreezeRequest{}
+	switch {
+	case all:
+	case project != "":
+		req = api.BoardFreezeRequest{Project: project, Board: board}
+	default:
+		snap, _, err := getBoards(context.Background(), c, api.GetBoardsParams{})
+		if err != nil {
+			return err
+		}
+		var names []string
+		for _, p := range snap.Projects {
+			for _, b := range p.Boards {
+				if b.Id == board {
+					names = append(names, p.Name)
+					break
+				}
+			}
+		}
+		switch len(names) {
+		case 0:
+			return fmt.Errorf("%s: unknown_board: board %q is not served", op, board)
+		case 1:
+			req = api.BoardFreezeRequest{Project: names[0], Board: board}
+		default:
+			return fmt.Errorf("%s: ambiguous_board: board %q is served by %s; pass --project owner/repo", op, board, strings.Join(names, ", "))
+		}
+	}
+	var status int
+	var body []byte
+	var result *api.BoardFreezeResponse
+	if resume {
+		resp, err := c.ResumeBoardsWithResponse(context.Background(), req)
+		if err != nil {
+			return fmt.Errorf("%s: %w", op, err)
+		}
+		status, body, result = resp.StatusCode(), resp.Body, resp.JSON200
+	} else {
+		resp, err := c.FreezeBoardsWithResponse(context.Background(), req)
+		if err != nil {
+			return fmt.Errorf("%s: %w", op, err)
+		}
+		status, body, result = resp.StatusCode(), resp.Body, resp.JSON200
+	}
+	if status != http.StatusOK {
+		return apiError(op, status, body)
+	}
+	if result == nil {
+		return fmt.Errorf("decode boards: not JSON\n%s", body)
+	}
+	_, err := io.WriteString(stdout, renderBoardFreeze(resume, *result))
+	return err
+}
+
+// renderBoardFreeze formats the server's confirmation for a freeze or resume call.
+func renderBoardFreeze(resume bool, r api.BoardFreezeResponse) string {
+	verb := "froze"
+	if resume {
+		verb = "resumed"
+	}
+	if len(r.Boards) == 0 {
+		return "no served boards\n"
+	}
+	var buf strings.Builder
+	for _, b := range r.Boards {
+		unit := "agents"
+		if b.InFlight == 1 {
+			unit = "agent"
+		}
+		fmt.Fprintf(&buf, "%s %s/%s: %d %s in flight\n", verb, b.Project, b.Board, b.InFlight, unit)
+	}
+	return buf.String()
 }
 
 func cmdStatus(stdout io.Writer, client *http.Client, addr string, params api.GetBoardsParams, jsonOut bool) error {
