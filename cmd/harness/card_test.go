@@ -148,9 +148,15 @@ func TestCardDelete(t *testing.T) {
 	if len(s.got) != 1 || s.got[0] != "DELETE /cards/74b3 " {
 		t.Errorf("requests = %q", s.got)
 	}
-	s = newCardServer(t, http.StatusConflict, `{"error":{"code":"depended_on","message":"card is depended on"}}`)
-	if code, _, errOut := runCard(s, nil, "card", "delete", "74b3"); code != 1 || errOut != "depended_on: card is depended on\n" {
-		t.Errorf("refusal: %d %q", code, errOut)
+	for _, tc := range []struct{ code, message string }{
+		{"depended_on", "card is depended on"},
+		{"running", "card is running action"},
+		{"landed", "card has land history"},
+	} {
+		s = newCardServer(t, http.StatusConflict, `{"error":{"code":"`+tc.code+`","message":"`+tc.message+`"}}`)
+		if code, _, errOut := runCard(s, nil, "card", "delete", "74b3"); code != 1 || errOut != tc.code+": "+tc.message+"\n" {
+			t.Errorf("refusal %s: %d %q", tc.code, code, errOut)
+		}
 	}
 	var stderr bytes.Buffer
 	down := &http.Client{Timeout: 50 * time.Millisecond}
@@ -244,5 +250,9 @@ func TestCard_Usage(t *testing.T) {
 	stdout.Reset()
 	if code := run([]string{"card", "--help"}, nil, &stdout, io.Discard, getenvEmpty, nil); code != 0 || !strings.Contains(stdout.String(), "harness card delete <card>") {
 		t.Errorf("card --help: %d %q", code, stdout.String())
+	}
+	var help bytes.Buffer
+	if code := run([]string{"help"}, nil, io.Discard, &help, getenvEmpty, nil); code != 0 || !strings.Contains(help.String(), "delete a card in any column and its events") {
+		t.Errorf("help delete line: %d %q", code, help.String())
 	}
 }

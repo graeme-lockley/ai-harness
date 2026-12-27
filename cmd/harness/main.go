@@ -421,7 +421,7 @@ Commands:
   board resume <board>|--all [--project p]      resume one served board or every served board
   card new --board <id> --template <id>        create a draft card (--submit to send it to ready)
   card submit <card>                           move a draft to its board's entry column
-  card delete <card>                           delete a draft card and its events
+  card delete <card>                           delete a card in any column and its events
   card edit <card> [--from <file|->]           replace a card's content (any column; refused while a command runs)
   card show <card> [--json]                    print a card file and its position
   card check [--file <card.md>]                in a command step, check the card against its column's card gates
