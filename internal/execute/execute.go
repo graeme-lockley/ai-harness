@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/graeme-lockley/ai-harness/api"
+	"github.com/graeme-lockley/ai-harness/internal/syshome"
 )
 
 // Outcomes of a run.
@@ -340,7 +341,7 @@ func (e *Executor) runAgent(ctx context.Context, job Job, logf io.Writer, env []
 // deployedSkills lists the server-deployed generic skill directories under $SYSTEM_HOME/skills,
 // sorted by name and omitting harness-session. A missing or unreadable root yields none.
 func (e *Executor) deployedSkills() []string {
-	root := filepath.Join(e.home, "skills")
+	root := syshome.Layout{Root: e.home}.SkillsDir()
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		return nil
