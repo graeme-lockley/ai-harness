@@ -37,6 +37,8 @@ let crossCardGate: Promise<void> | null = null;
 let activeCard = ACTIVE_CARD;
 let cardGate: Promise<void> | null = null;
 let cardFailure: string | null = null;
+let boardGate: Promise<void> | null = null;
+let boardGateStarted: (() => void) | null = null;
 let treeFailureDir: string | null = null;
 let saveReply: { status: number; error: { code: string; message: string } } | null = null;
 const saveRequests: { content: string; revision?: number }[] = [];
@@ -387,6 +389,12 @@ beforeAll(async () => {
   globalThis.fetch = (async (input: string, init?: RequestInit) => {
     const path = new URL(input, "http://localhost:8742").pathname + (String(input).includes("?") ? `?${String(input).split("?")[1]}` : "");
     requests.push(path);
+    if (path.startsWith("/api/boards?") && boardGate) {
+      const gate = boardGate;
+      boardGate = null;
+      boardGateStarted?.();
+      await gate;
+    }
     if (path.startsWith("/api/report?")) {
       reportRequests.push(path);
       if (reportFailure) {
@@ -3473,6 +3481,282 @@ describe("Closed tab wiring", () => {
     expect(input().value).toBe("");
     expect($("closed-tab").querySelector(".empty")).toBeNull();
     expect($("closed-tab").querySelector(`.card[data-id="${ID}"]`)).not.toBeNull();
+  });
+});
+
+describe("Family link wiring", () => {
+  const secondId = "22222222-3333-4444-5555-666666666666";
+  const tabIds = () => [...document.querySelectorAll("#tabstrip .tab-item")].map((t) => (t as HTMLElement).dataset.id);
+  const resetBoard = async () => {
+    const s = $("board-select") as HTMLSelectElement;
+    s.value = "0";
+    s.dispatchEvent(new Event("change"));
+    await settle();
+  };
+  const setup = async () => {
+    boardGate = null;
+    boardGateStarted = null;
+    crossCard = baseCrossCard();
+    activeCard = ACTIVE_CARD;
+    delete (ACTIVE_REF as any).parent;
+    delete (ACTIVE_REF as any).children;
+    delete (BOARD.closed[0] as any).parent;
+    delete (BOARD.closed[0] as any).children;
+    localStorage.setItem(`harness:panel:${PROJECT}`, JSON.stringify({ open: true, width: null, tabIds: ["chat"], active: null }));
+    await resetBoard();
+    $("notice").hidden = true;
+    $("notice").textContent = "";
+    requests.length = 0;
+  };
+  const cleanup = async () => {
+    boardGate = null;
+    boardGateStarted = null;
+    delete (ACTIVE_REF as any).parent;
+    delete (ACTIVE_REF as any).children;
+    delete (BOARD.closed[0] as any).parent;
+    delete (BOARD.closed[0] as any).children;
+    crossCard = baseCrossCard();
+    activeCard = ACTIVE_CARD;
+    for (const id of tabIds()) {
+      if (["chat", "closed", "files"].includes(id)) continue;
+      await closeTabById(id);
+    }
+    await clickTab("chat");
+    await resetBoard();
+    $("notice").hidden = true;
+    $("notice").textContent = "";
+    requests.length = 0;
+  };
+  const reloadFixtures = async () => {
+    const s = $("board-select") as HTMLSelectElement;
+    s.value = "0";
+    s.dispatchEvent(new Event("change"));
+    await settle();
+    requests.length = 0;
+  };
+
+  test("clicking a family chip on a card face opens the relative instead of the containing card", async () => {
+    await setup();
+    try {
+      (ACTIVE_REF as any).parent = { id: ID, title: CARD.title, board: "build", column: "closed" };
+      await reloadFixtures();
+      const chip = document.querySelector(`#board .card[data-id="${ACTIVE}"] .family-chip`) as HTMLElement;
+      expect(chip).not.toBeNull();
+      expect(chip.dataset.id).toBe(ID);
+      expect(chip.dataset.kind).toBe("parent");
+      chip.click();
+      await settle();
+      expect(requests).toContain(`/api/cards/${ID}`);
+      expect(requests).not.toContain(`/api/cards/${ACTIVE}`);
+      expect(selected()).toEqual([ID]);
+      expect(shown()).toEqual(["card-tab"]);
+      expect($("d-title").textContent).toContain(CARD.title);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("clicking a family chip on another board switches board and opens the card tab", async () => {
+    await setup();
+    try {
+      (ACTIVE_REF as any).children = [
+        { id: CROSS, title: "Cross child", board: "review", column: "build", sub_column: "ready" },
+      ];
+      await reloadFixtures();
+      const chip = document.querySelector(`#board .card[data-id="${ACTIVE}"] .family-chip`) as HTMLElement;
+      expect(chip).not.toBeNull();
+      expect(chip.dataset.board).toBe("review");
+      expect(chip.textContent).toContain("review · build / ready");
+      chip.click();
+      await settle();
+      expect(($("board-select") as HTMLSelectElement).value).toBe("1");
+      expect(localStorage.getItem("board")).toBe(`${PROJECT}/review`);
+      expect(requests).toContain("/api/boards?project=acme%2Ftools&board=review");
+      expect(requests).toContain(`/api/cards/${CROSS}`);
+      expect(selected()).toEqual([CROSS]);
+      expect(shown()).toEqual(["card-tab"]);
+      expect($("d-title").textContent).toContain("Cross-board seat card");
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("the card panel Family block lists Parent and Children and navigates", async () => {
+    await setup();
+    try {
+      activeCard = {
+        ...ACTIVE_CARD,
+        parent: { id: ID, title: CARD.title, board: "build", column: "closed" },
+        children: [{ id: CROSS, title: "Cross child", board: "review", column: "build", sub_column: "ready" }],
+      };
+      (document.querySelector(`#board .card[data-id="${ACTIVE}"]`) as HTMLElement).click();
+      await settle();
+      const block = $("d-family");
+      expect(block.innerHTML).toContain("Family");
+      expect(block.innerHTML).toContain("Parent");
+      expect(block.innerHTML).toContain("Children");
+      expect(block.querySelector(`.family-chip[data-id="${ID}"]`)).not.toBeNull();
+      expect(block.querySelector(`.family-chip[data-id="${CROSS}"]`)).not.toBeNull();
+      requests.length = 0;
+      (block.querySelector(`.family-chip[data-id="${ID}"]`) as HTMLElement).click();
+      await settle();
+      expect(requests).toContain(`/api/cards/${ID}`);
+      expect(selected()).toEqual([ID]);
+      expect(shown()).toEqual(["card-tab"]);
+      expect($("d-title").textContent).toContain(CARD.title);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("closed-view family chips open a closed relative across boards", async () => {
+    await setup();
+    try {
+      crossCard = { ...baseCrossCard(), column: "closed", position: { column: "closed", sub_column: "" } };
+      (BOARD.closed[0] as any).children = [
+        { id: CROSS, title: crossCard.title, board: "review", column: "closed" },
+      ];
+      await reloadFixtures();
+      await clickTab("closed");
+      const chip = $("closed-tab").querySelector(`.card[data-id="${ID}"] .family-chip`) as HTMLElement;
+      expect(chip).not.toBeNull();
+      expect(chip.dataset.id).toBe(CROSS);
+      expect(chip.textContent).toContain("review · closed");
+      requests.length = 0;
+      chip.click();
+      await settle();
+      expect(($("board-select") as HTMLSelectElement).value).toBe("1");
+      expect(localStorage.getItem("board")).toBe(`${PROJECT}/review`);
+      expect(requests).toContain("/api/boards?project=acme%2Ftools&board=review");
+      expect(requests).toContain(`/api/cards/${CROSS}`);
+      expect(selected()).toEqual([CROSS]);
+      expect(shown()).toEqual(["card-tab"]);
+      expect($("d-title").textContent).toContain(crossCard.title);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("a cross-board family link respects the unsaved-edit guard", async () => {
+    await setup();
+    const dlg = $("dlg-confirm") as any;
+    const hadOwn = Object.prototype.hasOwnProperty.call(dlg, "showModal");
+    const original = dlg.showModal;
+    let originalEdit = "";
+    try {
+      (ACTIVE_REF as any).children = [
+        { id: CROSS, title: "Cross child", board: "review", column: "build", sub_column: "ready" },
+      ];
+      await reloadFixtures();
+      (document.querySelector(`#board .card[data-id="${ACTIVE}"]`) as HTMLElement).click();
+      await settle();
+      (document.querySelector('.tabs button[data-tab="edit"]') as HTMLElement).click();
+      const edit = $("d-edit") as HTMLTextAreaElement;
+      originalEdit = edit.value;
+      edit.value = "unsaved family draft";
+      edit.dispatchEvent(new Event("input"));
+      requests.length = 0;
+      let prompts = 0;
+      dlg.showModal = () => {
+        prompts++;
+        dlg.returnValue = "";
+        dlg.onclose?.();
+      };
+      const chip = document.querySelector(`#board .card[data-id="${ACTIVE}"] .family-chip`) as HTMLElement;
+      expect(chip).not.toBeNull();
+      chip.click();
+      await settle();
+      expect(prompts).toBe(1);
+      expect(($("board-select") as HTMLSelectElement).value).toBe("0");
+      expect(localStorage.getItem("board")).toBe(`${PROJECT}/build`);
+      expect(requests.some((r) => r.includes("board=review"))).toBe(false);
+      expect(requests).not.toContain(`/api/cards/${CROSS}`);
+      expect(selected()).toEqual([ACTIVE]);
+      expect(shown()).toEqual(["card-tab"]);
+      expect(tabIds()).not.toContain(CROSS);
+      expect(($("d-edit") as HTMLTextAreaElement).value).toBe("unsaved family draft");
+    } finally {
+      const edit = $("d-edit") as HTMLTextAreaElement;
+      if (originalEdit && edit.value !== originalEdit) {
+        edit.value = originalEdit;
+        edit.dispatchEvent(new Event("input"));
+        await settle();
+      }
+      if (hadOwn) dlg.showModal = original;
+      else delete dlg.showModal;
+      await cleanup();
+    }
+  });
+
+  test("a superseded cross-board family switch is dropped", async () => {
+    await setup();
+    const mark = live.length;
+    try {
+      (ACTIVE_REF as any).children = [
+        { id: CROSS, title: "Cross child", board: "review", column: "build", sub_column: "ready" },
+      ];
+      await reloadFixtures();
+      let release = () => {};
+      boardGate = new Promise<void>((resolve) => { release = resolve; });
+      const started = new Promise<void>((resolve) => { boardGateStarted = resolve; });
+      const chip = document.querySelector(`#board .card[data-id="${ACTIVE}"] .family-chip`) as HTMLElement;
+      chip.click();
+      await started;
+      const s = $("board-select") as HTMLSelectElement;
+      s.value = "0";
+      s.dispatchEvent(new Event("change"));
+      await settle();
+      release();
+      await settle();
+      expect(($("board-select") as HTMLSelectElement).value).toBe("0");
+      expect(localStorage.getItem("board")).toBe(`${PROJECT}/build`);
+      expect(requests).not.toContain(`/api/cards/${CROSS}`);
+      expect(tabIds()).not.toContain(CROSS);
+    } finally {
+      await cleanup();
+      for (const s of live.slice(mark)) if (!s.closed) s.close();
+      await resetBoard();
+    }
+  });
+
+  test("family chips with unknown or missing targets do nothing", async () => {
+    await setup();
+    try {
+      const card = document.querySelector(`#board .card[data-id="${ACTIVE}"]`) as HTMLElement;
+      const extra = document.createElement("a");
+      extra.className = "family-chip";
+      extra.href = "#card/";
+      extra.dataset.id = "";
+      extra.dataset.board = "review";
+      card.appendChild(extra);
+      extra.click();
+      await settle();
+      expect(requests.some((r) => r.includes("board=review"))).toBe(false);
+      expect(tabIds()).toEqual(["chat", "closed", "files"]);
+
+      const known = document.createElement("a");
+      known.className = "family-chip";
+      known.setAttribute("href", `#card/${CROSS}`);
+      known.dataset.board = "";
+      card.appendChild(known);
+      known.click();
+      await settle();
+      expect(requests).not.toContain(`/api/cards/${CROSS}`);
+      expect(tabIds()).toEqual(["chat", "closed", "files"]);
+
+      const noId = document.createElement("a");
+      noId.className = "family-chip";
+      noId.setAttribute("href", `#card/${CROSS}`);
+      noId.dataset.board = "build";
+      card.appendChild(noId);
+      requests.length = 0;
+      noId.click();
+      await settle();
+      expect(requests).toContain(`/api/cards/${CROSS}`);
+      expect(selected()).toEqual([CROSS]);
+    } finally {
+      await cleanup();
+    }
   });
 });
 

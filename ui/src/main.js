@@ -31,6 +31,7 @@ import { pickRun, runHeaderHTML, runPickerHTML, runState } from "./runs";
 import { ansiHTML } from "./ansi";
 import { entryHTML, exitCodeText, isReplayMarker, logBodyClass, nearBottom, replayMarker } from "./transcript";
 import { icon } from "./icons";
+import { familyTarget } from "./family";
 import { clampWidth, defaultPanel, loadPanel, savePanel } from "./panel";
 import { anchoredScroll, clampZoom, fitZoom, loadZoom, saveZoom, stepZoom, wheelZoom, zoomHTML } from "./zoom";
 import { defaultView, enterReport, leaveReport, loadView, saveView } from "./view";
@@ -798,6 +799,7 @@ function scheduleThreads() {
 }
 
 $("board").addEventListener("click", (e) => {
+  if (e.target.closest(".family-chip")) return;
   const info = e.target.closest('[data-act="col-info"]');
   if (info) {
     toggleColumnInfo(info.dataset.col, info);
@@ -816,6 +818,7 @@ $("closed-tab").addEventListener("input", (e) => {
 });
 
 $("closed-tab").addEventListener("click", (e) => {
+  if (e.target.closest(".family-chip")) return;
   const el = e.target.closest(".card");
   if (el) openCard(el.dataset.id);
 });
@@ -2963,6 +2966,22 @@ function togglePanel() {
     stopLog(activeState());
   }
   persistPanel();
+}
+
+// openFamilyLink follows a chip to a relative, switching boards first when it lives elsewhere.
+// A later board selection supersedes the awaited switch, so check the epoch before opening.
+async function openFamilyLink(id, board) {
+  const target = familyTarget(state.board, { id, board });
+  if (!target) return;
+  if (!target.switch) {
+    await openCard(target.id);
+    return;
+  }
+  if (!(await mayLeave())) return;
+  const epoch = state.boardEpoch;
+  await selectBoard({ project: state.project, board: target.board });
+  if (state.boardEpoch !== epoch + 1 || state.board !== target.board) return;
+  await openCard(target.id);
 }
 
 async function openCard(id, sub) {
@@ -5532,6 +5551,16 @@ document.addEventListener("click", async (e) => {
       await openFileTab(path);
       revealHeading(anchor);
     }
+    return;
+  }
+
+  const familyChip = e.target.closest(".family-chip");
+  if (familyChip) {
+    e.preventDefault();
+    const href = familyChip.getAttribute("href") || "";
+    const id = familyChip.dataset.id || href.replace(/^#card\//, "");
+    const board = familyChip.dataset.board || "";
+    await openFamilyLink(id, board);
     return;
   }
 
