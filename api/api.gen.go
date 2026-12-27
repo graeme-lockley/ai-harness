@@ -1354,6 +1354,9 @@ type ColumnDefinitionRequire struct {
 	// Fields Template fields that must be present
 	Fields []string `json:"fields"`
 
+	// Header Card header keys that must not be blank
+	Header []string `json:"header"`
+
 	// Resolved List fields whose entries must resolve to exactly one existing card
 	Resolved []string `json:"resolved"`
 

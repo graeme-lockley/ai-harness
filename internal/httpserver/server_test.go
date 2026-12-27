@@ -605,7 +605,7 @@ func TestGetBoards(t *testing.T) {
 		Gates: []api.ColumnDefinitionGate{
 			{Id: "shape", Type: api.ColumnDefinitionGateTypeCard, Description: "The card is complete.",
 				Require: &api.ColumnDefinitionRequire{
-					Fields: []string{"estimate"}, Sections: []string{}, Checklists: []string{},
+					Header: []string{}, Fields: []string{"estimate"}, Sections: []string{}, Checklists: []string{},
 					Closed: []string{"depends_on"}, Resolved: []string{},
 				}},
 			{Id: "unit", Type: api.ColumnDefinitionGateTypeCommand, Description: "Tests pass.", Run: "go test", Timeout: "10m"},
@@ -700,6 +700,67 @@ columns:
 	}
 }
 
+func TestColumnRequireHeader(t *testing.T) {
+	const src = `id: b
+version: 1
+entry: shape
+columns:
+  - id: shape
+    gates:
+      - { id: titled, type: card, require: { header: [title] } }
+      - { id: plain, type: card, require: { sections: [Scope] } }
+`
+	b, errs := board.ParseBoard("b", []byte(src))
+	if len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	const id = "6e492a7c-bb12-46a1-bf88-c96427f02a33"
+	rec := getBoards(t, stubBoards{pbs: []project.ProjectBoards{{
+		Project: project.Project{ID: id, Name: "acme/tools"},
+		Boards:  []board.Loaded{{Ref: board.BoardRef{ID: "b", Priority: 1}, Board: b}},
+	}}}, &stubCards{})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var snap api.BoardsSnapshot
+	if err := json.Unmarshal(rec.Body.Bytes(), &snap); err != nil {
+		t.Fatal(err)
+	}
+	gates := snap.Projects[0].Boards[0].Columns[0].Definition.Gates
+	if len(gates) != 2 || gates[0].Require == nil || gates[1].Require == nil {
+		t.Fatalf("gates = %+v", gates)
+	}
+	if !reflect.DeepEqual(gates[0].Require.Header, []string{"title"}) {
+		t.Errorf("titled require header = %v", gates[0].Require.Header)
+	}
+	if gates[1].Require.Header == nil || len(gates[1].Require.Header) != 0 {
+		t.Errorf("plain require header = %#v, want non-nil empty", gates[1].Require.Header)
+	}
+	var raw struct {
+		Projects []struct {
+			Boards []struct {
+				Columns []struct {
+					Definition struct {
+						Gates []struct {
+							Require map[string]any `json:"require"`
+						} `json:"gates"`
+					} `json:"definition"`
+				} `json:"columns"`
+			} `json:"boards"`
+		} `json:"projects"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+		t.Fatal(err)
+	}
+	rawGates := raw.Projects[0].Boards[0].Columns[0].Definition.Gates
+	if list, ok := rawGates[0].Require["header"].([]any); !ok || len(list) != 1 || list[0] != "title" {
+		t.Errorf("titled raw header = %v", rawGates[0].Require["header"])
+	}
+	if list, ok := rawGates[1].Require["header"].([]any); !ok || len(list) != 0 {
+		t.Errorf("plain raw header = %v", rawGates[1].Require["header"])
+	}
+}
+
 func TestBoardSnapshot_ColumnDefinitionOmissions(t *testing.T) {
 	const src = `id: b
 version: 1
@@ -747,7 +808,7 @@ columns:
 		Gates: []api.ColumnDefinitionGate{
 			{Id: "sign", Type: api.ColumnDefinitionGateTypeHuman, Prompt: "ok?"},
 			{Id: "all", Type: api.ColumnDefinitionGateTypeCard, Require: &api.ColumnDefinitionRequire{
-				Fields: []string{"estimate"}, Sections: []string{"Scope"}, Checklists: []string{"Tasks"},
+				Header: []string{}, Fields: []string{"estimate"}, Sections: []string{"Scope"}, Checklists: []string{"Tasks"},
 				Closed: []string{"depends_on"}, Resolved: []string{"other_card"},
 			}},
 		},
@@ -825,8 +886,11 @@ columns:
 	}
 	allRaw := gatesRaw[1].(map[string]any)
 	requireRaw := allRaw["require"].(map[string]any)
-	if len(requireRaw) != 5 {
+	if len(requireRaw) != 6 {
 		t.Errorf("require keys = %v", requireRaw)
+	}
+	if list, ok := requireRaw["header"].([]any); !ok || len(list) != 0 {
+		t.Errorf("require header = %v", requireRaw["header"])
 	}
 	for _, key := range []string{"fields", "sections", "checklists", "closed", "resolved"} {
 		if list, ok := requireRaw[key].([]any); !ok || len(list) != 1 {

@@ -2589,8 +2589,13 @@ components:
     ColumnDefinitionRequire:
       type: object
       description: What a `card` gate demands of the card; every list is always an array.
-      required: [fields, sections, checklists, closed, resolved]
+      required: [header, fields, sections, checklists, closed, resolved]
       properties:
+        header:
+          type: array
+          items:
+            type: string
+          description: Card header keys that must not be blank
         fields:
           type: array
           items:

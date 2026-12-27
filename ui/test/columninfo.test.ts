@@ -124,6 +124,23 @@ describe("columnInfoHTML", () => {
     expect(html).not.toContain("null");
   });
 
+  test("card gate require renders the header list", () => {
+    const html = columnInfoHTML({
+      id: "shape",
+      definition: {
+        gates: [
+          {
+            id: "shape",
+            type: "card",
+            require: { header: ["title"], fields: ["estimate"], sections: [], checklists: [], closed: [], resolved: [] },
+          },
+        ],
+      },
+    });
+    expect(html).toContain(`header: title`);
+    expect(html).toContain(`fields: estimate`);
+  });
+
   test("command and human actions render only their own fields", () => {
     const command = columnInfoHTML({
       id: "pr",

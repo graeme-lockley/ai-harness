@@ -12,7 +12,7 @@ import {
   pathLinkHTML,
 } from "./filelinks";
 
-const REQUIRED_LISTS = ["fields", "sections", "checklists", "closed", "resolved"];
+const REQUIRED_LISTS = ["header", "fields", "sections", "checklists", "closed", "resolved"];
 
 function definitionOf(col) {
   const d = col.definition ?? {};

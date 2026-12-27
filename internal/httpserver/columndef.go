@@ -76,6 +76,7 @@ func toGateDefinition(g board.Gate) api.ColumnDefinitionGate {
 
 func toRequireDefinition(r board.Require) api.ColumnDefinitionRequire {
 	return api.ColumnDefinitionRequire{
+		Header:         strs(r.Header),
 		Fields:         strs(r.Fields),
 		Sections:       strs(r.Sections),
 		Checklists:     strs(r.Checklists),
