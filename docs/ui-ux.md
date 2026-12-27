@@ -126,6 +126,22 @@ red danger, and the issue-page drawer.
   longest `owner/repo · board` option (or the `No boards served for <project>.`
   placeholder), never truncates the label, stays on one line, and remeasures
   when the options or the Schibsted Grotesk web font change.
+- **Board picker and freeze cues.** The header trigger shows `owner/repo · board` with a
+  `● Active` or `⏸ Frozen` status cue and opens a grouped `role="dialog"` popover
+  (`boardPopoverHTML`): each project is a labelled group whose rows select the board and
+  toggle **Freeze** / **Resume**, and the footer offers **Freeze all boards** and
+  **Resume all boards**. A placeholder target renders the disabled `No boards served for
+  <project>.` row before the groups while other boards remain selectable. While a request
+  is in flight the controls are disabled; the popover closes on outside pointerdown or
+  Escape and focus returns to the toggled row after the repaint. A frozen board shows the
+  in-flow `#board-banner` with the exact copy
+  `Frozen — no new agent work starts. Command and human steps still run.`; an active board
+  hides the banner. Freezing never blocks
+  board or card controls: human steps still run, and a server refusal on a frozen board
+  shows its message in the notice area. Ready cards in frozen agent-action columns carry
+  the quiet `Waiting — board frozen` cue. The command palette exposes **Freeze this board**,
+  **Resume this board**, **Freeze all boards** and **Resume all boards** after **Toggle
+  navigator**.
 - **Board.** Horizontal row of 296px wells on `--canvas`. Holding columns
   (draft, stranded) are dashed; closed cards are not a board column and live in
   the panel's pinned Closed tab. A pipeline column header is a gauge,
@@ -1813,6 +1829,29 @@ Out of scope for this document to land; constraints for whoever does:
   `reload.test.ts`, `api.test.ts`, `palette.test.ts` and `main.test.ts` pin the
   selector replacement, fallback, empty state, preservation and failure paths.
 - **Header board selector sizes to its longest label.** `ui/src/boardselect.js` owns the pure label and width model (`boardOptionLabel`, `boardSelectLabels`, `boardSelectWidth`); `ui/src/reload.js` builds option HTML from the same `boardOptionLabel`; `ui/src/main.js` routes every `#board-select` write through `renderBoardSelect`, measures each label with a hidden `.board-select-measure` mirror span, sets the inline width from the widest label plus selector chrome, and remeasures on `document.fonts.ready`. `header select` has no `max-width` cap and is `flex: 0 0 auto`, so the selector never shrinks or clips; `#chat-model` keeps its own 120px cap. `boardselect.test.ts`, `reload.test.ts`, `main.test.ts` and `style.test.ts` pin the label/width math, wiring, shrink and font-ready remeasure, and the CSS rules.
+- **Board freeze picker, banner and cues shipped.** `ui/src/boardpicker.js` owns the pure
+  model and markup (`FROZEN_BANNER_TEXT`, `WAITING_FROZEN_TEXT`, `boardStatus`,
+  `boardGroups`, `boardTriggerModel`, `boardTriggerHTML`, `boardPopoverHTML`,
+  `boardListFromSnapshot`, `applyFreezeResponse`, `applyBoardSnapshot`, `isBoardFrozen`,
+  `freezeActionFor`, `freezeTargetForAction`, `freezeRequestBody`, `readyCardWaiting`):
+  grouped project rows, the disabled empty placeholder row, exact banner and waiting copy,
+  and freeze/resume payloads (`{project, board}` for one board or `{}` for all).
+  `ui/src/boardselect.js` reserves `BOARD_SELECT_STATUS_PX` in the trigger width;
+  `ui/src/api.js` owns `freezeBoards` / `resumeBoards`; `ui/src/palette.js` owns the four
+  freeze/resume rows after **Toggle navigator** with `board`/`all boards` hints;
+  `ui/src/html.js` renders the quiet `Waiting — board frozen` cue only on ready cards in
+  frozen agent-action columns; `ui/public/index.html` holds the header `.board-picker`
+  trigger plus `#board-popover` and the in-flow `#board-banner`, with token surfaces and
+  quiet waiting styles in `ui/public/style.css`. `ui/src/main.js` keeps the coverage-exempt
+  wiring: grouped popover rendering through `boardPopoverHTML`, outside pointerdown and
+  Escape dismissal, focus restored to the toggled row after a repaint, disabled controls
+  while a freeze call is in flight, `POST /api/boards/freeze` and `POST /api/boards/resume`
+  body selection, banner and board status updates without disabling board or card controls,
+  and server refusals shown in the notice area. `boardpicker.test.ts`,
+  `boardselect.test.ts`, `api.test.ts`, `palette.test.ts`, `html.test.ts`,
+  `style.test.ts` and `main.test.ts` pin the pure model, exact copy, grouped rows, payloads,
+  focus restore, banner visibility, non-blocking controls, refusal notice and waiting cue,
+  leaving every module at 100% coverage.
 - **Add project shipped.** `ui/src/addproject.js` owns the pure normalisation, validation and
   preflight copy (`normalizeProjectInput`, `projectInputError`, `inspectSummary`,
   `inspectErrorText`, `projectErrorText`, `emptyBoardsHTML`); `ui/src/api.js` owns

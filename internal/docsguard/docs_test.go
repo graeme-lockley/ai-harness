@@ -611,6 +611,65 @@ func TestUIUXBoardSelectorFullLabel(t *testing.T) {
 	)
 }
 
+func TestUIUXBoardFreezeControls(t *testing.T) {
+	contains := func(rel string, needles ...string) {
+		t.Helper()
+		raw := read(t, rel)
+		flat := strings.Join(strings.Fields(raw), " ")
+		for _, needle := range needles {
+			if !strings.Contains(flat, needle) && !strings.Contains(raw, needle) {
+				t.Errorf("%s: missing %q", rel, needle)
+			}
+		}
+	}
+	contains("docs/ui-ux.md",
+		"**Board picker and freeze cues.**",
+		"`ui/src/boardpicker.js`",
+		"`boardPopoverHTML`",
+		"`boardStatus`",
+		"`boardGroups`",
+		"`boardTriggerModel`",
+		"`boardTriggerHTML`",
+		"`boardListFromSnapshot`",
+		"`applyFreezeResponse`",
+		"`applyBoardSnapshot`",
+		"`isBoardFrozen`",
+		"`freezeActionFor`",
+		"`freezeTargetForAction`",
+		"`freezeRequestBody`",
+		"`readyCardWaiting`",
+		"`FROZEN_BANNER_TEXT`",
+		"`WAITING_FROZEN_TEXT`",
+		"Frozen — no new agent work starts. Command and human steps still run.",
+		"Waiting — board frozen",
+		"Freeze this board",
+		"Resume this board",
+		"Freeze all boards",
+		"Resume all boards",
+		"Freezing never blocks board or card controls",
+		"server refusal on a frozen board shows its message in the notice area",
+		"focus returns to the toggled row after the repaint",
+		"outside pointerdown or Escape",
+		"POST /api/boards/freeze",
+		"POST /api/boards/resume",
+		"100% coverage",
+	)
+	contains("docs/codebase-map.md",
+		"`ui/src/boardpicker.js`",
+		"`boardPopoverHTML`",
+		"`readyCardWaiting`",
+		"`FROZEN_BANNER_TEXT`",
+		"`WAITING_FROZEN_TEXT`",
+		"`ui/public/index.html`",
+		"`ui/public/style.css`",
+		"`#board-select`",
+		"`#board-popover`",
+		"`#board-banner`",
+		".board-banner",
+		".waiting-frozen",
+	)
+}
+
 func TestUIUXAddProject(t *testing.T) {
 	const rel = "docs/ui-ux.md"
 	text := strings.Join(strings.Fields(read(t, rel)), " ")
