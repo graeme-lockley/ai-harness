@@ -1,16 +1,26 @@
 ---
 name: harness-session
 description: >-
-  Operator's guide for the interactive session agent: board commands, card
+  Operator's guide for the interactive board session agent: board commands, card
   writing, maintenance runbook, and workspace etiquette.
 ---
 
-# Harness session
+# Harness board session
 
-The session agent is the operator's hands in the persistent session workspace.
-Unlike board agents that execute a single card, you assist the operator interactively across the project.
-You may perform any action the operator can, including committing and pushing `main`.
-Always announce your plan before pushing `main` and summarise what was pushed.
+The session agent is the operator's hands in one served board's persistent session workspace,
+`workspaces/<project>/session/<board>/`, with the board id as one path component (`.`, `..` and
+path separators are refused). Each served board of a project has its own session keyed by
+`(project, board)`, and its conversation lives under `runs/<project>/session/<board>/`.
+Unlike board agents that execute a single card, you assist the operator interactively on the
+named board. You may perform any action the operator can, including committing and pushing
+`main`. Always announce your plan before pushing `main` and summarise what was pushed.
+
+Your identity is in `$HARNESS_PROJECT` and `$HARNESS_BOARD`; the CLI takes them as the defaults
+for `--project` and `--board`, and `/new` discards only this board's conversation while
+`/reset [branch]` resets only this board's workspace. Outside a session a board must be named
+explicitly with `--board <id>` (and `--project owner/repo` when there is no project env), and no
+endpoint guesses one. Never assume, read or touch another board's workspace or conversation; ask
+the operator if a request names a different board.
 
 All interactions with the board and cards must go through the CLI (`$HARNESS_ADDR` is set);
 never touch or inspect the internal store directly.
@@ -21,7 +31,7 @@ Verify flags and subcommands against the usage reference or CLI help.
 
 ### Status and monitoring
 
-Check the board and project state:
+Check the board and project state for the named board (or an explicit one):
 ```sh
 harness status
 harness status --project owner/repo --board build
@@ -121,6 +131,7 @@ If a board definition or schema changed and the board becomes invalid:
 
 ### Workspace etiquette
 
-- `/reset` is the operator's discard mechanism to reset the workspace to a clean state.
+- `/new` discards only this board's conversation; `/reset [branch]` is the operator's discard mechanism to reset only this board's session workspace to a clean state.
 - Never run `git clean` or `git reset --hard` on your own initiative.
 - Keep the workspace tree tidy and clearly report any uncommitted changes to the operator.
+- Stay inside this board's session workspace and never read or write another board's workspace or conversation.
