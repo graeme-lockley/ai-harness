@@ -1246,6 +1246,8 @@ func TestTechnicalDesignDescribesBoardSkillsAndAppendix(t *testing.T) {
 		"The workspace skills are the directories under `.pi/skills`",
 		"the harness ships six harness-generic skills embedded under `internal/skills`",
 		"`harness-session` is denied to board runs because it is the operator's interactive project-session playbook",
+		"`execute` lists the directories under `$SYSTEM_HOME/skills` except `harness-session` on `AgentSpec.DeployedSkills`",
+		"skipping deployed names shadowed by a workspace skill; explicit `skills` replaces both",
 	} {
 		if !strings.Contains(text, needle) {
 			t.Errorf("docs/technical-design.md: missing %q", needle)
@@ -1354,7 +1356,9 @@ func TestTechnicalDesignDescribesParentPointerAndReadOnlyContract(t *testing.T) 
 
 func TestCodebaseMapNamesBoardSkillDenylist(t *testing.T) {
 	assertContains(t, "docs/codebase-map.md",
-		"one `--skill .pi/skills/<name>` per workspace skill directory except `harness-session`",
+		"passes deployed `--skill` entries ahead of workspace skill directory entries except `harness-session`",
+		"sorted `$SYSTEM_HOME/skills` dirs except `harness-session` on `AgentSpec.DeployedSkills`",
+		"card runs send `deployed_skills` and transient runs send explicit `skills`",
 	)
 }
 
@@ -2045,24 +2049,29 @@ func TestUIUXDocumentsSystemRestart(t *testing.T) {
 
 func TestRunnerProtocolPinsSkills(t *testing.T) {
 	assertContains(t, "docs/runner/protocol.yaml",
-		"version: 0.4.0",
+		"version: 0.5.0",
 		"skills:",
+		"deployed_skills:",
 		"Optional explicit skill paths passed as --skill verbatim (relative paths resolve",
-		"workspace discovery; absent or empty keeps --skill .pi/skills/<name> discovery",
-		"except harness-session. --no-skills is always passed.",
+		"deployed and workspace discovery; absent or empty keeps discovery. --no-skills is",
+		"Optional absolute deployed skill directory paths from $SYSTEM_HOME/skills.",
+		"Passed as --skill entries before workspace discovery.",
+		"shadowed by a workspace skill (workspace wins the clash)",
+		"skills replaces both. --no-skills is always passed.",
 	)
 	assertContains(t, "docs/runner/README.md",
-		"One-shot `run` carries `prompt`, optional `model`, `cwd` and optional `skills`.",
+		"One-shot `run` carries `prompt`, optional `model`, `cwd`, optional `skills` and optional `deployed_skills`.",
 		"--no-skills",
 		"when `skills` is present and non-empty the runner passes exactly one",
 		"--skill <entry>",
+		"passes deployed `deployed_skills` entries first",
 		"except `harness-session`",
-		"Protocol `0.4.0`",
+		"Protocol `0.5.0`",
 	)
 	technical := strings.Join(strings.Fields(read(t, "docs/technical-design.md")), " ")
 	for _, needle := range []string{
-		"`docs/runner/protocol.yaml` (version `0.4.0`)",
-		"sync `run` (`prompt`, `model?`, `cwd`, `skills?`; explicit skills are passed as `--skill` verbatim and replace workspace skill discovery)",
+		"`docs/runner/protocol.yaml` (version `0.5.0`)",
+		"sync `run` (`prompt`, `model?`, `cwd`, `skills?`, `deployed_skills?`; explicit skills are passed as `--skill` verbatim and replace both deployed and workspace discovery; otherwise deployed skills are passed first, then workspace `.pi/skills/<name>` in name order except `harness-session`, and deployed names shadowed by workspace skills are skipped)",
 	} {
 		if !strings.Contains(technical, needle) {
 			t.Errorf("docs/technical-design.md: missing %q", needle)

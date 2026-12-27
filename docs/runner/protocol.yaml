@@ -2,7 +2,7 @@
 # Not the client API — see docs/api/.
 # Grown incrementally — docs/runner/README.md, ADR-0006.
 
-version: 0.4.0
+version: 0.5.0
 title: ai-harness runner protocol
 
 description: |
@@ -71,8 +71,19 @@ sync:
             description: >
               Optional explicit skill paths passed as --skill verbatim (relative paths resolve
               from cwd, absolute paths as given). When present and non-empty they replace
-              workspace discovery; absent or empty keeps --skill .pi/skills/<name> discovery
-              except harness-session. --no-skills is always passed.
+              deployed and workspace discovery; absent or empty keeps discovery. --no-skills is
+              always passed.
+          deployed_skills:
+            type: array
+            items:
+              type: string
+            description: >
+              Optional absolute deployed skill directory paths from $SYSTEM_HOME/skills.
+              Passed as --skill entries before workspace discovery. Deployed entries come first
+              in payload order; the runner skips harness-session, duplicate names and names
+              shadowed by a workspace skill (workspace wins the clash), then passes workspace
+              .pi/skills/<name> directories in name order except harness-session. Explicit
+              skills replaces both. --no-skills is always passed.
     session:
       direction: server_to_runner
       description: |

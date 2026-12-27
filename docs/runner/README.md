@@ -34,10 +34,13 @@ Same split as the client API, on one runner WebSocket:
 | **Sync** | Request/response correlated by id, answered with `ack` | one-shot `run` and `cancel`; session `session`, `prompt`, `abort`, `command`, `end` (server → runner); one-shot `result` (runner → server) |
 | **Async** | Pushed events, no 1:1 reply required | `ready`, `pi_event` (one Pi RPC record), `pi_stderr`, `command_result` (answers a `command` by id) and `exited` (runner → server) |
 
-One-shot `run` carries `prompt`, optional `model`, `cwd` and optional `skills`. Pi always runs with
-`--no-skills`; when `skills` is present and non-empty the runner passes exactly one
-`--skill <entry>` per entry verbatim, otherwise it discovers each `.pi/skills/<name>` directory
-except `harness-session` and passes `--skill .pi/skills/<name>` in name order.
+One-shot `run` carries `prompt`, optional `model`, `cwd`, optional `skills` and optional `deployed_skills`.
+Pi always runs with `--no-skills`; when `skills` is present and non-empty the runner passes exactly one
+`--skill <entry>` per entry verbatim and ignores deployed and workspace discovery. Otherwise it
+passes deployed `deployed_skills` entries first in payload order, skipping `harness-session`,
+duplicate names and names shadowed by a workspace skill (workspace copies win name clashes),
+then discovers each `.pi/skills/<name>` directory except `harness-session` and passes
+`--skill .pi/skills/<name>` in name order.
 
 In session mode the server sends `session` with `cwd`, optional `model`, `session_dir`, optional
 `append_prompt` (a file path) and `resume` (a bool). `prompt` carries `text` and `mode` (`prompt`,
@@ -86,7 +89,9 @@ Absent message types are not implemented. No empty stubs for future Pi features.
 
 ## Status
 
-Protocol `0.4.0`: one-shot run messages (`run`, `cancel`, `result`) and the interactive session
+Protocol `0.5.0`: one-shot run messages (`run`, `cancel`, `result`) and the interactive session
 set (`session`, `prompt`, `abort`, `command`, `command_result`, `end`, `exited`), with `ready`,
-`pi_event` and `pi_stderr` shared by both modes. `run` has an optional `skills` list; absent or
-empty preserves workspace skill discovery.
+`pi_event` and `pi_stderr` shared by both modes. `run` has optional `skills` (explicit entries
+replacing discovery) and `deployed_skills` (server-deployed directories passed before workspace
+`.pi/skills/<name>` discovery, with workspace shadowing and `harness-session` exclusion);
+absent or empty `skills` preserves discovery.
