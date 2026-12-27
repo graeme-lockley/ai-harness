@@ -1955,3 +1955,36 @@ func TestOnboardingCodebaseMapRows(t *testing.T) {
 		assertContains(t, rel, needle)
 	}
 }
+
+func TestTemplateViewsDocumented(t *testing.T) {
+	assertContains(t, "docs/conceptual-design.md",
+		"ordered `views` of `{id, label, sections}`",
+		"ids and labels are non-empty and ids are unique",
+		"each view lists at least one declared section",
+		"every declared section appears in exactly one view",
+		"A template with no `views` is valid and",
+		"Card responses carry `template_views` resolved from the template, or `[]` when",
+		"an invalid view still fails `CheckLand` just like",
+	)
+	assertContains(t, "docs/technical-design.md",
+		"`fields`, `sections`, `views`; unknown keys are errors",
+		"`Loaded.Views()` returns nil for an invalid or unknown template or one with no views",
+		"deep copy for a valid template",
+		"Every card response carries `template_views`, always an array",
+		"resolved in `cards.Service.decorate`",
+	)
+	assertContains(t, "docs/codebase-map.md",
+		"`Template.Views`, `Loaded.Views`",
+		"`decorate` resolves `Card.TemplateViews`",
+		"`toCard` emits `template_views` as an always-present array",
+	)
+	assertContains(t, "docs/api/openapi.yaml",
+		"    TemplateView:",
+		"required: [id, project, board, template, title, priority, created_by, created_at, fields, facts, body, file, position, awaiting, failed, attempts, running, revision, notes, waiting_on, template_views]",
+		`$ref: "#/components/schemas/TemplateView"`,
+	)
+	assertContains(t, "api/api.gen.go",
+		"type TemplateView struct",
+		"TemplateViews []TemplateView `json:\"template_views\"`",
+	)
+}

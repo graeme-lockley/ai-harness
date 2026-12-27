@@ -931,6 +931,14 @@ section is matched by its `##` heading text, exactly. A section of `kind: checkl
 `- [ ]` / `- [x]` items. A body may hold sections the template does not name; they are kept and
 never checked.
 
+A template may also declare ordered `views` of `{id, label, sections}` in its frontmatter. View
+ids and labels are non-empty and ids are unique, each view lists at least one declared section,
+and every declared section appears in exactly one view. A template with no `views` is valid and
+declares none. Card responses carry `template_views` resolved from the template, or `[]` when
+the template is unknown, invalid or no longer served. This is response evidence only: no
+restart, land or on-`main` rule changes, and an invalid view still fails `CheckLand` just like
+any other template error.
+
 A template says what a card **can** hold, not **when** it must hold it. The card format grows as
 it moves because each column's `card` gate requires more of it — the template does not name
 columns. The same template can travel through different boards with different requirements.
