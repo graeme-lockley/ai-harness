@@ -23,6 +23,7 @@ import { RESTART_POLL_MS, RESTART_TIMEOUT_MS, restartStep, restartView, startRes
 import { showNotice } from "./notice";
 import { actionTarget, paletteHTML, paletteItems } from "./palette";
 import { boardOptionsHTML, chooseReloadBoard, replaceProjectBoards } from "./reload";
+import { boardSelectLabels, boardSelectWidth, BOARD_SELECT_MIN_PX, BOARD_SELECT_ARROW_PX } from "./boardselect";
 import { emptyBoardsHTML, inspectErrorText, inspectSummary, normalizeProjectInput, projectErrorText, projectInputError } from "./addproject";
 import { boardCards, moveColumn, moveFocus } from "./focus";
 import { keyAction, shortcutHTML } from "./keys";
@@ -211,11 +212,70 @@ function newTabState(id) {
 
 // ---------- board selection + stream ----------
 
+let lastBoardSelect = { sel: null, labels: [] };
+
+function sizeBoardSelect(sel, labels) {
+  const parent = sel.parentElement;
+  if (!parent) return;
+  let mirror = parent.querySelector(".board-select-measure");
+  if (!mirror) {
+    mirror = document.createElement("span");
+    mirror.className = "board-select-measure";
+    mirror.setAttribute("aria-hidden", "true");
+    parent.appendChild(mirror);
+  }
+  const computed = getComputedStyle(sel);
+  if (computed.font) mirror.style.font = computed.font;
+  else {
+    mirror.style.fontFamily = computed.fontFamily || "";
+    mirror.style.fontSize = computed.fontSize || "";
+    mirror.style.fontWeight = computed.fontWeight || "";
+    mirror.style.fontStyle = computed.fontStyle || "";
+  }
+  mirror.style.letterSpacing = computed.letterSpacing || "";
+  const px = (value) => {
+    const n = parseFloat(value);
+    return Number.isFinite(n) ? n : 0;
+  };
+  const chrome =
+    px(computed.paddingLeft) +
+    px(computed.paddingRight) +
+    px(computed.borderLeftWidth) +
+    px(computed.borderRightWidth) +
+    BOARD_SELECT_ARROW_PX;
+  const widths = labels.map((label) => {
+    mirror.textContent = label;
+    return mirror.getBoundingClientRect().width;
+  });
+  mirror.textContent = "";
+  if (!widths.some((w) => Number.isFinite(w) && w > 0)) {
+    sel.style.width = "";
+    return;
+  }
+  sel.style.width = `${boardSelectWidth({ widths, chrome, min: BOARD_SELECT_MIN_PX })}px`;
+}
+
+function renderBoardSelect(sel, boards, placeholder = "") {
+  sel.innerHTML = boardOptionsHTML(boards, placeholder);
+  const labels = boardSelectLabels(boards, placeholder);
+  lastBoardSelect = { sel, labels };
+  sizeBoardSelect(sel, labels);
+  if (document.fonts?.ready) {
+    document.fonts.ready
+      .then(() => {
+        if (lastBoardSelect?.sel === sel && $("board-select") === sel && sel.isConnected) {
+          sizeBoardSelect(sel, lastBoardSelect.labels);
+        }
+      })
+      .catch(() => {});
+  }
+}
+
 async function loadBoards() {
   const snap = await api("GET", "/boards");
   state.boards = snap.projects.flatMap((p) => p.boards.map((b) => ({ project: p.name, board: b.id })));
   const sel = $("board-select");
-  sel.innerHTML = boardOptionsHTML(state.boards);
+  renderBoardSelect(sel, state.boards);
   const saved = localStorage.getItem("board");
   const idx = Math.max(0, state.boards.findIndex((b) => `${b.project}/${b.board}` === saved));
   sel.value = String(idx);
@@ -4470,7 +4530,7 @@ async function mergeAddedProject(project) {
   const nextBoards = replaceProjectBoards(state.boards, name, boards);
   state.boards = nextBoards;
   const sel = $("board-select");
-  sel.innerHTML = boardOptionsHTML(nextBoards);
+  renderBoardSelect(sel, nextBoards);
   const currentIdx = nextBoards.findIndex((b) => b.project === state.project && b.board === state.board);
   sel.value = currentIdx >= 0 ? String(currentIdx) : nextBoards.length ? "0" : "";
   if (name === state.project && boards.includes(state.board)) {
@@ -4713,7 +4773,7 @@ async function choosePaletteItem(item) {
       if (choice && choice.project === project && choice.board === state.board) {
         state.boards = nextBoards;
         const sel = $("board-select");
-        sel.innerHTML = boardOptionsHTML(nextBoards);
+        renderBoardSelect(sel, nextBoards);
         const idx = nextBoards.findIndex((b) => b.project === project && b.board === state.board);
         sel.value = String(Math.max(0, idx));
         closeColumnInfo();
@@ -4725,11 +4785,11 @@ async function choosePaletteItem(item) {
       state.boards = nextBoards;
       const sel = $("board-select");
       if (choice) {
-        sel.innerHTML = boardOptionsHTML(nextBoards);
+        renderBoardSelect(sel, nextBoards);
         await selectBoard(choice);
         return;
       }
-      sel.innerHTML = boardOptionsHTML(nextBoards, `No boards served for ${project}.`);
+      renderBoardSelect(sel, nextBoards, `No boards served for ${project}.`);
       clearTimeout(reconnectTimer);
       if (state.boardWS) {
         const ws = state.boardWS;

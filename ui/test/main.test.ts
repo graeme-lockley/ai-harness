@@ -3,6 +3,7 @@
 import { afterAll, beforeAll, describe, expect, jest, mock, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { emptyBoardsHTML } from "../src/addproject";
+import { BOARD_SELECT_ARROW_PX, BOARD_SELECT_MIN_PX, boardSelectWidth } from "../src/boardselect";
 
 const PROJECT = "acme/tools";
 const ID = "9b41c6e2-336a-4f5a-911d-4df84063e656";
@@ -314,6 +315,16 @@ const fakeEditorChunk = {
 };
 
 const saved = { fetch: globalThis.fetch, WebSocket: globalThis.WebSocket };
+const boardSelectMeasureWidths = new Map<string, number>();
+const savedGetBoundingClientRect = HTMLElement.prototype.getBoundingClientRect;
+const boardSelectMeasureRect = function (this: HTMLElement) {
+  if (this.classList?.contains("board-select-measure")) {
+    const width = boardSelectMeasureWidths.get(this.textContent ?? "") ?? 0;
+    return { width, left: 0, top: 0, right: width, bottom: 0, height: 0, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
+  }
+  return savedGetBoundingClientRect.call(this);
+};
+let initialBoardSelectWidth = "";
 const settle = async () => {
   for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 5));
 };
@@ -474,11 +485,21 @@ beforeAll(async () => {
     configurable: true,
   });
   mock.module(new URL("/editor.js", location.href).href, () => ({ default: fakeEditorChunk }));
+  const bootSelect = $("board-select") as HTMLSelectElement;
+  bootSelect.style.padding = "4px 6px";
+  bootSelect.style.border = "1px solid black";
+  boardSelectMeasureWidths.set(`${PROJECT} · build`, 260);
+  boardSelectMeasureWidths.set(`${PROJECT} · review`, 250);
+  HTMLElement.prototype.getBoundingClientRect = boardSelectMeasureRect as typeof HTMLElement.prototype.getBoundingClientRect;
   await import("../src/main.js");
   await settle();
+  initialBoardSelectWidth = ($("board-select") as HTMLSelectElement).style.width;
+  HTMLElement.prototype.getBoundingClientRect = savedGetBoundingClientRect;
+  boardSelectMeasureWidths.clear();
 });
 
 afterAll(() => {
+  HTMLElement.prototype.getBoundingClientRect = savedGetBoundingClientRect;
   if (savedReload !== undefined) {
     Object.defineProperty(window.location, "reload", { value: savedReload, configurable: true });
   }
@@ -6393,6 +6414,209 @@ describe("restart harness palette action", () => {
       expect($("restart-title").textContent).toBe("Restarting harness…");
     } finally {
       dialog.restore();
+    }
+  });
+});
+
+describe("header board selector sizing", () => {
+  const sel = () => $("board-select") as HTMLSelectElement;
+  const CHROME = 6 + 6 + 1 + 1 + BOARD_SELECT_ARROW_PX;
+  const widthFor = (widths: number[]) =>
+    `${boardSelectWidth({ widths, chrome: CHROME, min: BOARD_SELECT_MIN_PX })}px`;
+  const reloadRow = (query = "reload") => {
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true }));
+    const input = $("palette-input") as HTMLInputElement;
+    input.value = query;
+    input.dispatchEvent(new Event("input"));
+    return document.querySelector(`#palette-list .palette-item[data-id="reload-board"]`) as HTMLElement | null;
+  };
+  const triggerReload = async (query = "reload") => {
+    const row = reloadRow(query);
+    expect(row).not.toBeNull();
+    row!.click();
+    await settle();
+  };
+  const switchTo = async (label: string) => {
+    const s = sel();
+    const idx = [...s.options].findIndex((o) => o.textContent === label);
+    expect(idx).toBeGreaterThanOrEqual(0);
+    s.value = String(idx);
+    s.dispatchEvent(new Event("change"));
+    await settle();
+  };
+  const installBoardMeasure = (
+    widths: Record<string, number>,
+    style: { padding?: string; border?: string } = {},
+  ) => {
+    const s = sel();
+    const prevRect = HTMLElement.prototype.getBoundingClientRect;
+    const prevWidths = new Map(boardSelectMeasureWidths);
+    const prevPadding = s.style.padding;
+    const prevBorder = s.style.border;
+    const prevWidth = s.style.width;
+    boardSelectMeasureWidths.clear();
+    for (const [label, width] of Object.entries(widths)) boardSelectMeasureWidths.set(label, width);
+    s.style.padding = style.padding ?? "4px 6px";
+    s.style.border = style.border ?? "1px solid black";
+    HTMLElement.prototype.getBoundingClientRect =
+      boardSelectMeasureRect as typeof HTMLElement.prototype.getBoundingClientRect;
+    return () => {
+      HTMLElement.prototype.getBoundingClientRect = prevRect;
+      boardSelectMeasureWidths.clear();
+      for (const [label, width] of prevWidths) boardSelectMeasureWidths.set(label, width);
+      s.style.padding = prevPadding;
+      s.style.border = prevBorder;
+      s.style.width = prevWidth;
+    };
+  };
+  const deferred = () => {
+    let resolve!: () => void;
+    const promise = new Promise<void>((res) => {
+      resolve = res;
+    });
+    return { promise, resolve };
+  };
+  const setDocumentFonts = (ready: Promise<unknown> | undefined) => {
+    Object.defineProperty(document, "fonts", {
+      value: ready === undefined ? undefined : { ready },
+      configurable: true,
+    });
+  };
+
+  test("the board selector takes the measured width on initial load and shrinks after a shorter reload", async () => {
+    expect(initialBoardSelectWidth).toBe(widthFor([260, 250]));
+    await switchTo(`${PROJECT} · build`);
+    const restore = installBoardMeasure({
+      [`${PROJECT} · build`]: 300,
+      [`${PROJECT} · review`]: 250,
+      [`${PROJECT} · ideas`]: 420,
+    });
+    try {
+      reloadedBoards = { project: PROJECT, ids: ["build", "review", "ideas"] };
+      await triggerReload();
+      expect([...sel().options].map((o) => o.textContent)).toContain(`${PROJECT} · ideas`);
+      expect(sel().style.width).toBe(widthFor([300, 250, 420]));
+      reloadedBoards = { project: PROJECT, ids: ["build"] };
+      await triggerReload();
+      const labels = [...sel().options].map((o) => o.textContent);
+      expect(labels).toContain(`${PROJECT} · build`);
+      expect(labels).not.toContain(`${PROJECT} · review`);
+      expect(sel().style.width).toBe(widthFor([300]));
+    } finally {
+      reloadedBoards = { project: PROJECT, ids: ["build", "review"] };
+      await triggerReload();
+      reloadedBoards = null;
+      restore();
+    }
+  });
+
+  test("the board selector measures the reload placeholder and add-project selector updates", async () => {
+    await switchTo(`${PROJECT} · build`);
+    const placeholder = `No boards served for ${PROJECT}.`;
+    const restore = installBoardMeasure({
+      [placeholder]: 345,
+      [`${PROJECT} · build`]: 300,
+    });
+    try {
+      reloadedBoards = { project: PROJECT, ids: [] };
+      await triggerReload();
+      expect(sel().options[0].textContent).toBe(placeholder);
+      expect(sel().style.width).toBe(widthFor([345]));
+      reloadedBoards = { project: PROJECT, ids: ["build", "review"] };
+      await triggerReload();
+      expect(sel().style.width).toBe(widthFor([300]));
+
+      boardSelectMeasureWidths.set("acme/sized · build", 370);
+      inspectPayload = (url) => ({ url, name: "acme/sized", registered: false, main: true, harness: "valid", errors: [] });
+      addPayload = () => ({ name: "acme/sized", boards: ["build"] });
+      await clickPaletteAction("add", "add-project");
+      const input = $("add-project-url") as HTMLInputElement;
+      input.value = "acme/sized";
+      $("add-project-form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await settle();
+      expect([...sel().options].map((o) => o.textContent)).toContain("acme/sized · build");
+      expect(sel().style.width).toBe(widthFor([300, 370]));
+    } finally {
+      inspectPayload = null;
+      addPayload = null;
+      await switchTo(`${PROJECT} · build`);
+      restore();
+    }
+  });
+
+  test("the board selector remeasures after document.fonts.ready without applying stale labels", async () => {
+    await switchTo(`${PROJECT} · build`);
+    const savedFonts = Object.getOwnPropertyDescriptor(document, "fonts");
+    const oldReady = deferred();
+    const newReady = deferred();
+    const restore = installBoardMeasure({
+      [`${PROJECT} · build`]: 500,
+    });
+    try {
+      setDocumentFonts(oldReady.promise);
+      reloadedBoards = { project: PROJECT, ids: ["build"] };
+      await triggerReload();
+      expect(sel().style.width).toBe(widthFor([500]));
+
+      setDocumentFonts(newReady.promise);
+      boardSelectMeasureWidths.set(`${PROJECT} · build`, 300);
+      boardSelectMeasureWidths.set(`${PROJECT} · review`, 380);
+      reloadedBoards = { project: PROJECT, ids: ["build", "review"] };
+      await triggerReload();
+      expect(sel().style.width).toBe(widthFor([300, 380]));
+
+      oldReady.resolve();
+      await settle();
+      expect(sel().style.width).toBe(widthFor([300, 380]));
+
+      boardSelectMeasureWidths.set(`${PROJECT} · build`, 420);
+      expect(sel().style.width).toBe(widthFor([300, 380]));
+      newReady.resolve();
+      await settle();
+      expect(sel().style.width).toBe(widthFor([420, 380]));
+    } finally {
+      reloadedBoards = { project: PROJECT, ids: ["build", "review"] };
+      await triggerReload();
+      reloadedBoards = null;
+      restore();
+      if (savedFonts) Object.defineProperty(document, "fonts", savedFonts);
+      else delete (document as any).fonts;
+    }
+  });
+
+  test("the board selector falls back to its intrinsic CSS width when measurement is unavailable", async () => {
+    await switchTo(`${PROJECT} · build`);
+    const savedFonts = Object.getOwnPropertyDescriptor(document, "fonts");
+    const restore = installBoardMeasure({
+      [`${PROJECT} · build`]: 0,
+      [`${PROJECT} · review`]: Number.NaN,
+    });
+    try {
+      setDocumentFonts(undefined);
+      reloadedBoards = { project: PROJECT, ids: ["build", "review"] };
+      await triggerReload();
+      expect(sel().style.width).toBe("");
+      expect(sel().style.width).not.toBe("0px");
+
+      boardSelectMeasureWidths.set(`${PROJECT} · build`, Number.POSITIVE_INFINITY);
+      boardSelectMeasureWidths.set(`${PROJECT} · review`, -10);
+      await triggerReload();
+      expect(sel().style.width).toBe("");
+
+      boardSelectMeasureWidths.set(`${PROJECT} · build`, 300);
+      boardSelectMeasureWidths.set(`${PROJECT} · review`, 280);
+      await triggerReload();
+      expect(sel().style.width).toBe(widthFor([300, 280]));
+
+      setDocumentFonts(Promise.reject(new Error("font load failed")));
+      await triggerReload();
+      await settle();
+      expect(sel().style.width).toBe(widthFor([300, 280]));
+    } finally {
+      reloadedBoards = null;
+      restore();
+      if (savedFonts) Object.defineProperty(document, "fonts", savedFonts);
+      else delete (document as any).fonts;
     }
   });
 });
