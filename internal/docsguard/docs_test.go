@@ -1956,6 +1956,48 @@ func TestOnboardingCodebaseMapRows(t *testing.T) {
 	}
 }
 
+func TestUIUXTemplateViewTabs(t *testing.T) {
+	text := strings.Join(strings.Fields(read(t, "docs/ui-ux.md")), " ")
+	for _, needle := range []string{
+		"content sub-tabs derived from the card's `template_views`:",
+		"one tab per declared view labelled from `view.label`, each rendering only the `##` body sections that view names, in view order, through the existing markdown/Mermaid path with escaped labels and headings, followed by the fixed Edit",
+		"renders one `Card` tab with every `##` body section in card order",
+		"`#d-deps` stays outside every pane and visible on every tab; a stale saved sub-tab that is not in the card's current tabs resolves to the first current tab",
+		"template-view content tabs followed by the fixed Edit / Log / Raw tabs; a card without usable `template_views` gets one `Card` tab with every body section",
+		"5. **View tabs (default: first view).**",
+		"falls back to one `Card` tab with every `##` body section in card order when the field is missing, empty or malformed",
+		"a stale saved sub-tab resolves through `cardTab(card, wanted)` to the first current tab",
+		"6. **Fixed tabs.**",
+		"`#card-tabs` and `#card-views` are the dynamic tab hosts",
+	} {
+		if !strings.Contains(text, needle) {
+			t.Errorf("docs/ui-ux.md: missing %q", needle)
+		}
+	}
+	assertAbsent(t, "docs/ui-ux.md",
+		"Plan (default tab)",
+		"Plan / Body / Edit / Log / Raw",
+		"planHTML",
+		"PLAN_HEADINGS",
+	)
+	assertContains(t, "docs/technical-design.md",
+		"`sections`, `cardViews`, `cardTabs`, `cardTab`, `cardTabsHTML`, `cardViewsHTML`)",
+		"template-view card sub-tabs (declared view tabs followed by fixed Edit/Log/Raw, `Card` fallback, stale tab resolved to the first tab, `#d-deps` above the dynamic `#card-tabs`/`#card-views` hosts)",
+	)
+	assertAbsent(t, "docs/technical-design.md",
+		"`planHTML`",
+		"five card sub-tabs",
+	)
+	assertContains(t, "docs/codebase-map.md",
+		"`cardViews`, `cardTabs`, `cardTab`, `cardTabsHTML`, `cardViewsHTML`",
+		"`template_views` drives view tabs (`view-0`, `view-1`, …) followed by fixed Edit/Log/Raw",
+		"one `Card` fallback tab over every body section",
+		"`#d-deps` sits above the strip",
+		"a stale tab resolves to the first current tab",
+	)
+	assertAbsent(t, "docs/codebase-map.md", "`planHTML`")
+}
+
 func TestTemplateViewsDocumented(t *testing.T) {
 	assertContains(t, "docs/conceptual-design.md",
 		"ordered `views` of `{id, label, sections}`",

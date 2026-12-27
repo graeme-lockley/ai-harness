@@ -191,14 +191,21 @@ red danger, and the issue-page drawer.
   3-line live log tail) or awaiting (hand icon, step name, Pass/Fail that open
   the answer dialog; failed cards leave it to Evidence), Evidence (fact
   vocabulary with full values and copy for branch/sha, last-run outcome and
-  `×N` attempts), and the Plan (default: Task graph, Tasks, Acceptance
-  criteria, Risks, with dependencies at the top) / Body (full markdown +
-  Mermaid) / Edit (raw file) / Log (full follow of the selected run:
-  structured transcript for agent runs, ANSI terminal text for command/land
-  runs, thinking/tool-result filters, follow / jump-to-live) / Raw
-  (`JSON.stringify`) tabs. Only the active tab holds a log socket; the
-  studio sheet and `#scrim` are retired, and `Escape` closes overlays and
-  dialogs only. The frontmatter table is gone. New card is a modal that asks
+  `×N` attempts), the dependency/family block `#d-deps` above the sub-tab
+  strip, and content sub-tabs derived from the card's `template_views`:
+  one tab per declared view labelled from `view.label`, each rendering only
+  the `##` body sections that view names, in view order, through the existing
+  markdown/Mermaid path with escaped labels and headings, followed by the
+  fixed Edit (raw file) / Log (full follow of the selected run: structured
+  transcript for agent runs, ANSI terminal text for command/land runs,
+  thinking/tool-result filters, follow / jump-to-live) / Raw
+  (`JSON.stringify`) tabs. A card with no usable `template_views` (missing,
+  empty or malformed) renders one `Card` tab with every `##` body section in
+  card order. `#d-deps` stays outside every pane and visible on every tab; a
+  stale saved sub-tab that is not in the card's current tabs resolves to the
+  first current tab. Only the active tab holds a log socket; the studio
+  sheet and `#scrim` are retired, and `Escape` closes overlays and dialogs
+  only. The frontmatter table is gone. New card is a modal that asks
   for a template name and a markdown body.
 - **Restart and rebuild.** The command palette lists **Restart and rebuild harness**
   (hint `pull, build, restart`) immediately after **Show board** and before quick
@@ -1144,7 +1151,9 @@ the UI gate.
   - **Code views** — whole-workspace views (uncommitted changes; later
     search) as tabs.
   - **Card tabs** — one per open card, holding what the studio sheet holds
-    today (header, now strip, evidence, Plan / Body / Edit / Log / Raw).
+    today (header, now strip, evidence, the dependency block, template-view
+    content tabs followed by the fixed Edit / Log / Raw tabs; a card without
+    usable `template_views` gets one `Card` tab with every body section).
     Opening a card, a file, or Focus chat **reopens the panel** on that tab
     if it was closed. Nothing covers the board: the sheet is retired when
     card tabs ship. Every card tab's header action row includes a quiet
@@ -1375,7 +1384,8 @@ below is the card-tab body, kept as the live contract; the pure builders in
 `ui/src/drawer.js` are unchanged. `ui/src/drawer.js` owns every card-face
 decision as pure DOM-free builders (`drawerTitle`, `drawerMeta`, `nowStrip`,
 `tailLines`, `factList`, `runOutcome`, `evidenceHTML`, `sections`,
-`planHTML`); `ui/src/runs.js` owns the Log tab's run picker and timed run
+`cardViews`, `cardTabs`, `cardTab`, `cardTabsHTML`, `cardViewsHTML`);
+`ui/src/runs.js` owns the Log tab's run picker and timed run
 header as pure builders (`runState`, `runMark`, `runLabel`, `runPickerHTML`,
 `pickRun`, `formatStamp`, `runHeaderHTML`); `ui/src/transcript.js` owns the
 transcript builders (`toolIcon`, `keyArg`, `durationText`, `gutterLabel`,
@@ -1404,13 +1414,19 @@ full log stays one tab away.
    `link` + full link, `kv` → `key: value`; branch/sha copyable; `javascript:`
    never a link), last-run outcome (`ok` check/moss, `stuck`/`interrupted`
    x/rust) and `×N` when attempts > 1.
-5. **Plan (default tab).** `sections(body)` splits on `## ` and `planHTML`
-   renders exactly `Task graph` (Mermaid), `Tasks` (checkboxes),
-   `Acceptance criteria` and `Risks` through `renderMarkdown`; the dependency
-   lists sit at the top of this tab. The default stays Plan even while running.
-6. **Secondary tabs.** Body renders the full markdown + Mermaid; Edit keeps
-   the raw YAML+markdown textarea and stale-revision banner; Log keeps the
-   full live follow of the selected run. A fixed top bar holds the timed
+5. **View tabs (default: first view).** `cardViews(card)` reads the card's
+   `template_views` (ordered `{ label, sections }`, with index-based ids
+   `view-0`, `view-1`, …) and falls back to one `Card` tab with every `##`
+   body section in card order when the field is missing, empty or malformed.
+   `sections(body)` splits on `## `; each view tab renders only its named
+   sections in view order through `renderMarkdown`, skips missing headings,
+   escapes headings and labels, and shows an empty state when a view yields
+   no sections. Mermaid renders from `#card-views`. The dependency block
+   `#d-deps` sits above `#card-tabs` outside every pane, and a stale saved
+   sub-tab resolves through `cardTab(card, wanted)` to the first current tab.
+6. **Fixed tabs.** Edit keeps the raw YAML+markdown textarea and
+   stale-revision banner; Log keeps the full live follow of the selected run;
+   Raw renders `JSON.stringify`. A fixed top bar holds the timed
    header (`#run-head`), which is also the run switch (`#run-switch`: click
    to drop down the run picker `#run-picker`; choosing a run, clicking away
    or `Escape` closes it), and the filter/status/follow controls; only the log
@@ -1783,8 +1799,11 @@ Out of scope for this document to land; constraints for whoever does:
   reorder, the floating zoom control and the zoom gestures. `ui/src/drawer.js`
   still holds the pure card-face builders (`drawerTitle`, `drawerMeta`,
   `nowStrip`, `tailLines`, `factList`, `runOutcome`, `evidenceHTML`,
-  `sections`, `planHTML`); `actionsHTML` renders labelled Lucide icon buttons
-  and `metaBits` is gone; `SUB_ICON` in `ui/src/column.js` maps sub-columns to
+  `sections`, `cardViews`, `cardTabs`, `cardTab`, `cardTabsHTML`,
+  `cardViewsHTML`); `#card-tabs` and `#card-views` are the dynamic tab hosts
+  inside `#card-tab`, `#d-deps` stays above them outside every pane, and only
+  the fixed Edit/Log/Raw panes exist in `index.html`; `actionsHTML` renders
+  labelled Lucide icon buttons and `metaBits` is gone; `SUB_ICON` in `ui/src/column.js` maps sub-columns to
   state icons. `panel.test.ts` and `tabs.test.ts` pin the new seams,
   `drawer.test.ts` and `style.test.ts` pin the panel structure and the
   retired `#scrim`/sheet.
