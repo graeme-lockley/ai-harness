@@ -15,12 +15,14 @@ import {
 } from "../src/chat";
 
 describe("draftKey, loadDraft, saveDraft", () => {
-  test("generates draftKey per project", () => {
-    expect(draftKey("acme/tools")).toBe("harness:draft:acme/tools");
-    expect(draftKey("")).toBe("harness:draft:");
+  test("generates draftKey per project and board", () => {
+    expect(draftKey("acme/tools", "build")).toBe("harness:draft:acme/tools:build");
+    expect(draftKey("acme/tools", "team/review")).toBe("harness:draft:acme/tools:team/review");
+    expect(draftKey("")).toBe("harness:draft::");
+    expect(draftKey("acme/tools", "")).toBe("harness:draft:acme/tools:");
   });
 
-  test("loadDraft and saveDraft work with injected storage", () => {
+  test("loadDraft and saveDraft isolate drafts per board", () => {
     const store: Record<string, string> = {};
     const fakeStorage = {
       getItem: (k: string) => store[k] ?? null,
@@ -32,15 +34,23 @@ describe("draftKey, loadDraft, saveDraft", () => {
       },
     };
 
-    expect(loadDraft("acme/tools", fakeStorage as any)).toBe("");
-    saveDraft("acme/tools", "my draft text", fakeStorage as any);
-    expect(loadDraft("acme/tools", fakeStorage as any)).toBe("my draft text");
+    expect(loadDraft("acme/tools", "build", fakeStorage as any)).toBe("");
+    saveDraft("acme/tools", "build", "my draft text", fakeStorage as any);
+    expect(loadDraft("acme/tools", "build", fakeStorage as any)).toBe("my draft text");
+    expect(loadDraft("acme/tools", "review", fakeStorage as any)).toBe("");
+    saveDraft("acme/tools", "review", "review draft", fakeStorage as any);
+    expect(loadDraft("acme/tools", "build", fakeStorage as any)).toBe("my draft text");
+    expect(store).toEqual({
+      "harness:draft:acme/tools:build": "my draft text",
+      "harness:draft:acme/tools:review": "review draft",
+    });
 
-    saveDraft("acme/tools", "", fakeStorage as any);
-    expect(loadDraft("acme/tools", fakeStorage as any)).toBe("");
+    saveDraft("acme/tools", "build", "", fakeStorage as any);
+    expect(loadDraft("acme/tools", "build", fakeStorage as any)).toBe("");
+    expect(loadDraft("acme/tools", "review", fakeStorage as any)).toBe("review draft");
   });
 
-  test("loadDraft and saveDraft handle storage errors and empty project safely", () => {
+  test("loadDraft and saveDraft handle storage errors and empty project or board safely", () => {
     const throwStorage = {
       getItem: () => {
         throw new Error("storage failed");
@@ -52,11 +62,17 @@ describe("draftKey, loadDraft, saveDraft", () => {
         throw new Error("failed");
       },
     };
-    expect(loadDraft("p", throwStorage as any)).toBe("");
-    expect(() => saveDraft("p", "text", throwStorage as any)).not.toThrow();
+    expect(loadDraft("p", "b", throwStorage as any)).toBe("");
+    expect(() => saveDraft("p", "b", "text", throwStorage as any)).not.toThrow();
 
-    expect(loadDraft("", null as any)).toBe("");
-    expect(() => saveDraft("", "text", null as any)).not.toThrow();
+    expect(loadDraft("", "b", null as any)).toBe("");
+    expect(() => saveDraft("", "b", "text", null as any)).not.toThrow();
+    expect(loadDraft("p", "", null as any)).toBe("");
+    expect(() => saveDraft("p", "", "text", null as any)).not.toThrow();
+    expect(loadDraft("p", "", throwStorage as any)).toBe("");
+    expect(() => saveDraft("", "b", "text", throwStorage as any)).not.toThrow();
+    expect(() => saveDraft("p", "", "text", throwStorage as any)).not.toThrow();
+    expect(loadDraft("", "", throwStorage as any)).toBe("");
   });
 });
 

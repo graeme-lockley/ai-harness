@@ -2636,6 +2636,39 @@ describe("project panel wiring", () => {
     await closeLeftoverTabs();
     await clickTab("chat");
   });
+
+  test("chat drafts are stored per project and board", async () => {
+    const buildKey = `harness:draft:${PROJECT}:build`;
+    const reviewKey = `harness:draft:${PROJECT}:review`;
+    const input = $("chat-input") as HTMLTextAreaElement;
+    localStorage.removeItem(buildKey);
+    localStorage.removeItem(reviewKey);
+    await chooseBoard(PROJECT, "build");
+    input.value = "build draft";
+    input.dispatchEvent(new Event("input"));
+    expect(localStorage.getItem(buildKey)).toBe("build draft");
+    expect(localStorage.getItem(`harness:draft:${PROJECT}`)).toBeNull();
+
+    await chooseBoard(PROJECT, "review");
+    expect(input.value).toBe("");
+    input.value = "review draft";
+    input.dispatchEvent(new Event("input"));
+    expect(localStorage.getItem(reviewKey)).toBe("review draft");
+    expect(localStorage.getItem(buildKey)).toBe("build draft");
+
+    await chooseBoard(PROJECT, "build");
+    expect(input.value).toBe("build draft");
+    input.value = "";
+    input.dispatchEvent(new Event("input"));
+    expect(localStorage.getItem(buildKey)).toBeNull();
+
+    await chooseBoard(PROJECT, "review");
+    expect(input.value).toBe("review draft");
+    input.value = "";
+    input.dispatchEvent(new Event("input"));
+    expect(localStorage.getItem(reviewKey)).toBeNull();
+    await chooseBoard(PROJECT, "build");
+  });
 });
 
 describe("chat model select wiring", () => {

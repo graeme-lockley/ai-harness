@@ -6,23 +6,23 @@ import { mentionChipHTML, parseMentions } from "./mentions";
 import { harnessTouch, resolveTouch } from "./pulse";
 import { entryHTML } from "./transcript";
 
-export function draftKey(project) {
-  return `harness:draft:${project || ""}`;
+export function draftKey(project, board) {
+  return `harness:draft:${project || ""}:${board || ""}`;
 }
 
-export function loadDraft(project, storage = localStorage) {
-  if (!storage || !project) return "";
+export function loadDraft(project, board, storage = localStorage) {
+  if (!storage || !project || !board) return "";
   try {
-    return storage.getItem(draftKey(project)) ?? "";
+    return storage.getItem(draftKey(project, board)) ?? "";
   } catch {
     return "";
   }
 }
 
-export function saveDraft(project, text, storage = localStorage) {
-  if (!storage || !project) return;
+export function saveDraft(project, board, text, storage = localStorage) {
+  if (!storage || !project || !board) return;
   try {
-    const key = draftKey(project);
+    const key = draftKey(project, board);
     if (!text) {
       storage.removeItem(key);
     } else {

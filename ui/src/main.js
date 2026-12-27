@@ -428,7 +428,7 @@ async function selectBoard({ project, board }) {
   $("report-content").innerHTML = "";
   // Restore draft for this project
   const input = $("chat-input");
-  if (input) input.value = loadDraft(project, localStorage);
+  if (input) input.value = loadDraft(project, board, localStorage);
   state.chat.contextChip = null;
   renderChatContextChips();
   renderStrip();
@@ -4335,7 +4335,7 @@ async function sendChatMessage() {
         await sessionModel(state.project, state.board, slash.arg);
       }
       input.value = "";
-      saveDraft(state.project, "", localStorage);
+      saveDraft(state.project, state.board, "", localStorage);
       hideSlashMenu();
       return;
     } catch (e) {
@@ -4362,7 +4362,7 @@ async function sendChatMessage() {
     state.chat.historyCursor = state.chat.history.length;
     // Clear composer and draft
     input.value = "";
-    saveDraft(state.project, "", localStorage);
+    saveDraft(state.project, state.board, "", localStorage);
     hideSlashMenu();
   } catch (e) {
     showChatError(e.message);
@@ -4396,7 +4396,7 @@ function wireChat() {
 
   if (input) {
     input.addEventListener("input", () => {
-      saveDraft(state.project, input.value, localStorage);
+      saveDraft(state.project, state.board, input.value, localStorage);
       showChatError("");
       const val = input.value;
       const cursorPos = input.selectionStart || val.length;
