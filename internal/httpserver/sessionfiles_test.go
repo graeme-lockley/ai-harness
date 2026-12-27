@@ -37,38 +37,45 @@ type stubSessionFiles struct {
 	diff    sessionfiles.Diff
 	diffErr error
 
-	gotProject, gotPath, gotContent, gotBase string
-	writeCalls                               int
+	gotProject, gotBoard, gotPath, gotContent, gotBase string
+	calls                                              int
+	writeCalls                                         int
 }
 
-func (s *stubSessionFiles) Tree(_ context.Context, project, path string) ([]sessionfiles.TreeEntry, error) {
-	s.gotProject, s.gotPath = project, path
+func (s *stubSessionFiles) Tree(_ context.Context, project, board, path string) ([]sessionfiles.TreeEntry, error) {
+	s.calls++
+	s.gotProject, s.gotBoard, s.gotPath = project, board, path
 	return s.tree, s.treeErr
 }
 
-func (s *stubSessionFiles) Read(_ context.Context, project, path string) (sessionfiles.File, error) {
-	s.gotProject, s.gotPath = project, path
+func (s *stubSessionFiles) Read(_ context.Context, project, board, path string) (sessionfiles.File, error) {
+	s.calls++
+	s.gotProject, s.gotBoard, s.gotPath = project, board, path
 	return s.file, s.readErr
 }
 
-func (s *stubSessionFiles) Open(_ context.Context, project, path string) (sessionfiles.Opened, error) {
-	s.gotProject, s.gotPath = project, path
+func (s *stubSessionFiles) Open(_ context.Context, project, board, path string) (sessionfiles.Opened, error) {
+	s.calls++
+	s.gotProject, s.gotBoard, s.gotPath = project, board, path
 	return s.opened, s.openErr
 }
 
-func (s *stubSessionFiles) Write(_ context.Context, project, path, content, baseVersion string) (string, error) {
-	s.gotProject, s.gotPath, s.gotContent, s.gotBase = project, path, content, baseVersion
+func (s *stubSessionFiles) Write(_ context.Context, project, board, path, content, baseVersion string) (string, error) {
+	s.calls++
 	s.writeCalls++
+	s.gotProject, s.gotBoard, s.gotPath, s.gotContent, s.gotBase = project, board, path, content, baseVersion
 	return s.version, s.writeErr
 }
 
-func (s *stubSessionFiles) Status(_ context.Context, project string) (sessionfiles.Status, error) {
-	s.gotProject = project
+func (s *stubSessionFiles) Status(_ context.Context, project, board string) (sessionfiles.Status, error) {
+	s.calls++
+	s.gotProject, s.gotBoard = project, board
 	return s.status, s.statusErr
 }
 
-func (s *stubSessionFiles) Diff(_ context.Context, project, path string) (sessionfiles.Diff, error) {
-	s.gotProject, s.gotPath = project, path
+func (s *stubSessionFiles) Diff(_ context.Context, project, board, path string) (sessionfiles.Diff, error) {
+	s.calls++
+	s.gotProject, s.gotBoard, s.gotPath = project, board, path
 	return s.diff, s.diffErr
 }
 
@@ -163,18 +170,32 @@ func TestSessionInvalidRequests(t *testing.T) {
 	cases := []struct {
 		method, path, body string
 	}{
+		// Missing or blank project on every file route.
 		{http.MethodGet, "/session/tree", ""},
-		{http.MethodGet, "/session/tree?project=", ""},
-		{http.MethodGet, "/session/file?project=p", ""},
-		{http.MethodPut, "/session/file?project=p", `{"content":"","base_version":""}`},
-		{http.MethodGet, "/session/status", ""},
-		{http.MethodGet, "/session/diff", ""},
-		{http.MethodPut, "/session/file?project=p&path=a", `{`},
-		{http.MethodPut, "/session/file?project=p&path=a", `{}`},
-		{http.MethodPut, "/session/file?project=p&path=a", `{"content":"x"}`},
-		{http.MethodPut, "/session/file?project=p&path=a", `{"base_version":""}`},
-		{http.MethodPut, "/session/file?project=p&path=a", `{"content":null,"base_version":""}`},
-		{http.MethodPut, "/session/file?project=p&path=a", `{"content":1,"base_version":""}`},
+		{http.MethodGet, "/session/tree?project=&board=build", ""},
+		{http.MethodGet, "/session/tree?project=%20&board=build", ""},
+		{http.MethodGet, "/session/file?board=build&path=a", ""},
+		{http.MethodPut, "/session/file?board=build&path=a", `{"content":"","base_version":""}`},
+		{http.MethodGet, "/session/status?board=build", ""},
+		{http.MethodGet, "/session/diff?board=build", ""},
+		// Missing or blank board on every file route.
+		{http.MethodGet, "/session/tree?project=p", ""},
+		{http.MethodGet, "/session/tree?project=p&board=", ""},
+		{http.MethodGet, "/session/tree?project=p&board=%20", ""},
+		{http.MethodGet, "/session/file?project=p&path=a", ""},
+		{http.MethodPut, "/session/file?project=p&path=a", `{"content":"","base_version":""}`},
+		{http.MethodGet, "/session/status?project=p", ""},
+		{http.MethodGet, "/session/diff?project=p", ""},
+		// Missing path.
+		{http.MethodGet, "/session/file?project=p&board=build", ""},
+		{http.MethodPut, "/session/file?project=p&board=build", `{"content":"","base_version":""}`},
+		// Malformed write body.
+		{http.MethodPut, "/session/file?project=p&board=build&path=a", `{`},
+		{http.MethodPut, "/session/file?project=p&board=build&path=a", `{}`},
+		{http.MethodPut, "/session/file?project=p&board=build&path=a", `{"content":"x"}`},
+		{http.MethodPut, "/session/file?project=p&board=build&path=a", `{"base_version":""}`},
+		{http.MethodPut, "/session/file?project=p&board=build&path=a", `{"content":null,"base_version":""}`},
+		{http.MethodPut, "/session/file?project=p&board=build&path=a", `{"content":1,"base_version":""}`},
 	}
 	for _, tc := range cases {
 		rec := httptest.NewRecorder()
@@ -187,8 +208,8 @@ func TestSessionInvalidRequests(t *testing.T) {
 			t.Errorf("%s %s: body = %s", tc.method, tc.path, rec.Body.String())
 		}
 	}
-	if stub.writeCalls != 0 {
-		t.Fatalf("Write called %d times for invalid requests", stub.writeCalls)
+	if stub.calls != 0 || stub.writeCalls != 0 {
+		t.Fatalf("service called %d times (%d writes) for invalid requests", stub.calls, stub.writeCalls)
 	}
 }
 
@@ -198,15 +219,15 @@ func TestSessionTree(t *testing.T) {
 		{Name: "a.txt", Path: "dir/a.txt", Kind: "file", Size: 12, Git: "??", Ignored: true},
 	}}
 	srv := sessionServer(t, stub)
-	rec := get(t, srv, "/session/tree?project=acme%2Ftools&path=dir%2Fsub")
+	rec := get(t, srv, "/session/tree?project=acme%2Ftools&board=build&path=dir%2Fsub")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
 	}
 	if rec.Header().Get("Content-Type") != "application/json" {
 		t.Fatalf("Content-Type = %q", rec.Header().Get("Content-Type"))
 	}
-	if stub.gotProject != "acme/tools" || stub.gotPath != "dir/sub" {
-		t.Fatalf("args = %q, %q", stub.gotProject, stub.gotPath)
+	if stub.gotProject != "acme/tools" || stub.gotBoard != "build" || stub.gotPath != "dir/sub" {
+		t.Fatalf("args = %q, %q, %q", stub.gotProject, stub.gotBoard, stub.gotPath)
 	}
 	var out api.SessionTree
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
@@ -220,7 +241,7 @@ func TestSessionTree(t *testing.T) {
 
 	// Nil entries still marshal as [].
 	stub.tree = nil
-	rec = get(t, srv, "/session/tree?project=p")
+	rec = get(t, srv, "/session/tree?project=p&board=build")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d", rec.Code)
 	}
@@ -237,12 +258,12 @@ func TestSessionFileRead(t *testing.T) {
 		Path: "dir/a.txt", Size: 5, Version: "abc123", Binary: false, Truncated: true, Content: "hello",
 	}}
 	srv := sessionServer(t, stub)
-	rec := get(t, srv, "/session/file?project=p&path=dir%2Fa.txt")
+	rec := get(t, srv, "/session/file?project=p&board=build&path=dir%2Fa.txt")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
 	}
-	if stub.gotProject != "p" || stub.gotPath != "dir/a.txt" {
-		t.Fatalf("args = %q, %q", stub.gotProject, stub.gotPath)
+	if stub.gotProject != "p" || stub.gotBoard != "build" || stub.gotPath != "dir/a.txt" {
+		t.Fatalf("args = %q, %q, %q", stub.gotProject, stub.gotBoard, stub.gotPath)
 	}
 	var out api.SessionFile
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
@@ -256,11 +277,11 @@ func TestSessionFileRead(t *testing.T) {
 func TestSessionFileWrite(t *testing.T) {
 	stub := &stubSessionFiles{version: "newsha"}
 	srv := sessionServer(t, stub)
-	rec := putSession(t, srv, "/session/file?project=p&path=dir%2Fa.txt", `{"content":"hello","base_version":"oldsha"}`)
+	rec := putSession(t, srv, "/session/file?project=p&board=build&path=dir%2Fa.txt", `{"content":"hello","base_version":"oldsha"}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
 	}
-	if stub.writeCalls != 1 || stub.gotProject != "p" || stub.gotPath != "dir/a.txt" ||
+	if stub.writeCalls != 1 || stub.gotProject != "p" || stub.gotBoard != "build" || stub.gotPath != "dir/a.txt" ||
 		stub.gotContent != "hello" || stub.gotBase != "oldsha" {
 		t.Fatalf("write args = %+v", stub)
 	}
@@ -273,11 +294,11 @@ func TestSessionFileWrite(t *testing.T) {
 	}
 
 	// Empty content and empty base version are valid explicitly-present strings.
-	rec = putSession(t, srv, "/session/file?project=p&path=new.txt", `{"content":"","base_version":""}`)
+	rec = putSession(t, srv, "/session/file?project=p&board=build&path=new.txt", `{"content":"","base_version":""}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("empty create status = %d, body %s", rec.Code, rec.Body.String())
 	}
-	if stub.gotContent != "" || stub.gotBase != "" || stub.gotPath != "new.txt" {
+	if stub.gotContent != "" || stub.gotBase != "" || stub.gotBoard != "build" || stub.gotPath != "new.txt" {
 		t.Fatalf("empty write args = %+v", stub)
 	}
 }
@@ -288,12 +309,12 @@ func TestSessionStatus(t *testing.T) {
 		{Path: "b.txt", Codes: "R ", RenamedFrom: "old.txt"},
 	}}}
 	srv := sessionServer(t, stub)
-	rec := get(t, srv, "/session/status?project=acme%2Ftools")
+	rec := get(t, srv, "/session/status?project=acme%2Ftools&board=build")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
 	}
-	if stub.gotProject != "acme/tools" {
-		t.Fatalf("project = %q", stub.gotProject)
+	if stub.gotProject != "acme/tools" || stub.gotBoard != "build" {
+		t.Fatalf("lookup = %q/%q", stub.gotProject, stub.gotBoard)
 	}
 	var out api.SessionStatus
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
@@ -305,7 +326,7 @@ func TestSessionStatus(t *testing.T) {
 	}
 
 	stub.status = sessionfiles.Status{}
-	rec = get(t, srv, "/session/status?project=p")
+	rec = get(t, srv, "/session/status?project=p&board=build")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("empty status = %d", rec.Code)
 	}
@@ -318,12 +339,12 @@ func TestSessionDiff(t *testing.T) {
 	stub := &stubSessionFiles{diff: sessionfiles.Diff{Content: "diff --git a/x b/x", Truncated: true}}
 	srv := sessionServer(t, stub)
 
-	rec := get(t, srv, "/session/diff?project=p")
+	rec := get(t, srv, "/session/diff?project=p&board=build")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
 	}
-	if stub.gotProject != "p" || stub.gotPath != "" {
-		t.Fatalf("args = %q, %q", stub.gotProject, stub.gotPath)
+	if stub.gotProject != "p" || stub.gotBoard != "build" || stub.gotPath != "" {
+		t.Fatalf("args = %q, %q, %q", stub.gotProject, stub.gotBoard, stub.gotPath)
 	}
 	var out api.SessionDiff
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
@@ -333,12 +354,12 @@ func TestSessionDiff(t *testing.T) {
 		t.Fatalf("diff = %+v", out)
 	}
 
-	rec = get(t, srv, "/session/diff?project=p&path=dir%2Fx")
+	rec = get(t, srv, "/session/diff?project=p&board=build&path=dir%2Fx")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("path diff status = %d", rec.Code)
 	}
-	if stub.gotPath != "dir/x" {
-		t.Fatalf("path = %q", stub.gotPath)
+	if stub.gotBoard != "build" || stub.gotPath != "dir/x" {
+		t.Fatalf("board/path = %q/%q", stub.gotBoard, stub.gotPath)
 	}
 }
 
@@ -361,7 +382,7 @@ func TestSessionErrorMapping(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			stub := &stubSessionFiles{treeErr: tc.err}
 			srv := sessionServer(t, stub)
-			rec := get(t, srv, "/session/tree?project=p")
+			rec := get(t, srv, "/session/tree?project=p&board=build")
 			if rec.Code != tc.status {
 				t.Fatalf("status = %d, want %d (%s)", rec.Code, tc.status, rec.Body.String())
 			}
@@ -383,12 +404,12 @@ func TestSessionErrorMapping(t *testing.T) {
 		name, method, path, body string
 		set                      func(*stubSessionFiles)
 	}{
-		{"tree", http.MethodGet, "/session/tree?project=p", "", func(s *stubSessionFiles) { s.treeErr = sessionfiles.ErrForbidden }},
-		{"read", http.MethodGet, "/session/file?project=p&path=a", "", func(s *stubSessionFiles) { s.readErr = sessionfiles.ErrForbidden }},
-		{"open", http.MethodGet, "/session/file?project=p&path=a&raw=1", "", func(s *stubSessionFiles) { s.openErr = sessionfiles.ErrForbidden }},
-		{"write", http.MethodPut, "/session/file?project=p&path=a", `{"content":"","base_version":""}`, func(s *stubSessionFiles) { s.writeErr = sessionfiles.ErrForbidden }},
-		{"status", http.MethodGet, "/session/status?project=p", "", func(s *stubSessionFiles) { s.statusErr = sessionfiles.ErrForbidden }},
-		{"diff", http.MethodGet, "/session/diff?project=p", "", func(s *stubSessionFiles) { s.diffErr = sessionfiles.ErrForbidden }},
+		{"tree", http.MethodGet, "/session/tree?project=p&board=build", "", func(s *stubSessionFiles) { s.treeErr = sessionfiles.ErrForbidden }},
+		{"read", http.MethodGet, "/session/file?project=p&board=build&path=a", "", func(s *stubSessionFiles) { s.readErr = sessionfiles.ErrForbidden }},
+		{"open", http.MethodGet, "/session/file?project=p&board=build&path=a&raw=1", "", func(s *stubSessionFiles) { s.openErr = sessionfiles.ErrForbidden }},
+		{"write", http.MethodPut, "/session/file?project=p&board=build&path=a", `{"content":"","base_version":""}`, func(s *stubSessionFiles) { s.writeErr = sessionfiles.ErrForbidden }},
+		{"status", http.MethodGet, "/session/status?project=p&board=build", "", func(s *stubSessionFiles) { s.statusErr = sessionfiles.ErrForbidden }},
+		{"diff", http.MethodGet, "/session/diff?project=p&board=build", "", func(s *stubSessionFiles) { s.diffErr = sessionfiles.ErrForbidden }},
 	}
 	for _, route := range routes {
 		t.Run(route.name, func(t *testing.T) {
@@ -427,7 +448,7 @@ func TestSessionRawStreaming(t *testing.T) {
 			f := &fakeSessionFile{data: tc.data}
 			stub := &stubSessionFiles{opened: sessionfiles.Opened{File: f, Size: int64(len(tc.data))}}
 			srv := sessionServer(t, stub)
-			rec := get(t, srv, "/session/file?project=p&path=a&raw=1")
+			rec := get(t, srv, "/session/file?project=p&board=build&path=a&raw=1")
 			if rec.Code != http.StatusOK {
 				t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
 			}
@@ -461,7 +482,7 @@ func TestSessionRawErrors(t *testing.T) {
 		f := &fakeSessionFile{data: []byte("hello"), readErr: errors.New("read boom"), readErrAt: 1}
 		stub := &stubSessionFiles{opened: sessionfiles.Opened{File: f, Size: 5}}
 		srv := sessionServer(t, stub)
-		rec := get(t, srv, "/session/file?project=p&path=a&raw=1")
+		rec := get(t, srv, "/session/file?project=p&board=build&path=a&raw=1")
 		if rec.Code != http.StatusInternalServerError {
 			t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
 		}
@@ -476,7 +497,7 @@ func TestSessionRawErrors(t *testing.T) {
 		f := &fakeSessionFile{data: []byte("hello"), seekErr: errors.New("seek boom")}
 		stub := &stubSessionFiles{opened: sessionfiles.Opened{File: f, Size: 5}}
 		srv := sessionServer(t, stub)
-		rec := get(t, srv, "/session/file?project=p&path=a&raw=1")
+		rec := get(t, srv, "/session/file?project=p&board=build&path=a&raw=1")
 		if rec.Code != http.StatusInternalServerError {
 			t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
 		}
@@ -492,7 +513,7 @@ func TestSessionRawErrors(t *testing.T) {
 		f := &fakeSessionFile{data: data, readErr: errors.New("stream boom"), readErrAt: 2}
 		stub := &stubSessionFiles{opened: sessionfiles.Opened{File: f, Size: int64(len(data))}}
 		srv := sessionServer(t, stub)
-		rec := get(t, srv, "/session/file?project=p&path=a&raw=1")
+		rec := get(t, srv, "/session/file?project=p&board=build&path=a&raw=1")
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
 		}
@@ -505,7 +526,7 @@ func TestSessionRawErrors(t *testing.T) {
 func TestSessionEncodedTraversalForwarded(t *testing.T) {
 	stub := &stubSessionFiles{readErr: sessionfiles.ErrForbidden}
 	srv := sessionServer(t, stub)
-	rec := get(t, srv, "/session/file?project=p&path=%2e%2e%2fsecret.txt")
+	rec := get(t, srv, "/session/file?project=p&board=build&path=%2e%2e%2fsecret.txt")
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
 	}

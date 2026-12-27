@@ -279,81 +279,6 @@ func resolvedPath(t *testing.T, path string) string {
 	return resolved
 }
 
-type recordingWorkspaces struct {
-	inner  sessionfiles.Workspaces
-	boards []string
-}
-
-func (r *recordingWorkspaces) Resolve(project, board, rel string) (string, error) {
-	r.boards = append(r.boards, board)
-	return r.inner.Resolve(project, board, rel)
-}
-
-func (r *recordingWorkspaces) Path(project, board, rel string) (string, error) {
-	r.boards = append(r.boards, board)
-	return r.inner.Path(project, board, rel)
-}
-
-func (r *recordingWorkspaces) Status(ctx context.Context, project, board string) (sessionfiles.Status, error) {
-	r.boards = append(r.boards, board)
-	return r.inner.Status(ctx, project, board)
-}
-
-func TestLegacySessionFilesAdapterDelegatesWithEmptyBoard(t *testing.T) {
-	ctx := context.Background()
-	base := t.TempDir()
-	workspacesDir := filepath.Join(base, "workspaces")
-	sessionDir := filepath.Join(workspacesDir, "acme", "tools", "session")
-	bare := testgit.Bare(t, "main", map[string]string{"a.txt": "old\n"})
-	testgit.Run(t, "", "clone", bare, sessionDir)
-	testgit.Write(t, filepath.Join(sessionDir, "a.txt"), "changed\n")
-	served := stubWSProjects{name: "acme/tools", spec: sessionws.Spec{Name: "acme/tools"}, ok: true}
-	inner := newSessionWorkspaces(sessionws.New(stubWSGit{
-		status: sessionws.Status{Files: []sessionws.File{{Path: "a.txt", XY: ".M"}}},
-	}, served, workspacesDir, nil))
-	rec := &recordingWorkspaces{inner: inner}
-	adapter := newLegacySessionFiles(sessionfiles.New(rec, nil))
-
-	tree, err := adapter.Tree(ctx, "acme/tools", "")
-	if err != nil || len(tree) == 0 {
-		t.Fatalf("Tree = %+v, %v", tree, err)
-	}
-	file, err := adapter.Read(ctx, "acme/tools", "a.txt")
-	if err != nil || file.Content != "changed\n" {
-		t.Fatalf("Read = %+v, %v", file, err)
-	}
-	opened, err := adapter.Open(ctx, "acme/tools", "a.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := opened.File.Close(); err != nil {
-		t.Fatal(err)
-	}
-	version, err := adapter.Write(ctx, "acme/tools", "new.txt", "new\n", "")
-	if err != nil || version == "" {
-		t.Fatalf("Write = %q, %v", version, err)
-	}
-	st, err := adapter.Status(ctx, "acme/tools")
-	if err != nil || len(st.Entries) != 1 || st.Entries[0].Path != "a.txt" {
-		t.Fatalf("Status = %+v, %v", st, err)
-	}
-	diff, err := adapter.Diff(ctx, "acme/tools", "new.txt")
-	if err != nil || diff.Content == "" {
-		t.Fatalf("Diff = %+v, %v", diff, err)
-	}
-	if len(rec.boards) == 0 {
-		t.Fatal("no workspace calls recorded")
-	}
-	for i, board := range rec.boards {
-		if board != "" {
-			t.Fatalf("call %d used board %q, want empty legacy board", i, board)
-		}
-	}
-	if _, err := os.Stat(filepath.Join(sessionDir, "new.txt")); err != nil {
-		t.Fatalf("write did not land in legacy session: %v", err)
-	}
-}
-
 func TestRun_SessionFilesWired(t *testing.T) {
 	home := t.TempDir()
 	remotes := map[string]string{
@@ -363,7 +288,7 @@ func TestRun_SessionFilesWired(t *testing.T) {
 	r := start(t, []string{"-home", home, "-repos", "https://github.com/acme/tools"}, d, addrs)
 	base := "http://" + r.addr
 
-	resp, err := http.Get(base + "/session/tree?project=acme/tools")
+	resp, err := http.Get(base + "/session/tree?project=acme/tools&board=build")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -376,9 +301,9 @@ func TestRun_SessionFilesWired(t *testing.T) {
 		t.Fatalf("GET /session/tree = %d %+v", resp.StatusCode, tree)
 	}
 
-	sessionDir := filepath.Join(home, "workspaces", "acme", "tools", "session")
+	sessionDir := filepath.Join(home, "workspaces", "acme", "tools", "session", "build")
 	testgit.Write(t, filepath.Join(sessionDir, "new.txt"), "new\n")
-	resp, err = http.Get(base + "/session/status?project=acme/tools")
+	resp, err = http.Get(base + "/session/status?project=acme/tools&board=build")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -392,7 +317,7 @@ func TestRun_SessionFilesWired(t *testing.T) {
 		t.Fatalf("GET /session/status = %d %+v", resp.StatusCode, status)
 	}
 
-	resp, err = http.Get(base + "/session/status?project=acme/nope")
+	resp, err = http.Get(base + "/session/status?project=acme/nope&board=build")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -405,7 +330,7 @@ func TestRun_SessionFilesWired(t *testing.T) {
 		t.Fatalf("unknown project = %d %+v", resp.StatusCode, unknown)
 	}
 
-	resp, err = http.Get(base + "/session/tree?project=acme/tools&path=../../escape")
+	resp, err = http.Get(base + "/session/tree?project=acme/tools&board=build&path=../../escape")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -416,6 +341,19 @@ func TestRun_SessionFilesWired(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusForbidden || forbidden.Error.Code != "forbidden_path" {
 		t.Fatalf("traversal = %d %+v", resp.StatusCode, forbidden)
+	}
+
+	resp, err = http.Get(base + "/session/status?project=acme/tools")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var missingBoard api.Error
+	if err := json.NewDecoder(resp.Body).Decode(&missingBoard); err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest || missingBoard.Error.Code != "invalid_request" {
+		t.Fatalf("missing board = %d %+v", resp.StatusCode, missingBoard)
 	}
 	r.stop(t)
 }

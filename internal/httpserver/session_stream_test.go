@@ -106,7 +106,7 @@ func TestSessionStream_ReplayAndFollow(t *testing.T) {
 	updates := make(chan session.Update, 8)
 	snap := session.Snapshot{
 		Status: api.ProjectSessionStatus{
-			Project: "acme/tools", Live: true, Busy: true, Model: "fast", Branch: "main", Commit: "abc",
+			Project: "acme/tools", Board: "build", Live: true, Busy: true, Model: "fast", Branch: "main", Commit: "abc",
 			Files: []api.ProjectSessionFile{},
 		},
 		Entries: []api.TranscriptEntry{
@@ -126,7 +126,7 @@ func TestSessionStream_ReplayAndFollow(t *testing.T) {
 	if err := json.Unmarshal(first.Data, &st); err != nil {
 		t.Fatal(err)
 	}
-	if st.Project != "acme/tools" || !st.Live || !st.Busy || st.Model != "fast" || st.Branch != "main" {
+	if st.Project != "acme/tools" || st.Board != "build" || !st.Live || !st.Busy || st.Model != "fast" || st.Branch != "main" {
 		t.Errorf("status = %+v", st)
 	}
 
@@ -161,7 +161,7 @@ func TestSessionStream_ReplayAndFollow(t *testing.T) {
 
 	// An empty update is ignored; live status and entry updates follow in order.
 	updates <- session.Update{}
-	liveStatus := api.ProjectSessionStatus{Project: "acme/tools", Live: true, Busy: false, Model: "fast", Files: []api.ProjectSessionFile{}}
+	liveStatus := api.ProjectSessionStatus{Project: "acme/tools", Board: "build", Live: true, Busy: false, Model: "fast", Files: []api.ProjectSessionFile{}}
 	updates <- session.Update{Status: &liveStatus}
 	liveEntry := api.TranscriptEntry{At: "2026-12-23T13:50:57Z", Kind: api.TranscriptEntryKindText, Text: "three"}
 	updates <- session.Update{Entry: &liveEntry}
@@ -170,7 +170,7 @@ func TestSessionStream_ReplayAndFollow(t *testing.T) {
 	if live.Type != "status" {
 		t.Fatalf("live message type = %q, data %s", live.Type, live.Data)
 	}
-	if err := json.Unmarshal(live.Data, &st); err != nil || st.Busy {
+	if err := json.Unmarshal(live.Data, &st); err != nil || st.Busy || st.Board != "build" {
 		t.Errorf("live status = %+v, %v", st, err)
 	}
 	entryMsg := readSessionStreamMessage(t, c)
@@ -268,6 +268,7 @@ func TestSessionStream_Rejected(t *testing.T) {
 		}, "/ws/session?project=acme/tools&board=build", "503 store_unavailable"},
 		{"no sessions", func() *httpserver.Server { return withSessions(nil) }, "/ws/session?project=acme/tools&board=build", "503 store_unavailable"},
 		{"no project", func() *httpserver.Server { return withSessions(&stubSessions{}) }, "/ws/session?board=build", "400 invalid_request"},
+		{"no board", func() *httpserver.Server { return withSessions(&stubSessions{}) }, "/ws/session?project=acme/tools", "400 invalid_request"},
 
 		{"unknown project", func() *httpserver.Server {
 			return withSessions(&stubSessions{watchErr: fmt.Errorf("%w: acme/web", session.ErrUnknownProject)})
@@ -328,6 +329,30 @@ func TestSessionStream_Rejected(t *testing.T) {
 			t.Errorf("close error = %v, want StatusGoingAway (1001)", err)
 		}
 	})
+}
+
+func TestSessionStream_LogsBoard(t *testing.T) {
+	updates := make(chan session.Update)
+	snap := session.Snapshot{Status: api.ProjectSessionStatus{
+		Project: "acme/tools", Board: "build", Files: []api.ProjectSessionFile{},
+	}}
+	e := newSessionStreamEnv(t, snap, updates, nil)
+	c := e.dial(t)
+	first := readSessionStreamMessage(t, c)
+	if first.Type != "status" {
+		t.Fatalf("first type = %q", first.Type)
+	}
+	waitForString(t, e.logs.String, `"stream subscribed"`)
+	logs := e.logs.String()
+	if !strings.Contains(logs, `"stream":"session"`) ||
+		!strings.Contains(logs, `"project":"acme/tools"`) ||
+		!strings.Contains(logs, `"board":"build"`) {
+		t.Errorf("subscription log:\n%s", logs)
+	}
+	if err := c.Close(websocket.StatusNormalClosure, "done"); err != nil {
+		t.Fatal(err)
+	}
+	waitForString(t, func() string { return fmt.Sprint(e.unwatch.Load() > 0) }, "true")
 }
 
 func loggingDiscard() *slog.Logger {

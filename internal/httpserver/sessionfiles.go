@@ -17,12 +17,12 @@ import (
 // SessionFiles is the session workspace file surface: list, read, raw-open, write, status and
 // diff. Nil until SetSessionFiles is called.
 type SessionFiles interface {
-	Tree(ctx context.Context, project, path string) ([]sessionfiles.TreeEntry, error)
-	Read(ctx context.Context, project, path string) (sessionfiles.File, error)
-	Open(ctx context.Context, project, path string) (sessionfiles.Opened, error)
-	Write(ctx context.Context, project, path, content, baseVersion string) (string, error)
-	Status(ctx context.Context, project string) (sessionfiles.Status, error)
-	Diff(ctx context.Context, project, path string) (sessionfiles.Diff, error)
+	Tree(ctx context.Context, project, board, path string) ([]sessionfiles.TreeEntry, error)
+	Read(ctx context.Context, project, board, path string) (sessionfiles.File, error)
+	Open(ctx context.Context, project, board, path string) (sessionfiles.Opened, error)
+	Write(ctx context.Context, project, board, path, content, baseVersion string) (string, error)
+	Status(ctx context.Context, project, board string) (sessionfiles.Status, error)
+	Diff(ctx context.Context, project, board, path string) (sessionfiles.Diff, error)
 }
 
 // SetSessionFiles serves the five /session/* paths through f; until it is called they are
@@ -37,32 +37,31 @@ func (s *Server) sessionReady(w http.ResponseWriter) bool {
 	return true
 }
 
-// sessionTarget parses project and path. project is always required; path is required when
-// pathRequired is set. On failure it writes invalid_request and returns ok false.
-func sessionTarget(w http.ResponseWriter, r *http.Request, pathRequired bool) (project, path string, ok bool) {
-	q := r.URL.Query()
-	project = q.Get("project")
-	if project == "" {
-		writeError(w, http.StatusBadRequest, "invalid_request", "project is required")
-		return "", "", false
+// sessionTarget parses project, board and path. project and board are always required; path
+// is required when pathRequired is set. On failure it writes invalid_request and returns ok
+// false.
+func sessionTarget(w http.ResponseWriter, r *http.Request, pathRequired bool) (project, board, path string, ok bool) {
+	project, board, ok = sessionScope(w, r)
+	if !ok {
+		return "", "", "", false
 	}
-	path = q.Get("path")
+	path = r.URL.Query().Get("path")
 	if pathRequired && path == "" {
 		writeError(w, http.StatusBadRequest, "invalid_request", "path is required")
-		return "", "", false
+		return "", "", "", false
 	}
-	return project, path, true
+	return project, board, path, true
 }
 
 func (s *Server) handleSessionTree(w http.ResponseWriter, r *http.Request) {
 	if !s.sessionReady(w) {
 		return
 	}
-	project, path, ok := sessionTarget(w, r, false)
+	project, board, path, ok := sessionTarget(w, r, false)
 	if !ok {
 		return
 	}
-	entries, err := s.sessionFiles.Tree(r.Context(), project, path)
+	entries, err := s.sessionFiles.Tree(r.Context(), project, board, path)
 	if sessionError(w, err) {
 		return
 	}
@@ -80,15 +79,15 @@ func (s *Server) handleSessionFile(w http.ResponseWriter, r *http.Request) {
 	if !s.sessionReady(w) {
 		return
 	}
-	project, path, ok := sessionTarget(w, r, true)
+	project, board, path, ok := sessionTarget(w, r, true)
 	if !ok {
 		return
 	}
 	if r.URL.Query().Get("raw") == "1" {
-		s.handleSessionRaw(w, r, project, path)
+		s.handleSessionRaw(w, r, project, board, path)
 		return
 	}
-	f, err := s.sessionFiles.Read(r.Context(), project, path)
+	f, err := s.sessionFiles.Read(r.Context(), project, board, path)
 	if sessionError(w, err) {
 		return
 	}
@@ -102,7 +101,7 @@ func (s *Server) handleSessionFileWrite(w http.ResponseWriter, r *http.Request) 
 	if !s.sessionReady(w) {
 		return
 	}
-	project, path, ok := sessionTarget(w, r, true)
+	project, board, path, ok := sessionTarget(w, r, true)
 	if !ok {
 		return
 	}
@@ -114,7 +113,7 @@ func (s *Server) handleSessionFileWrite(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "invalid_request", "body must be JSON with content and base_version")
 		return
 	}
-	version, err := s.sessionFiles.Write(r.Context(), project, path, *req.Content, *req.BaseVersion)
+	version, err := s.sessionFiles.Write(r.Context(), project, board, path, *req.Content, *req.BaseVersion)
 	if sessionError(w, err) {
 		return
 	}
@@ -125,11 +124,11 @@ func (s *Server) handleSessionStatus(w http.ResponseWriter, r *http.Request) {
 	if !s.sessionReady(w) {
 		return
 	}
-	project, _, ok := sessionTarget(w, r, false)
+	project, board, _, ok := sessionTarget(w, r, false)
 	if !ok {
 		return
 	}
-	st, err := s.sessionFiles.Status(r.Context(), project)
+	st, err := s.sessionFiles.Status(r.Context(), project, board)
 	if sessionError(w, err) {
 		return
 	}
@@ -146,11 +145,11 @@ func (s *Server) handleSessionDiff(w http.ResponseWriter, r *http.Request) {
 	if !s.sessionReady(w) {
 		return
 	}
-	project, path, ok := sessionTarget(w, r, false)
+	project, board, path, ok := sessionTarget(w, r, false)
 	if !ok {
 		return
 	}
-	diff, err := s.sessionFiles.Diff(r.Context(), project, path)
+	diff, err := s.sessionFiles.Diff(r.Context(), project, board, path)
 	if sessionError(w, err) {
 		return
 	}
@@ -159,8 +158,8 @@ func (s *Server) handleSessionDiff(w http.ResponseWriter, r *http.Request) {
 
 // handleSessionRaw streams a file: peek up to 512 bytes, sniff, rewind and copy the bytes with
 // nosniff. HTML and SVG are forced to text/plain; images and PDFs get Content-Disposition: inline.
-func (s *Server) handleSessionRaw(w http.ResponseWriter, r *http.Request, project, path string) {
-	opened, err := s.sessionFiles.Open(r.Context(), project, path)
+func (s *Server) handleSessionRaw(w http.ResponseWriter, r *http.Request, project, board, path string) {
+	opened, err := s.sessionFiles.Open(r.Context(), project, board, path)
 	if sessionError(w, err) {
 		return
 	}

@@ -134,38 +134,3 @@ func sessionfileError(err error) error {
 func sessionfileForbidden(err error) error {
 	return fmt.Errorf("%w: %v", sessionfiles.ErrForbidden, err)
 }
-
-// legacySessionFiles adapts the board-keyed file service to the current project-keyed
-// httpserver.SessionFiles wire, which operates on the legacy empty-board session workspace
-// until the board-aware HTTP API card changes it.
-type legacySessionFiles struct {
-	svc *sessionfiles.Service
-}
-
-func newLegacySessionFiles(svc *sessionfiles.Service) legacySessionFiles {
-	return legacySessionFiles{svc: svc}
-}
-
-func (l legacySessionFiles) Tree(ctx context.Context, project, path string) ([]sessionfiles.TreeEntry, error) {
-	return l.svc.Tree(ctx, project, "", path)
-}
-
-func (l legacySessionFiles) Read(ctx context.Context, project, path string) (sessionfiles.File, error) {
-	return l.svc.Read(ctx, project, "", path)
-}
-
-func (l legacySessionFiles) Open(ctx context.Context, project, path string) (sessionfiles.Opened, error) {
-	return l.svc.Open(ctx, project, "", path)
-}
-
-func (l legacySessionFiles) Write(ctx context.Context, project, path, content, baseVersion string) (string, error) {
-	return l.svc.Write(ctx, project, "", path, content, baseVersion)
-}
-
-func (l legacySessionFiles) Status(ctx context.Context, project string) (sessionfiles.Status, error) {
-	return l.svc.Status(ctx, project, "")
-}
-
-func (l legacySessionFiles) Diff(ctx context.Context, project, path string) (sessionfiles.Diff, error) {
-	return l.svc.Diff(ctx, project, "", path)
-}

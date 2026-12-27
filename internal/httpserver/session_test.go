@@ -152,14 +152,32 @@ func TestSessionRoutes(t *testing.T) {
 		}
 	})
 	t.Run("missing project", func(t *testing.T) {
-		for _, rt := range routes {
-			sessions := &stubSessions{}
-			rec := doSession(t, sessionResourceServer(sessions), rt.method, strings.Split(rt.path, "?")[0], rt.body)
-			if rec.Code != http.StatusBadRequest || sessionErrorCode(t, rec) != "invalid_request" {
-				t.Errorf("%s %s = %d %s", rt.method, rt.path, rec.Code, rec.Body.String())
+		for _, raw := range []string{"", "project=&", "project=%20&"} {
+			for _, rt := range routes {
+				sessions := &stubSessions{}
+				path := strings.Split(rt.path, "?")[0] + "?" + raw + "board=build"
+				rec := doSession(t, sessionResourceServer(sessions), rt.method, path, rt.body)
+				if rec.Code != http.StatusBadRequest || sessionErrorCode(t, rec) != "invalid_request" || !strings.Contains(rec.Body.String(), "project") {
+					t.Errorf("%s %s = %d %s", rt.method, path, rec.Code, rec.Body.String())
+				}
+				if len(sessions.calls) != 0 {
+					t.Errorf("%s %s called service: %v", rt.method, path, sessions.calls)
+				}
 			}
-			if len(sessions.calls) != 0 {
-				t.Errorf("%s %s called service: %v", rt.method, rt.path, sessions.calls)
+		}
+	})
+	t.Run("missing board", func(t *testing.T) {
+		for _, raw := range []string{"", "&board=", "&board=%20"} {
+			for _, rt := range routes {
+				sessions := &stubSessions{}
+				path := strings.Split(rt.path, "?")[0] + "?project=acme/tools" + raw
+				rec := doSession(t, sessionResourceServer(sessions), rt.method, path, rt.body)
+				if rec.Code != http.StatusBadRequest || sessionErrorCode(t, rec) != "invalid_request" || !strings.Contains(rec.Body.String(), "board") {
+					t.Errorf("%s %s = %d %s", rt.method, path, rec.Code, rec.Body.String())
+				}
+				if len(sessions.calls) != 0 {
+					t.Errorf("%s %s called service: %v", rt.method, path, sessions.calls)
+				}
 			}
 		}
 	})
@@ -184,10 +202,10 @@ func TestSessionRoutes(t *testing.T) {
 		}
 	})
 	t.Run("success", func(t *testing.T) {
-		wantStatus := api.ProjectSessionStatus{Project: "acme/tools", Live: true, Busy: false, Model: "fast", Files: []api.ProjectSessionFile{}}
+		wantStatus := api.ProjectSessionStatus{Project: "acme/tools", Board: "build", Live: true, Busy: false, Model: "fast", Files: []api.ProjectSessionFile{}}
 		sessions := &stubSessions{
 			status:  wantStatus,
-			modelSt: api.ProjectSessionStatus{Project: "acme/tools", Model: "fast", Files: []api.ProjectSessionFile{}},
+			modelSt: api.ProjectSessionStatus{Project: "acme/tools", Board: "build", Model: "fast", Files: []api.ProjectSessionFile{}},
 		}
 		srv := sessionResourceServer(sessions)
 
@@ -199,7 +217,7 @@ func TestSessionRoutes(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 			t.Fatal(err)
 		}
-		if got.Project != "acme/tools" || !got.Live || got.Model != "fast" || sessions.gotProject != "acme/tools" || sessions.gotBoard != "build" {
+		if got.Project != "acme/tools" || got.Board != "build" || !got.Live || got.Model != "fast" || sessions.gotProject != "acme/tools" || sessions.gotBoard != "build" {
 			t.Errorf("GET session = %+v, lookup %q/%q", got, sessions.gotProject, sessions.gotBoard)
 		}
 
@@ -209,8 +227,9 @@ func TestSessionRoutes(t *testing.T) {
 			t.Fatalf("POST messages = %d %s", rec.Code, rec.Body.String())
 		}
 		if sessions.gotReq.Text != "hi" || sessions.gotReq.Mode != "steer" || sessions.gotReq.Context == nil ||
-			sessions.gotReq.Context.Card != "944b0556" || sessions.gotReq.Context.File != "main.go" {
-			t.Errorf("send request = %+v", sessions.gotReq)
+			sessions.gotReq.Context.Card != "944b0556" || sessions.gotReq.Context.File != "main.go" ||
+			sessions.gotProject != "acme/tools" || sessions.gotBoard != "build" {
+			t.Errorf("send request = %+v, lookup %q/%q", sessions.gotReq, sessions.gotProject, sessions.gotBoard)
 		}
 
 		for _, rt := range []route{
@@ -221,13 +240,16 @@ func TestSessionRoutes(t *testing.T) {
 			if rec := doSession(t, srv, rt.method, rt.path, rt.body); rec.Code != http.StatusAccepted {
 				t.Errorf("%s %s = %d %s", rt.method, rt.path, rec.Code, rec.Body.String())
 			}
+			if sessions.gotProject != "acme/tools" || sessions.gotBoard != "build" {
+				t.Errorf("%s %s lookup = %q/%q", rt.method, rt.path, sessions.gotProject, sessions.gotBoard)
+			}
 		}
 
-		if rec := doSession(t, srv, http.MethodPost, "/session/reset?project=acme/tools&board=build", `{"branch":"dev"}`); rec.Code != http.StatusAccepted || sessions.gotBranch != "dev" {
-			t.Errorf("reset branch = %d %s branch %q", rec.Code, rec.Body.String(), sessions.gotBranch)
+		if rec := doSession(t, srv, http.MethodPost, "/session/reset?project=acme/tools&board=build", `{"branch":"dev"}`); rec.Code != http.StatusAccepted || sessions.gotBranch != "dev" || sessions.gotProject != "acme/tools" || sessions.gotBoard != "build" {
+			t.Errorf("reset branch = %d %s branch %q lookup %q/%q", rec.Code, rec.Body.String(), sessions.gotBranch, sessions.gotProject, sessions.gotBoard)
 		}
-		if rec := doSession(t, srv, http.MethodPost, "/session/reset?project=acme/tools&board=build", ""); rec.Code != http.StatusAccepted || sessions.gotBranch != "" {
-			t.Errorf("reset default = %d %s branch %q", rec.Code, rec.Body.String(), sessions.gotBranch)
+		if rec := doSession(t, srv, http.MethodPost, "/session/reset?project=acme/tools&board=build", ""); rec.Code != http.StatusAccepted || sessions.gotBranch != "" || sessions.gotProject != "acme/tools" || sessions.gotBoard != "build" {
+			t.Errorf("reset default = %d %s branch %q lookup %q/%q", rec.Code, rec.Body.String(), sessions.gotBranch, sessions.gotProject, sessions.gotBoard)
 		}
 
 		rec = doSession(t, srv, http.MethodPut, "/session/model?project=acme/tools&board=build", `{"model":"fast"}`)
@@ -238,7 +260,7 @@ func TestSessionRoutes(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &modelStatus); err != nil {
 			t.Fatal(err)
 		}
-		if modelStatus.Model != "fast" || sessions.gotModel != "fast" || sessions.gotProject != "acme/tools" || sessions.gotBoard != "build" {
+		if modelStatus.Model != "fast" || modelStatus.Board != "build" || sessions.gotModel != "fast" || sessions.gotProject != "acme/tools" || sessions.gotBoard != "build" {
 			t.Errorf("PUT model = %+v, lookup %q/%q", modelStatus, sessions.gotProject, sessions.gotModel)
 		}
 	})

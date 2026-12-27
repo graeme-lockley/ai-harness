@@ -28,24 +28,21 @@ type SessionService interface {
 // SetSessions attaches the project session resource.
 func (s *Server) SetSessions(sessions SessionService) { s.sessions = sessions }
 
-// sessionProject reads the required project query parameter or writes invalid_request.
-func sessionProject(w http.ResponseWriter, r *http.Request) (string, bool) {
-	name := r.URL.Query().Get("project")
-	if strings.TrimSpace(name) == "" {
+// sessionScope reads the required project and board query parameters or writes
+// invalid_request naming the missing one.
+func sessionScope(w http.ResponseWriter, r *http.Request) (project, board string, ok bool) {
+	q := r.URL.Query()
+	project = q.Get("project")
+	if strings.TrimSpace(project) == "" {
 		writeError(w, http.StatusBadRequest, "invalid_request", "query parameter project is required")
-		return "", false
+		return "", "", false
 	}
-	return name, true
-}
-
-// sessionBoard reads the required board query parameter or writes invalid_request.
-func sessionBoard(w http.ResponseWriter, r *http.Request) (string, bool) {
-	board := r.URL.Query().Get("board")
+	board = q.Get("board")
 	if strings.TrimSpace(board) == "" {
 		writeError(w, http.StatusBadRequest, "invalid_request", "query parameter board is required")
-		return "", false
+		return "", "", false
 	}
-	return board, true
+	return project, board, true
 }
 
 // writeSessionError writes the error response for a session operation and reports whether
@@ -77,11 +74,7 @@ func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "store_unavailable", "the store is not open")
 		return
 	}
-	project, ok := sessionProject(w, r)
-	if !ok {
-		return
-	}
-	board, ok := sessionBoard(w, r)
+	project, board, ok := sessionScope(w, r)
 	if !ok {
 		return
 	}
@@ -97,11 +90,7 @@ func (s *Server) handleSessionMessage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "store_unavailable", "the store is not open")
 		return
 	}
-	project, ok := sessionProject(w, r)
-	if !ok {
-		return
-	}
-	board, ok := sessionBoard(w, r)
+	project, board, ok := sessionScope(w, r)
 	if !ok {
 		return
 	}
@@ -136,11 +125,7 @@ func (s *Server) handleSessionAbort(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "store_unavailable", "the store is not open")
 		return
 	}
-	project, ok := sessionProject(w, r)
-	if !ok {
-		return
-	}
-	board, ok := sessionBoard(w, r)
+	project, board, ok := sessionScope(w, r)
 	if !ok {
 		return
 	}
@@ -155,11 +140,7 @@ func (s *Server) handleSessionNew(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "store_unavailable", "the store is not open")
 		return
 	}
-	project, ok := sessionProject(w, r)
-	if !ok {
-		return
-	}
-	board, ok := sessionBoard(w, r)
+	project, board, ok := sessionScope(w, r)
 	if !ok {
 		return
 	}
@@ -174,11 +155,7 @@ func (s *Server) handleSessionReset(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "store_unavailable", "the store is not open")
 		return
 	}
-	project, ok := sessionProject(w, r)
-	if !ok {
-		return
-	}
-	board, ok := sessionBoard(w, r)
+	project, board, ok := sessionScope(w, r)
 	if !ok {
 		return
 	}
@@ -198,11 +175,7 @@ func (s *Server) handleSessionModel(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "store_unavailable", "the store is not open")
 		return
 	}
-	project, ok := sessionProject(w, r)
-	if !ok {
-		return
-	}
-	board, ok := sessionBoard(w, r)
+	project, board, ok := sessionScope(w, r)
 	if !ok {
 		return
 	}
@@ -223,11 +196,7 @@ func (s *Server) handleSessionCompact(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "store_unavailable", "the store is not open")
 		return
 	}
-	project, ok := sessionProject(w, r)
-	if !ok {
-		return
-	}
-	board, ok := sessionBoard(w, r)
+	project, board, ok := sessionScope(w, r)
 	if !ok {
 		return
 	}

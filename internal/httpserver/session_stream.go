@@ -83,11 +83,7 @@ func (s *Server) handleSessionStream(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "store_unavailable", "the store is not open")
 		return
 	}
-	project, ok := sessionProject(w, r)
-	if !ok {
-		return
-	}
-	board, ok := sessionBoard(w, r)
+	project, board, ok := sessionScope(w, r)
 	if !ok {
 		return
 	}
