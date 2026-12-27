@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -1689,6 +1690,99 @@ func TestRemoteMain_Argv(t *testing.T) {
 	want := []string{"ls-remote", "--heads", "--", "https://github.com/acme/tools", "refs/heads/main"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("args = %v, want %v", got, want)
+	}
+}
+
+func TestRemoteHasMain(t *testing.T) {
+	ctx := context.Background()
+	present := testgit.Bare(t, "main", testgit.HarnessFiles)
+	absent := testgit.Bare(t, "trunk", testgit.HarnessFiles)
+	empty := filepath.Join(t.TempDir(), "empty.git")
+	testgit.Run(t, filepath.Dir(empty), "init", "--bare", empty)
+
+	if ok, err := (Exec{}).RemoteHasMain(ctx, present); err != nil || !ok {
+		t.Errorf("present main = %v, %v; want true, nil", ok, err)
+	}
+	if ok, err := (Exec{}).RemoteHasMain(ctx, absent); err != nil || ok {
+		t.Errorf("absent main = %v, %v; want false, nil", ok, err)
+	}
+	if ok, err := (Exec{}).RemoteHasMain(ctx, empty); err != nil || ok {
+		t.Errorf("empty repo = %v, %v; want false, nil", ok, err)
+	}
+}
+
+func TestRemoteHasMain_Argv(t *testing.T) {
+	var got []string
+	orig := runGit
+	t.Cleanup(func() { runGit = orig })
+	runGit = func(ctx context.Context, log *slog.Logger, dir string, args ...string) (string, error) {
+		got = append([]string{}, args...)
+		if dir != "" {
+			t.Errorf("dir = %q, want empty", dir)
+		}
+		return "abc123\trefs/heads/main\n", nil
+	}
+	ok, err := (Exec{}).RemoteHasMain(context.Background(), "https://github.com/acme/tools")
+	if err != nil || !ok {
+		t.Fatalf("RemoteHasMain = %v, %v", ok, err)
+	}
+	want := []string{"ls-remote", "--exit-code", "--heads", "--", "https://github.com/acme/tools", "refs/heads/main"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("args = %v, want %v", got, want)
+	}
+}
+
+func TestRemoteHasMain_Error(t *testing.T) {
+	exitErr := func(code int) error {
+		err := exec.Command("sh", "-c", fmt.Sprintf("exit %d", code)).Run()
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) {
+			t.Fatalf("not an exit error: %v", err)
+		}
+		return err
+	}
+	stubGit(t, func(args []string) (bool, string, error) {
+		if args[0] == "ls-remote" {
+			return true, "", exitErr(2)
+		}
+		return false, "", nil
+	})
+	if ok, err := (Exec{}).RemoteHasMain(context.Background(), "unused"); err != nil || ok {
+		t.Errorf("exit 2 = %v, %v; want false, nil", ok, err)
+	}
+	stubGit(t, func(args []string) (bool, string, error) {
+		if args[0] == "ls-remote" {
+			return true, "unexpected", exitErr(2)
+		}
+		return false, "", nil
+	})
+	if ok, err := (Exec{}).RemoteHasMain(context.Background(), "unused"); err == nil || ok {
+		t.Errorf("exit 2 with output = %v, %v; want false, error", ok, err)
+	}
+	stubGit(t, func(args []string) (bool, string, error) {
+		if args[0] == "ls-remote" {
+			return true, "", exitErr(128)
+		}
+		return false, "", nil
+	})
+	if ok, err := (Exec{}).RemoteHasMain(context.Background(), "unused"); err == nil || ok {
+		t.Errorf("exit 128 = %v, %v; want false, error", ok, err)
+	}
+}
+
+func TestRemoteHasMain_RedactsURL(t *testing.T) {
+	stubGit(t, func(args []string) (bool, string, error) {
+		if args[0] == "ls-remote" {
+			return true, "", errors.New("git ls-remote: exit status 128: fatal: unable to access 'https://bot:ghp_secret@github.com/acme/a.git/': Could not resolve host")
+		}
+		return false, "", nil
+	})
+	ok, err := (Exec{}).RemoteHasMain(context.Background(), "https://bot:ghp_secret@github.com/acme/a")
+	if ok || err == nil {
+		t.Fatalf("error = %v, %v; want false, error", ok, err)
+	}
+	if strings.Contains(err.Error(), "ghp_secret") || !strings.Contains(err.Error(), "github.com/acme/a.git/") {
+		t.Errorf("error not redacted: %v", err)
 	}
 }
 

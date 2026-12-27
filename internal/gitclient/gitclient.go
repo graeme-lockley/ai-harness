@@ -70,6 +70,20 @@ func (e Exec) RemoteMain(ctx context.Context, remote string) (bool, error) {
 	return false, nil
 }
 
+// RemoteHasMain reports whether remote has refs/heads/main using git ls-remote --exit-code, so
+// the repository is neither cloned nor fetched.
+func (e Exec) RemoteHasMain(ctx context.Context, remote string) (bool, error) {
+	out, err := runGit(ctx, e.Log, "", "ls-remote", "--exit-code", "--heads", "--", remote, "refs/heads/main")
+	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() == 2 && strings.TrimSpace(out) == "" {
+			return false, nil
+		}
+		return false, errors.New(githubrepo.RedactText(err.Error()))
+	}
+	return true, nil
+}
+
 func (e Exec) Pull(ctx context.Context, dir string) (string, string, error) {
 	from, err := runGit(ctx, e.Log, dir, "rev-parse", "HEAD")
 	if err != nil {
