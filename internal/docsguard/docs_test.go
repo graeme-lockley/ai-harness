@@ -937,8 +937,9 @@ func TestADR0002UsesPooledWorkspacePath(t *testing.T) {
 func TestTechnicalDesignDescribesBoardSkillsAndAppendix(t *testing.T) {
 	assertContains(t, "docs/technical-design.md",
 		"**Other open cards** (in the `plan` column only",
+		"**Parent** (for any card with a parent, in every agent column: one read-only line naming the parent card id and title)",
 		"each directory under the workspace's `.pi/skills` explicitly with `--skill .pi/skills/<name>` in name order, except `harness-session`",
-		"board agents must not run the `harness` CLI",
+		"board agents must not run the `harness` CLI for mutations, and the only permitted CLI use is the read-only `harness card show --json` to follow the Parent pointer",
 	)
 }
 
@@ -2059,5 +2060,151 @@ func TestTemplateViewsDocumented(t *testing.T) {
 	assertContains(t, "api/api.gen.go",
 		"type TemplateView struct",
 		"TemplateViews []TemplateView `json:\"template_views\"`",
+	)
+}
+
+func TestADR0012DocumentsStructuralCardFamily(t *testing.T) {
+	const rel = "docs/adr/0012-structural-card-family.md"
+	text := strings.Join(strings.Fields(read(t, rel)), " ")
+	for _, needle := range []string{
+		"**Status:** accepted",
+		"`cards.parent_id` is the relation.",
+		"nullable self-referencing `parent_id` foreign key",
+		"Children are derived by query over `parent_id`; there is no `facts.emitted` key",
+		"`delivering` is a declared ideation column.",
+		"`card` gate `children-close` that waits until every child of the idea is `closed`",
+		"the three reserved holding columns (`draft`, `closed`, `stranded`) stay exactly as they are",
+		"No close-on-emit.",
+		"read-only `harness card show --json` while still forbidding mutating commands",
+	} {
+		if !strings.Contains(text, needle) {
+			t.Errorf("%s: missing %q", rel, needle)
+		}
+	}
+	assertAbsent(t, rel, "**Status:** proposed")
+	assertContains(t, "docs/README.md",
+		"| [0012](adr/0012-structural-card-family.md) | Structural card family and the `delivering` column |",
+	)
+}
+
+func TestConceptualDescribesDeliveringAndParentFamily(t *testing.T) {
+	const rel = "docs/conceptual-design.md"
+	raw := read(t, rel)
+	text := strings.Join(strings.Fields(raw), " ")
+	for _, needle := range []string{
+		"capture ─► shape ─► refine ─► delivering ─► closed",
+		"emits cards with parent_id",
+		"does not close on emit",
+		"declared `delivering` column until its `children-close` gate sees every child `closed`",
+		"the structural family is stored as a nullable `cards.parent_id` self-reference",
+		"a card's children are derived by query",
+		"`delivering` (a normal declared column after `refine`, unlimited WIP and keep publish, with a `children-close` `card` gate that waits until every child is `closed`)",
+		"one store write creates the children together with `cards.parent_id` naming the emitting card; the parent stays in its column and is not closed on emit",
+		"Board agents may use the read-only `harness card show --json` to follow the Parent pointer",
+	} {
+		if !strings.Contains(text, needle) && !strings.Contains(raw, needle) {
+			t.Errorf("%s: missing %q", rel, needle)
+		}
+	}
+	assertAbsent(t, rel,
+		"facts.emitted",
+		"moves the parent to `closed`",
+		"A card that emits moves to `closed`",
+		"There is no card hierarchy",
+	)
+}
+
+func TestArchitectureOwnsCardFamily(t *testing.T) {
+	const rel = "docs/architecture.md"
+	text := strings.Join(strings.Fields(read(t, rel)), " ")
+	for _, needle := range []string{
+		"| Parent-child family (`cards.parent_id` nullable self-reference, children derived by query) | Server | `store/harness.db`, owned by the store |",
+		"**The parent-child relation is store state.**",
+		"The store owns it as the nullable `cards.parent_id` self-reference",
+		"a card's children are derived by query over that column rather than from `facts.emitted`",
+		"never closes the parent on emit",
+		"an idea closes only through the `delivering` column's `children-close` gate once every child is `closed`",
+		"UI follows the relation by card id, switching board before opening a linked card tab",
+	} {
+		if !strings.Contains(text, needle) {
+			t.Errorf("%s: missing %q", rel, needle)
+		}
+	}
+}
+
+func TestTechnicalDesignDocumentsCardFamilyAndReadOnlyShow(t *testing.T) {
+	const rel = "docs/technical-design.md"
+	text := strings.Join(strings.Fields(read(t, rel)), " ")
+	for _, needle := range []string{
+		"`parent_id` (a nullable self-referencing foreign key to `cards.id`)",
+		"a card's children are derived by query over `cards.parent_id`, there is no `facts.emitted` or stored child-id list",
+		"ordinary content edits cannot change the parent",
+		"`PUT /cards/{ref}/parent` sets or clears it",
+		"A `delivering` idea waits at its `children-close` `card` gate until every card whose `cards.parent_id` names it is `closed`",
+		"the coordinator closes the idea only through that gate and never closes a parent on emit",
+		"**Parent** (for any card with a parent, in every agent column: one read-only line naming the parent card id and title)",
+		"board agents must not run the `harness` CLI for mutations, and the only permitted CLI use is the read-only `harness card show --json` to follow the Parent pointer",
+	} {
+		if !strings.Contains(text, needle) {
+			t.Errorf("%s: missing %q", rel, needle)
+		}
+	}
+}
+
+func TestUIUXDocumentsCardFamily(t *testing.T) {
+	const rel = "docs/ui-ux.md"
+	raw := read(t, rel)
+	text := strings.Join(strings.Fields(raw), " ")
+	for _, needle := range []string{
+		"clickable parent chip under the meta line when the card has a parent",
+		"derived child chips, each showing `title · short id · position`",
+		"**Family** block sits at the top when the card has a parent or children",
+		"switches `#board-select` and the board stream to the linked card's owning board first",
+		"then opens or focuses that card's tab by card id",
+		"closed card's family chip opens its card tab",
+		"A closed card that has a parent or children carries a quiet family chip (`parent` or `N children`) beside its title",
+	} {
+		if !strings.Contains(text, needle) && !strings.Contains(raw, needle) {
+			t.Errorf("%s: missing %q", rel, needle)
+		}
+	}
+}
+
+func TestOpenAPIDocumentsCardFamily(t *testing.T) {
+	const rel = "docs/api/openapi.yaml"
+	assertContains(t, rel,
+		"/cards/{ref}/parent:",
+		"operationId: setCardParent",
+		"    CardParent:",
+		"    CardParentRequest:",
+		"required: [id, title, board, position]",
+		`      description: "`+"`invalid_request`"+` (malformed body)"`,
+		`      description: "`+"`card_not_found`"+` or `+"`parent_not_found`"+`"`,
+		`      description: "`+"`ambiguous_card`"+`, `+"`ambiguous_parent`"+`, `+"`parent_self`"+` or `+"`parent_cycle`"+`"`,
+		"`parent_protected`",
+		`        parent:
+          $ref: "#/components/schemas/CardParent"
+          x-go-type-skip-optional-pointer: false
+          description: The parent card that emitted this card; absent when it has none
+        last_run:
+          $ref: "#/components/schemas/CardRefRun"`,
+		`        parent:
+          $ref: "#/components/schemas/CardParent"
+          x-go-type-skip-optional-pointer: false
+          description: The parent card that emitted this card; absent when it has none
+        children:
+          type: array
+          items:
+            $ref: "#/components/schemas/CardParent"
+          description: Children derived by query over `+"`cards.parent_id`"+`; absent when the card has none`,
+		`        parent:
+          type: string
+          description: Optional parent card id or unique prefix to link on creation`,
+	)
+	assertContains(t, "api/api.gen.go",
+		"type CardParent struct",
+		"Parent   *CardParent",
+		"Children []CardParent",
+		"SetCardParent",
 	)
 }
