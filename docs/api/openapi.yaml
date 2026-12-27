@@ -697,7 +697,8 @@ paths:
         the content's frontmatter is used if no card has it.
         When `submit` is set and the entry column is full, the card is still created, stays in
         `draft`, and a `column_full` note says so. The response carries `template_views`
-        resolved from the template.
+        resolved from the template. An optional top-level `parent` links the new card to its
+        parent at creation; the parent-child relation is store state, never a fact.
       requestBody:
         required: true
         content:
@@ -831,6 +832,64 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /cards/{ref}/parent:
+    parameters:
+      - $ref: "#/components/parameters/CardRefParam"
+    put:
+      tags: [cards]
+      operationId: setCardParent
+      summary: Set or clear a card's parent
+      description: |
+        Sets the card's structural parent to the named card, or clears it when `parent` is null
+        or empty. The parent-child relation lives in the store as `cards.parent_id`; children are
+        derived by query. A card may not be its own parent or create a cycle. Ordinary content
+        edits cannot change the parent and are refused with `parent_protected`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CardParentRequest"
+      responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Card"
+        "400":
+          description: "`invalid_request` (malformed body)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "`card_not_found` or `parent_not_found`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "`ambiguous_card`, `ambiguous_parent`, `parent_self` or `parent_cycle`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "`store_unavailable`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /cards/{ref}/runs:
     parameters:
       - $ref: "#/components/parameters/CardRefParam"
@@ -885,8 +944,10 @@ paths:
       description: |
         Replaces the fields and body of a card, in `draft` or anywhere in the flow while no
         command runs for it — the way a human meets a card gate before answering again.
-        `title` and `priority` are taken from the content when present; the fixed header and
-        `facts` are kept.
+        `title` and `priority` are taken from the content when present; the fixed header,
+        `facts` and the parent link are kept. A content edit cannot set, change or clear the
+        parent: a `parent` field in the content is protected and the write is refused with
+        `parent_protected`; use `PUT /cards/{ref}/parent` instead.
       requestBody:
         required: true
         content:
@@ -915,7 +976,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "409":
-          description: "`ambiguous_card`, `running` — a command is running for the card — or `stale_revision` — the card changed since the edit started"
+          description: "`ambiguous_card`, `running` — a command is running for the card — `stale_revision` — the card changed since the edit started — or `parent_protected` — the content tried to change the parent"
           content:
             application/json:
               schema:
@@ -2473,6 +2534,10 @@ components:
           items:
             type: string
           description: "Dependencies not yet `closed`, unresolved, ambiguous or cyclic; empty when none"
+        parent:
+          $ref: "#/components/schemas/CardParent"
+          x-go-type-skip-optional-pointer: false
+          description: The parent card that emitted this card; absent when it has none
         last_run:
           $ref: "#/components/schemas/CardRefRun"
           x-go-type-skip-optional-pointer: false
@@ -2527,6 +2592,9 @@ components:
         content:
           type: string
           description: The card file (frontmatter and body); omitted or empty starts from the template's body
+        parent:
+          type: string
+          description: Optional parent card id or unique prefix to link on creation
         submit:
           type: boolean
           description: Create and submit in one write
@@ -2542,6 +2610,9 @@ components:
           type: integer
           x-go-type-skip-optional-pointer: false
           description: The revision the edit was based on; the edit is refused when the card has moved on
+        parent:
+          type: string
+          description: Protected; a content edit that tries to change the parent is refused with `parent_protected`
 
     CardAnswerRequest:
       type: object
@@ -2839,6 +2910,41 @@ components:
           items:
             $ref: "#/components/schemas/TemplateView"
           description: "Ordered views resolved from the card's template; always an array, empty when the template is unknown, invalid, viewless or no longer served"
+        parent:
+          $ref: "#/components/schemas/CardParent"
+          x-go-type-skip-optional-pointer: false
+          description: The parent card that emitted this card; absent when it has none
+        children:
+          type: array
+          items:
+            $ref: "#/components/schemas/CardParent"
+          description: Children derived by query over `cards.parent_id`; absent when the card has none
+
+    CardParent:
+      type: object
+      description: One card in a structural family link — a card's parent or one of its derived children.
+      required: [id, title, board, position]
+      properties:
+        id:
+          type: string
+          description: Card GUID
+        title:
+          type: string
+        board:
+          type: string
+          description: Board id the linked card lives on; switch board before opening its tab
+        position:
+          $ref: "#/components/schemas/CardPosition"
+
+    CardParentRequest:
+      type: object
+      required: [parent]
+      properties:
+        parent:
+          type: string
+          nullable: true
+          x-go-type-skip-optional-pointer: false
+          description: Parent card id or unique prefix; null or empty clears the parent link
 
     CardRun:
       type: object

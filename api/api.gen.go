@@ -786,6 +786,9 @@ type Card struct {
 	Board    string `json:"board"`
 	Body     string `json:"body"`
 
+	// Children Children derived by query over `cards.parent_id`; absent when the card has none
+	Children []CardParent `json:"children,omitempty"`
+
 	// CreatedAt RFC 3339
 	CreatedAt string `json:"created_at"`
 	CreatedBy string `json:"created_by"`
@@ -809,7 +812,10 @@ type Card struct {
 	LastRun *CardRun `json:"last_run,omitempty"`
 
 	// Notes Protected changes discarded by this write; empty on reads
-	Notes    []string     `json:"notes"`
+	Notes []string `json:"notes"`
+
+	// Parent One card in a structural family link — a card's parent or one of its derived children.
+	Parent   *CardParent  `json:"parent,omitempty"`
 	Position CardPosition `json:"position"`
 	Priority CardPriority `json:"priority"`
 	Project  CardProject  `json:"project"`
@@ -850,6 +856,9 @@ type CardContentRequest struct {
 	// Content The card file (frontmatter and body)
 	Content string `json:"content"`
 
+	// Parent Protected; a content edit that tries to change the parent is refused with `parent_protected`
+	Parent string `json:"parent,omitempty"`
+
 	// Revision The revision the edit was based on; the edit is refused when the card has moved on
 	Revision *int `json:"revision,omitempty"`
 }
@@ -867,12 +876,32 @@ type CardNewRequest struct {
 	// Content The card file (frontmatter and body); omitted or empty starts from the template's body
 	Content string `json:"content,omitempty"`
 
+	// Parent Optional parent card id or unique prefix to link on creation
+	Parent string `json:"parent,omitempty"`
+
 	// Project `owner/repo`; may be omitted when only one served project has the board
 	Project string `json:"project,omitempty"`
 
 	// Submit Create and submit in one write
 	Submit   bool   `json:"submit,omitempty"`
 	Template string `json:"template"`
+}
+
+// CardParent One card in a structural family link — a card's parent or one of its derived children.
+type CardParent struct {
+	// Board Board id the linked card lives on; switch board before opening its tab
+	Board string `json:"board"`
+
+	// Id Card GUID
+	Id       string       `json:"id"`
+	Position CardPosition `json:"position"`
+	Title    string       `json:"title"`
+}
+
+// CardParentRequest defines model for CardParentRequest.
+type CardParentRequest struct {
+	// Parent Parent card id or unique prefix; null or empty clears the parent link
+	Parent *string `json:"parent"`
 }
 
 // CardPosition defines model for CardPosition.
@@ -916,7 +945,10 @@ type CardRef struct {
 	// LastRun A compact summary of the card's latest run for its board face; absent when the card has
 	// never run. Deliberately omits summary, log and exit code so no card content or host
 	// path reaches the board snapshot.
-	LastRun  *CardRefRun     `json:"last_run,omitempty"`
+	LastRun *CardRefRun `json:"last_run,omitempty"`
+
+	// Parent One card in a structural family link — a card's parent or one of its derived children.
+	Parent   *CardParent     `json:"parent,omitempty"`
 	Priority CardRefPriority `json:"priority"`
 
 	// Running The step of the command or agent run in flight: `action`, a gate id or `publish`; empty otherwise
@@ -2192,6 +2224,9 @@ type EditCardJSONRequestBody = CardContentRequest
 // MoveCardJSONRequestBody defines body for MoveCard for application/json ContentType.
 type MoveCardJSONRequestBody = CardMoveRequest
 
+// SetCardParentJSONRequestBody defines body for SetCardParent for application/json ContentType.
+type SetCardParentJSONRequestBody = CardParentRequest
+
 // ReorderCardJSONRequestBody defines body for ReorderCard for application/json ContentType.
 type ReorderCardJSONRequestBody = CardReorderRequest
 
@@ -2352,7 +2387,8 @@ type ClientInterface interface {
 	// the content's frontmatter is used if no card has it.
 	// When `submit` is set and the entry column is full, the card is still created, stays in
 	// `draft`, and a `column_full` note says so. The response carries `template_views`
-	// resolved from the template.
+	// resolved from the template. An optional top-level `parent` links the new card to its
+	// parent at creation; the parent-child relation is store state, never a fact.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -2368,7 +2404,8 @@ type ClientInterface interface {
 	// the content's frontmatter is used if no card has it.
 	// When `submit` is set and the entry column is full, the card is still created, stays in
 	// `draft`, and a `column_full` note says so. The response carries `template_views`
-	// resolved from the template.
+	// resolved from the template. An optional top-level `parent` links the new card to its
+	// parent at creation; the parent-child relation is store state, never a fact.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -2422,8 +2459,10 @@ type ClientInterface interface {
 	//
 	// Replaces the fields and body of a card, in `draft` or anywhere in the flow while no
 	// command runs for it — the way a human meets a card gate before answering again.
-	// `title` and `priority` are taken from the content when present; the fixed header and
-	// `facts` are kept.
+	// `title` and `priority` are taken from the content when present; the fixed header,
+	// `facts` and the parent link are kept. A content edit cannot set, change or clear the
+	// parent: a `parent` field in the content is protected and the write is refused with
+	// `parent_protected`; use `PUT /cards/{ref}/parent` instead.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -2434,8 +2473,10 @@ type ClientInterface interface {
 	//
 	// Replaces the fields and body of a card, in `draft` or anywhere in the flow while no
 	// command runs for it — the way a human meets a card gate before answering again.
-	// `title` and `priority` are taken from the content when present; the fixed header and
-	// `facts` are kept.
+	// `title` and `priority` are taken from the content when present; the fixed header,
+	// `facts` and the parent link are kept. A content edit cannot set, change or clear the
+	// parent: a `parent` field in the content is protected and the write is refused with
+	// `parent_protected`; use `PUT /cards/{ref}/parent` instead.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -2463,6 +2504,30 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /cards/{ref}/move (the `MoveCard` operationId).
 	MoveCard(ctx context.Context, ref CardRefParam, body MoveCardJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetCardParentWithBody Set or clear a card's parent
+	//
+	// Sets the card's structural parent to the named card, or clears it when `parent` is null
+	// or empty. The parent-child relation lives in the store as `cards.parent_id`; children are
+	// derived by query. A card may not be its own parent or create a cycle. Ordinary content
+	// edits cannot change the parent and are refused with `parent_protected`.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with PUT /cards/{ref}/parent (the `SetCardParent` operationId).
+	SetCardParentWithBody(ctx context.Context, ref CardRefParam, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetCardParent Set or clear a card's parent
+	//
+	// Sets the card's structural parent to the named card, or clears it when `parent` is null
+	// or empty. The parent-child relation lives in the store as `cards.parent_id`; children are
+	// derived by query. A card may not be its own parent or create a cycle. Ordinary content
+	// edits cannot change the parent and are refused with `parent_protected`.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with PUT /cards/{ref}/parent (the `SetCardParent` operationId).
+	SetCardParent(ctx context.Context, ref CardRefParam, body SetCardParentJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ReorderCardWithBody Move a card within its sub-column
 	//
@@ -3001,7 +3066,8 @@ func (c *Client) GetBoards(ctx context.Context, params *GetBoardsParams, reqEdit
 // the content's frontmatter is used if no card has it.
 // When `submit` is set and the entry column is full, the card is still created, stays in
 // `draft`, and a `column_full` note says so. The response carries `template_views`
-// resolved from the template.
+// resolved from the template. An optional top-level `parent` links the new card to its
+// parent at creation; the parent-child relation is store state, never a fact.
 //
 // Takes any type of body and a specified content type.
 //
@@ -3027,7 +3093,8 @@ func (c *Client) NewCardWithBody(ctx context.Context, contentType string, body i
 // the content's frontmatter is used if no card has it.
 // When `submit` is set and the entry column is full, the card is still created, stays in
 // `draft`, and a `column_full` note says so. The response carries `template_views`
-// resolved from the template.
+// resolved from the template. An optional top-level `parent` links the new card to its
+// parent at creation; the parent-child relation is store state, never a fact.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -3131,8 +3198,10 @@ func (c *Client) AnswerCard(ctx context.Context, ref CardRefParam, body AnswerCa
 //
 // Replaces the fields and body of a card, in `draft` or anywhere in the flow while no
 // command runs for it — the way a human meets a card gate before answering again.
-// `title` and `priority` are taken from the content when present; the fixed header and
-// `facts` are kept.
+// `title` and `priority` are taken from the content when present; the fixed header,
+// `facts` and the parent link are kept. A content edit cannot set, change or clear the
+// parent: a `parent` field in the content is protected and the write is refused with
+// `parent_protected`; use `PUT /cards/{ref}/parent` instead.
 //
 // Takes any type of body and a specified content type.
 //
@@ -3153,8 +3222,10 @@ func (c *Client) EditCardWithBody(ctx context.Context, ref CardRefParam, content
 //
 // Replaces the fields and body of a card, in `draft` or anywhere in the flow while no
 // command runs for it — the way a human meets a card gate before answering again.
-// `title` and `priority` are taken from the content when present; the fixed header and
-// `facts` are kept.
+// `title` and `priority` are taken from the content when present; the fixed header,
+// `facts` and the parent link are kept. A content edit cannot set, change or clear the
+// parent: a `parent` field in the content is protected and the write is refused with
+// `parent_protected`; use `PUT /cards/{ref}/parent` instead.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -3203,6 +3274,50 @@ func (c *Client) MoveCardWithBody(ctx context.Context, ref CardRefParam, content
 // Corresponds with POST /cards/{ref}/move (the `MoveCard` operationId).
 func (c *Client) MoveCard(ctx context.Context, ref CardRefParam, body MoveCardJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewMoveCardRequest(c.Server, ref, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetCardParentWithBody Set or clear a card's parent
+//
+// Sets the card's structural parent to the named card, or clears it when `parent` is null
+// or empty. The parent-child relation lives in the store as `cards.parent_id`; children are
+// derived by query. A card may not be its own parent or create a cycle. Ordinary content
+// edits cannot change the parent and are refused with `parent_protected`.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /cards/{ref}/parent (the `SetCardParent` operationId).
+func (c *Client) SetCardParentWithBody(ctx context.Context, ref CardRefParam, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetCardParentRequestWithBody(c.Server, ref, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetCardParent Set or clear a card's parent
+//
+// Sets the card's structural parent to the named card, or clears it when `parent` is null
+// or empty. The parent-child relation lives in the store as `cards.parent_id`; children are
+// derived by query. A card may not be its own parent or create a cycle. Ordinary content
+// edits cannot change the parent and are refused with `parent_protected`.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /cards/{ref}/parent (the `SetCardParent` operationId).
+func (c *Client) SetCardParent(ctx context.Context, ref CardRefParam, body SetCardParentJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetCardParentRequest(c.Server, ref, body)
 	if err != nil {
 		return nil, err
 	}
@@ -4385,6 +4500,53 @@ func NewMoveCardRequestWithBody(server string, ref CardRefParam, contentType str
 	}
 
 	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewSetCardParentRequest calls the generic SetCardParent builder with application/json body
+func NewSetCardParentRequest(server string, ref CardRefParam, body SetCardParentJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetCardParentRequestWithBody(server, ref, "application/json", bodyReader)
+}
+
+// NewSetCardParentRequestWithBody constructs an http.Request for the SetCardParent method, with any body, and a specified content type
+func NewSetCardParentRequestWithBody(server string, ref CardRefParam, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "ref", ref, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/cards/" + pathParam0 + "/parent"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
 	if err != nil {
 		return nil, err
 	}
@@ -5903,7 +6065,8 @@ type ClientWithResponsesInterface interface {
 	// the content's frontmatter is used if no card has it.
 	// When `submit` is set and the entry column is full, the card is still created, stays in
 	// `draft`, and a `column_full` note says so. The response carries `template_views`
-	// resolved from the template.
+	// resolved from the template. An optional top-level `parent` links the new card to its
+	// parent at creation; the parent-child relation is store state, never a fact.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -5919,7 +6082,8 @@ type ClientWithResponsesInterface interface {
 	// the content's frontmatter is used if no card has it.
 	// When `submit` is set and the entry column is full, the card is still created, stays in
 	// `draft`, and a `column_full` note says so. The response carries `template_views`
-	// resolved from the template.
+	// resolved from the template. An optional top-level `parent` links the new card to its
+	// parent at creation; the parent-child relation is store state, never a fact.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -5977,8 +6141,10 @@ type ClientWithResponsesInterface interface {
 	//
 	// Replaces the fields and body of a card, in `draft` or anywhere in the flow while no
 	// command runs for it — the way a human meets a card gate before answering again.
-	// `title` and `priority` are taken from the content when present; the fixed header and
-	// `facts` are kept.
+	// `title` and `priority` are taken from the content when present; the fixed header,
+	// `facts` and the parent link are kept. A content edit cannot set, change or clear the
+	// parent: a `parent` field in the content is protected and the write is refused with
+	// `parent_protected`; use `PUT /cards/{ref}/parent` instead.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -5989,8 +6155,10 @@ type ClientWithResponsesInterface interface {
 	//
 	// Replaces the fields and body of a card, in `draft` or anywhere in the flow while no
 	// command runs for it — the way a human meets a card gate before answering again.
-	// `title` and `priority` are taken from the content when present; the fixed header and
-	// `facts` are kept.
+	// `title` and `priority` are taken from the content when present; the fixed header,
+	// `facts` and the parent link are kept. A content edit cannot set, change or clear the
+	// parent: a `parent` field in the content is protected and the write is refused with
+	// `parent_protected`; use `PUT /cards/{ref}/parent` instead.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -6018,6 +6186,30 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /cards/{ref}/move (the `MoveCard` operationId).
 	MoveCardWithResponse(ctx context.Context, ref CardRefParam, body MoveCardJSONRequestBody, reqEditors ...RequestEditorFn) (*MoveCardResponse, error)
+
+	// SetCardParentWithBodyWithResponse Set or clear a card's parent
+	//
+	// Sets the card's structural parent to the named card, or clears it when `parent` is null
+	// or empty. The parent-child relation lives in the store as `cards.parent_id`; children are
+	// derived by query. A card may not be its own parent or create a cycle. Ordinary content
+	// edits cannot change the parent and are refused with `parent_protected`.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /cards/{ref}/parent (the `SetCardParent` operationId).
+	SetCardParentWithBodyWithResponse(ctx context.Context, ref CardRefParam, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetCardParentResponse, error)
+
+	// SetCardParentWithResponse Set or clear a card's parent
+	//
+	// Sets the card's structural parent to the named card, or clears it when `parent` is null
+	// or empty. The parent-child relation lives in the store as `cards.parent_id`; children are
+	// derived by query. A card may not be its own parent or create a cycle. Ordinary content
+	// edits cannot change the parent and are refused with `parent_protected`.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with PUT /cards/{ref}/parent (the `SetCardParent` operationId).
+	SetCardParentWithResponse(ctx context.Context, ref CardRefParam, body SetCardParentJSONRequestBody, reqEditors ...RequestEditorFn) (*SetCardParentResponse, error)
 
 	// ReorderCardWithBodyWithResponse Move a card within its sub-column
 	//
@@ -7187,6 +7379,89 @@ func (r MoveCardResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r MoveCardResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SetCardParentResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Card
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetCardParentResponse) GetJSON200() *Card {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r SetCardParentResponse) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r SetCardParentResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r SetCardParentResponse) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r SetCardParentResponse) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r SetCardParentResponse) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r SetCardParentResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r SetCardParentResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetCardParentResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetCardParentResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetCardParentResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -9513,7 +9788,8 @@ func (c *ClientWithResponses) GetBoardsWithResponse(ctx context.Context, params 
 // the content's frontmatter is used if no card has it.
 // When `submit` is set and the entry column is full, the card is still created, stays in
 // `draft`, and a `column_full` note says so. The response carries `template_views`
-// resolved from the template.
+// resolved from the template. An optional top-level `parent` links the new card to its
+// parent at creation; the parent-child relation is store state, never a fact.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -9535,7 +9811,8 @@ func (c *ClientWithResponses) NewCardWithBodyWithResponse(ctx context.Context, c
 // the content's frontmatter is used if no card has it.
 // When `submit` is set and the entry column is full, the card is still created, stays in
 // `draft`, and a `column_full` note says so. The response carries `template_views`
-// resolved from the template.
+// resolved from the template. An optional top-level `parent` links the new card to its
+// parent at creation; the parent-child relation is store state, never a fact.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -9623,8 +9900,10 @@ func (c *ClientWithResponses) AnswerCardWithResponse(ctx context.Context, ref Ca
 //
 // Replaces the fields and body of a card, in `draft` or anywhere in the flow while no
 // command runs for it — the way a human meets a card gate before answering again.
-// `title` and `priority` are taken from the content when present; the fixed header and
-// `facts` are kept.
+// `title` and `priority` are taken from the content when present; the fixed header,
+// `facts` and the parent link are kept. A content edit cannot set, change or clear the
+// parent: a `parent` field in the content is protected and the write is refused with
+// `parent_protected`; use `PUT /cards/{ref}/parent` instead.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -9641,8 +9920,10 @@ func (c *ClientWithResponses) EditCardWithBodyWithResponse(ctx context.Context, 
 //
 // Replaces the fields and body of a card, in `draft` or anywhere in the flow while no
 // command runs for it — the way a human meets a card gate before answering again.
-// `title` and `priority` are taken from the content when present; the fixed header and
-// `facts` are kept.
+// `title` and `priority` are taken from the content when present; the fixed header,
+// `facts` and the parent link are kept. A content edit cannot set, change or clear the
+// parent: a `parent` field in the content is protected and the write is refused with
+// `parent_protected`; use `PUT /cards/{ref}/parent` instead.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -9687,6 +9968,42 @@ func (c *ClientWithResponses) MoveCardWithResponse(ctx context.Context, ref Card
 		return nil, err
 	}
 	return ParseMoveCardResponse(rsp)
+}
+
+// SetCardParentWithBodyWithResponse Set or clear a card's parent
+//
+// Sets the card's structural parent to the named card, or clears it when `parent` is null
+// or empty. The parent-child relation lives in the store as `cards.parent_id`; children are
+// derived by query. A card may not be its own parent or create a cycle. Ordinary content
+// edits cannot change the parent and are refused with `parent_protected`.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /cards/{ref}/parent (the `SetCardParent` operationId).
+func (c *ClientWithResponses) SetCardParentWithBodyWithResponse(ctx context.Context, ref CardRefParam, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetCardParentResponse, error) {
+	rsp, err := c.SetCardParentWithBody(ctx, ref, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetCardParentResponse(rsp)
+}
+
+// SetCardParentWithResponse Set or clear a card's parent
+//
+// Sets the card's structural parent to the named card, or clears it when `parent` is null
+// or empty. The parent-child relation lives in the store as `cards.parent_id`; children are
+// derived by query. A card may not be its own parent or create a cycle. Ordinary content
+// edits cannot change the parent and are refused with `parent_protected`.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /cards/{ref}/parent (the `SetCardParent` operationId).
+func (c *ClientWithResponses) SetCardParentWithResponse(ctx context.Context, ref CardRefParam, body SetCardParentJSONRequestBody, reqEditors ...RequestEditorFn) (*SetCardParentResponse, error) {
+	rsp, err := c.SetCardParent(ctx, ref, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetCardParentResponse(rsp)
 }
 
 // ReorderCardWithBodyWithResponse Move a card within its sub-column
@@ -10893,6 +11210,74 @@ func ParseMoveCardResponse(rsp *http.Response) (*MoveCardResponse, error) {
 	}
 
 	response := &MoveCardResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Card
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSetCardParentResponse parses an HTTP response from a SetCardParentWithResponse call
+func ParseSetCardParentResponse(rsp *http.Response) (*SetCardParentResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetCardParentResponse{
 		Body:         bodyBytes,
 		HTTPResponse: rsp,
 	}
