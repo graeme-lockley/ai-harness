@@ -230,6 +230,36 @@ red danger, and the issue-page drawer.
   saved or first remaining board of the same project via `selectBoard`, or stops the board
   stream and shows `No boards served for <project>.` with a disabled selector placeholder
   when the project serves none. Other projects are never pulled, fetched or re-rendered.
+- **Add project from GitHub.** The command palette lists **Add project from GitHub**
+  (hint `owner/repo or URL`) immediately after quick open and before the zoom rows,
+  searchable by `add`, `project` or `github`; **Restart and rebuild harness** and
+  **Reload board definitions** stay pinned ahead of quick open. Choosing it closes the
+  palette and opens `#dlg-add-project` with `#add-project-url` focused. The dialog accepts
+  `owner/repo`, `github.com/owner/repo`, `www.github.com/owner/repo` or
+  `https://github.com/owner/repo` (optional trailing slash and one `.git` suffix) and
+  normalises them to `https://github.com/<owner>/<repo>`. Blank input shows
+  **Enter a GitHub repository, for example owner/repo.**; malformed or unsafe input (other
+  hosts or schemes, credentials, queries, fragments, extra path segments or bad segments)
+  shows **Use a GitHub repository like owner/repo or https://github.com/owner/repo.** before
+  any request. Neither message echoes raw input or credentials. Continue preflights the
+  normalised URL with `POST /api/projects/inspect` (`Checking…`) before anything is
+  registered: a missing `main` branch shows **This repository has no main branch. Push main
+  and try again.**, a missing harness shows **This repository is not an ai-harness project
+  yet: add .ai-harness/harness.yaml on main.**, an invalid harness shows **This repository's
+  harness.yaml is invalid: <errors>** inline, and no blocked repository calls
+  `POST /api/projects`. An already registered valid project is selected from the inspect
+  result without a second registration; an addable project continues to
+  `POST /api/projects` (`Adding…`). Server failures stay inline for retry (for example
+  **Could not reach the repository: <detail>** or **The harness store is unavailable.
+  Check the server and try again.**) and never echo raw input. While pending, duplicate
+  submits, Cancel and Escape are ignored, and stale responses after close or reopen are
+  discarded. Success closes the dialog, merges only that project's entries into the board
+  selector through `replaceProjectBoards`/`boardOptionsHTML` without `loadBoards()`, writes
+  no storage and shows no success notice; when the current project still serves its board
+  it re-renders in place through `snapshotAndStream()`, else the unsaved-edit guard runs
+  before switching to the project's first board, and declining the guard keeps the current
+  board, tabs, editor text, panel, view and zoom untouched while the new selector entries
+  remain. A project with no boards only merges selector entries.
 
 ### What already works
 
@@ -1370,7 +1400,7 @@ disclosure. Creating opens Edit.
 
 Empty is a designed sentence, not italic grey.
 
-- Board with no projects: "Nothing is served. Add a project from the CLI."
+- Board with no projects: "Nothing is served. Add a project from the command palette (⌘K)." (no inline button).
 - Empty `doing` in an agent column: omit the band.
 - Empty draft: "New card starts here."
 - Empty closed list: "No closed cards"; a filter that matches nothing: "No matches".
@@ -1631,6 +1661,15 @@ Out of scope for this document to land; constraints for whoever does:
   before fallback or the empty state, and shows the inline notice on failure.
   `reload.test.ts`, `api.test.ts`, `palette.test.ts` and `main.test.ts` pin the
   selector replacement, fallback, empty state, preservation and failure paths.
+- **Add project shipped.** `ui/src/addproject.js` owns the pure normalisation, validation and
+  preflight copy (`normalizeProjectInput`, `projectInputError`, `inspectSummary`,
+  `inspectErrorText`, `projectErrorText`, `emptyBoardsHTML`); `ui/src/api.js` owns
+  `inspectProject` and `addProject`; `ui/src/palette.js` owns the `add-project` row;
+  `ui/src/main.js` owns the dialog preflight/merge/guard flow, sequence-guarded stale
+  responses and the palette empty state. `#dlg-add-project` and `.empty` carry non-italic
+  copy styled from existing tokens. `addproject.test.ts`, `api.test.ts`, `palette.test.ts`,
+  `main.test.ts` and `style.test.ts` pin the copy, forms, blocked preflight states,
+  registered shortcut, merge, guard, stale responses and empty state.
 - **Dependency threads shipped as an SVG overlay.** `ui/src/html.js` exposes
   `depMatch` and `blocksOf` alongside `depIndex`, and `ui/src/threads.js`
   holds the pure edge and geometry vocabulary (`threadEdges`, `anchors`,

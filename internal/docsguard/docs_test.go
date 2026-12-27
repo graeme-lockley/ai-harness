@@ -584,6 +584,156 @@ func TestBoardReloadDocs(t *testing.T) {
 	)
 }
 
+func TestUIUXAddProject(t *testing.T) {
+	const rel = "docs/ui-ux.md"
+	text := strings.Join(strings.Fields(read(t, rel)), " ")
+	for _, needle := range []string{
+		"**Add project from GitHub**",
+		"(hint `owner/repo or URL`) immediately after quick open and before the zoom rows",
+		"searchable by `add`, `project` or `github`",
+		"**Restart and rebuild harness** and **Reload board definitions** stay pinned ahead of quick open",
+		"opens `#dlg-add-project` with `#add-project-url` focused",
+		"`owner/repo`, `github.com/owner/repo`, `www.github.com/owner/repo` or `https://github.com/owner/repo`",
+		"optional trailing slash and one `.git` suffix",
+		"normalises them to `https://github.com/<owner>/<repo>`",
+		"**Enter a GitHub repository, for example owner/repo.**",
+		"**Use a GitHub repository like owner/repo or https://github.com/owner/repo.**",
+		"Neither message echoes raw input or credentials.",
+		"`POST /api/projects/inspect` (`Checking…`)",
+		"**This repository has no main branch. Push main and try again.**",
+		"**This repository is not an ai-harness project yet: add .ai-harness/harness.yaml on main.**",
+		"**This repository's harness.yaml is invalid: <errors>**",
+		"no blocked repository calls `POST /api/projects`",
+		"already registered valid project is selected from the inspect result without a second registration",
+		"`POST /api/projects` (`Adding…`)",
+		"**Could not reach the repository: <detail>**",
+		"**The harness store is unavailable. Check the server and try again.**",
+		"never echo raw input",
+		"duplicate submits, Cancel and Escape are ignored",
+		"stale responses after close or reopen are discarded",
+		"`replaceProjectBoards`/`boardOptionsHTML` without `loadBoards()`",
+		"writes no storage and shows no success notice",
+		"`snapshotAndStream()`",
+		"declining the guard keeps the current board, tabs, editor text, panel, view and zoom untouched",
+		"A project with no boards only merges selector entries.",
+		"**Add project shipped.**",
+		"`ui/src/addproject.js`",
+		"`inspectProject` and `addProject`",
+		"`#dlg-add-project` and `.empty` carry non-italic",
+		"Board with no projects: \"Nothing is served. Add a project from the command palette (⌘K).\" (no inline button).",
+	} {
+		if !strings.Contains(text, needle) {
+			t.Errorf("%s: missing %q", rel, needle)
+		}
+	}
+	assertAbsent(t, rel, "Add a project from the CLI.")
+}
+
+func TestConceptualAddProject(t *testing.T) {
+	const rel = "docs/conceptual-design.md"
+	text := strings.Join(strings.Fields(read(t, rel)), " ")
+	for _, needle := range []string{
+		"**Add project from GitHub** action",
+		"preflights the GitHub repository read-only",
+		"checks that `main` exists and that `.ai-harness/harness.yaml` is present and valid",
+		"without writing the store, a definition clone or the board cache",
+		"missing `main` branch, missing harness or invalid harness is reported inline",
+		"project is not registered",
+		"already registered project is selected from the preflight without a second registration",
+		"merges that project's boards into the selector",
+		"unsaved-edit guard runs before switching boards",
+		"No message echoes the raw input or credentials.",
+	} {
+		if !strings.Contains(text, needle) {
+			t.Errorf("%s: missing %q", rel, needle)
+		}
+	}
+}
+
+func TestArchitectureProjectInspect(t *testing.T) {
+	const rel = "docs/architecture.md"
+	text := strings.Join(strings.Fields(read(t, rel)), " ")
+	for _, needle := range []string{
+		"`POST /projects/inspect` (`Registry.Inspect`)",
+		"preflights a GitHub URL read-only",
+		"`RemoteMain` probes `refs/heads/main` with `git ls-remote --heads` before any clone",
+		"existing `repos/<project>/` definition clone is read when present",
+		"cloned into a temporary directory removed on every return",
+		"without writing the store, mirror or cache",
+		"canonical `url`/`name`",
+		"`registered`, `main`, `harness` (`valid`, `missing`, `invalid`), `errors`",
+		"registered `project` when present",
+		"palette **Add project from GitHub** action uses this preflight before `project add`",
+		"project add/remove/refresh, project inspect",
+	} {
+		if !strings.Contains(text, needle) {
+			t.Errorf("%s: missing %q", rel, needle)
+		}
+	}
+}
+
+func TestTechnicalDesignProjectInspect(t *testing.T) {
+	const rel = "docs/technical-design.md"
+	text := strings.Join(strings.Fields(read(t, rel)), " ")
+	for _, needle := range []string{
+		"**Project inspection**",
+		"`POST /projects/inspect` (`operationId: inspectProject`)",
+		"`Registry.Inspect` read-only under the registry mutex",
+		"`githubrepo.Parse` canonicalises and validates the URL",
+		"`git.RemoteMain` probes `refs/heads/main` with `git ls-remote --heads -- <remote> refs/heads/main` before any clone",
+		"`git clone --branch main` runs into a temporary directory removed by a single deferred `os.RemoveAll` on every return",
+		"`board.LoadProject` reports `harness` as `valid`, `missing` or `invalid` with `errors` (always an array)",
+		"writes no store row, mirror or cache",
+		"`INFO project inspected` with `project`, `registered`, `main` and `harness`",
+		"`WARN project inspection failed` with the parsed `project` or redacted `url` and redacted `err`",
+		"`400 invalid_request`",
+		"`400 invalid_url`",
+		"`502 git_failed`",
+		"`503 store_unavailable`",
+		"`500 internal`",
+		"`githubrepo.RedactText`",
+		"`ui/src/addproject.js`",
+		"blocks missing `main`, missing or invalid harness inline",
+		"skips `POST /projects` for a registered valid project",
+		"`replaceProjectBoards`/`boardOptionsHTML` without `loadBoards()`",
+		"without writing `localStorage`",
+		"runs `mayLeave()` before switching away",
+		"never echoes raw input or credentials",
+		"ignores stale responses by request sequence",
+	} {
+		if !strings.Contains(text, needle) {
+			t.Errorf("%s: missing %q", rel, needle)
+		}
+	}
+}
+
+func TestCodebaseMapAddProject(t *testing.T) {
+	const rel = "docs/codebase-map.md"
+	for _, needle := range []string{
+		"`ui/src/addproject.js`",
+		"`normalizeProjectInput`",
+		"`projectInputError`",
+		"`inspectSummary`",
+		"`emptyBoardsHTML`",
+		"`inspectProject`",
+		"`addProject`",
+		"`add-project` sits after `quick-open` and before the zoom rows",
+		"add-project palette/dialog preflight flow",
+		"validates via `addproject.js` before `/projects/inspect`",
+		"skips `POST /projects` for a registered project",
+		"merges boards with `reload.js` without `loadBoards()`",
+		"guards fallback switches with `mayLeave()`",
+		"ignores stale responses by sequence",
+		"uses `emptyBoardsHTML()` for the no-projects fallback",
+		"wires `SetProjectInspector(reg)` alongside the registrar",
+		"read-only inspection",
+		"`Inspect` reads an existing clone or a temp clone removed on every return and writes no store row, mirror or cache",
+		"`project inspected` / `project inspection failed`",
+	} {
+		assertContains(t, rel, needle)
+	}
+}
+
 func TestDocsReadmeHasNoTBDStatus(t *testing.T) {
 	assertAbsent(t, "docs/README.md", "TBD")
 	assertContains(t, "docs/README.md", "(api/README.md)", "(runner/README.md)")

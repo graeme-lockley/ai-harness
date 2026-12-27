@@ -339,6 +339,16 @@ first remaining board of the same project, or the empty state `No boards served 
 when the project serves none. A failed pull keeps the previous definitions serving and shows
 the inline error notice; other projects are untouched.
 
+An operator can also add a project from the command palette's **Add project from GitHub**
+action. Before registration the harness preflights the GitHub repository read-only: it
+checks that `main` exists and that `.ai-harness/harness.yaml` is present and valid, without
+writing the store, a definition clone or the board cache. A missing `main` branch, missing
+harness or invalid harness is reported inline in the dialog and the project is not
+registered; an already registered project is selected from the preflight without a second
+registration. Only an accepted add merges that project's boards into the selector, and the
+unsaved-edit guard runs before switching boards. No message echoes the raw input or
+credentials.
+
 ## Recovery
 
 The coordinator writes the store while doing things to git that git will not undo. There is no

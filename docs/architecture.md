@@ -84,6 +84,14 @@ refused before anything is spawned. Only one restart can be in progress per serv
 | **`project remove`** | **Soft.** Stop **pull** and **start** on that project; refuse `card new` / emit into it. In-flight cards may finish their **current column** (action → gates → publish). When that drain completes, mark the project **removed** — no longer served. Retain store, `repos/`, workspaces, and runs. |
 | **`project purge`** | **Later.** Hard delete of remaining traces for a removed project. Not required in this Architecture; not implied by soft remove. |
 
+Before registration, `POST /projects/inspect` (`Registry.Inspect`) preflights a GitHub URL
+read-only: `RemoteMain` probes `refs/heads/main` with `git ls-remote --heads` before any clone,
+an existing `repos/<project>/` definition clone is read when present, otherwise `main` is
+cloned into a temporary directory removed on every return, and `harness.yaml` is loaded without
+writing the store, mirror or cache. It returns canonical `url`/`name`, `registered`, `main`,
+`harness` (`valid`, `missing`, `invalid`), `errors` and the registered `project` when present.
+The UI's palette **Add project from GitHub** action uses this preflight before `project add`.
+
 Per-card workspace purge (disk housekeeping) stays separate from project purge.
 
 ### Agent pool
@@ -214,7 +222,7 @@ All clients use the same operations (Conceptual **API**). Wire form is the API p
 One request, one reply. Used for:
 
 - All **commands**: `card new` / `edit` / `submit`, `answer`, `reorder`, `restart`, `park`, `interrupt`,
-  `move`, project add/remove/refresh, agent count, session send / abort / `/new` / `/reset` / `/model` /
+  `move`, project add/remove/refresh, project inspect, agent count, session send / abort / `/new` / `/reset` / `/model` /
   `/compact`, session file write, `pause` / `resume` / `stop` / `terminate`.
 - **Point-in-time queries**: board snapshot, one card, one history page, agent list at a moment,
   a bounded log read without follow, session status, session file tree / read / git status and
