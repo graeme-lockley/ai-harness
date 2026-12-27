@@ -2455,14 +2455,15 @@ func TestBoardFreezeDocs(t *testing.T) {
 		"A `Sync` failure logs `WARN board state sync failed`",
 		"`Set(ctx, keys, frozen)` upserts each key in one `Store.Mutate`",
 		"counts each board's in-flight agent runs in the same transaction with `SELECT COUNT(*) FROM cards WHERE project_id = ? AND board = ? AND run_id IS NOT NULL`",
-		"advances `seq` once so `/ws/board` wakes, and writes no `cards`, `runs` or `card_events` rows and does not wake the coordinator",
+		"writes no `cards`, `runs` or `card_events` rows, and calls a configured `SetNotifier(func(projectID string))` once per affected project only after the `Store.Mutate` transaction commits",
 		"Each served board in `GET /boards` and `/ws/board` also carries required `frozen`: the stored flag when a `board_state` row exists, else the safe frozen default `true`; a store read failure is `503 store_unavailable`.",
 		"`POST /boards/freeze` (`operationId: freezeBoards`) and `POST /boards/resume` (`operationId: resumeBoards`)",
 		"`BoardFreezeRequest{project?, board?}` must give both fields to target one served board or neither to target every currently served board",
 		"BoardFreezeResponse{boards: []BoardFreezeState}",
 		"log INFO `board frozen` or `board resumed` with `project`, `board`, `all`, `in_flight`",
-		"This slice records and serves the flag only: the coordinator and card service do not enforce it, existing runs are not stopped, manual actions are not blocked, and agents do not pick up frozen-board work only once the next card enforces it",
-		"Board snapshots carry required `frozen`; freeze/resume changes wake the stream because `Store.Mutate` advances `seq`, without a card event or coordinator wake.",
+		"The card service reads `Frozen` inside the active `Store.Mutate` transaction for `Start` into an agent-slot column, agent `Dispatch` and `Restart`",
+		"The coordinator reads `Frozen` per board and withholds only agent starts and agent dispatches",
+		"Board snapshots carry required `frozen`; freeze/resume changes wake the stream because `Store.Mutate` advances `seq`, without a card event, while the post-commit notifier wakes the coordinator.",
 	)
 	contains("docs/api/README.md",
 		"each board carries required `frozen` (server-owned freeze state, not board YAML, default `true` when no state is stored)",
@@ -2575,4 +2576,30 @@ func TestArchitectureDocumentsBoardFreeze(t *testing.T) {
 		}
 	}
 	assertAbsent(t, rel, "agents do not pick up frozen-board work only once the next card enforces it")
+}
+
+func TestTechnicalDesignDocumentsBoardFreeze(t *testing.T) {
+	const rel = "docs/technical-design.md"
+	text := strings.Join(strings.Fields(read(t, rel)), " ")
+	for _, needle := range []string{
+		"`Frozen(ctx, q store.Queryer, projectID, boardID)` reads the `board_state` row through the caller's `*sql.Tx` or `*sql.DB`, returning the safe frozen default `true` when no row exists",
+		"calls a configured `SetNotifier(func(projectID string))` once per affected project only after the `Store.Mutate` transaction commits; a failed mutation does not notify and a nil notifier is a no-op",
+		"The card service reads `Frozen` inside the active `Store.Mutate` transaction for `Start` into an agent-slot column, agent `Dispatch` and `Restart`",
+		"`ErrFrozen` (`board frozen — resume the board first`) is returned before any card, slot, workspace, run or event write",
+		"HTTP maps `ErrFrozen` to 409 `board_frozen`",
+		"`nextBoardMove` reads the board's freeze state through `Cards.Frozen(ctx, projectID, boardID)` and passes `frozen` to `nextMove`",
+		"while frozen, a ready card's `Start` is withheld only when `col.NeedsSlot()` and a `doing` card's `Dispatch` is withheld only for an agent step",
+		"A service `ErrFrozen` from a raced freeze is treated like the other raced refusal breaks: it ends that board's turn with no `coordinator pass failed` log and is not fatal",
+		"while a `Frozen` lookup error still fails the pass; a later pass after resume or any wake retries selection",
+		"A successful freeze or resume mutation calls the board-state notifier after commit, wired to `Wake(projectID)` in `cmd/server`, so resume starts promptly without card events, runs or report/cycle-time rows; failed mutations do not wake.",
+		"frozen `Start` (only when `col.NeedsSlot()`) and agent `Dispatch` (only when `st.Kind == board.Agent`) are refused with wrapped `ErrFrozen` before any slot, workspace, run or event write",
+		"`Restart` is refused board-wide before updating, requeueing or writing restart events",
+		"existing validation precedence stays ahead of the frozen refusal",
+		"`Complete`, `Check`, `Finish`, `Publish`, `Pull`, `Answer`, `Move`, `Strand`, create/edit/submit/delete, diagnostics and command or land `Dispatch` make no freeze check.",
+	} {
+		if !strings.Contains(text, needle) {
+			t.Errorf("%s: missing %q", rel, needle)
+		}
+	}
+	assertAbsent(t, rel, "the coordinator and card service do not enforce it")
 }
