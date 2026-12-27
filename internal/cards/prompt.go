@@ -85,6 +85,9 @@ func (s *Service) appendix(ctx context.Context, col board.Column, c Card, d proj
 			b.WriteString("## Sent back from " + from + "\n\n" + evidence + "\n")
 		}
 	}
+	if c.Parent != nil {
+		b.WriteString(parentPointer(c.Parent))
+	}
 	var others string
 	if col.ID == planColumn {
 		var err error
@@ -107,6 +110,16 @@ func (s *Service) appendix(ctx context.Context, col board.Column, c Card, d proj
 	}
 	b.WriteString(contract)
 	return b.String(), nil
+}
+
+// parentPointer renders the one-line Parent pointer for p: its collapsed title, id, board,
+// position and the read-only card show command. It carries no parent body, Solution, children
+// or facts.
+func parentPointer(p *Family) string {
+	title := strings.Join(strings.Fields(p.Title), " ")
+	pos := label(Position{Column: p.Column, SubColumn: p.SubColumn})
+	return fmt.Sprintf("## Parent\n\n%s (`%s`) · board `%s` · %s · `harness card show %s --json`\n\n",
+		title, p.ID, p.Board, pos, p.ID)
 }
 
 // dependencies describes each declared dependency and carries its plan sections, so an agent

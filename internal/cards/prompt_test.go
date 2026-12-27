@@ -179,6 +179,73 @@ func TestDispatch_RetryEvidence(t *testing.T) {
 	}
 }
 
+// parentOf sets id's parent_id to parent.
+func (f *fixture) parentOf(t *testing.T, id, parent string) {
+	t.Helper()
+	f.exec(t, `UPDATE cards SET parent_id = ? WHERE id = ?`, parent, id)
+}
+
+func TestAppendix_ParentPointer(t *testing.T) {
+	f := promptFixture(t)
+	parent := f.mustNew(t, NewRequest{Submit: true, Content: "---\ntitle: Parent title\n---\n\n## Solution\n\nparent solution secret\n"})
+	f.exec(t, `UPDATE cards SET column_id = 'plan', sub_column = 'ready' WHERE id = ?`, parent.ID)
+	for _, col := range []string{"plan", "build", "review", "fix"} {
+		id := f.doing(t, col, 0)
+		f.parentOf(t, id, parent.ID)
+		got := f.dispatch(t, id).Appendix
+		contains(t, col+" parent pointer", got,
+			"## Parent\n\nParent title (`"+parent.ID+"`) · board `build` · plan/ready · `harness card show "+parent.ID+" --json`\n\n")
+		if n := strings.Count(got, "## Parent"); n != 1 {
+			t.Errorf("%s appendix has %d Parent sections:\n%s", col, n, got)
+		}
+		if strings.Contains(got, "parent solution secret") {
+			t.Errorf("%s appendix leaks the parent body:\n%s", col, got)
+		}
+	}
+
+	// A cross-board parent in a holding column renders just its column.
+	f.exec(t, `UPDATE cards SET board = 'ideas', column_id = 'closed', sub_column = NULL WHERE id = ?`, parent.ID)
+	child := f.doing(t, "build", 0)
+	f.parentOf(t, child, parent.ID)
+	contains(t, "holding parent pointer", f.dispatch(t, child).Appendix,
+		"Parent title (`"+parent.ID+"`) · board `ideas` · closed · `harness card show "+parent.ID+" --json`")
+}
+
+func TestAppendix_NoParentOmitsParentPointer(t *testing.T) {
+	f := promptFixture(t)
+	id := f.doing(t, "build", 0)
+	got := f.dispatch(t, id).Appendix
+	if strings.Contains(got, "## Parent") {
+		t.Errorf("a card without a parent has a Parent section:\n%s", got)
+	}
+}
+
+func TestAppendix_ParentPointerStaysOnOneLine(t *testing.T) {
+	f := promptFixture(t)
+	parent := f.mustNew(t, NewRequest{Submit: true, Content: "---\ntitle: Parent\n---\nbody\n"})
+	f.exec(t, `UPDATE cards SET title = ? WHERE id = ?`, "  Parent\n\ttitle   here  ", parent.ID)
+	id := f.doing(t, "build", 0)
+	f.parentOf(t, id, parent.ID)
+	got := f.dispatch(t, id).Appendix
+	start := strings.Index(got, "## Parent\n\n")
+	if start < 0 {
+		t.Fatalf("missing Parent section:\n%s", got)
+	}
+	body := got[start+len("## Parent\n\n"):]
+	end := strings.Index(body, "\n")
+	if end < 0 {
+		t.Fatalf("unterminated Parent pointer:\n%s", body)
+	}
+	line := body[:end]
+	want := "Parent title here (`" + parent.ID + "`) · board `build` · intake/ready · `harness card show " + parent.ID + " --json`"
+	if line != want {
+		t.Errorf("Parent pointer line = %q, want %q", line, want)
+	}
+	if !strings.HasPrefix(body[end:], "\n\n") {
+		t.Errorf("Parent pointer must be one line followed by a blank line: %q", body[end:])
+	}
+}
+
 func TestAppendix_OtherOpenCards(t *testing.T) {
 	ctx := context.Background()
 	f := promptFixture(t)
