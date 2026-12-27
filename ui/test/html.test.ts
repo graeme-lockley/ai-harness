@@ -832,7 +832,7 @@ describe("actionsHTML", () => {
     const draft = actionsHTML(card({ position: { column: "draft" } }));
     for (const [act, iconName, label] of [
       ["submit", "send", "Submit"],
-      ["delete", "trash-2", "Delete"],
+      ["delete", "trash-2", "Delete card"],
       ["top", "chevrons-up", "Top"],
       ["up", "arrow-up", "Up"],
       ["down", "arrow-down", "Down"],
@@ -845,13 +845,37 @@ describe("actionsHTML", () => {
     expect(draft).not.toContain(`data-act="restart"`);
   });
 
-  test("closed cards get refresh and progress only and no reorder glyphs", () => {
+  test("actionsHTML offers delete in every column except while running or after a land run", () => {
+    for (const c of [
+      card({ position: { column: "draft" } }),
+      card({ position: { column: "intake", sub_column: "ready" } }),
+      card({ position: { column: "build", sub_column: "doing" } }),
+      card({ position: { column: "build", sub_column: "done" } }),
+      card({ position: { column: "build", sub_column: "published" } }),
+      card({ failed: true }),
+      card({ position: { column: "closed" } }),
+      card({ position: { column: "stranded" } }),
+      card({ last_run: { kind: "publish" } }),
+    ]) {
+      const html = actionsHTML(c);
+      expect(html).toContain(`data-act="delete" class="danger" title="Delete card" aria-label="Delete card"`);
+      expect(html).toContain("lucide-trash-2");
+    }
+    expect(actionsHTML(card({ running: "build" }))).not.toContain(`data-act="delete"`);
+    expect(actionsHTML(card({ last_run: { kind: "land" } }))).not.toContain(`data-act="delete"`);
+  });
+
+  test("closed cards get delete, refresh and progress and no reorder glyphs", () => {
     const closed = actionsHTML(card({ position: { column: "closed" } }));
-    expect(closed.match(/<button /g)?.length).toBe(2);
+    expect(closed.match(/<button /g)?.length).toBe(3);
+    expect(closed).toContain(`data-act="delete"`);
     expect(closed).toContain(`data-act="refresh"`);
     expect(closed).toContain("lucide-refresh-cw");
-    expect(closed).not.toContain(`data-act="delete"`);
+    expect(closed).toContain(`data-act="progress"`);
     expect(closed).not.toContain(`data-act="top"`);
+    expect(closed).not.toContain("lucide-chevrons-up");
+    expect(closed).not.toContain("lucide-arrow-up");
+    expect(closed).not.toContain("lucide-arrow-down");
   });
 
   test("actionsHTML includes the card progress info control with dialog attributes", () => {
@@ -876,7 +900,7 @@ describe("actionsHTML", () => {
     expect(open).not.toContain(`data-act="fail"`);
     expect(open).toContain(`data-act="up"`);
     expect(open).toContain(`data-act="down"`);
-    expect(open).not.toContain(`data-act="delete"`);
+    expect(open).toContain(`data-act="delete"`);
     expect(open).not.toContain(`data-act="restart"`);
   });
 

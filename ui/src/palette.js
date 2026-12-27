@@ -7,7 +7,7 @@ const ACTIONS = [
   { id: "new-card", label: "New card", hint: "create a card" },
   { id: "submit", label: "Submit focused card", hint: "draft" },
   { id: "restart", label: "Restart focused card", hint: "failed" },
-  { id: "delete", label: "Delete focused card", hint: "draft" },
+  { id: "delete", label: "Delete focused card", hint: "any column" },
   { id: "resize-pool", label: "Change agent slots", hint: "pool" },
   { id: "toggle-panel", label: "Toggle panel", hint: "panel" },
   { id: "files", label: "Open Files tab", hint: "files" },

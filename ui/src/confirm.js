@@ -7,7 +7,7 @@ export function confirmSpec(action, card) {
   switch (action) {
     case "delete":
       return {
-        title: "Delete draft",
+        title: "Delete card",
         message: `Delete “${title}”? This cannot be undone.`,
         confirmLabel: "Delete",
         danger: true,

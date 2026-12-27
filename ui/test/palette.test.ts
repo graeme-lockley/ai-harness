@@ -75,6 +75,16 @@ describe("paletteItems", () => {
     expect(items[0]).toMatchObject({ id: "other/ops", kind: "board", data: { project: "other", board: "ops" } });
   });
 
+  test("the delete palette action hints any column", () => {
+    const items = paletteItems({ cards: new Map(), boards: [] }, "");
+    expect(items.find((i) => i.id === "delete")).toMatchObject({
+      id: "delete",
+      kind: "action",
+      label: "Delete focused card",
+      hint: "any column",
+    });
+  });
+
   test("actions include the live slot count when agents are known", () => {
     const items = paletteItems({ cards: new Map(), boards: [], agents: { slots: 3 }, focused: null }, "");
     expect(items.find((i) => i.id === "resize-pool")?.hint).toBe("3 slots");

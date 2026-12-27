@@ -278,10 +278,8 @@ export function actionsHTML(c) {
   const btn = (act, name, label, cls = "") =>
     `<button data-act="${act}" class="${cls}" title="${label}" aria-label="${label}">${icon(name)}</button>`;
   const html = [];
-  if (inDraft) {
-    html.push(btn("submit", "send", "Submit", "primary"));
-    html.push(btn("delete", "trash-2", "Delete", "danger"));
-  }
+  if (inDraft) html.push(btn("submit", "send", "Submit", "primary"));
+  if (!c.running && c.last_run?.kind !== "land") html.push(btn("delete", "trash-2", "Delete card", "danger"));
   if (c.failed && !inDraft && !closed) html.push(btn("restart", "rotate-ccw", "Restart", "primary"));
   if (!closed) {
     html.push(btn("top", "chevrons-up", "Top"), btn("up", "arrow-up", "Up"), btn("down", "arrow-down", "Down"));

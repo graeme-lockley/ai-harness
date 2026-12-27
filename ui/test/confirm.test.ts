@@ -6,7 +6,7 @@ describe("confirmSpec", () => {
   test("labels delete, restart and discard and marks the destructive ones", () => {
     const del = confirmSpec("delete", { title: "A draft" });
     expect(del).toEqual({
-      title: "Delete draft",
+      title: "Delete card",
       message: "Delete “A draft”? This cannot be undone.",
       confirmLabel: "Delete",
       danger: true,
