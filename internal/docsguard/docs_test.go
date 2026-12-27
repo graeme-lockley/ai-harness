@@ -2285,6 +2285,33 @@ func TestUIUXTemplateViewTabs(t *testing.T) {
 	assertAbsent(t, "docs/codebase-map.md", "`planHTML`")
 }
 
+func TestUIUXDrawerDiagramsRenderOnTabShow(t *testing.T) {
+	uiux := strings.Join(strings.Fields(read(t, "docs/ui-ux.md")), " ")
+	for _, needle := range []string{
+		"The drawer renders each view pane's Mermaid when its pane is shown",
+		"Mermaid renders only after its view pane is shown",
+		"hidden panes keep their `pre.mermaid` source unparsed until the user switches to that tab, then the pane's diagrams render once",
+	} {
+		if !strings.Contains(uiux, needle) {
+			t.Errorf("docs/ui-ux.md: missing %q", needle)
+		}
+	}
+	assertAbsent(t, "docs/ui-ux.md", "Mermaid renders from `#card-views`")
+
+	codebase := strings.Join(strings.Fields(read(t, "docs/codebase-map.md")), " ")
+	for _, needle := range []string{
+		"skips nodes with `data-processed` or a `hidden` ancestor",
+		"claims accepted nodes synchronously so overlapping renders parse once",
+		"Mermaid renders only once a view pane is shown",
+		"drawer Mermaid rendering is triggered by `switchTab` after its view pane is shown",
+	} {
+		if !strings.Contains(codebase, needle) {
+			t.Errorf("docs/codebase-map.md: missing %q", needle)
+		}
+	}
+	assertAbsent(t, "docs/codebase-map.md", "Mermaid renders from `#card-views`")
+}
+
 func TestTemplatesDocumentDeclaredViews(t *testing.T) {
 	readme := read(t, ".ai-harness/README.md")
 	for _, row := range []struct {
