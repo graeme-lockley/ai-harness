@@ -2,6 +2,9 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
   addProject,
   api,
+  applySetup,
+  cancelSetup,
+  finishSetup,
   health,
   inspectProject,
   isStale,
@@ -16,6 +19,8 @@ import {
   sessionReset,
   sessionSend,
   sessionStatus,
+  setupSession,
+  startSetup,
   wsURL,
 } from "../src/api";
 
@@ -55,6 +60,18 @@ beforeAll(() => {
         return new Response(JSON.stringify({ path: url.pathname, method: req.method, body: await req.json() }), {
           headers: { "content-type": "application/json" },
         });
+      }
+      if (url.pathname === "/api/projects/setup" && req.method === "POST") {
+        return new Response(JSON.stringify({ path: url.pathname, method: req.method, body: await req.json() }), {
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.pathname.startsWith("/api/projects/setup/") && ["GET", "DELETE", "POST"].includes(req.method)) {
+        const text = await req.text();
+        return new Response(
+          JSON.stringify({ path: url.pathname, method: req.method, body: text ? JSON.parse(text) : null }),
+          { headers: { "content-type": "application/json" } },
+        );
       }
       if (url.pathname === "/api/system/restart" && req.method === "POST") {
         return new Response(JSON.stringify({ status: "restarting", log: "/tmp/restart.log", method: req.method }), {
@@ -227,6 +244,35 @@ describe("session api wrappers", () => {
       path: "/api/projects",
       method: "POST",
       body: { url: "https://github.com/acme/tools" },
+    });
+  });
+
+  test("setup helpers post the payload and encode session ids", async () => {
+    const payload = { url: "https://github.com/acme/tools", preferences: { branch: "main", integration: "branch" } };
+    expect(await startSetup(payload, { origin })).toEqual({
+      path: "/api/projects/setup",
+      method: "POST",
+      body: payload,
+    });
+    expect(await setupSession("a/b c", { origin })).toEqual({
+      path: "/api/projects/setup/a%2Fb%20c",
+      method: "GET",
+      body: null,
+    });
+    expect(await cancelSetup("a/b c", { origin })).toEqual({
+      path: "/api/projects/setup/a%2Fb%20c",
+      method: "DELETE",
+      body: null,
+    });
+    expect(await applySetup("a/b c", { origin })).toEqual({
+      path: "/api/projects/setup/a%2Fb%20c/apply",
+      method: "POST",
+      body: null,
+    });
+    expect(await finishSetup("a/b c", { origin })).toEqual({
+      path: "/api/projects/setup/a%2Fb%20c/finish",
+      method: "POST",
+      body: null,
     });
   });
 

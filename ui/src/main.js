@@ -24,7 +24,7 @@ import { showNotice } from "./notice";
 import { actionTarget, paletteHTML, paletteItems } from "./palette";
 import { boardOptionsHTML, chooseReloadBoard, replaceProjectBoards } from "./reload";
 import { boardSelectLabels, boardSelectWidth, BOARD_SELECT_MIN_PX, BOARD_SELECT_ARROW_PX } from "./boardselect";
-import { emptyBoardsHTML, inspectErrorText, inspectSummary, normalizeProjectInput, projectErrorText, projectInputError } from "./addproject";
+import { emptyBoardsHTML, inspectErrorText, inspectSummary, normalizeProjectInput, projectErrorText, projectInputError, registeredChoice } from "./addproject";
 import { boardCards, moveColumn, moveFocus } from "./focus";
 import { keyAction, shortcutHTML } from "./keys";
 import { pickRun, runHeaderHTML, runPickerHTML, runState } from "./runs";
@@ -4539,8 +4539,8 @@ async function mergeAddedProject(project) {
     await snapshotAndStream();
     return;
   }
-  if (!boards.length) return;
-  const choice = { project: name, board: boards[0] };
+  const choice = registeredChoice(project, boards);
+  if (!choice) return;
   if (!(await mayLeave())) return;
   state.seatNav++;
   await selectBoard(choice);

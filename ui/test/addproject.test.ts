@@ -6,6 +6,7 @@ import {
   normalizeProjectInput,
   projectErrorText,
   projectInputError,
+  registeredChoice,
 } from "../src/addproject";
 
 describe("normalizeProjectInput", () => {
@@ -126,6 +127,20 @@ describe("error copy", () => {
     expect(projectErrorText({ message: "not_a_harness_project: missing" })).toBe(missing);
     expect(projectErrorText("")).toBe("Could not add the project. Check the server log and try again.");
     expect(projectErrorText(null)).toBe("Could not add the project. Check the server log and try again.");
+  });
+});
+
+describe("registeredChoice", () => {
+  test("registeredChoice selects the first board", () => {
+    expect(registeredChoice({ name: "acme/tools", boards: ["build"] }, ["build", "ideation"])).toEqual({
+      project: "acme/tools",
+      board: "build",
+    });
+    expect(registeredChoice({ name: "acme/tools" }, [])).toBeNull();
+    expect(registeredChoice({ name: "acme/tools" }, null)).toBeNull();
+    expect(registeredChoice({ name: "" }, ["build"])).toBeNull();
+    expect(registeredChoice(null, ["build"])).toBeNull();
+    expect(registeredChoice(undefined, ["build"])).toBeNull();
   });
 });
 

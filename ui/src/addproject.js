@@ -93,6 +93,12 @@ export function projectErrorText(codeOrMessage) {
   return errorText(codeOrMessage, "Could not add the project. Check the server log and try again.");
 }
 
+export function registeredChoice(project, boards) {
+  const name = project?.name;
+  if (!name || !Array.isArray(boards) || !boards.length) return null;
+  return { project: name, board: boards[0] };
+}
+
 export function emptyBoardsHTML() {
   return `<p class="empty">Nothing is served. Add a project from the command palette (⌘K).</p>`;
 }

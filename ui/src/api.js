@@ -56,6 +56,26 @@ export async function addProject(url, opts) {
   return api("POST", "/projects", { url }, opts);
 }
 
+export async function startSetup(payload, opts) {
+  return api("POST", "/projects/setup", payload, opts);
+}
+
+export async function setupSession(id, opts) {
+  return api("GET", `/projects/setup/${encodeURIComponent(id)}`, undefined, opts);
+}
+
+export async function cancelSetup(id, opts) {
+  return api("DELETE", `/projects/setup/${encodeURIComponent(id)}`, undefined, opts);
+}
+
+export async function applySetup(id, opts) {
+  return api("POST", `/projects/setup/${encodeURIComponent(id)}/apply`, undefined, opts);
+}
+
+export async function finishSetup(id, opts) {
+  return api("POST", `/projects/setup/${encodeURIComponent(id)}/finish`, undefined, opts);
+}
+
 export async function sessionStatus(project, opts) {
   return api("GET", `/session?project=${encodeURIComponent(project)}`, undefined, opts);
 }
