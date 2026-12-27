@@ -363,7 +363,13 @@ temporary inspection workspace with a harness-owned skill and returns a reviewed
 `.ai-harness/` files and commands for the operator to confirm. Setup never writes the store,
 commits, pushes or registers anything, and never executes repository code or copies secrets.
 Setup workspaces and in-progress proposals are discarded on failure, cancel, shutdown or the
-next setup, and a server restart discards in-progress proposals.
+next setup, and a server restart discards in-progress proposals. While the setup agent runs,
+the wizard shows visible evidence of life: the current phase (`preparing`, `proposing` or
+`validating`), elapsed time, a liveness line with last-activity age that turns quiet after 30
+seconds, and a bounded recent-activity list of phase notes and safe tool-call starts; on
+failure the tail is retained so the operator can see where the run stopped. Assistant prose,
+tool results, retries and raw events never appear in that activity, and activity is never
+logged or persisted.
 
 After the operator reviews and approves a proposal, the harness publishes it to a unique setup
 branch named `harness-setup-<session-id>` based on latest `origin/main`, committing only the

@@ -2894,7 +2894,12 @@ type ClientInterface interface {
 	// runs for the same project. The returned session is `running`; poll
 	// `GET /projects/setup/{id}` for `ready` with the validated proposal or `failed` with a
 	// fixed safe reason code. The server never commits, pushes, registers a project or
-	// writes the store for a setup session. The request body is limited to 64 KiB and
+	// writes the store for a setup session. Every session carries UTC `started_at` and
+	// `last_activity_at`, a running-only `phase` (`preparing`, `proposing` or `validating`)
+	// and a bounded oldest-first `activity` list (at most 20 entries of at most 160 runes
+	// each) containing phase notes and safe `tool <name>: <argument>` start lines only;
+	// assistant prose, tool results, retries and raw events are never included, and
+	// activity is never logged or persisted. The request body is limited to 64 KiB and
 	// unknown fields are rejected. Request bodies, prompt content, proposed file content,
 	// secret candidates and raw credentials are never logged.
 	//
@@ -2912,7 +2917,12 @@ type ClientInterface interface {
 	// runs for the same project. The returned session is `running`; poll
 	// `GET /projects/setup/{id}` for `ready` with the validated proposal or `failed` with a
 	// fixed safe reason code. The server never commits, pushes, registers a project or
-	// writes the store for a setup session. The request body is limited to 64 KiB and
+	// writes the store for a setup session. Every session carries UTC `started_at` and
+	// `last_activity_at`, a running-only `phase` (`preparing`, `proposing` or `validating`)
+	// and a bounded oldest-first `activity` list (at most 20 entries of at most 160 runes
+	// each) containing phase notes and safe `tool <name>: <argument>` start lines only;
+	// assistant prose, tool results, retries and raw events are never included, and
+	// activity is never logged or persisted. The request body is limited to 64 KiB and
 	// unknown fields are rejected. Request bodies, prompt content, proposed file content,
 	// secret candidates and raw credentials are never logged.
 	//
@@ -2932,7 +2942,11 @@ type ClientInterface interface {
 
 	// GetSetup Read an onboarding setup session
 	//
-	// Returns the in-memory setup session. `running` carries no proposal; `ready` carries
+	// Returns the in-memory setup session with `started_at`, `last_activity_at` and
+	// `activity` (always an array, `[]` when empty, at most 20 oldest-first entries with
+	// RFC3339 UTC `at` and clipped 160-rune `text`) plus `phase` only while `running`
+	// (`preparing`, `proposing` or `validating`); terminal states omit `phase` and retain
+	// the bounded activity tail on failure. `running` carries no proposal; `ready` carries
 	// the validated proposal with full sorted `.ai-harness/` files and commands with
 	// static evidence; `failed` carries only a fixed safe reason code in `error` and no
 	// proposal. Sessions vanish on restart.
@@ -3939,7 +3953,12 @@ func (c *Client) RefreshProject(ctx context.Context, params *RefreshProjectParam
 // runs for the same project. The returned session is `running`; poll
 // `GET /projects/setup/{id}` for `ready` with the validated proposal or `failed` with a
 // fixed safe reason code. The server never commits, pushes, registers a project or
-// writes the store for a setup session. The request body is limited to 64 KiB and
+// writes the store for a setup session. Every session carries UTC `started_at` and
+// `last_activity_at`, a running-only `phase` (`preparing`, `proposing` or `validating`)
+// and a bounded oldest-first `activity` list (at most 20 entries of at most 160 runes
+// each) containing phase notes and safe `tool <name>: <argument>` start lines only;
+// assistant prose, tool results, retries and raw events are never included, and
+// activity is never logged or persisted. The request body is limited to 64 KiB and
 // unknown fields are rejected. Request bodies, prompt content, proposed file content,
 // secret candidates and raw credentials are never logged.
 //
@@ -3967,7 +3986,12 @@ func (c *Client) StartSetupWithBody(ctx context.Context, contentType string, bod
 // runs for the same project. The returned session is `running`; poll
 // `GET /projects/setup/{id}` for `ready` with the validated proposal or `failed` with a
 // fixed safe reason code. The server never commits, pushes, registers a project or
-// writes the store for a setup session. The request body is limited to 64 KiB and
+// writes the store for a setup session. Every session carries UTC `started_at` and
+// `last_activity_at`, a running-only `phase` (`preparing`, `proposing` or `validating`)
+// and a bounded oldest-first `activity` list (at most 20 entries of at most 160 runes
+// each) containing phase notes and safe `tool <name>: <argument>` start lines only;
+// assistant prose, tool results, retries and raw events are never included, and
+// activity is never logged or persisted. The request body is limited to 64 KiB and
 // unknown fields are rejected. Request bodies, prompt content, proposed file content,
 // secret candidates and raw credentials are never logged.
 //
@@ -4007,7 +4031,11 @@ func (c *Client) CancelSetup(ctx context.Context, id string, reqEditors ...Reque
 
 // GetSetup Read an onboarding setup session
 //
-// Returns the in-memory setup session. `running` carries no proposal; `ready` carries
+// Returns the in-memory setup session with `started_at`, `last_activity_at` and
+// `activity` (always an array, `[]` when empty, at most 20 oldest-first entries with
+// RFC3339 UTC `at` and clipped 160-rune `text`) plus `phase` only while `running`
+// (`preparing`, `proposing` or `validating`); terminal states omit `phase` and retain
+// the bounded activity tail on failure. `running` carries no proposal; `ready` carries
 // the validated proposal with full sorted `.ai-harness/` files and commands with
 // static evidence; `failed` carries only a fixed safe reason code in `error` and no
 // proposal. Sessions vanish on restart.
@@ -6858,7 +6886,12 @@ type ClientWithResponsesInterface interface {
 	// runs for the same project. The returned session is `running`; poll
 	// `GET /projects/setup/{id}` for `ready` with the validated proposal or `failed` with a
 	// fixed safe reason code. The server never commits, pushes, registers a project or
-	// writes the store for a setup session. The request body is limited to 64 KiB and
+	// writes the store for a setup session. Every session carries UTC `started_at` and
+	// `last_activity_at`, a running-only `phase` (`preparing`, `proposing` or `validating`)
+	// and a bounded oldest-first `activity` list (at most 20 entries of at most 160 runes
+	// each) containing phase notes and safe `tool <name>: <argument>` start lines only;
+	// assistant prose, tool results, retries and raw events are never included, and
+	// activity is never logged or persisted. The request body is limited to 64 KiB and
 	// unknown fields are rejected. Request bodies, prompt content, proposed file content,
 	// secret candidates and raw credentials are never logged.
 	//
@@ -6876,7 +6909,12 @@ type ClientWithResponsesInterface interface {
 	// runs for the same project. The returned session is `running`; poll
 	// `GET /projects/setup/{id}` for `ready` with the validated proposal or `failed` with a
 	// fixed safe reason code. The server never commits, pushes, registers a project or
-	// writes the store for a setup session. The request body is limited to 64 KiB and
+	// writes the store for a setup session. Every session carries UTC `started_at` and
+	// `last_activity_at`, a running-only `phase` (`preparing`, `proposing` or `validating`)
+	// and a bounded oldest-first `activity` list (at most 20 entries of at most 160 runes
+	// each) containing phase notes and safe `tool <name>: <argument>` start lines only;
+	// assistant prose, tool results, retries and raw events are never included, and
+	// activity is never logged or persisted. The request body is limited to 64 KiB and
 	// unknown fields are rejected. Request bodies, prompt content, proposed file content,
 	// secret candidates and raw credentials are never logged.
 	//
@@ -6898,7 +6936,11 @@ type ClientWithResponsesInterface interface {
 
 	// GetSetupWithResponse Read an onboarding setup session
 	//
-	// Returns the in-memory setup session. `running` carries no proposal; `ready` carries
+	// Returns the in-memory setup session with `started_at`, `last_activity_at` and
+	// `activity` (always an array, `[]` when empty, at most 20 oldest-first entries with
+	// RFC3339 UTC `at` and clipped 160-rune `text`) plus `phase` only while `running`
+	// (`preparing`, `proposing` or `validating`); terminal states omit `phase` and retain
+	// the bounded activity tail on failure. `running` carries no proposal; `ready` carries
 	// the validated proposal with full sorted `.ai-harness/` files and commands with
 	// static evidence; `failed` carries only a fixed safe reason code in `error` and no
 	// proposal. Sessions vanish on restart.
@@ -10983,7 +11025,12 @@ func (c *ClientWithResponses) RefreshProjectWithResponse(ctx context.Context, pa
 // runs for the same project. The returned session is `running`; poll
 // `GET /projects/setup/{id}` for `ready` with the validated proposal or `failed` with a
 // fixed safe reason code. The server never commits, pushes, registers a project or
-// writes the store for a setup session. The request body is limited to 64 KiB and
+// writes the store for a setup session. Every session carries UTC `started_at` and
+// `last_activity_at`, a running-only `phase` (`preparing`, `proposing` or `validating`)
+// and a bounded oldest-first `activity` list (at most 20 entries of at most 160 runes
+// each) containing phase notes and safe `tool <name>: <argument>` start lines only;
+// assistant prose, tool results, retries and raw events are never included, and
+// activity is never logged or persisted. The request body is limited to 64 KiB and
 // unknown fields are rejected. Request bodies, prompt content, proposed file content,
 // secret candidates and raw credentials are never logged.
 //
@@ -11007,7 +11054,12 @@ func (c *ClientWithResponses) StartSetupWithBodyWithResponse(ctx context.Context
 // runs for the same project. The returned session is `running`; poll
 // `GET /projects/setup/{id}` for `ready` with the validated proposal or `failed` with a
 // fixed safe reason code. The server never commits, pushes, registers a project or
-// writes the store for a setup session. The request body is limited to 64 KiB and
+// writes the store for a setup session. Every session carries UTC `started_at` and
+// `last_activity_at`, a running-only `phase` (`preparing`, `proposing` or `validating`)
+// and a bounded oldest-first `activity` list (at most 20 entries of at most 160 runes
+// each) containing phase notes and safe `tool <name>: <argument>` start lines only;
+// assistant prose, tool results, retries and raw events are never included, and
+// activity is never logged or persisted. The request body is limited to 64 KiB and
 // unknown fields are rejected. Request bodies, prompt content, proposed file content,
 // secret candidates and raw credentials are never logged.
 //
@@ -11041,7 +11093,11 @@ func (c *ClientWithResponses) CancelSetupWithResponse(ctx context.Context, id st
 
 // GetSetupWithResponse Read an onboarding setup session
 //
-// Returns the in-memory setup session. `running` carries no proposal; `ready` carries
+// Returns the in-memory setup session with `started_at`, `last_activity_at` and
+// `activity` (always an array, `[]` when empty, at most 20 oldest-first entries with
+// RFC3339 UTC `at` and clipped 160-rune `text`) plus `phase` only while `running`
+// (`preparing`, `proposing` or `validating`); terminal states omit `phase` and retain
+// the bounded activity tail on failure. `running` carries no proposal; `ready` carries
 // the validated proposal with full sorted `.ai-harness/` files and commands with
 // static evidence; `failed` carries only a fixed safe reason code in `error` and no
 // proposal. Sessions vanish on restart.

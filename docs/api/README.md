@@ -75,10 +75,16 @@ no proposal; 400 `invalid_request` or `invalid_url`, 409 `already_registered`, `
 `setup_in_progress`, 502 `git_failed` with URL credentials removed, 503 `store_unavailable`,
 500 `internal`; never commits, pushes, registers or writes the store and never logs request
 bodies),
-**`GET /projects/setup/{id}`** (read a setup session: `running`, `ready` with the
-validated `SetupProposal` carrying sorted full `.ai-harness/` files and commands with static
-evidence, `failed` with only a fixed safe reason code in `error`, or `applied` with `branch`,
-`commit` and `compare_url`; 404 `unknown_setup`, 503 `store_unavailable`),
+**`GET /projects/setup/{id}`** (read a setup session: always includes UTC `started_at`,
+`last_activity_at` and `activity` as a bounded oldest-first array (`[]` when none, at most 20
+entries each with RFC3339 UTC `at` and `text` clipped to 160 runes), plus `phase`
+(`preparing`, `proposing`, `validating`) only while `running`; states are `running` (no
+proposal), `ready` with the validated `SetupProposal` carrying sorted full `.ai-harness/`
+files and commands with static evidence, `failed` with only a fixed safe reason code in
+`error` and the retained activity tail, or `applied` with `branch`, `commit` and
+`compare_url`; terminal states omit `phase`, and activity is only phase notes plus safe
+`tool <name>: <argument>` start lines, never assistant prose, tool results, retries, raw
+events, logs or persisted state; 404 `unknown_setup`, 503 `store_unavailable`),
 **`DELETE /projects/setup/{id}`** (cancel and clean a setup session in any state including
 `applied`, removing its disposable setup and log directories and returning 204 with no body;
 never deletes or modifies a remote branch; 404 `unknown_setup`, 500 `internal`, 503

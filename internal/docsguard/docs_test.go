@@ -1703,6 +1703,27 @@ func TestUIUXSetupWizard(t *testing.T) {
 		"`ui/src/api.js` owns `startSetup`, `setupSession`, `cancelSetup`, `applySetup` and `finishSetup`",
 		"The command palette lists **Add project from GitHub**",
 		"**Add project shipped.**",
+		"**Preparing the setup workspace...**",
+		"**Analysing the repository...**",
+		"**Validating the setup proposal...**",
+		"**Working on the setup proposal...**",
+		"`Elapsed <duration>`",
+		"**Waiting for the first activity...**",
+		"**Last activity just now.**",
+		"**Last activity <duration> ago.**",
+		"**No new activity for <duration>.**",
+		"`quiet` class on `.setup-status`",
+		"aria-label=\"Setup activity\"",
+		"`setupBodyHTML(state, Date.now())`",
+		"`setupPhaseText`",
+		"`setupElapsedText`",
+		"`setupActivityStatus`",
+		"`setupActivityHTML`",
+		"pinned to the bottom when it was within 1px",
+		"**Last activity**",
+		"`.setup-status.quiet`",
+		"`.setup-last-activity`",
+		"with no DOM, fetch, timers, clock or storage",
 	} {
 		if !strings.Contains(text, needle) {
 			t.Errorf("%s: missing %q", rel, needle)
@@ -1764,6 +1785,30 @@ func TestOnboardingSetupBranchDocs(t *testing.T) {
 		"`registeredChoice`",
 		"`mayLeave()`",
 		"blocks missing `main` inline; a repository with `main: true` and missing or invalid harness closes `#dlg-add-project` and hands off to `#dlg-setup`",
+		"`TransientSpec.Activity`",
+		"`tool_execution_start`",
+		"`tool <name>: <argument>`",
+		"up to 20 oldest-first `Activity` entries",
+		"clipped to at most 160 runes",
+		"`preparing` (`Starting setup`, `Cloning repository`)",
+		"`proposing` (`Setup agent started` before `RunTransient`)",
+		"`validating` (`Validating setup proposal` after the agent succeeds)",
+		"`Setup proposal ready`",
+		"`Setup failed`",
+		"never logged or persisted",
+		"plus `phase` (`preparing`, `proposing` or `validating`) only while `running`",
+		"`activity` (always an array, `[]` when empty",
+		"`setupPhaseText`",
+		"`setupElapsedText`",
+		"`setupActivityStatus`",
+		"`setupActivityHTML`",
+		"`setupBodyHTML(state, nowMs)`",
+		"`Waiting for the first activity...`",
+		"`No new activity for <duration>.`",
+		"`quiet` at 30s",
+		"preserve `.setup-activity` scroll offset",
+		"`.setup-status.quiet`",
+		"retaining the activity tail",
 	} {
 		if !strings.Contains(technical, needle) {
 			t.Errorf("docs/technical-design.md: missing %q", needle)
@@ -1786,6 +1831,13 @@ func TestOnboardingSetupBranchDocs(t *testing.T) {
 		"setup wizard instead of registering",
 		"stays inline with the missing-`main` message",
 		"`POST /projects/setup`",
+		"visible evidence of life",
+		"phase (`preparing`, `proposing` or `validating`)",
+		"liveness line with last-activity age",
+		"turns quiet after 30 seconds",
+		"safe tool-call starts",
+		"on failure the tail is retained",
+		"activity is never logged or persisted",
 	} {
 		if !strings.Contains(conceptual, needle) {
 			t.Errorf("docs/conceptual-design.md: missing %q", needle)
@@ -1803,6 +1855,12 @@ func TestOnboardingSetupBranchDocs(t *testing.T) {
 		"narrow `PublishGit` interface",
 		"`Git` interface used by the registry and report fakes is not widened",
 		"pull-only `repos/<project>/` mirror and card `land` are unchanged",
+		"retained activity tail",
+		"bounded in-memory activity list of at most 20",
+		"`tool <name>: <argument>` start lines",
+		"never logged or persisted",
+		"polls the session every 500ms and shows the phase, elapsed time, liveness cue and recent activity",
+		"preserving focus and the activity well's scroll position",
 	} {
 		if !strings.Contains(architecture, needle) {
 			t.Errorf("docs/architecture.md: missing %q", needle)
@@ -1820,6 +1878,14 @@ func TestOnboardingSetupBranchDocs(t *testing.T) {
 		"`not_merged`",
 		"`invalid_harness_config`",
 		"never deletes or modifies a remote branch",
+		"always includes UTC `started_at`",
+		"`last_activity_at` and `activity` as a bounded oldest-first array",
+		"`[]` when none, at most 20 entries",
+		"RFC3339 UTC `at` and `text` clipped to 160 runes",
+		"`preparing`, `proposing`, `validating`",
+		"only while `running`",
+		"terminal states omit `phase`",
+		"never assistant prose, tool results, retries, raw events, logs or persisted state",
 	} {
 		if !strings.Contains(readme, needle) {
 			t.Errorf("docs/api/README.md: missing %q", needle)
@@ -1865,6 +1931,13 @@ func TestOnboardingSetupBranchDocs(t *testing.T) {
 		"`registeredChoice`",
 		"`startSetup`, `setupSession`, `cancelSetup`, `applySetup`, `finishSetup`",
 		"`docs/adr/0011-project-onboarding-setup-branch.md`",
+		"`ActivityEntry`, `PhasePreparing`, `PhaseProposing`, `PhaseValidating`",
+		"`TransientSpec.Activity`",
+		"`tool_execution_start`",
+		"safe transient activity",
+		"`setupPhaseText`, `setupElapsedText`, `setupActivityStatus`, `setupActivityHTML`",
+		"`toAPISetupSession` emits UTC",
+		"preserving the focused control id and `.setup-activity` scroll position",
 	} {
 		assertContains(t, mapRel, needle)
 	}
@@ -1881,6 +1954,8 @@ func TestOnboardingOpenAPISchemas(t *testing.T) {
 		"SetupPreferences:",
 		"SetupCommands:",
 		"SetupSession:",
+		"SetupActivityEntry:",
+		"SetupPhase:",
 		"SetupProposal:",
 		"SetupFile:",
 		"SetupCommand:",
@@ -1888,7 +1963,9 @@ func TestOnboardingOpenAPISchemas(t *testing.T) {
 		"required: [board, integration, commands, files, notes]",
 		"enum: [branch, main]",
 		"enum: [running, ready, failed]",
+		"enum: [preparing, proposing, validating]",
 		"enum: [test, build, lint, format]",
+		"maxItems: 20",
 		"x-go-type-skip-optional-pointer: false",
 		"invalid_request",
 		"invalid_url",
@@ -1910,6 +1987,12 @@ func TestOnboardingOpenAPISchemas(t *testing.T) {
 		"the validated proposal with full sorted `.ai-harness/` files and commands with static evidence",
 		"`failed` carries only a fixed safe reason code in `error` and no proposal. Sessions vanish on restart.",
 		"Cancels the setup run, waits for it to stop, removes its disposable setup and log directories, forgets the session, and returns 204.",
+		"bounded oldest-first `activity` list (at most 20 entries of at most 160 runes each)",
+		"running-only `phase` (`preparing`, `proposing` or `validating`)",
+		"assistant prose, tool results, retries and raw events are never included",
+		"activity is never logged or persisted",
+		"terminal states omit `phase` and retain the bounded activity tail on failure",
+		"`activity` (always an array, `[]` when empty, at most 20 oldest-first entries",
 	} {
 		if !strings.Contains(openapi, needle) {
 			t.Errorf("docs/api/openapi.yaml: missing %q", needle)
@@ -1935,6 +2018,10 @@ func TestOnboardingOpenAPISchemas(t *testing.T) {
 		"fixed safe reason code in `error`",
 		"404 `unknown_setup`",
 		"removing its disposable setup and log directories and returning 204 with no body",
+		"always includes UTC `started_at`",
+		"`last_activity_at` and `activity` as a bounded oldest-first array",
+		"terminal states omit `phase`",
+		"never assistant prose, tool results, retries, raw events, logs or persisted state",
 	} {
 		if !strings.Contains(readme, needle) {
 			t.Errorf("docs/api/README.md: missing %q", needle)
@@ -1962,6 +2049,9 @@ func TestOnboardingDocsPinSafetyAndIsolation(t *testing.T) {
 		"temporary inspection workspace with a harness-owned skill and returns a reviewed proposal of `.ai-harness/` files and commands",
 		"Setup never writes the store, commits, pushes or registers anything, and never executes repository code or copies secrets.",
 		"Setup workspaces and in-progress proposals are discarded on failure, cancel, shutdown or the next setup, and a server restart discards in-progress proposals.",
+		"visible evidence of life",
+		"bounded recent-activity list of phase notes and safe tool-call starts",
+		"activity is never logged or persisted",
 	} {
 		if !strings.Contains(conceptual, needle) {
 			t.Errorf("docs/conceptual-design.md: missing %q", needle)
@@ -1981,6 +2071,9 @@ func TestOnboardingDocsPinSafetyAndIsolation(t *testing.T) {
 		"bounded to 10 minutes",
 		"project inspect, project setup",
 		"Disposable onboarding setup clone with the embedded harness-owned skill outside `repo/`. Never freshened, landed or used as a card or session workspace",
+		"bounded in-memory activity list of at most 20",
+		"never logged or persisted",
+		"wizard polls the session every 500ms",
 	} {
 		if !strings.Contains(architecture, needle) {
 			t.Errorf("docs/architecture.md: missing %q", needle)
@@ -2029,6 +2122,13 @@ func TestOnboardingDocsPinSafetyAndIsolation(t *testing.T) {
 		"`INFO onboarding cancelled` (`project`, `session`)",
 		"`WARN onboarding rejected` (`project`, `session`, `reason`)",
 		"request bodies, prompts, proposed file content, secret candidates and raw credentials are never logged",
+		"`TransientSpec.Activity`",
+		"lines in the renderer's existing `tool <name>: <argument>` format",
+		"up to 20 oldest-first `Activity` entries",
+		"at most 160 runes",
+		"never logged or persisted",
+		"phase sequence is `preparing`",
+		"retaining the activity tail",
 	} {
 		if !strings.Contains(technical, needle) {
 			t.Errorf("docs/technical-design.md: missing %q", needle)
@@ -2069,6 +2169,13 @@ func TestOnboardingCodebaseMapRows(t *testing.T) {
 		"`Register: reg`",
 		"registers `SetOnboarder`",
 		"calls `Shutdown()` before closing the runner hub on every exit",
+		"`ActivityEntry`, `PhasePreparing`, `PhaseProposing`, `PhaseValidating`",
+		"`TransientSpec.Activity`",
+		"`tool_execution_start`",
+		"safe transient activity",
+		"`setupPhaseText`, `setupElapsedText`, `setupActivityStatus`, `setupActivityHTML`",
+		"`toAPISetupSession` emits UTC",
+		"preserving the focused control id and `.setup-activity` scroll position",
 	} {
 		assertContains(t, rel, needle)
 	}

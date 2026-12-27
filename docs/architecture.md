@@ -101,11 +101,16 @@ disposable setup workspace at `workspaces/<project>/setup/<session-id>/`, with a
 `skill/harness-onboarding/SKILL.md`. The run inspects the repository statically with an explicit
 skill path so target `.pi/skills` are never loaded, and writes proposed `.ai-harness/` files plus
 a structured manifest that the server validates. `GET /projects/setup/{id}` reports `running`,
-`ready` with the validated reviewed proposal, or `failed` with a fixed safe reason;
+`ready` with the validated reviewed proposal, or `failed` with a fixed safe reason and the
+retained activity tail, plus UTC `started_at`/`last_activity_at` and a bounded in-memory
+activity list of at most 20 phase notes and safe `tool <name>: <argument>` start lines (each
+at most 160 runes), exposed only through the API and never logged or persisted;
 `DELETE /projects/setup/{id}` cancels and cleans it. A setup never uses `repos/<project>/`, card
 or session workspaces, never freshens, commits, pushes, registers or writes the store, and a
 server restart discards the in-memory setup sessions. Setup workspaces and their safe logs are
-removed on failure, cancel, shutdown or a new setup for the same project. The setup agent runs in
+removed on failure, cancel, shutdown or a new setup for the same project. The setup wizard
+polls the session every 500ms and shows the phase, elapsed time, liveness cue and recent
+activity while preserving focus and the activity well's scroll position. The setup agent runs in
 an untrusted clone and the workspace is not a sandbox: the prompt and skill forbid executing
 repository code or copying secrets, validation never executes proposed scripts, and the run is
 bounded to 10 minutes.

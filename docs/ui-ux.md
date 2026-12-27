@@ -297,11 +297,26 @@ red danger, and the issue-page drawer.
     `POST /api/projects/setup` and enters `inspecting`.
   - `inspecting` polls `GET /api/projects/setup/{id}` on a 500ms timer until the session is
     `ready` or `failed`, while offering **Cancel**; the hint says the proposal may take a few
-    minutes and to keep the dialog open. A failed session and a poll error use fixed safe copy
-    and offer **Close** and **Edit prompts**, plus **Try again** on a poll error; **Try again**
-    resumes polling the same session without starting another. The timer stops immediately on
-    close, step change, cancel, terminal state or token change, and late poll, start, apply or
-    finish responses for a closed, reopened or superseded dialog are ignored.
+    minutes and to keep the dialog open. While `running`, the body keeps that copy and adds
+    the current phase label (exact copy **Preparing the setup workspace...**, **Analysing the
+    repository...**, **Validating the setup proposal...**, fallback **Working on the setup
+    proposal...**), `Elapsed <duration>` in whole seconds (**42s** under a minute, **1m 5s**
+    at a minute or more; invalid or future timestamps and a missing clock clamp to **0s**), a
+    liveness line (**Waiting for the first activity...** for an empty tail, **Last activity
+    just now.** under one second, **Last activity <duration> ago.** under 30 seconds, or
+    **No new activity for <duration>.** at 30 seconds or more with the extra `quiet` class on
+    `.setup-status`) and, when the tail is non-empty, a bounded scrolling `.setup-activity`
+    well with `aria-label="Setup activity"` and escaped `<li>` rows. Poll repaints call
+    `setupBodyHTML(state, Date.now())`, preserve the focused control id across reparenting
+    (so focus on **Cancel** survives) and restore the well's scroll position, staying pinned
+    to the bottom when it was within 1px or when no old well existed. A failed session and a
+    poll error use fixed safe copy and offer **Close** and **Edit prompts**, plus **Try
+    again** on a poll error; **Try again** resumes polling the same session without starting
+    another. A failed session keeps the fixed failure copy and appends **Last activity** and
+    the retained escaped activity well only when the tail is non-empty; an empty tail omits
+    both. The timer stops immediately on close, step change, cancel, terminal state or token
+    change, and late poll, start, apply or finish responses for a closed, reopened or
+    superseded dialog are ignored.
   - `review` shows board and integration, inferred commands through `commandsHTML` (name,
     command in mono, evidence text), proposed files through `proposalFilesHTML` (sorted full
     paths, escaped read-only `<pre>` previews in mono wells with scrolling, never Markdown
@@ -342,8 +357,11 @@ red danger, and the issue-page drawer.
     repository input or proposed file content.
   - Styles use existing tokens only: the dialog surface, backdrop, scrollable body and mono
     command/file previews (`.setup-file-preview` scrolls in a `var(--canvas)` well), the
-    compare link and the non-italic `var(--rust)` alert line. `ui/src/setupwizard.js` owns the
-    pure model with no DOM, fetch, timers, clock or storage.
+    `.setup-phase`, `.setup-elapsed`, `.setup-status`, `.setup-status.quiet`,
+    `.setup-last-activity` and `.setup-activity` well (max height 180px, `overflow-y: auto`,
+    `var(--canvas)` and hairline border), the compare link and the non-italic `var(--rust)`
+    alert line. `ui/src/setupwizard.js` owns the pure model with no DOM, fetch, timers, clock
+    or storage.
 
 ### What already works
 
@@ -1808,16 +1826,19 @@ Out of scope for this document to land; constraints for whoever does:
   (`defaultPreferences`, `preferenceError`, `preferencesPayload`, `prefsFromProposal`,
   `setupStartState`, `nextStep`, `pollDecision`, `needsSetupCopy`, `startErrorText`,
   `pollErrorText`, `applyErrorText`, `finishErrorText`, `safeCompareURL`, `setupTitle`,
+  `setupPhaseText`, `setupElapsedText`, `setupActivityStatus`, `setupActivityHTML`,
   `setupBodyHTML`, `setupActionsHTML`, `setupError`, `commandsHTML`, `proposalFilesHTML`)
-  with no DOM, fetch, timers or storage; `ui/src/api.js` owns `startSetup`, `setupSession`,
-  `cancelSetup`, `applySetup` and `finishSetup`; `#dlg-setup` and `.setup` styles live in
-  `ui/public/index.html` and `ui/public/style.css`; `ui/src/main.js` owns the add-project
-  hand-off, polling timer, token and stale-response guards, dialog controls, focus restore
-  and the `replaceProjectBoards`/`registeredChoice`/`mayLeave()` registration flow.
+  with no DOM, fetch, timers, clock or storage; `ui/src/api.js` owns `startSetup`,
+  `setupSession`, `cancelSetup`, `applySetup` and `finishSetup`; `#dlg-setup` and `.setup`
+  styles live in `ui/public/index.html` and `ui/public/style.css`; `ui/src/main.js` owns the
+  add-project hand-off, polling timer, token and stale-response guards, dialog controls,
+  focus restore, setup body repaint preserving focused control id and `.setup-activity` scroll
+  position, and the `replaceProjectBoards`/`registeredChoice`/`mayLeave()` registration flow.
   `setupwizard.test.ts`, `api.test.ts`, `addproject.test.ts`, `main.test.ts` and
   `style.test.ts` pin the steps, defaults, actions, pending labels, exact `not_merged` copy,
-  compare-link safety, escaping, edit/cancel/Escape rules, guard/selector/no-notice rules
-  and token-only styles.
+  compare-link safety, escaping, edit/cancel/Escape rules, live phase/elapsed/activity copy,
+  quiet threshold, focus/scroll preservation, guard/selector/no-notice rules and token-only
+  styles.
 - **Dependency threads shipped as an SVG overlay.** `ui/src/html.js` exposes
   `depMatch` and `blocksOf` alongside `depIndex`, and `ui/src/threads.js`
   holds the pure edge and geometry vocabulary (`threadEdges`, `anchors`,
