@@ -33,6 +33,7 @@ const headProbe = 8 << 10
 // Sentinel errors the handler and CLI map to wire errors.
 var (
 	ErrUnknownProject = errors.New("project is not served")
+	ErrUnknownBoard   = errors.New("board is not served")
 	ErrForbidden      = errors.New("path is not allowed")
 	ErrNotFound       = errors.New("path not found")
 	ErrExists         = errors.New("file exists")

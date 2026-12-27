@@ -29,10 +29,11 @@ func (s stubProjectSource) List(context.Context) ([]project.Project, error) {
 }
 
 type stubWSProjects struct {
-	name string
-	spec sessionws.Spec
-	ok   bool
-	err  error
+	name   string
+	spec   sessionws.Spec
+	boards []string
+	ok     bool
+	err    error
 }
 
 func (p stubWSProjects) Served(_ context.Context, name string) (sessionws.Spec, bool, error) {
@@ -40,6 +41,16 @@ func (p stubWSProjects) Served(_ context.Context, name string) (sessionws.Spec, 
 		return sessionws.Spec{}, false, nil
 	}
 	return p.spec, p.ok, p.err
+}
+
+func (p stubWSProjects) Boards(_ context.Context, name string) ([]string, bool, error) {
+	if p.err != nil {
+		return nil, false, p.err
+	}
+	if p.name != "" && name != p.name {
+		return nil, false, nil
+	}
+	return p.boards, p.ok, nil
 }
 
 type stubWSGit struct {
@@ -66,7 +77,7 @@ func (g stubWSGit) Reset(context.Context, string, string) (string, error) {
 func TestSessionProjectsAdapter(t *testing.T) {
 	ctx := context.Background()
 	reg := stubProjectSource{projects: []project.Project{
-		{Name: "acme/tools", URL: "https://github.com/acme/tools"},
+		{Name: "acme/tools", URL: "https://github.com/acme/tools", Boards: []string{"build", "ideation"}},
 		{Name: "bad/url", URL: "not a repo"},
 	}}
 
@@ -88,9 +99,20 @@ func TestSessionProjectsAdapter(t *testing.T) {
 		t.Fatalf("custom remote = %+v, %v, %v", spec, ok, err)
 	}
 
+	boards, ok, err := p.Boards(ctx, "acme/tools")
+	if err != nil || !ok || len(boards) != 2 || boards[0] != "build" || boards[1] != "ideation" {
+		t.Fatalf("boards = %v, %v, %v", boards, ok, err)
+	}
+	if _, ok, err := p.Boards(ctx, "missing/one"); err != nil || ok {
+		t.Fatalf("missing boards = ok %v err %v", ok, err)
+	}
+
 	p = newSessionProjects(stubProjectSource{err: errAdapterBoom}, nil)
 	if _, _, err := p.Served(ctx, "acme/tools"); !errors.Is(err, errAdapterBoom) {
 		t.Fatalf("list err = %v", err)
+	}
+	if _, _, err := p.Boards(ctx, "acme/tools"); !errors.Is(err, errAdapterBoom) {
+		t.Fatalf("boards list err = %v", err)
 	}
 }
 
@@ -114,7 +136,7 @@ func TestSessionWorkspacesAdapter(t *testing.T) {
 		t.Fatal(err)
 	}
 	served := stubWSProjects{name: "acme/tools", spec: sessionws.Spec{Name: "acme/tools"}, ok: true}
-	ws := newSessionWorkspaces(sessionws.New(stubWSGit{}, served, workspacesDir, nil))
+	ws := newSessionWorkspaces(sessionws.New(stubWSGit{}, served, workspacesDir, nil), served)
 
 	got, err := ws.Resolve("acme/tools", "", "a.txt")
 	if err != nil || got != filepath.Join(resolvedRoot, "a.txt") {
@@ -155,7 +177,7 @@ func TestSessionWorkspacesAdapter(t *testing.T) {
 		{Path: "a.txt", XY: ".M"},
 		{Path: "new.txt", XY: "??"},
 		{Path: "renamed.txt", XY: "R.", RenamedFrom: "old.txt"},
-	}}, dirs: &legacyDirs}, served, workspacesDir, nil))
+	}}, dirs: &legacyDirs}, served, workspacesDir, nil), served)
 	st, err := ws.Status(ctx, "acme/tools", "")
 	if err != nil {
 		t.Fatalf("Status = %v", err)
@@ -177,19 +199,19 @@ func TestSessionWorkspacesAdapter(t *testing.T) {
 		t.Fatalf("legacy status dirs = %v, want %s", legacyDirs, sessionDir)
 	}
 
-	ws = newSessionWorkspaces(sessionws.New(stubWSGit{statusErr: errAdapterBoom}, served, workspacesDir, nil))
+	ws = newSessionWorkspaces(sessionws.New(stubWSGit{statusErr: errAdapterBoom}, served, workspacesDir, nil), served)
 	if _, err := ws.Status(ctx, "acme/tools", ""); !errors.Is(err, errAdapterBoom) {
 		t.Fatalf("Status git err = %v", err)
 	}
 	if _, err := ws.Status(ctx, "missing/one", ""); !errors.Is(err, sessionfiles.ErrUnknownProject) {
 		t.Fatalf("Status unknown err = %v", err)
 	}
-	ws = newSessionWorkspaces(sessionws.New(stubWSGit{}, served, workspacesDir, nil))
+	ws = newSessionWorkspaces(sessionws.New(stubWSGit{}, served, workspacesDir, nil), served)
 	if _, err := ws.Resolve("missing/one", "", "a.txt"); !errors.Is(err, sessionfiles.ErrUnknownProject) {
 		t.Fatalf("Resolve unknown err = %v", err)
 	}
 	ws = newSessionWorkspaces(sessionws.New(stubWSGit{},
-		stubWSProjects{err: errAdapterBoom}, workspacesDir, nil))
+		stubWSProjects{err: errAdapterBoom}, workspacesDir, nil), served)
 	if _, err := ws.Status(ctx, "acme/tools", ""); !errors.Is(err, errAdapterBoom) {
 		t.Fatalf("Status ensure err = %v", err)
 	}
@@ -212,10 +234,10 @@ func TestSessionWorkspacesAdapterBoard(t *testing.T) {
 	}
 	resolvedBuild := resolvedPath(t, buildDir)
 	resolvedIdeation := resolvedPath(t, ideationDir)
-	served := stubWSProjects{name: "acme/tools", spec: sessionws.Spec{Name: "acme/tools"}, ok: true}
+	served := stubWSProjects{name: "acme/tools", spec: sessionws.Spec{Name: "acme/tools"}, boards: []string{"build", "ideation", "clonefail"}, ok: true}
 	var dirs []string
 	gitStub := stubWSGit{status: sessionws.Status{Files: []sessionws.File{{Path: "a.txt", XY: ".M"}}}, dirs: &dirs}
-	ws := newSessionWorkspaces(sessionws.New(gitStub, served, workspacesDir, nil))
+	ws := newSessionWorkspaces(sessionws.New(gitStub, served, workspacesDir, nil), served)
 
 	got, err := ws.Resolve("acme/tools", "build", "a.txt")
 	if err != nil || got != filepath.Join(resolvedBuild, "a.txt") {
@@ -258,15 +280,27 @@ func TestSessionWorkspacesAdapterBoard(t *testing.T) {
 	if _, err := ws.Resolve("missing/one", "build", "a.txt"); !errors.Is(err, sessionfiles.ErrUnknownProject) {
 		t.Fatalf("unserved board project err = %v", err)
 	}
+	if _, err := ws.Resolve("acme/tools", "missing", "a.txt"); !errors.Is(err, sessionfiles.ErrUnknownBoard) {
+		t.Fatalf("unknown board err = %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(legacy, "missing")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unknown board touched workspace: %v", err)
+	}
 	if _, err := ws.Resolve("acme/tools", "clonefail", "a.txt"); !errors.Is(err, errAdapterBoom) {
 		t.Fatalf("board clone err = %v", err)
 	}
-	ws = newSessionWorkspaces(sessionws.New(stubWSGit{statusErr: errAdapterBoom}, served, workspacesDir, nil))
+	ws = newSessionWorkspaces(sessionws.New(stubWSGit{statusErr: errAdapterBoom}, served, workspacesDir, nil), served)
 	if _, err := ws.Status(ctx, "acme/tools", "build"); !errors.Is(err, errAdapterBoom) {
 		t.Fatalf("board status err = %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(legacy, "sentinel.txt")); err != nil {
 		t.Fatalf("board adapter touched legacy state: %v", err)
+	}
+	ws = newSessionWorkspaces(sessionws.New(stubWSGit{},
+		stubWSProjects{err: errAdapterBoom}, workspacesDir, nil),
+		stubWSProjects{err: errAdapterBoom})
+	if _, err := ws.Status(ctx, "acme/tools", "build"); !errors.Is(err, errAdapterBoom) {
+		t.Fatalf("board membership err = %v", err)
 	}
 }
 
@@ -328,6 +362,19 @@ func TestRun_SessionFilesWired(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusNotFound || unknown.Error.Code != "unknown_project" {
 		t.Fatalf("unknown project = %d %+v", resp.StatusCode, unknown)
+	}
+
+	resp, err = http.Get(base + "/session/status?project=acme/tools&board=missing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var unknownBoard api.Error
+	if err := json.NewDecoder(resp.Body).Decode(&unknownBoard); err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound || unknownBoard.Error.Code != "unknown_board" {
+		t.Fatalf("unknown board = %d %+v", resp.StatusCode, unknownBoard)
 	}
 
 	resp, err = http.Get(base + "/session/tree?project=acme/tools&board=build&path=../../escape")

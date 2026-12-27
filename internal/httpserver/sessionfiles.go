@@ -208,6 +208,8 @@ func sessionError(w http.ResponseWriter, err error) bool {
 	switch {
 	case errors.Is(err, sessionfiles.ErrUnknownProject):
 		writeError(w, http.StatusNotFound, "unknown_project", err.Error())
+	case errors.Is(err, sessionfiles.ErrUnknownBoard):
+		writeError(w, http.StatusNotFound, "unknown_board", err.Error())
 	case errors.Is(err, sessionfiles.ErrForbidden):
 		writeError(w, http.StatusForbidden, "forbidden_path", err.Error())
 	case errors.Is(err, sessionfiles.ErrNotFound):

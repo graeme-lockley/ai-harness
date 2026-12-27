@@ -372,6 +372,7 @@ func TestSessionErrorMapping(t *testing.T) {
 		version any
 	}{
 		{"unknown project", sessionfiles.ErrUnknownProject, 404, "unknown_project", nil},
+		{"unknown board", sessionfiles.ErrUnknownBoard, 404, "unknown_board", nil},
 		{"forbidden", sessionfiles.ErrForbidden, 403, "forbidden_path", nil},
 		{"not found", sessionfiles.ErrNotFound, 404, "not_found", nil},
 		{"stale", &sessionfiles.StaleError{Version: "cur"}, 409, "stale_file", "cur"},
@@ -402,29 +403,39 @@ func TestSessionErrorMapping(t *testing.T) {
 	// Every session handler routes its service error through sessionError.
 	routes := []struct {
 		name, method, path, body string
-		set                      func(*stubSessionFiles)
+		set                      func(*stubSessionFiles, error)
 	}{
-		{"tree", http.MethodGet, "/session/tree?project=p&board=build", "", func(s *stubSessionFiles) { s.treeErr = sessionfiles.ErrForbidden }},
-		{"read", http.MethodGet, "/session/file?project=p&board=build&path=a", "", func(s *stubSessionFiles) { s.readErr = sessionfiles.ErrForbidden }},
-		{"open", http.MethodGet, "/session/file?project=p&board=build&path=a&raw=1", "", func(s *stubSessionFiles) { s.openErr = sessionfiles.ErrForbidden }},
-		{"write", http.MethodPut, "/session/file?project=p&board=build&path=a", `{"content":"","base_version":""}`, func(s *stubSessionFiles) { s.writeErr = sessionfiles.ErrForbidden }},
-		{"status", http.MethodGet, "/session/status?project=p&board=build", "", func(s *stubSessionFiles) { s.statusErr = sessionfiles.ErrForbidden }},
-		{"diff", http.MethodGet, "/session/diff?project=p&board=build", "", func(s *stubSessionFiles) { s.diffErr = sessionfiles.ErrForbidden }},
+		{"tree", http.MethodGet, "/session/tree?project=p&board=build", "", func(s *stubSessionFiles, err error) { s.treeErr = err }},
+		{"read", http.MethodGet, "/session/file?project=p&board=build&path=a", "", func(s *stubSessionFiles, err error) { s.readErr = err }},
+		{"open", http.MethodGet, "/session/file?project=p&board=build&path=a&raw=1", "", func(s *stubSessionFiles, err error) { s.openErr = err }},
+		{"write", http.MethodPut, "/session/file?project=p&board=build&path=a", `{"content":"","base_version":""}`, func(s *stubSessionFiles, err error) { s.writeErr = err }},
+		{"status", http.MethodGet, "/session/status?project=p&board=build", "", func(s *stubSessionFiles, err error) { s.statusErr = err }},
+		{"diff", http.MethodGet, "/session/diff?project=p&board=build", "", func(s *stubSessionFiles, err error) { s.diffErr = err }},
 	}
 	for _, route := range routes {
-		t.Run(route.name, func(t *testing.T) {
-			stub := &stubSessionFiles{}
-			route.set(stub)
-			srv := sessionServer(t, stub)
-			rec := httptest.NewRecorder()
-			srv.Handler().ServeHTTP(rec, httptest.NewRequest(route.method, route.path, strings.NewReader(route.body)))
-			if rec.Code != http.StatusForbidden {
-				t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
-			}
-			if e := decodeError(t, rec); e.Error.Code != "forbidden_path" {
-				t.Fatalf("body = %s", rec.Body.String())
-			}
-		})
+		for _, errCase := range []struct {
+			name   string
+			err    error
+			status int
+			code   string
+		}{
+			{"forbidden", sessionfiles.ErrForbidden, http.StatusForbidden, "forbidden_path"},
+			{"unknown board", sessionfiles.ErrUnknownBoard, http.StatusNotFound, "unknown_board"},
+		} {
+			t.Run(route.name+"/"+errCase.name, func(t *testing.T) {
+				stub := &stubSessionFiles{}
+				route.set(stub, errCase.err)
+				srv := sessionServer(t, stub)
+				rec := httptest.NewRecorder()
+				srv.Handler().ServeHTTP(rec, httptest.NewRequest(route.method, route.path, strings.NewReader(route.body)))
+				if rec.Code != errCase.status {
+					t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
+				}
+				if e := decodeError(t, rec); e.Error.Code != errCase.code {
+					t.Fatalf("body = %s", rec.Body.String())
+				}
+			})
+		}
 	}
 }
 

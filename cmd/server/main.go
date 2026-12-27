@@ -266,9 +266,10 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 			return 1
 		}
 		cardSvc, runLogs = svc, svc
+		sessionProjects := newSessionProjects(reg, d.remoteFor)
 		sessionManager := sessionws.New(sessionws.Exec{Exec: gitclient.Exec{Log: log}},
-			newSessionProjects(reg, d.remoteFor), layout.WorkspacesDir(), log)
-		sessionFiles = sessionfiles.New(newSessionWorkspaces(sessionManager), log)
+			sessionProjects, layout.WorkspacesDir(), log)
+		sessionFiles = sessionfiles.New(newSessionWorkspaces(sessionManager, sessionProjects), log)
 		executor := execute.New(g, layout.Root, log)
 		agentHub = runner.New(*runnerPath, log)
 		buildOnboarding := d.newOnboarding
