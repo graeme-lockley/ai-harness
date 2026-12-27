@@ -764,9 +764,12 @@ func TestCodebaseMapAddProject(t *testing.T) {
 		"required nullable `parent` and required `children` as `CardSummary`",
 		"`00011_name.sql`",
 		"never `facts.emitted`",
+		"`api/card_summary.go` `CardParent`",
+		"`Card` and `CardRef` carry required nullable `parent` and required `children` `CardSummary` fields",
 	} {
 		assertContains(t, rel, needle)
 	}
+	assertAbsent(t, rel, "family fields stay optional")
 }
 
 func TestDocsReadmeHasNoTBDStatus(t *testing.T) {

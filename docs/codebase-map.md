@@ -24,7 +24,7 @@ Use `rg` to find a row instead of reading the whole file.
 
 | Path | Owns | Entry points | Tested through | Gotcha |
 |---|---|---|---|---|
-| `api` | Wire types, params and enums generated from OpenAPI (cards, structural family parent/children and `/cards/{ref}/parent`, `/report`, logs, sessions), plus hand-written ID helper | `api.gen.go` types; `api/id.go` `ID` | table-free pure `Valid()` tests | `api/api.gen.go` is generated — edit the spec, then `go generate ./api`; family fields stay optional so `info.version` remains `0.1.0` |
+| `api` | Wire types, params and enums generated from OpenAPI (cards, structural family parent/children and `/cards/{ref}/parent`, `/report`, logs, sessions), plus hand-written ID helper and `CardParent` alias | `api.gen.go` types; `api/id.go` `ID`; `api/card_summary.go` `CardParent` | table-free pure `Valid()` tests | `api/api.gen.go` is generated — edit the spec, then `go generate ./api`; `Card` and `CardRef` carry required nullable `parent` and required `children` `CardSummary` fields; `api/id.go` and `api/card_summary.go` are hand-written |
 | `cmd/harness` | CLI client: cards, runs, logs, agents, events, depends, session reads and session verbs | `run` (thin `main` wrapper), session file commands in `main.go`, session verbs in `cmd/harness/session.go` | `httptest` server stubs, injected `osExit`/`getenv`/HTTP client | keep `main` a wrapper so `run` stays 100%-coverable; `session --project` resolves the single project from `/health` for cat/ls/diff |
 | `cmd/server` | Process wiring: flags, store, project registry, coordinator, HTTP/WS server, land, session service, session file adapters and the hidden `__restart-updater` mode | `run`, `runMain`, `updaterMode` | injected `deps` struct fakes; `httptest` | test seams exist only via `deps`; no live Pi in tests; the hidden updater mode is dispatched before flag parsing; `sessionfiles.go` is the only place knowing both `sessionws` and `sessionfiles`; wires `SetProjectInspector(reg)` alongside the registrar; builds onboarding inside the store-open branch through the `newOnboarding` seam, passes `reg` as both `Projects` and the `Register: reg` config seam, registers `SetOnboarder`, and calls `Shutdown()` before closing the runner hub on every exit |
 | `internal/agents` | Agent slot pool size N, persistence to `server.yaml`, health view | `New`, `(*Pool).Set`, `Agents` | `SlotLister` stub, package config path | writes through `serverconfig.SaveAgents` |
@@ -216,7 +216,7 @@ Use `rg` to find a row instead of reading the whole file.
 - **Agent shells carry `HARNESS_*`.** Also `PROJECT_HOME`/`SYSTEM_HOME`. Scrub with
   `.ai-harness/gates/harness-env.sh` before running tests that spawn child processes.
 - **Generated code.** `api/api.gen.go` comes from `docs/api/openapi.yaml` via `go generate ./api`;
-  CI fails when it is stale. Hand-written `api/id.go` is not generated.
+  CI fails when it is stale. Hand-written `api/id.go` and `api/card_summary.go` are not generated.
 - **Workspace layout.** Workspaces are `<workspaces>/<owner>/<repo>/ws<n>`; `repos/` is
   pull-only. `execute.prepare` clones to `<dir>.clone` and renames into place.
 - **Test-only packages.** `internal/docsguard`, `internal/testgit`, `internal/buildscript`,
