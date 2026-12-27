@@ -127,7 +127,11 @@ publish phase on that workspace, not a parallel git job beside an agent run.
 are read there; the harness never merges, commits, pushes, or checks out another branch on that
 clone. All product git work for a card — agent actions and coordinator **`land`** — runs in that
 card’s workspace. After remote `main` moves, the coordinator pulls `repos/<project>/`. Binding:
-[ADR-0002](adr/0002-land-in-workspace-repos-pull-only.md).
+[ADR-0002](adr/0002-land-in-workspace-repos-pull-only.md). An operator-triggered refresh,
+`POST /projects/refresh?project=<owner/repo>`, reuses the definition-clone pull path
+(`git pull --ff-only origin main`) and reloads that project's boards and templates; it never
+touches workspaces or other projects, and a pull failure keeps the previous definitions
+serving.
 
 **Held emit** is durable store state on the card. Only the coordinator loop applies it (Conceptual
 invariant 16); the API does not. Apply-once / hold / replay rules stay Conceptual.
@@ -210,7 +214,7 @@ All clients use the same operations (Conceptual **API**). Wire form is the API p
 One request, one reply. Used for:
 
 - All **commands**: `card new` / `edit` / `submit`, `answer`, `reorder`, `restart`, `park`, `interrupt`,
-  `move`, project add/remove, agent count, session send / abort / `/new` / `/reset` / `/model` /
+  `move`, project add/remove/refresh, agent count, session send / abort / `/new` / `/reset` / `/model` /
   `/compact`, session file write, `pause` / `resume` / `stop` / `terminate`.
 - **Point-in-time queries**: board snapshot, one card, one history page, agent list at a moment,
   a bounded log read without follow, session status, session file tree / read / git status and

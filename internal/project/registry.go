@@ -266,7 +266,7 @@ func (r *Registry) refresh(ctx context.Context, p Project) (string, error) {
 // invalid config is always recorded. It assumes r.mu is held. It returns the clone's directory.
 func (r *Registry) reload(ctx context.Context, p Project, repo githubrepo.Repo, pullErr error, recordPull bool) string {
 	if pullErr != nil {
-		r.log.WarnContext(ctx, "pull failed", "project", p.Name, "project_id", p.ID, "err", pullErr)
+		r.log.WarnContext(ctx, "pull failed", "project", p.Name, "project_id", p.ID, "err", redactErr(pullErr))
 	}
 	loaded, cfgErr := loadBoards(r.dir(repo))
 	if cfgErr != nil {

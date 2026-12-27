@@ -897,6 +897,39 @@ columns:
 	}
 }
 
+func TestRefresh_PullFailureRedactsCredentials(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.remote(t, "acme/a")
+	p, _, err := f.reg.Register(ctx, "https://github.com/acme/a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.reg.git = &stubGit{pullErr: errors.New("fatal: unable to access 'https://bot:ghp_secret@github.com/acme/a.git/': Could not resolve host: github.com")}
+
+	if _, err := f.reg.Refresh(ctx, "acme/a"); !errors.Is(err, ErrGit) {
+		t.Fatalf("refresh err = %v", err)
+	}
+	failed := f.only(t, "pull failed")
+	msg, _ := failed["err"].(string)
+	if strings.Contains(msg, "bot") || strings.Contains(msg, "ghp_secret") {
+		t.Errorf("pull failed logged credentials: %q", msg)
+	}
+	if !strings.Contains(msg, "github.com/acme/a.git") {
+		t.Errorf("pull failed err = %q, want redacted URL", msg)
+	}
+	ps, err := f.reg.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ps[0].ID != p.ID || ps[0].State != StateServing || ps[0].Error != "" {
+		t.Errorf("project = %+v, want serving", ps[0])
+	}
+	if strings.Contains(ps[0].Mirror.Error, "ghp_secret") || !strings.Contains(ps[0].Mirror.Error, "github.com/acme/a.git") {
+		t.Errorf("mirror error = %q", ps[0].Mirror.Error)
+	}
+}
+
 func TestPull_FailureKeepsProjectServing(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)

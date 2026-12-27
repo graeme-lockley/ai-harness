@@ -57,7 +57,12 @@ Same-host only (Architecture). No cluster auth in this package.
 
 Shipped paths: **`GET /health`** (liveness and runtime detail — agent slots, Pi, logs,
 store, registered projects and live session list `sessions`; 503 when the store is unavailable), **`POST /projects`**
-(register a project from its GitHub URL), **`GET /boards`** (every project's boards in
+(register a project from its GitHub URL), **`POST /projects/refresh?project=<owner/repo>`**
+(pull and reload only that project's board definitions with `git pull --ff-only origin main`,
+returning 204 with no body on success; 400 `invalid_request` when `project` is missing or
+blank, 404 `unknown_project`, 502 `git_failed` with URL credentials removed from the message
+and the previous definitions still serving, 503 `store_unavailable`; other projects and
+workspaces are untouched), **`GET /boards`** (every project's boards in
 priority order, with columns, WIP limits, a `full` flag, sub-columns, each column's `definition` (the column's description, action, gates, publish, rework and next) and the cards in each —
 `CardRef`: title, priority, attempts, failed flag, the human step it awaits, the step it runs,
 its facts, `depends_on` (as declared), `waiting_on` (dependencies not yet `closed`, or

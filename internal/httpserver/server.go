@@ -24,6 +24,7 @@ import (
 // ProjectRegistrar registers projects. Nil when the store is unavailable.
 type ProjectRegistrar interface {
 	Register(ctx context.Context, rawURL string) (project.Project, bool, error)
+	Refresh(ctx context.Context, projectName string) (string, error)
 }
 
 // BoardLister lists served boards per project. Nil when the store is unavailable.
@@ -76,6 +77,7 @@ func New(snap *runtime.Snapshot, projects ProjectRegistrar, boards BoardLister, 
 	s := &Server{Snapshot: snap, projects: projects, boards: boards, cards: cards, mux: http.NewServeMux(), log: log, restartRequested: make(chan struct{})}
 	s.mux.HandleFunc("GET /health", s.handleHealth)
 	s.mux.HandleFunc("POST /projects", s.handleAddProject)
+	s.mux.HandleFunc("POST /projects/refresh", s.handleRefreshProject)
 	s.mux.HandleFunc("GET /boards", s.handleBoards)
 	s.mux.HandleFunc("GET /report", s.handleReport)
 	s.mux.HandleFunc("GET /ws/board", s.handleBoardStream)
@@ -186,6 +188,30 @@ func (s *Server) handleAddProject(w http.ResponseWriter, r *http.Request) {
 			Id: api.ID(p.ID), Name: p.Name, Url: p.URL, Position: p.Position, State: api.ProjectState(p.State), Boards: p.Boards,
 		})
 	}
+}
+
+func (s *Server) handleRefreshProject(w http.ResponseWriter, r *http.Request) {
+	if s.projects == nil {
+		writeError(w, http.StatusServiceUnavailable, "store_unavailable", "the store is not open")
+		return
+	}
+	name := strings.TrimSpace(r.URL.Query().Get("project"))
+	if name == "" {
+		writeError(w, http.StatusBadRequest, "invalid_request", "project query parameter is required")
+		return
+	}
+	if _, err := s.projects.Refresh(r.Context(), name); err != nil {
+		switch {
+		case errors.Is(err, project.ErrUnknownProject):
+			writeError(w, http.StatusNotFound, "unknown_project", err.Error())
+		case errors.Is(err, project.ErrGit):
+			writeError(w, http.StatusBadGateway, "git_failed", githubrepo.RedactText(err.Error()))
+		default:
+			writeError(w, http.StatusServiceUnavailable, "store_unavailable", err.Error())
+		}
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) handleNewCard(w http.ResponseWriter, r *http.Request) {

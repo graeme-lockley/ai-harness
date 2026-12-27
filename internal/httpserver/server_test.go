@@ -30,15 +30,22 @@ type stubLister struct{ ps []project.Project }
 func (s stubLister) List(context.Context) ([]project.Project, error) { return s.ps, nil }
 
 type stubRegistrar struct {
-	p       project.Project
-	created bool
-	err     error
-	got     string
+	p          project.Project
+	created    bool
+	err        error
+	got        string
+	refreshGot string
+	refreshErr error
 }
 
 func (s *stubRegistrar) Register(_ context.Context, url string) (project.Project, bool, error) {
 	s.got = url
 	return s.p, s.created, s.err
+}
+
+func (s *stubRegistrar) Refresh(_ context.Context, projectName string) (string, error) {
+	s.refreshGot = projectName
+	return "/repos/" + projectName, s.refreshErr
 }
 
 // newServer builds a server logging to logs, or discarding records when logs is nil.
@@ -189,6 +196,63 @@ func TestAddProject_Errors(t *testing.T) {
 		var e api.Error
 		if err := json.Unmarshal(rec.Body.Bytes(), &e); err != nil || e.Error.Code != tc.code {
 			t.Errorf("%s: body = %s", tc.name, rec.Body.String())
+		}
+	}
+}
+
+func TestRefreshProject(t *testing.T) {
+	reg := &stubRegistrar{}
+	var logs bytes.Buffer
+	srv := newServer(runtime.New("", 1, "", ""), reg, &logs)
+	rec := post(t, srv, "/projects/refresh?project=%20acme%2Ftools%20", "")
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if rec.Body.Len() != 0 {
+		t.Errorf("body = %q, want empty", rec.Body.String())
+	}
+	if reg.refreshGot != "acme/tools" {
+		t.Errorf("refresh got %q, want %q", reg.refreshGot, "acme/tools")
+	}
+	if r := lastRecord(t, &logs); r["msg"] != "request" || r["level"] != "INFO" || r["method"] != "POST" ||
+		r["path"] != "/projects/refresh" || r["status"] != float64(204) {
+		t.Errorf("request record = %v", r)
+	}
+}
+
+func TestRefreshProject_Errors(t *testing.T) {
+	const credentials = "https://bot:ghp_secret@github.com/acme/tools.git"
+	cases := []struct {
+		name   string
+		srv    *httpserver.Server
+		query  string
+		status int
+		code   string
+		body   string
+	}{
+		{"store unavailable", newServer(runtime.New("", 1, "", ""), nil, nil), "?project=acme%2Ftools", 503, "store_unavailable", ""},
+		{"missing project", newServer(runtime.New("", 1, "", ""), &stubRegistrar{}, nil), "", 400, "invalid_request", ""},
+		{"blank project", newServer(runtime.New("", 1, "", ""), &stubRegistrar{}, nil), "?project=%20", 400, "invalid_request", ""},
+		{"unknown project", newServer(runtime.New("", 1, "", ""), &stubRegistrar{refreshErr: fmt.Errorf("%w: acme/tools is not registered", project.ErrUnknownProject)}, nil), "?project=acme%2Ftools", 404, "unknown_project", ""},
+		{"git failed", newServer(runtime.New("", 1, "", ""), &stubRegistrar{refreshErr: fmt.Errorf("%w: acme/tools: fatal: unable to access '%s'", project.ErrGit, credentials)}, nil), "?project=acme%2Ftools", 502, "git_failed", "github.com/acme/tools.git"},
+		{"store error", newServer(runtime.New("", 1, "", ""), &stubRegistrar{refreshErr: errors.New("boom")}, nil), "?project=acme%2Ftools", 503, "store_unavailable", "boom"},
+	}
+	for _, tc := range cases {
+		rec := post(t, tc.srv, "/projects/refresh"+tc.query, "")
+		if rec.Code != tc.status {
+			t.Errorf("%s: status = %d, want %d", tc.name, rec.Code, tc.status)
+			continue
+		}
+		var e api.Error
+		if err := json.Unmarshal(rec.Body.Bytes(), &e); err != nil || e.Error.Code != tc.code {
+			t.Errorf("%s: body = %s", tc.name, rec.Body.String())
+			continue
+		}
+		if strings.Contains(rec.Body.String(), "ghp_secret") || strings.Contains(rec.Body.String(), "bot:") {
+			t.Errorf("%s: credentials echoed: %s", tc.name, rec.Body.String())
+		}
+		if tc.body != "" && (!strings.Contains(e.Error.Message, tc.body) || !strings.Contains(rec.Body.String(), tc.body)) {
+			t.Errorf("%s: body = %s, want %q", tc.name, rec.Body.String(), tc.body)
 		}
 	}
 }

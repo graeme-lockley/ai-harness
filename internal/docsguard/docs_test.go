@@ -458,6 +458,54 @@ func TestAPIReadmeMatchesSystemRestartContract(t *testing.T) {
 	)
 }
 
+func TestProjectRefreshDocs(t *testing.T) {
+	assertContains(t, "docs/api/openapi.yaml",
+		"/projects/refresh:",
+		"operationId: refreshProject",
+		"name: project",
+		"in: query",
+		"required: true",
+		"`git pull --ff-only origin main`",
+		"`invalid_request`",
+		"`unknown_project`",
+		"`git_failed`",
+		"`store_unavailable`",
+		"URL credentials removed",
+	)
+	assertContains(t, "docs/api/README.md",
+		"**`POST /projects/refresh?project=<owner/repo>`**",
+		"`git pull --ff-only origin main`",
+		"204 with no body",
+		"`invalid_request`",
+		"`unknown_project`",
+		"`git_failed`",
+		"`store_unavailable`",
+		"URL credentials removed",
+		"workspaces are untouched",
+	)
+	assertContains(t, "docs/technical-design.md",
+		"`POST /projects/refresh?project=<owner/repo>`",
+		"`Registry.Refresh`",
+		"`invalid_request`",
+		"`unknown_project`",
+		"`git_failed`",
+		"`store_unavailable`",
+		"`githubrepo.RedactText`",
+		"`WARN pull failed`",
+		"`redactErr`",
+	)
+	assertContains(t, "docs/architecture.md",
+		"`POST /projects/refresh?project=<owner/repo>`",
+		"definition-clone pull path",
+		"never",
+		"touches workspaces or other projects",
+		"project add/remove/refresh",
+	)
+	assertContains(t, "docs/codebase-map.md",
+		"`POST /projects/refresh`",
+	)
+}
+
 func TestDocsReadmeHasNoTBDStatus(t *testing.T) {
 	assertAbsent(t, "docs/README.md", "TBD")
 	assertContains(t, "docs/README.md", "(api/README.md)", "(runner/README.md)")

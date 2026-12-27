@@ -1822,6 +1822,12 @@ type ReadRunLogParams struct {
 // ReadRunLogParamsFormat defines parameters for ReadRunLog.
 type ReadRunLogParamsFormat string
 
+// RefreshProjectParams defines parameters for RefreshProject.
+type RefreshProjectParams struct {
+	// Project Project name (`owner/repo`) to pull and reload
+	Project string `form:"project" json:"project"`
+}
+
 // GetReportParams defines parameters for GetReport.
 type GetReportParams struct {
 	// Project The served project (`owner/repo`)
@@ -2317,6 +2323,18 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /projects (the `AddProject` operationId).
 	AddProject(ctx context.Context, body AddProjectJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RefreshProject Pull and reload a project's board definitions
+	//
+	// Pulls the project's definition clone with `git pull --ff-only origin main` and reloads
+	// its `harness.yaml`, boards and templates through the registry's pull lock and cache.
+	// Only the named project is pulled; workspaces, cards and other projects are untouched.
+	// A pull failure leaves the project serving with its previous definitions and returns
+	// 502 with URL credentials removed from the message. An invalid `harness.yaml` records
+	// the project error; an invalid board stays served as invalid.
+	//
+	// Corresponds with POST /projects/refresh (the `RefreshProject` operationId).
+	RefreshProject(ctx context.Context, params *RefreshProjectParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetReport Board card history for a date window
 	//
@@ -3031,6 +3049,28 @@ func (c *Client) AddProjectWithBody(ctx context.Context, contentType string, bod
 // Corresponds with POST /projects (the `AddProject` operationId).
 func (c *Client) AddProject(ctx context.Context, body AddProjectJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewAddProjectRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RefreshProject Pull and reload a project's board definitions
+//
+// Pulls the project's definition clone with `git pull --ff-only origin main` and reloads
+// its `harness.yaml`, boards and templates through the registry's pull lock and cache.
+// Only the named project is pulled; workspaces, cards and other projects are untouched.
+// A pull failure leaves the project serving with its previous definitions and returns
+// 502 with URL credentials removed from the message. An invalid `harness.yaml` records
+// the project error; an invalid board stays served as invalid.
+//
+// Corresponds with POST /projects/refresh (the `RefreshProject` operationId).
+func (c *Client) RefreshProject(ctx context.Context, params *RefreshProjectParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRefreshProjectRequest(c.Server, params)
 	if err != nil {
 		return nil, err
 	}
@@ -4120,6 +4160,56 @@ func NewAddProjectRequestWithBody(server string, contentType string, body io.Rea
 	}
 
 	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewRefreshProjectRequest constructs an http.Request for the RefreshProject method
+func NewRefreshProjectRequest(server string, params *RefreshProjectParams) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/projects/refresh"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "project", params.Project, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
 
 	return req, nil
 }
@@ -5272,6 +5362,20 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /projects (the `AddProject` operationId).
 	AddProjectWithResponse(ctx context.Context, body AddProjectJSONRequestBody, reqEditors ...RequestEditorFn) (*AddProjectResponse, error)
+
+	// RefreshProjectWithResponse Pull and reload a project's board definitions
+	//
+	// Pulls the project's definition clone with `git pull --ff-only origin main` and reloads
+	// its `harness.yaml`, boards and templates through the registry's pull lock and cache.
+	// Only the named project is pulled; workspaces, cards and other projects are untouched.
+	// A pull failure leaves the project serving with its previous definitions and returns
+	// 502 with URL credentials removed from the message. An invalid `harness.yaml` records
+	// the project error; an invalid board stays served as invalid.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /projects/refresh (the `RefreshProject` operationId).
+	RefreshProjectWithResponse(ctx context.Context, params *RefreshProjectParams, reqEditors ...RequestEditorFn) (*RefreshProjectResponse, error)
 
 	// GetReportWithResponse Board card history for a date window
 	//
@@ -6737,6 +6841,82 @@ func (r AddProjectResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r AddProjectResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RefreshProjectResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON502 the response for an HTTP 502 `application/json` response
+	JSON502 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r RefreshProjectResponse) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r RefreshProjectResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r RefreshProjectResponse) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON502 returns the response for an HTTP 502 `application/json` response
+func (r RefreshProjectResponse) GetJSON502() *Error {
+	return r.JSON502
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r RefreshProjectResponse) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r RefreshProjectResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RefreshProjectResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RefreshProjectResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RefreshProjectResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RefreshProjectResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -8279,6 +8459,26 @@ func (c *ClientWithResponses) AddProjectWithResponse(ctx context.Context, body A
 	return ParseAddProjectResponse(rsp)
 }
 
+// RefreshProjectWithResponse Pull and reload a project's board definitions
+//
+// Pulls the project's definition clone with `git pull --ff-only origin main` and reloads
+// its `harness.yaml`, boards and templates through the registry's pull lock and cache.
+// Only the named project is pulled; workspaces, cards and other projects are untouched.
+// A pull failure leaves the project serving with its previous definitions and returns
+// 502 with URL credentials removed from the message. An invalid `harness.yaml` records
+// the project error; an invalid board stays served as invalid.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /projects/refresh (the `RefreshProject` operationId).
+func (c *ClientWithResponses) RefreshProjectWithResponse(ctx context.Context, params *RefreshProjectParams, reqEditors ...RequestEditorFn) (*RefreshProjectResponse, error) {
+	rsp, err := c.RefreshProject(ctx, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRefreshProjectResponse(rsp)
+}
+
 // GetReportWithResponse Board card history for a date window
 //
 // Read-only report of the cards on a board that had a reportable event inside
@@ -9592,6 +9792,70 @@ func ParseAddProjectResponse(rsp *http.Response) (*AddProjectResponse, error) {
 			return nil, err
 		}
 		response.JSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 502:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON502 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRefreshProjectResponse parses an HTTP response from a RefreshProjectWithResponse call
+func ParseRefreshProjectResponse(rsp *http.Response) (*RefreshProjectResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RefreshProjectResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 502:
 		var dest Error

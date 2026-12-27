@@ -125,6 +125,61 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /projects/refresh:
+    post:
+      tags: [projects]
+      operationId: refreshProject
+      summary: Pull and reload a project's board definitions
+      description: |
+        Pulls the project's definition clone with `git pull --ff-only origin main` and reloads
+        its `harness.yaml`, boards and templates through the registry's pull lock and cache.
+        Only the named project is pulled; workspaces, cards and other projects are untouched.
+        A pull failure leaves the project serving with its previous definitions and returns
+        502 with URL credentials removed from the message. An invalid `harness.yaml` records
+        the project error; an invalid board stays served as invalid.
+      parameters:
+        - name: project
+          in: query
+          required: true
+          schema:
+            type: string
+          description: "Project name (`owner/repo`) to pull and reload"
+      responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "204":
+          description: Refreshed; no body
+        "400":
+          description: "`invalid_request` — `project` is missing or blank"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "`unknown_project` — no registered project has that name"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "502":
+          description: "`git_failed` — pull failed, with URL credentials removed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "`store_unavailable` — the store or registry is not open, or another store error"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /boards:
     get:
       tags: [boards]
