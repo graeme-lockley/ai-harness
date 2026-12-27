@@ -3,6 +3,7 @@
 
 export const BOARD_SELECT_MIN_PX = 120;
 export const BOARD_SELECT_ARROW_PX = 24;
+export const BOARD_SELECT_STATUS_PX = 72;
 
 export function boardOptionLabel(board) {
   return `${board.project} · ${board.board}`;

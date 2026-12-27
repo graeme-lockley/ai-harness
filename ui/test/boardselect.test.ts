@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   BOARD_SELECT_ARROW_PX,
   BOARD_SELECT_MIN_PX,
+  BOARD_SELECT_STATUS_PX,
   boardOptionLabel,
   boardSelectLabels,
   boardSelectWidth,
@@ -14,6 +15,7 @@ describe("board selector model", () => {
     );
     expect(BOARD_SELECT_MIN_PX).toBe(120);
     expect(BOARD_SELECT_ARROW_PX).toBe(24);
+    expect(BOARD_SELECT_STATUS_PX).toBe(72);
   });
 
   test("boardSelectLabels returns the placeholder first and then each board label", () => {

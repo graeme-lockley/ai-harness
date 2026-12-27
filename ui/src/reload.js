@@ -1,15 +1,17 @@
 // Pure board-reload selector model. `main.js` owns fetch, DOM updates and the unsaved-edit
 // guard; these helpers keep `state.boards`, the selector options and fallback choice aligned
 // without touching any other project's entries.
-import { esc } from "./html";
-import { boardOptionLabel } from "./boardselect";
-
-// replaceProjectBoards returns a new selector list with every entry for `project` replaced, at
+// replaceProjectBoards returns a new picker list with every entry for `project` replaced, at
 // the position of its first existing entry (or appended when absent), by `boardIds` in order.
+// String ids are fresh boards (frozen by default); `{id, frozen}` objects keep their status.
 // Every other project's entries and relative order are untouched.
 export function replaceProjectBoards(boards, project, boardIds) {
   const list = Array.isArray(boards) ? boards : [];
-  const entries = (boardIds ?? []).map((board) => ({ project, board }));
+  const entries = (boardIds ?? []).map((board) =>
+    typeof board === "string"
+      ? { project, board, frozen: true }
+      : { project, board: board?.id ?? "", frozen: board?.frozen !== false },
+  );
   const first = list.findIndex((b) => b.project === project);
   if (first < 0) return [...list, ...entries];
   const before = list.slice(0, first).filter((b) => b.project !== project);
@@ -32,11 +34,3 @@ export function chooseReloadBoard(boards, { project, board, saved } = {}) {
   return entries.length ? entries[0] : null;
 }
 
-// boardOptionsHTML renders the board selector's options from `state.boards`. Index values stay
-// aligned with that array; an optional first placeholder is disabled for the empty-project
-// case.
-export function boardOptionsHTML(boards, placeholder = "") {
-  const list = Array.isArray(boards) ? boards : [];
-  const head = placeholder ? `<option value="" disabled selected>${esc(placeholder)}</option>` : "";
-  return head + list.map((b, i) => `<option value="${i}">${esc(boardOptionLabel(b))}</option>`).join("");
-}
