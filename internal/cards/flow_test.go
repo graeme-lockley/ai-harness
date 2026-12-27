@@ -3,7 +3,9 @@ package cards
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
+	"io"
 	"reflect"
 	"strings"
 	"testing"
@@ -654,6 +656,122 @@ func TestFlow_ResolvesAcrossHoldingColumns(t *testing.T) {
 		t.Errorf("draft dependency = %+v", got[1])
 	}
 }
+
+func TestFlow_ReportsOpenChildren(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.useBoard(t, flowBoard)
+	parent := f.submitted(t)
+	childless := f.submitted(t)
+	otherBoard := f.mustNew(t, NewRequest{Board: "build", Template: "story", Submit: true, Parent: parent})
+	f.exec(t, `UPDATE cards SET board = 'ideas', column_id = 'refine', sub_column = 'doing' WHERE id = ?`, otherBoard.ID)
+	holding := f.mustNew(t, NewRequest{Board: "build", Template: "story", Parent: parent})
+	closed := f.mustNew(t, NewRequest{Board: "build", Template: "story", Submit: true, Parent: parent})
+	f.exec(t, `UPDATE cards SET board = 'ideas', column_id = 'closed', sub_column = NULL WHERE id = ?`, closed.ID)
+
+	flow := func() map[string]FlowCard {
+		t.Helper()
+		got, err := f.svc.Flow(ctx, projectID, "build")
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]FlowCard{}
+		for _, c := range got {
+			out[c.ID] = c
+		}
+		return out
+	}
+	if got := flow(); got[parent].ChildrenOpen != 2 || got[childless].ChildrenOpen != 0 {
+		t.Errorf("flow = %+v, want parent with 2 open children and childless with 0", got)
+	}
+	f.exec(t, `UPDATE cards SET column_id = 'closed', sub_column = NULL WHERE id = ?`, otherBoard.ID)
+	if got := flow(); got[parent].ChildrenOpen != 1 {
+		t.Errorf("after closing a child = %+v, want 1 open child", got[parent])
+	}
+	f.exec(t, `UPDATE cards SET column_id = 'closed', sub_column = NULL WHERE id = ?`, holding.ID)
+	if got := flow(); got[parent].ChildrenOpen != 0 {
+		t.Errorf("after closing every child = %+v, want 0 open children", got[parent])
+	}
+}
+
+func TestFlow_ChildrenReadError(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.useBoard(t, flowBoard)
+	f.submitted(t)
+	prev := openChildren
+	openChildren = func(context.Context, *sql.DB, string, string) (map[string]int, error) {
+		return nil, errors.New("children boom")
+	}
+	_, err := f.svc.Flow(ctx, projectID, "build")
+	openChildren = prev
+	if err == nil || !strings.Contains(err.Error(), "children boom") {
+		t.Fatalf("flow = %v, want children boom", err)
+	}
+
+	for _, tc := range []struct {
+		name, mode string
+	}{
+		{"query", "query"},
+		{"scan", "scan"},
+		{"rows", "rows"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db, err := sql.Open(childrenErrorDriver, tc.mode)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { db.Close() })
+			if _, err := countOpenChildren(ctx, db, projectID, "build"); err == nil {
+				t.Errorf("countOpenChildren(%s) succeeded, want error", tc.mode)
+			}
+		})
+	}
+}
+
+const childrenErrorDriver = "cards-children-error"
+
+type fakeChildrenDriver struct{}
+
+func (fakeChildrenDriver) Open(mode string) (driver.Conn, error) {
+	return fakeChildrenConn{mode: mode}, nil
+}
+
+type fakeChildrenConn struct{ mode string }
+
+func (fakeChildrenConn) Prepare(string) (driver.Stmt, error) { return nil, errors.New("no prepare") }
+func (fakeChildrenConn) Close() error                        { return nil }
+func (fakeChildrenConn) Begin() (driver.Tx, error)           { return nil, errors.New("no begin") }
+
+func (c fakeChildrenConn) QueryContext(context.Context, string, []driver.NamedValue) (driver.Rows, error) {
+	if c.mode == "query" {
+		return nil, errors.New("query boom")
+	}
+	return &fakeChildrenRows{mode: c.mode}, nil
+}
+
+type fakeChildrenRows struct {
+	mode string
+	done bool
+}
+
+func (*fakeChildrenRows) Columns() []string { return []string{"parent_id", "count"} }
+func (*fakeChildrenRows) Close() error      { return nil }
+
+func (r *fakeChildrenRows) Next(dest []driver.Value) error {
+	if r.done {
+		return io.EOF
+	}
+	r.done = true
+	if r.mode == "rows" {
+		dest[0], dest[1] = "parent", int64(1)
+		return errors.New("rows boom")
+	}
+	dest[0], dest[1] = nil, int64(1)
+	return nil
+}
+
+func init() { sql.Register(childrenErrorDriver, fakeChildrenDriver{}) }
 
 func TestPull_NotifiesOnClose(t *testing.T) {
 	ctx := context.Background()

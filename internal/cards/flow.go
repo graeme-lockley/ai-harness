@@ -39,10 +39,13 @@ type FlowCard struct {
 	// Failed cards wait for a restart; Running cards wait for their run to complete. DepsOpen is
 	// how many declared dependencies are not yet closed (including unknown, ambiguous and cyclic
 	// references); DepsReason is the resolver's reason, empty when DepsOpen is zero.
-	Failed     bool
-	Running    bool
-	DepsOpen   int
-	DepsReason string
+	// ChildrenOpen is how many direct children of the card are not closed across every board of
+	// the project.
+	Failed       bool
+	Running      bool
+	DepsOpen     int
+	DepsReason   string
+	ChildrenOpen int
 	// Bound cards hold a workspace; Slotted cards hold an agent slot.
 	Bound   bool
 	Slotted bool
@@ -90,6 +93,14 @@ func (s *Service) Flow(ctx context.Context, projectID, boardID string) ([]FlowCa
 			DependsOn: depends.Declared(f)})
 		rowsOut = append(rowsOut, row{card: c, inFlow: sub != ""})
 	}
+	childErr := rows.Err()
+	children, err := openChildren(ctx, s.store.DB(), projectID, boardID)
+	if err == nil {
+		err = childErr
+	}
+	if err != nil {
+		return nil, err
+	}
 	states := depends.Resolve(all)
 	out := make([]FlowCard, 0, len(rowsOut))
 	for _, r := range rowsOut {
@@ -99,9 +110,42 @@ func (s *Service) Flow(ctx context.Context, projectID, boardID string) ([]FlowCa
 		state := states[r.card.ID]
 		r.card.DepsOpen = len(state.WaitingOn)
 		r.card.DepsReason = state.Reason
+		r.card.ChildrenOpen = children[r.card.ID]
 		out = append(out, r.card)
 	}
-	return out, rows.Err()
+	return out, nil
+}
+
+// openChildren counts the open direct children of each card on boardID; tests replace it to
+// fail.
+var openChildren = countOpenChildren
+
+// countOpenChildren counts the direct children of cards on boardID whose column is not closed,
+// across every board of the project, including holding columns.
+func countOpenChildren(ctx context.Context, db *sql.DB, projectID, boardID string) (map[string]int, error) {
+	rows, err := db.QueryContext(ctx,
+		`SELECT child.parent_id, COUNT(*)
+		 FROM cards child
+		 JOIN cards parent ON parent.id = child.parent_id
+		 WHERE parent.project_id = ? AND parent.board = ? AND child.project_id = ? AND child.column_id != ?
+		 GROUP BY child.parent_id`, projectID, boardID, projectID, Closed)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	counts := map[string]int{}
+	for rows.Next() {
+		var id string
+		var n int
+		if err := rows.Scan(&id, &n); err != nil {
+			return nil, err
+		}
+		counts[id] = n
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return counts, nil
 }
 
 // Start moves a card from ready to doing in a column the coordinator can work. A column with

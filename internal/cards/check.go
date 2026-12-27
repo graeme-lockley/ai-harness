@@ -32,6 +32,17 @@ func (s *Service) Check(ctx context.Context, id string) error {
 	}
 	req := columnRequirements(col, c, d)
 	g, _ := req.Gate(st.Name)
+	if st.WaitsOnChildren() {
+		children, err := openChildren(ctx, s.store.DB(), c.ProjectID, c.Board)
+		if err != nil {
+			return err
+		}
+		if n := children[c.ID]; n > 0 {
+			s.log.InfoContext(ctx, "card waiting", "card", c.ID, "column", col.ID, "step", st.Name,
+				"waiting", n, "reason", "children open")
+			return ErrWaiting
+		}
+	}
 	if len(g.Closed) > 0 {
 		ds, err := s.depState(ctx, c)
 		if err != nil {

@@ -2,6 +2,7 @@ package cards
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"reflect"
@@ -352,6 +353,123 @@ func TestCheck_DepStateError(t *testing.T) {
 	id := f.inDeps(t, "body\n")
 	if err := f.svc.Check(ctx, id); err == nil || !strings.Contains(err.Error(), "fields") {
 		t.Errorf("check with corrupt fields = %v", err)
+	}
+}
+
+// childrenBoard has a holding column whose only step is a children-closed card gate.
+const childrenBoard = `id: build
+version: 1
+entry: intake
+columns:
+  - id: intake
+    wip: unlimited
+    action: { type: human }
+  - id: holding
+    wip: unlimited
+    gates:
+      - { id: children-closed, type: card, require: { children_closed: true } }
+`
+
+func childrenFixture(t *testing.T) *fixture {
+	t.Helper()
+	f := newFixture(t)
+	f.useBoard(t, childrenBoard)
+	return f
+}
+
+// inHolding creates a card at holding/doing, at its children-closed gate.
+func (f *fixture) inHolding(t *testing.T) string {
+	t.Helper()
+	c, err := f.svc.New(context.Background(), NewRequest{Board: "build", Template: "story", Submit: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.exec(t, `UPDATE cards SET column_id = 'holding' WHERE id = ?`, c.ID)
+	must(t, f.svc.Start(context.Background(), c.ID))
+	return c.ID
+}
+
+func TestCheck_WaitsOnOpenChild(t *testing.T) {
+	ctx := context.Background()
+	f := childrenFixture(t)
+	parent := f.inHolding(t)
+	child := f.mustNew(t, NewRequest{Board: "build", Template: "story", Submit: true, Parent: parent})
+	f.exec(t, `UPDATE cards SET board = 'ideas', column_id = 'delivering', sub_column = 'doing' WHERE id = ?`, child.ID)
+	before := f.position(t, parent)
+	runsBefore := f.count(t, `SELECT COUNT(*) FROM runs`)
+	eventsBefore := f.events(t, parent)
+
+	if err := f.svc.Check(ctx, parent); !errors.Is(err, ErrWaiting) {
+		t.Fatalf("check = %v, want ErrWaiting", err)
+	}
+	after := f.position(t, parent)
+	if after.Step != before.Step || after.Attempts != before.Attempts || after.Failed || after.Position != before.Position ||
+		after.LastRun != nil || after.Running != "" {
+		t.Errorf("waiting changed the card: before %+v after %+v", before, after)
+	}
+	if n := f.count(t, `SELECT COUNT(*) FROM runs`); n != runsBefore {
+		t.Errorf("runs = %d, want %d", n, runsBefore)
+	}
+	if got := f.events(t, parent); !reflect.DeepEqual(got, eventsBefore) {
+		t.Errorf("events changed: %v -> %v", eventsBefore, got)
+	}
+	recs := f.records(t, "card waiting")
+	if len(recs) != 1 || recs[0]["card"] != parent || recs[0]["column"] != "holding" || recs[0]["step"] != "children-closed" ||
+		recs[0]["waiting"] != float64(1) || recs[0]["reason"] != "children open" || recs[0]["level"] != "INFO" {
+		t.Errorf("card waiting = %v", recs)
+	}
+	if r := f.records(t, "card checked"); len(r) != 0 {
+		t.Errorf("card checked = %v", r)
+	}
+}
+
+func TestCheck_PassesWhenChildrenClosed(t *testing.T) {
+	ctx := context.Background()
+	f := childrenFixture(t)
+	parent := f.inHolding(t)
+	child := f.mustNew(t, NewRequest{Board: "build", Template: "story", Submit: true, Parent: parent})
+	f.exec(t, `UPDATE cards SET board = 'ideas', column_id = 'closed', sub_column = NULL WHERE id = ?`, child.ID)
+	must(t, f.svc.Check(ctx, parent))
+	c := f.position(t, parent)
+	if c.Step != 1 || c.LastRun == nil || c.LastRun.Outcome != execute.OK || c.LastRun.Summary != "" {
+		t.Errorf("after pass: %+v %+v", c, c.LastRun)
+	}
+	if r := f.records(t, "card waiting"); len(r) != 0 {
+		t.Errorf("card waiting = %v", r)
+	}
+}
+
+func TestCheck_PassesWithNoChildren(t *testing.T) {
+	ctx := context.Background()
+	f := childrenFixture(t)
+	parent := f.inHolding(t)
+	must(t, f.svc.Check(ctx, parent))
+	c := f.position(t, parent)
+	if c.Step != 1 || c.LastRun == nil || c.LastRun.Outcome != execute.OK || c.LastRun.Summary != "" {
+		t.Errorf("after pass: %+v %+v", c, c.LastRun)
+	}
+	if r := f.records(t, "card waiting"); len(r) != 0 {
+		t.Errorf("card waiting = %v", r)
+	}
+}
+
+func TestCheck_ChildrenReadError(t *testing.T) {
+	ctx := context.Background()
+	f := childrenFixture(t)
+	parent := f.inHolding(t)
+	prev := openChildren
+	openChildren = func(context.Context, *sql.DB, string, string) (map[string]int, error) {
+		return nil, errors.New("children boom")
+	}
+	t.Cleanup(func() { openChildren = prev })
+	if err := f.svc.Check(ctx, parent); err == nil || !strings.Contains(err.Error(), "children boom") {
+		t.Fatalf("check = %v, want children boom", err)
+	}
+	if n := f.count(t, `SELECT COUNT(*) FROM runs`); n != 0 {
+		t.Errorf("runs = %d", n)
+	}
+	if r := f.records(t, "card checked"); len(r) != 0 {
+		t.Errorf("card checked = %v", r)
 	}
 }
 
