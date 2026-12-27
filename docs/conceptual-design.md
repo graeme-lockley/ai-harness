@@ -21,15 +21,18 @@ Two flows share one card model:
 ```
 flow 1 — ideation / refinement                  flow 2 — delivery
 
-  capture ─► shape ─► refine                    intake ─► build ─► review ─► merge ─► closed
-    │        │         │                           ▲
-    │        │         └── closed; emits cards ────┘
+  capture ─► shape ─► refine ─► delivering ─► closed   intake ─► build ─► review ─► merge ─► closed
+    │        │         │           ▲                      ▲
+    │        │         └── emits cards with parent_id ───┘
     │        └── human / agent
     └── human, external tool, checked by a `card` gate
 ```
 
-A card that emits moves to `closed`. The content stays in the store, the child ids are recorded
-on it, and the children enter the target board's `ready`.
+A card that emits creates its children in the target board's `ready` with `cards.parent_id`
+pointing at it, and does not close on emit. On the ideation board the idea waits in the declared
+`delivering` column until its `children-close` gate sees every child `closed`; only then does
+the coordinator close the idea. The content stays in the store and the family relation is store
+state, not a fact.
 
 Three clocks, deliberately separate:
 
@@ -182,7 +185,7 @@ deliberately rejects; using one of them is a defect in the document, not a style
 | **`$PROJECT_HOME`** | env: root of the clone the process is running in (card workspace or session workspace) | |
 | **`$SYSTEM_HOME`** | env: harness root (e.g. `~/.ai-harness`) | |
 | **action** | the work performed at a column | step, task |
-| **publish** | the action that turns `done` into `published`, or moves an emitting card to `closed` | post-step, handoff |
+| **publish** | the action that turns `done` into `published`; may emit children linked to the card by `cards.parent_id` | post-step, handoff |
 | **land** | the coordinator integrating a card's product commits onto `main` for a `branch` project, run in that card's **workspace** after refusing a branch head whose `.ai-harness/` this server cannot load, then pulling `repos/<project>/` | agent merge; land on the definition clone |
 | **held emit** | a validated emit recorded on the card until every target has room | retry, partial fill |
 | **materialize** | copy the card from the store into its bound workspace when the card starts, and whenever the store copy changes while bound | checkout |
@@ -194,7 +197,10 @@ deliberately rejects; using one of them is a defect in the document, not a style
 | **state** | positions, facts, flags, and allocations inside the store | status, state.yaml |
 | **status** | the output of `harness status` | state |
 
-`story` and `epic` are template names, not domain types. There is no card hierarchy.
+`story` and `epic` are template names, not domain types. A card may have one **parent** and any
+number of **children**: the structural family is stored as a nullable `cards.parent_id`
+self-reference, and a card's children are derived by query over it. It is not a template type and
+not a fact.
 
 ### Sub-columns
 
@@ -446,7 +452,9 @@ These are the load-bearing rules. Everything else is negotiable.
    An agent needs no conversational memory to work one.
 5. **Board agents never see the board.** A board agent is handed one materialized card, one
     column's action, one card workspace. It does not know or care what else is in flight, and it
-    does not call the API for board mutations. A **session agent** is not a board agent: it is
+    does not call the API for board mutations. Its appendix carries a one-line Parent pointer, and
+    it may use the read-only `harness card show --json` to follow that pointer; mutating harness
+    commands stay forbidden. A **session agent** is not a board agent: it is
     the operator's interactive Pi in the project's session workspace. It may call the same API
     the operator uses (cards, answer, restart, agents, git including `main`) because it is acting
     as the operator. It still never writes the store except through the API (invariant 1).
@@ -492,13 +500,14 @@ These are the load-bearing rules. Everything else is negotiable.
 15. **Recovery is replay.** Every effect is idempotent, and every irreversible transition records
     an intent before it runs. Startup reconciles the store against git for product effects and
     resolves open intents; it never guesses. Replay of an open apply intent creates the children
-    named there and does not mint new ids. A held emit waits.
-16. **An emit is applied once.** The coordinator validates it and records the child ids in that
-    write. If every target has room, one store write moves the parent to `closed` and creates the
-    children in the target `ready`. The parent content stays in the store. If a target lacks room
-    and the emit still fits in its `wip`, the validated emit is held and the action is not run
-    again. If the emit is larger than a target's `wip`, it can never land, and the card is marked
-    `failed`.
+    named there with their `parent_id` and does not mint new ids. A held emit waits.
+16. **An emit is applied once.** The coordinator validates it and records the child ids and their
+    parent relation in that write. If every target has room, one store write creates the children
+    in the target `ready` with `cards.parent_id` set to the emitting card; the emit never closes
+    the parent. The parent content stays in the store. A `delivering` idea later closes only when
+    its `children-close` gate sees every child `closed`. If a target lacks room and the emit still
+    fits in its `wip`, the validated emit is held and the action is not run again. If the emit is
+    larger than a target's `wip`, it can never land, and the card is marked `failed`.
 17. **A failed card holds the line.** It keeps its sub-column, its WIP, and its workspace and
     branch until a human clears it with `restart` — unless the column declares where its failure
     goes: on attempt exhaustion a column with `rework` sends the card back to its target's
@@ -547,6 +556,9 @@ These are the load-bearing rules. Everything else is negotiable.
 | **Template** | A card shape in `.ai-harness/templates/`: declared fields, declared sections, and guidance. Says what a card can hold, not when it must hold it. |
 | **Field** | Authored `key → value` in the card's frontmatter, declared by the template. Agents and humans edit it through the card. |
 | **Fact** | `key → value` evidence recorded on the card. Written only by the coordinator. |
+| **Parent** | The card that emitted this card, stored as nullable `cards.parent_id`; protected from ordinary content edits and shown as a one-line pointer to board agents. |
+| **Child** | A card whose `cards.parent_id` names another card; a card's children are derived by query, never stored as a fact list. |
+| **Delivering** | The declared ideation column after `refine` that holds an idea until its `children-close` `card` gate sees every child `closed`. It is a normal flow column, not a holding column. |
 | **Rank** | Derived from position, never stored: further right first, then nearer the top of its sub-column. |
 | **Column** | A position on a board: one action, zero or more gates, an optional publish, a `next`. |
 | **next** | Exclusive successor list. Default: the next column in the board's declared order; after the last, `closed`. May name a preceding column (rework). |
@@ -560,7 +572,7 @@ These are the load-bearing rules. Everything else is negotiable.
 | **Session workspace** | Persistent full clone for that session. Not a pooled card workspace. |
 | **Session seat** | Dedicated capacity for the session agent; not counted against N. |
 | **Action** | The work performed at a column: `human`, `agent`, or `command`. |
-| **Publish** | Runs after the gates. Default `keep`. May be `command`, `agent`, `human`, or `land`, and may emit cards. `land` integrates the card's commits onto `main` in the card workspace for a `branch` project. An emit moves the parent to `closed` in the store. |
+| **Publish** | Runs after the gates. Default `keep`. May be `command`, `agent`, `human`, or `land`, and may emit children linked by `cards.parent_id`. `land` integrates the card's commits onto `main` in the card workspace for a `branch` project. An emit does not close the parent; a `delivering` idea closes only when its `children-close` gate passes. |
 | **Integration** | Project choice: `branch` (coordinator `land`) or `main` (the agent may push `main`). |
 | **Gate** | An executable acceptance criterion: `card`, `command`, `human`, or `llm`. |
 | **Attempt** | One action run for a card in a column. Counted per column, reset on pull. A run the model gateway could not serve (`unavailable`: transport failure, HTTP 402/429/502/503/504/529, or provider billing/quota refusal) is not an attempt: the card stays in place with its workspace and agent slot, and the coordinator retries it after the per-project model backoff. |
@@ -738,8 +750,9 @@ Rules:
   `land` is the coordinator merging the prepared **product** branch onto `main` **in the card
   workspace** when the project's integration is `branch`; the card then moves to `published` in
   the store. When integration is `main`, the agent may push `main` and the column does not use
-  `land`. An emit moves the parent to `closed` and writes the children into the target's `ready`
-  in the store.
+  `land`. An emit writes the children into the target's `ready` with `cards.parent_id` pointing at
+  the emitting card and does not close the parent. A `delivering` idea leaves only through its
+  `children-close` gate once every child is `closed`.
 - Boards carry no ordering of their own. Which board is served first is a project decision —
   see **Project config**.
 - Preparing a branch and landing it are different, and only a `branch` project lands through the
@@ -790,8 +803,10 @@ action: a column reserves one if anything in it runs an agent — an agent actio
 an agent publish. A column made only of `command`, `human` and `card` steps runs without one. A command
 action followed by an `llm` gate still needs an agent, and will not start without one.
 
-The ideation board is the same shape: `capture` (human + `card` gate), `shape`,
-`refine` (agent whose publish action emits cards into `delivery:intake`).
+The ideation board is the same shape: `capture` (human + `card` gate), `shape`, `release`,
+`refine` (agent whose publish action emits children linked by `cards.parent_id` onto the target
+board), and `delivering` (a normal declared column after `refine`, unlimited WIP and keep
+publish, with a `children-close` `card` gate that waits until every child is `closed`).
 
 ## Project config
 
@@ -1126,8 +1141,9 @@ within that sub-column afterwards.
 - Facts are a flat key/value map on the card's state entry. The coordinator never invents a
   branch: an action that works on one records it as `facts.branch`, and freshen checks that
   branch out (`main` when the card has none). Actions add and overwrite keys as they go. Last write wins. Facts
-  travel with the card across every transition, including into `closed`. A publish that emits
-  records the child ids as `facts.emitted`.
+  travel with the card across every transition, including into `closed`. The parent-child
+  relation is store state: each child stores a nullable `cards.parent_id`, and a card's children
+  are derived by query, never written as a fact list.
 - A held emit is stored on the card's state entry: the validated children, already named, waiting
   until every target has room. The card stays in `done` under its allocation. Applying the hold
   is one write, and the publish action does not run again.
@@ -1167,7 +1183,7 @@ All four count toward `wip`. Six transitions:
 | `published(here) → ready(selected next)` | The first matching `next` must be open (`closed` always is). The pull. No agent. |
 | `ready → doing` | A free agent when the column runs one; allocation is fused with this move. A column made of human and command steps needs no agent: it starts the card at once, binding a free workspace of the project when it runs a command. `doing` then works through the steps in order — the action, then each gate — running each command and waiting on `harness answer` for each human step. A failed step (`--fail`, or a command that exits non-zero) counts an attempt and goes back to the action. |
 | `doing → done` | Every gate passes. Content has been harvested at the end of the action and again at the end of the gates. |
-| `done → published` | The publish action succeeds. Free when `publish` is `keep` (typical after a `main` push). `land` integrates onto `main` in the card workspace on a `branch` project, then the coordinator pulls `repos/<project>/`; the card is `published` in the store (or `closed` if its board became invalid or lost the column after `main` moved). An emit moves the parent to `closed` and writes its children into the target's `ready`, in one store write, once every target has room. |
+| `done → published` | The publish action succeeds. Free when `publish` is `keep` (typical after a `main` push). `land` integrates onto `main` in the card workspace on a `branch` project, then the coordinator pulls `repos/<project>/`; the card is `published` in the store (or `closed` if its board became invalid or lost the column after `main` moved). An emit creates its children in the target's `ready` with `cards.parent_id` set, in one store write, once every target has room; it never closes the parent. |
 
 Default `next` after the last declared column is `closed`, which is always open, so the board can
 always drain. There is no separate last-column transition.
@@ -1326,7 +1342,7 @@ output and never edits the board directly:
 // publish, default — the card moves to published
 { "emit": ["self"] }
 
-// publish, override — parent moves to closed; children are created in the store
+// publish, override — children are created in the store with cards.parent_id set
 { "emit": [
     { "target": "delivery:intake", "template": "story", "content": { "title": "..." } }
 ] }
@@ -1340,11 +1356,12 @@ fails the land at once, naming the conflicted files in the run summary; completi
 
 The coordinator validates the output (each target is a served board and column; child content is
 not judged here, the target's `card` gate does that) and assigns child ids in
-that validation write. If every target has room, one store write moves the parent to `closed`
-and creates the children together. A crash can leave neither half of that write applied. If a
-target lacks room and the emit still fits in its `wip`, the write records a held emit and the
-card stays in `done`. `publish()` applies the hold later, and the action is not run again. If
-the emit is larger than a target's `wip`, the card is marked `failed`.
+that validation write. If every target has room, one store write creates the children together
+with `cards.parent_id` naming the emitting card; the parent stays in its column and is not closed
+on emit. A crash can leave neither half of that write applied. If a target lacks room and the
+emit still fits in its `wip`, the write records a held emit and the card stays in `done`.
+`publish()` applies the hold later with the same parent relation, and the action is not run
+again. If the emit is larger than a target's `wip`, the card is marked `failed`.
 
 An action's or command step's `facts` are recorded on the card as-is, so the block above becomes
 `facts.sha` and `facts.pr`. Prompts and gates read them with `{{facts.branch}}` or `{{facts.pr}}`, which is how a
@@ -1562,7 +1579,9 @@ harness session model <name> --project owner/repo  # switch the session model
 call against the server's API — none of them reads or writes a repo, or the store, directly.
 `card check` reads only a card file and `$HARNESS_REQUIREMENTS`, so it works inside a workspace
 without board access. `status`, `agents`, `logs`, `card show`, `card check` and `session` (without a verb) are reads and
-change nothing; the rest are commands. `move` is legal only from
+change nothing; the rest are commands. Board agents may use the read-only `harness card show
+--json` to follow the Parent pointer their appendix carries, while mutating harness commands stay
+forbidden to board agents. `move` is legal only from
 `stranded`. `card edit` is refused while a run is in flight unless the card is already
 `awaiting_human` (`park` or `interrupt`). Card content shown to a client comes from the store via
 the API, not from the project repo. Soft **`project remove`** does not delete the store or
