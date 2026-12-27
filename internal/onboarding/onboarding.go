@@ -464,12 +464,10 @@ func (m *Manager) run(ctx context.Context, rec *active, repo githubrepo.Repo, pr
 		rec.state = StateReady
 		rec.reason = ""
 		rec.proposal = proposal
-	}
-	m.mu.Unlock()
-	if current {
 		m.cfg.Log.InfoContext(ctx, "onboarding proposal ready", "project", rec.project, "session", rec.id,
 			"board", proposal.Board, "files", len(proposal.Files))
 	}
+	m.mu.Unlock()
 }
 
 type reasonError struct{ reason string }
@@ -558,8 +556,8 @@ func (m *Manager) fail(ctx context.Context, rec *active, reason string) {
 	rec.state = StateFailed
 	rec.reason = reason
 	rec.proposal = nil
-	m.mu.Unlock()
 	m.cfg.Log.InfoContext(ctx, "onboarding failed", "project", rec.project, "session", rec.id, "reason", reason)
+	m.mu.Unlock()
 }
 
 func (m *Manager) cleanup(rec *active) {
