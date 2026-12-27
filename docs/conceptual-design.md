@@ -89,7 +89,7 @@ Commands:
 - `card new`, `card edit` — create a card in `draft`, or replace its content (rematerializes the
   workspace);
 - `card submit` — the author's "this card is finished": move it from `draft` into the board;
-- `card delete` — remove a draft card and its events;
+- `card delete` — remove a card in any column and its events;
 - `answer` (optional facts), `reorder`, `restart`, `park`, `interrupt`, `move`;
 - `project add`, soft `project remove` (drain then mark removed; purge later); set the agent count;
 - session: send a message, abort the turn, `/new` (discard the conversation), `/reset` [`branch`],
@@ -1024,11 +1024,14 @@ fails it waits in that column's `doing` for the author to fix it. `card new --su
 submits in one write, for cards that are finished when written. Cards emitted by a publish action
 skip `draft`: they go straight to their target's `ready`.
 
-A draft may also be deleted — `harness card delete <card>` or the detail pane's **Delete** —
-because it is the author's and never entered the flow. Nothing in the flow, in `closed` or in
-`stranded` can be deleted, so evidence of delivered work is never lost, and a draft that another
-open card depends on cannot be deleted either, because its dependant would wait in the deps
-column forever.
+A card in any column may also be deleted — `harness card delete <card>`, `DELETE /cards/{ref}`,
+or the detail pane's **Delete card** action. One store transaction releases the card's workspace
+binding, removes its `runs` and `card_events` rows and deletes the card, advancing `seq` so the
+board stream sees the change; after commit it frees the card's agent slot and wakes the
+coordinator. Run log files under `runs/` remain on disk. Deleting a parent unlinks its children
+(`parent_id` becomes `NULL`) rather than deleting them, so open children survive. A card is
+refused with 409 `running` while a run is in flight, `landed` when it has any `land` run whatever
+its outcome, and `depended_on` when a non-closed card on the same board depends on it.
 
 ### Working with requirements
 
@@ -1598,7 +1601,7 @@ harness reorder <card> --top|--up|--down           # change rank inside a sub-co
 harness restart <card> [--to-action] [--fact k=v]...  # clear failed and attempts; in done retry only publish unless --to-action (back to ready, discards workspace); --fact merges facts
 harness card new --board <id> --template <name> [--project owner/repo] [--from <file|->] [--submit]   # create a card in draft
 harness card submit <card>                         # draft → entry column's ready: the card is finished
-harness card delete <card>                         # delete a draft card and its events
+harness card delete <card>                         # delete a card in any column and its events
 harness card edit <card> [--from <file|->]         # replace a card's content (any column; refused while a command runs)
 harness card show <card> [--json]                  # card file (header, fields, facts, body) and position
 harness card check [--file <path>]                 # check a card file against $HARNESS_REQUIREMENTS; local, no server

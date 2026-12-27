@@ -210,7 +210,8 @@ red danger, and the issue-page drawer.
   `#board-select` and the board stream first before opening the tab. Each card tab holds the card face: header (title with `.prio`
   ochre dot iff high, a receding `Column · Subcolumn · template` meta line
   with the sub-column state icon and a copyable full id, and icon actions
-  with `title`/`aria-label`: submit `send`, delete `trash-2`, restart
+  with `title`/`aria-label`: submit `send` (draft only), delete `trash-2`
+  (**Delete card**, every card except while running or with land history), restart
   `rotate-ccw`, reorder `chevrons-up`/`arrow-up`/`arrow-down`, refresh
   `refresh-cw`), a clickable parent chip under the meta line when the card has
   a parent (`parent · <short id> · <title>`), a now strip while running (`step
@@ -658,7 +659,8 @@ Rules:
   dot on the mark, or nothing. Offline is rust, labelled.
 - **Primary button is pine**, not GitHub green. Danger is rust *text* on a
   ghost button until hover; filled rust is for the one irreversible act
-  (delete draft).
+  (delete a card). The delete confirmation is titled **Delete card** and asks
+  `Delete “<title>”? This cannot be undone.` before **Delete**.
 - **No purple.** Published is a small up-arrow icon, not `#8250df`.
 - **No Primer blue.** Links in card bodies are ink + underline, or pine.
 - **Filled pine surfaces take warm-white text.** The operator bubble is pine
@@ -1457,9 +1459,10 @@ full log stays one tab away.
    done `check`, published `upload`) and the full id is a copyable `copy-id`
    button. When the card has a parent, a clickable parent chip (`parent ·
    <short id> · <title>`) sits under the meta line. Actions are icon buttons
-   with hover labels (`title`/`aria-label`): submit `send`, delete `trash-2`,
-   restart `rotate-ccw`, reorder `chevrons-up`/`arrow-up`/`arrow-down`, refresh
-   `refresh-cw`.
+   with hover labels (`title`/`aria-label`): submit `send` (draft only), delete
+   `trash-2` (**Delete card**, every card except while running or with land
+   history), restart `rotate-ccw`, reorder
+   `chevrons-up`/`arrow-up`/`arrow-down`, refresh `refresh-cw`.
 3. **Now strip.** Running: `step · model · elapsed` and a live 3-line log tail
    (`pre.now-log`, same WebSocket as the Log tab; model omitted for a command
    run). Awaiting: hand icon + step name + Pass/Fail opening the answer dialog.
@@ -1566,7 +1569,7 @@ Parity with the mouse for the verbs we already have.
 
 | Key | Action |
 |---|---|
-| `⌘K` / `Ctrl-K` | Command palette: jump to a card by title or id, switch board, new card, submit / restart / delete the focused card, change agent slots, open Files tab, view Changes, open Report view, show board, restart and rebuild harness, reload board definitions, quick open file, zoom in / out, reset zoom, fit board |
+| `⌘K` / `Ctrl-K` | Command palette: jump to a card by title or id, switch board, new card, submit / restart / delete the focused card (delete hints `any column`), change agent slots, open Files tab, view Changes, open Report view, show board, restart and rebuild harness, reload board definitions, quick open file, zoom in / out, reset zoom, fit board |
 | `⌘P` / `Ctrl-P` | Quick open file |
 | `⌘S` / `Ctrl-S` | Save active file in editor |
 | `j` / `↓` | Next card |
@@ -1808,7 +1811,8 @@ Out of scope for this document to land; constraints for whoever does:
   (`boardCards`, `columnOrder`, `moveFocus`, `moveColumn`), `ui/src/keys.js`
   owns the one binding table behind both `keyAction` and `shortcutHTML`, and
   `ui/src/confirm.js` owns the delete / restart / discard descriptors and
-  dialog body. `main.js` wires ⌘K / Ctrl-K, `j`/`k`/`h`/`l`/arrows, Enter, `n`,
+  dialog body, with delete titled **Delete card**; the palette's delete row
+  hints `any column`. `main.js` wires ⌘K / Ctrl-K, `j`/`k`/`h`/`l`/arrows, Enter, `n`,
   `?` and Escape, paints `.card.focus` and scrolls it into view, and runs
   palette actions through the drawer's shared action runner. `guard` in
   `ui/src/edits.js` is async and swappable via `setAsk`; `#d-actions` delete

@@ -575,6 +575,80 @@ func TestAPIReadmeDocumentsCardDelete(t *testing.T) {
 	}
 }
 
+func TestDesignDocsDescribeCardDelete(t *testing.T) {
+	check := func(rel string, needles []string, absent []string) {
+		t.Helper()
+		flat := strings.Join(strings.Fields(read(t, rel)), " ")
+		for _, needle := range needles {
+			if !strings.Contains(flat, needle) {
+				t.Errorf("%s: missing %q", rel, needle)
+			}
+		}
+		for _, needle := range absent {
+			if strings.Contains(flat, needle) {
+				t.Errorf("%s: still contains %q", rel, needle)
+			}
+		}
+	}
+
+	check("docs/conceptual-design.md", []string{
+		"remove a card in any column and its events",
+		"A card in any column may also be deleted",
+		"409 `running` while a run is in flight",
+		"`landed` when it has any `land` run whatever its outcome",
+		"`depended_on` when a non-closed card on the same board depends on it",
+		"unlinks its children (`parent_id` becomes `NULL`) rather than deleting them, so open children survive",
+		"Run log files under `runs/` remain on disk",
+		"delete a card in any column and its events",
+	}, []string{
+		"delete a draft card and its events",
+		"A draft may also be deleted",
+		"Nothing in the flow, in `closed` or in `stranded` can be deleted",
+	})
+
+	check("docs/technical-design.md", []string{
+		"Deleting a card in any column clears its children's links through the foreign key (children survive, including open ones), removes its `runs` and `card_events` rows explicitly",
+		"`harness card delete <card>` (`DELETE /cards/{ref}`) removes a card in any column",
+		"it refuses a card with a run in flight (`running`, 409, naming the step), any card with a `land` run whatever its outcome (`landed`, 409), and one a non-closed card on the same board names in `depends_on` (`depended_on`, 409, naming the dependant ids; prefixes resolved through `internal/depends`)",
+		"releases the card's workspace binding, deletes its `runs` rows, deletes its `card_events` rows and deletes the `cards` row by id with `RETURNING id`",
+		"a vanished row is `card_not_found`",
+		"run log files under `runs/` remain on disk, and deleting a parent unlinks its children (`parent_id` becomes `NULL`) so they survive",
+		"After commit it logs `slot released` and calls the slot notifier when the card held a slot, logs `workspace released` when it held a workspace, logs `INFO card deleted` (`project`, `board`, `card`, real `column`; never title, body or fields) and wakes the project.",
+		"after a submit, answer, reorder, move, strand, delete, a pull into `closed`",
+		"`Strand`, `Delete`, or each card `Requeue` interrupts",
+		"a delete of a card holding no slot",
+		"card created, submitted, edited, parent set, answered, checked, waited, reordered, moved, deleted, restarted or reworked",
+		"stranded, deleted in any column",
+		"stranded, or deleted.",
+		"kept for the life of the card (deleting a card removes its `runs` and `card_events` rows; run log files under `runs/` remain on disk)",
+	}, []string{
+		"`harness card delete <card>` removes a `draft`",
+		"`not_draft`, 409, naming the column",
+		"a row with a `runs` or `workspaces` row (`not_draft`)",
+	})
+
+	check("docs/ui-ux.md", []string{
+		"delete `trash-2` (**Delete card**, every card except while running or with land history)",
+		"(delete a card). The delete confirmation is titled **Delete card** and asks `Delete “<title>”? This cannot be undone.` before **Delete**.",
+		"submit / restart / delete the focused card (delete hints `any column`)",
+		"the palette's delete row hints `any column`",
+	}, []string{
+		"(delete draft)",
+		"delete draft",
+	})
+
+	check("docs/codebase-map.md", []string{
+		"any-column card deletion",
+		"`Service` methods `New`/`Get`/`Edit`/`Delete`/`SetParent`",
+		"`Delete` accepts a card in any column, refusing in order a run in flight (`running`), any `land` run whatever its outcome (`landed`) and a non-closed same-board dependant (`depended_on`)",
+		"leaving run log files under `runs/` and unlinking children through `ON DELETE SET NULL` so they survive",
+		"`ErrDependedOn`/`ErrRunning`/`ErrLanded` to 409 `depended_on`/`running`/`landed` (including any-column delete)",
+		"`actionsHTML` offers delete (label **Delete card**) on every card except while running or with a `land` `last_run`, while submit stays draft-only",
+		"delete descriptor is titled **Delete card** with the cannot-be-undone message and confirm label **Delete**",
+		"delete action hints `any column`",
+	}, nil)
+}
+
 func TestAPIReadmeMatchesSystemRestartContract(t *testing.T) {
 	rel := "docs/api/README.md"
 	text := read(t, rel)
