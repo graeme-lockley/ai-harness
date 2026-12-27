@@ -609,11 +609,15 @@ paths:
       description: |
         Freezes one served board when both `project` and `board` are given, or every currently
         served board when neither is given. Exactly one of `project` and `board` is 400
-        `invalid_request`. Freeze state is server-owned operational state, not board YAML; it
-        does not stop in-flight runs or block manual actions. The response reports each affected
-        board's in-flight agent runs so the operator can see what a freeze is draining. The body
-        is at most 64 KiB, strict-decoded with unknown fields and trailing JSON rejected; an
-        empty body means `{}`. An all-boards request with no served boards returns `boards: []`.
+        `invalid_request`. Freeze state is server-owned operational state, not board YAML. A
+        frozen board withholds new agent starts and agent dispatches while in-flight runs finish
+        normally and command, land, human and card moves continue; manual actions are not blocked
+        and `restart` on that board is refused with 409 `board_frozen`. A successful freeze wakes
+        the coordinator after commit without creating card events or report rows. The response
+        reports each affected board's in-flight agent runs so the operator can see what a freeze
+        is draining. The body is at most 64 KiB, strict-decoded with unknown fields and trailing
+        JSON rejected; an empty body means `{}`. An all-boards request with no served boards
+        returns `boards: []`.
       requestBody:
         required: false
         content:
@@ -663,10 +667,11 @@ paths:
         Resumes one served board when both `project` and `board` are given, or every currently
         served board when neither is given. Exactly one of `project` and `board` is 400
         `invalid_request`. Resume clears the server-owned freeze state for the affected boards;
-        it does not start runs itself. The response reports each affected board's frozen state
-        and in-flight agent runs. The body is at most 64 KiB, strict-decoded with unknown fields
-        and trailing JSON rejected; an empty body means `{}`. An all-boards request with no
-        served boards returns `boards: []`.
+        it does not start runs itself, but a successful resume wakes the coordinator after commit
+        so withheld agent work starts promptly without creating card events or report rows. The
+        response reports each affected board's frozen state and in-flight agent runs. The body is
+        at most 64 KiB, strict-decoded with unknown fields and trailing JSON rejected; an empty
+        body means `{}`. An all-boards request with no served boards returns `boards: []`.
       requestBody:
         required: false
         content:
@@ -1336,7 +1341,9 @@ paths:
         `to: action`, which sends it to the bottom of its column's `ready` and releases its
         workspace. Any other failed card goes to the bottom of its column's `ready` with its
         attempts cleared and its workspace and agent slot released. `facts` are merged into the
-        card.
+        card. A frozen board refuses restart with 409 `board_frozen` (`board frozen — resume the
+        board first`) before changing any card, fact or event state, because restart can re-enter
+        an agent action.
       requestBody:
         required: false
         content:
@@ -1365,7 +1372,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "409":
-          description: "`ambiguous_card`, `not_failed` or `wrong_position` (the column is gone; use `move`) — only a failed card can be restarted"
+          description: "`ambiguous_card`, `not_failed`, `wrong_position` (the column is gone; use `move`) or `board_frozen` (`board frozen — resume the board first`) — only a failed card can be restarted, and not while its board is frozen"
           content:
             application/json:
               schema:

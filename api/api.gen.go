@@ -2457,11 +2457,15 @@ type ClientInterface interface {
 	//
 	// Freezes one served board when both `project` and `board` are given, or every currently
 	// served board when neither is given. Exactly one of `project` and `board` is 400
-	// `invalid_request`. Freeze state is server-owned operational state, not board YAML; it
-	// does not stop in-flight runs or block manual actions. The response reports each affected
-	// board's in-flight agent runs so the operator can see what a freeze is draining. The body
-	// is at most 64 KiB, strict-decoded with unknown fields and trailing JSON rejected; an
-	// empty body means `{}`. An all-boards request with no served boards returns `boards: []`.
+	// `invalid_request`. Freeze state is server-owned operational state, not board YAML. A
+	// frozen board withholds new agent starts and agent dispatches while in-flight runs finish
+	// normally and command, land, human and card moves continue; manual actions are not blocked
+	// and `restart` on that board is refused with 409 `board_frozen`. A successful freeze wakes
+	// the coordinator after commit without creating card events or report rows. The response
+	// reports each affected board's in-flight agent runs so the operator can see what a freeze
+	// is draining. The body is at most 64 KiB, strict-decoded with unknown fields and trailing
+	// JSON rejected; an empty body means `{}`. An all-boards request with no served boards
+	// returns `boards: []`.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -2472,11 +2476,15 @@ type ClientInterface interface {
 	//
 	// Freezes one served board when both `project` and `board` are given, or every currently
 	// served board when neither is given. Exactly one of `project` and `board` is 400
-	// `invalid_request`. Freeze state is server-owned operational state, not board YAML; it
-	// does not stop in-flight runs or block manual actions. The response reports each affected
-	// board's in-flight agent runs so the operator can see what a freeze is draining. The body
-	// is at most 64 KiB, strict-decoded with unknown fields and trailing JSON rejected; an
-	// empty body means `{}`. An all-boards request with no served boards returns `boards: []`.
+	// `invalid_request`. Freeze state is server-owned operational state, not board YAML. A
+	// frozen board withholds new agent starts and agent dispatches while in-flight runs finish
+	// normally and command, land, human and card moves continue; manual actions are not blocked
+	// and `restart` on that board is refused with 409 `board_frozen`. A successful freeze wakes
+	// the coordinator after commit without creating card events or report rows. The response
+	// reports each affected board's in-flight agent runs so the operator can see what a freeze
+	// is draining. The body is at most 64 KiB, strict-decoded with unknown fields and trailing
+	// JSON rejected; an empty body means `{}`. An all-boards request with no served boards
+	// returns `boards: []`.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -2488,10 +2496,11 @@ type ClientInterface interface {
 	// Resumes one served board when both `project` and `board` are given, or every currently
 	// served board when neither is given. Exactly one of `project` and `board` is 400
 	// `invalid_request`. Resume clears the server-owned freeze state for the affected boards;
-	// it does not start runs itself. The response reports each affected board's frozen state
-	// and in-flight agent runs. The body is at most 64 KiB, strict-decoded with unknown fields
-	// and trailing JSON rejected; an empty body means `{}`. An all-boards request with no
-	// served boards returns `boards: []`.
+	// it does not start runs itself, but a successful resume wakes the coordinator after commit
+	// so withheld agent work starts promptly without creating card events or report rows. The
+	// response reports each affected board's frozen state and in-flight agent runs. The body is
+	// at most 64 KiB, strict-decoded with unknown fields and trailing JSON rejected; an empty
+	// body means `{}`. An all-boards request with no served boards returns `boards: []`.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -2503,10 +2512,11 @@ type ClientInterface interface {
 	// Resumes one served board when both `project` and `board` are given, or every currently
 	// served board when neither is given. Exactly one of `project` and `board` is 400
 	// `invalid_request`. Resume clears the server-owned freeze state for the affected boards;
-	// it does not start runs itself. The response reports each affected board's frozen state
-	// and in-flight agent runs. The body is at most 64 KiB, strict-decoded with unknown fields
-	// and trailing JSON rejected; an empty body means `{}`. An all-boards request with no
-	// served boards returns `boards: []`.
+	// it does not start runs itself, but a successful resume wakes the coordinator after commit
+	// so withheld agent work starts promptly without creating card events or report rows. The
+	// response reports each affected board's frozen state and in-flight agent runs. The body is
+	// at most 64 KiB, strict-decoded with unknown fields and trailing JSON rejected; an empty
+	// body means `{}`. An all-boards request with no served boards returns `boards: []`.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -2696,7 +2706,9 @@ type ClientInterface interface {
 	// `to: action`, which sends it to the bottom of its column's `ready` and releases its
 	// workspace. Any other failed card goes to the bottom of its column's `ready` with its
 	// attempts cleared and its workspace and agent slot released. `facts` are merged into the
-	// card.
+	// card. A frozen board refuses restart with 409 `board_frozen` (`board frozen — resume the
+	// board first`) before changing any card, fact or event state, because restart can re-enter
+	// an agent action.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -2711,7 +2723,9 @@ type ClientInterface interface {
 	// `to: action`, which sends it to the bottom of its column's `ready` and releases its
 	// workspace. Any other failed card goes to the bottom of its column's `ready` with its
 	// attempts cleared and its workspace and agent slot released. `facts` are merged into the
-	// card.
+	// card. A frozen board refuses restart with 409 `board_frozen` (`board frozen — resume the
+	// board first`) before changing any card, fact or event state, because restart can re-enter
+	// an agent action.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -3198,11 +3212,15 @@ func (c *Client) GetBoards(ctx context.Context, params *GetBoardsParams, reqEdit
 //
 // Freezes one served board when both `project` and `board` are given, or every currently
 // served board when neither is given. Exactly one of `project` and `board` is 400
-// `invalid_request`. Freeze state is server-owned operational state, not board YAML; it
-// does not stop in-flight runs or block manual actions. The response reports each affected
-// board's in-flight agent runs so the operator can see what a freeze is draining. The body
-// is at most 64 KiB, strict-decoded with unknown fields and trailing JSON rejected; an
-// empty body means `{}`. An all-boards request with no served boards returns `boards: []`.
+// `invalid_request`. Freeze state is server-owned operational state, not board YAML. A
+// frozen board withholds new agent starts and agent dispatches while in-flight runs finish
+// normally and command, land, human and card moves continue; manual actions are not blocked
+// and `restart` on that board is refused with 409 `board_frozen`. A successful freeze wakes
+// the coordinator after commit without creating card events or report rows. The response
+// reports each affected board's in-flight agent runs so the operator can see what a freeze
+// is draining. The body is at most 64 KiB, strict-decoded with unknown fields and trailing
+// JSON rejected; an empty body means `{}`. An all-boards request with no served boards
+// returns `boards: []`.
 //
 // Takes any type of body and a specified content type.
 //
@@ -3223,11 +3241,15 @@ func (c *Client) FreezeBoardsWithBody(ctx context.Context, contentType string, b
 //
 // Freezes one served board when both `project` and `board` are given, or every currently
 // served board when neither is given. Exactly one of `project` and `board` is 400
-// `invalid_request`. Freeze state is server-owned operational state, not board YAML; it
-// does not stop in-flight runs or block manual actions. The response reports each affected
-// board's in-flight agent runs so the operator can see what a freeze is draining. The body
-// is at most 64 KiB, strict-decoded with unknown fields and trailing JSON rejected; an
-// empty body means `{}`. An all-boards request with no served boards returns `boards: []`.
+// `invalid_request`. Freeze state is server-owned operational state, not board YAML. A
+// frozen board withholds new agent starts and agent dispatches while in-flight runs finish
+// normally and command, land, human and card moves continue; manual actions are not blocked
+// and `restart` on that board is refused with 409 `board_frozen`. A successful freeze wakes
+// the coordinator after commit without creating card events or report rows. The response
+// reports each affected board's in-flight agent runs so the operator can see what a freeze
+// is draining. The body is at most 64 KiB, strict-decoded with unknown fields and trailing
+// JSON rejected; an empty body means `{}`. An all-boards request with no served boards
+// returns `boards: []`.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -3249,10 +3271,11 @@ func (c *Client) FreezeBoards(ctx context.Context, body FreezeBoardsJSONRequestB
 // Resumes one served board when both `project` and `board` are given, or every currently
 // served board when neither is given. Exactly one of `project` and `board` is 400
 // `invalid_request`. Resume clears the server-owned freeze state for the affected boards;
-// it does not start runs itself. The response reports each affected board's frozen state
-// and in-flight agent runs. The body is at most 64 KiB, strict-decoded with unknown fields
-// and trailing JSON rejected; an empty body means `{}`. An all-boards request with no
-// served boards returns `boards: []`.
+// it does not start runs itself, but a successful resume wakes the coordinator after commit
+// so withheld agent work starts promptly without creating card events or report rows. The
+// response reports each affected board's frozen state and in-flight agent runs. The body is
+// at most 64 KiB, strict-decoded with unknown fields and trailing JSON rejected; an empty
+// body means `{}`. An all-boards request with no served boards returns `boards: []`.
 //
 // Takes any type of body and a specified content type.
 //
@@ -3274,10 +3297,11 @@ func (c *Client) ResumeBoardsWithBody(ctx context.Context, contentType string, b
 // Resumes one served board when both `project` and `board` are given, or every currently
 // served board when neither is given. Exactly one of `project` and `board` is 400
 // `invalid_request`. Resume clears the server-owned freeze state for the affected boards;
-// it does not start runs itself. The response reports each affected board's frozen state
-// and in-flight agent runs. The body is at most 64 KiB, strict-decoded with unknown fields
-// and trailing JSON rejected; an empty body means `{}`. An all-boards request with no
-// served boards returns `boards: []`.
+// it does not start runs itself, but a successful resume wakes the coordinator after commit
+// so withheld agent work starts promptly without creating card events or report rows. The
+// response reports each affected board's frozen state and in-flight agent runs. The body is
+// at most 64 KiB, strict-decoded with unknown fields and trailing JSON rejected; an empty
+// body means `{}`. An all-boards request with no served boards returns `boards: []`.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -3617,7 +3641,9 @@ func (c *Client) ReorderCard(ctx context.Context, ref CardRefParam, body Reorder
 // `to: action`, which sends it to the bottom of its column's `ready` and releases its
 // workspace. Any other failed card goes to the bottom of its column's `ready` with its
 // attempts cleared and its workspace and agent slot released. `facts` are merged into the
-// card.
+// card. A frozen board refuses restart with 409 `board_frozen` (`board frozen — resume the
+// board first`) before changing any card, fact or event state, because restart can re-enter
+// an agent action.
 //
 // Takes any type of body and a specified content type.
 //
@@ -3642,7 +3668,9 @@ func (c *Client) RestartCardWithBody(ctx context.Context, ref CardRefParam, cont
 // `to: action`, which sends it to the bottom of its column's `ready` and releases its
 // workspace. Any other failed card goes to the bottom of its column's `ready` with its
 // attempts cleared and its workspace and agent slot released. `facts` are merged into the
-// card.
+// card. A frozen board refuses restart with 409 `board_frozen` (`board frozen — resume the
+// board first`) before changing any card, fact or event state, because restart can re-enter
+// an agent action.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -6379,11 +6407,15 @@ type ClientWithResponsesInterface interface {
 	//
 	// Freezes one served board when both `project` and `board` are given, or every currently
 	// served board when neither is given. Exactly one of `project` and `board` is 400
-	// `invalid_request`. Freeze state is server-owned operational state, not board YAML; it
-	// does not stop in-flight runs or block manual actions. The response reports each affected
-	// board's in-flight agent runs so the operator can see what a freeze is draining. The body
-	// is at most 64 KiB, strict-decoded with unknown fields and trailing JSON rejected; an
-	// empty body means `{}`. An all-boards request with no served boards returns `boards: []`.
+	// `invalid_request`. Freeze state is server-owned operational state, not board YAML. A
+	// frozen board withholds new agent starts and agent dispatches while in-flight runs finish
+	// normally and command, land, human and card moves continue; manual actions are not blocked
+	// and `restart` on that board is refused with 409 `board_frozen`. A successful freeze wakes
+	// the coordinator after commit without creating card events or report rows. The response
+	// reports each affected board's in-flight agent runs so the operator can see what a freeze
+	// is draining. The body is at most 64 KiB, strict-decoded with unknown fields and trailing
+	// JSON rejected; an empty body means `{}`. An all-boards request with no served boards
+	// returns `boards: []`.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -6394,11 +6426,15 @@ type ClientWithResponsesInterface interface {
 	//
 	// Freezes one served board when both `project` and `board` are given, or every currently
 	// served board when neither is given. Exactly one of `project` and `board` is 400
-	// `invalid_request`. Freeze state is server-owned operational state, not board YAML; it
-	// does not stop in-flight runs or block manual actions. The response reports each affected
-	// board's in-flight agent runs so the operator can see what a freeze is draining. The body
-	// is at most 64 KiB, strict-decoded with unknown fields and trailing JSON rejected; an
-	// empty body means `{}`. An all-boards request with no served boards returns `boards: []`.
+	// `invalid_request`. Freeze state is server-owned operational state, not board YAML. A
+	// frozen board withholds new agent starts and agent dispatches while in-flight runs finish
+	// normally and command, land, human and card moves continue; manual actions are not blocked
+	// and `restart` on that board is refused with 409 `board_frozen`. A successful freeze wakes
+	// the coordinator after commit without creating card events or report rows. The response
+	// reports each affected board's in-flight agent runs so the operator can see what a freeze
+	// is draining. The body is at most 64 KiB, strict-decoded with unknown fields and trailing
+	// JSON rejected; an empty body means `{}`. An all-boards request with no served boards
+	// returns `boards: []`.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -6410,10 +6446,11 @@ type ClientWithResponsesInterface interface {
 	// Resumes one served board when both `project` and `board` are given, or every currently
 	// served board when neither is given. Exactly one of `project` and `board` is 400
 	// `invalid_request`. Resume clears the server-owned freeze state for the affected boards;
-	// it does not start runs itself. The response reports each affected board's frozen state
-	// and in-flight agent runs. The body is at most 64 KiB, strict-decoded with unknown fields
-	// and trailing JSON rejected; an empty body means `{}`. An all-boards request with no
-	// served boards returns `boards: []`.
+	// it does not start runs itself, but a successful resume wakes the coordinator after commit
+	// so withheld agent work starts promptly without creating card events or report rows. The
+	// response reports each affected board's frozen state and in-flight agent runs. The body is
+	// at most 64 KiB, strict-decoded with unknown fields and trailing JSON rejected; an empty
+	// body means `{}`. An all-boards request with no served boards returns `boards: []`.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -6425,10 +6462,11 @@ type ClientWithResponsesInterface interface {
 	// Resumes one served board when both `project` and `board` are given, or every currently
 	// served board when neither is given. Exactly one of `project` and `board` is 400
 	// `invalid_request`. Resume clears the server-owned freeze state for the affected boards;
-	// it does not start runs itself. The response reports each affected board's frozen state
-	// and in-flight agent runs. The body is at most 64 KiB, strict-decoded with unknown fields
-	// and trailing JSON rejected; an empty body means `{}`. An all-boards request with no
-	// served boards returns `boards: []`.
+	// it does not start runs itself, but a successful resume wakes the coordinator after commit
+	// so withheld agent work starts promptly without creating card events or report rows. The
+	// response reports each affected board's frozen state and in-flight agent runs. The body is
+	// at most 64 KiB, strict-decoded with unknown fields and trailing JSON rejected; an empty
+	// body means `{}`. An all-boards request with no served boards returns `boards: []`.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -6622,7 +6660,9 @@ type ClientWithResponsesInterface interface {
 	// `to: action`, which sends it to the bottom of its column's `ready` and releases its
 	// workspace. Any other failed card goes to the bottom of its column's `ready` with its
 	// attempts cleared and its workspace and agent slot released. `facts` are merged into the
-	// card.
+	// card. A frozen board refuses restart with 409 `board_frozen` (`board frozen — resume the
+	// board first`) before changing any card, fact or event state, because restart can re-enter
+	// an agent action.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -6637,7 +6677,9 @@ type ClientWithResponsesInterface interface {
 	// `to: action`, which sends it to the bottom of its column's `ready` and releases its
 	// workspace. Any other failed card goes to the bottom of its column's `ready` with its
 	// attempts cleared and its workspace and agent slot released. `facts` are merged into the
-	// card.
+	// card. A frozen board refuses restart with 409 `board_frozen` (`board frozen — resume the
+	// board first`) before changing any card, fact or event state, because restart can re-enter
+	// an agent action.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -10316,11 +10358,15 @@ func (c *ClientWithResponses) GetBoardsWithResponse(ctx context.Context, params 
 //
 // Freezes one served board when both `project` and `board` are given, or every currently
 // served board when neither is given. Exactly one of `project` and `board` is 400
-// `invalid_request`. Freeze state is server-owned operational state, not board YAML; it
-// does not stop in-flight runs or block manual actions. The response reports each affected
-// board's in-flight agent runs so the operator can see what a freeze is draining. The body
-// is at most 64 KiB, strict-decoded with unknown fields and trailing JSON rejected; an
-// empty body means `{}`. An all-boards request with no served boards returns `boards: []`.
+// `invalid_request`. Freeze state is server-owned operational state, not board YAML. A
+// frozen board withholds new agent starts and agent dispatches while in-flight runs finish
+// normally and command, land, human and card moves continue; manual actions are not blocked
+// and `restart` on that board is refused with 409 `board_frozen`. A successful freeze wakes
+// the coordinator after commit without creating card events or report rows. The response
+// reports each affected board's in-flight agent runs so the operator can see what a freeze
+// is draining. The body is at most 64 KiB, strict-decoded with unknown fields and trailing
+// JSON rejected; an empty body means `{}`. An all-boards request with no served boards
+// returns `boards: []`.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -10337,11 +10383,15 @@ func (c *ClientWithResponses) FreezeBoardsWithBodyWithResponse(ctx context.Conte
 //
 // Freezes one served board when both `project` and `board` are given, or every currently
 // served board when neither is given. Exactly one of `project` and `board` is 400
-// `invalid_request`. Freeze state is server-owned operational state, not board YAML; it
-// does not stop in-flight runs or block manual actions. The response reports each affected
-// board's in-flight agent runs so the operator can see what a freeze is draining. The body
-// is at most 64 KiB, strict-decoded with unknown fields and trailing JSON rejected; an
-// empty body means `{}`. An all-boards request with no served boards returns `boards: []`.
+// `invalid_request`. Freeze state is server-owned operational state, not board YAML. A
+// frozen board withholds new agent starts and agent dispatches while in-flight runs finish
+// normally and command, land, human and card moves continue; manual actions are not blocked
+// and `restart` on that board is refused with 409 `board_frozen`. A successful freeze wakes
+// the coordinator after commit without creating card events or report rows. The response
+// reports each affected board's in-flight agent runs so the operator can see what a freeze
+// is draining. The body is at most 64 KiB, strict-decoded with unknown fields and trailing
+// JSON rejected; an empty body means `{}`. An all-boards request with no served boards
+// returns `boards: []`.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -10359,10 +10409,11 @@ func (c *ClientWithResponses) FreezeBoardsWithResponse(ctx context.Context, body
 // Resumes one served board when both `project` and `board` are given, or every currently
 // served board when neither is given. Exactly one of `project` and `board` is 400
 // `invalid_request`. Resume clears the server-owned freeze state for the affected boards;
-// it does not start runs itself. The response reports each affected board's frozen state
-// and in-flight agent runs. The body is at most 64 KiB, strict-decoded with unknown fields
-// and trailing JSON rejected; an empty body means `{}`. An all-boards request with no
-// served boards returns `boards: []`.
+// it does not start runs itself, but a successful resume wakes the coordinator after commit
+// so withheld agent work starts promptly without creating card events or report rows. The
+// response reports each affected board's frozen state and in-flight agent runs. The body is
+// at most 64 KiB, strict-decoded with unknown fields and trailing JSON rejected; an empty
+// body means `{}`. An all-boards request with no served boards returns `boards: []`.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -10380,10 +10431,11 @@ func (c *ClientWithResponses) ResumeBoardsWithBodyWithResponse(ctx context.Conte
 // Resumes one served board when both `project` and `board` are given, or every currently
 // served board when neither is given. Exactly one of `project` and `board` is 400
 // `invalid_request`. Resume clears the server-owned freeze state for the affected boards;
-// it does not start runs itself. The response reports each affected board's frozen state
-// and in-flight agent runs. The body is at most 64 KiB, strict-decoded with unknown fields
-// and trailing JSON rejected; an empty body means `{}`. An all-boards request with no
-// served boards returns `boards: []`.
+// it does not start runs itself, but a successful resume wakes the coordinator after commit
+// so withheld agent work starts promptly without creating card events or report rows. The
+// response reports each affected board's frozen state and in-flight agent runs. The body is
+// at most 64 KiB, strict-decoded with unknown fields and trailing JSON rejected; an empty
+// body means `{}`. An all-boards request with no served boards returns `boards: []`.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -10667,7 +10719,9 @@ func (c *ClientWithResponses) ReorderCardWithResponse(ctx context.Context, ref C
 // `to: action`, which sends it to the bottom of its column's `ready` and releases its
 // workspace. Any other failed card goes to the bottom of its column's `ready` with its
 // attempts cleared and its workspace and agent slot released. `facts` are merged into the
-// card.
+// card. A frozen board refuses restart with 409 `board_frozen` (`board frozen — resume the
+// board first`) before changing any card, fact or event state, because restart can re-enter
+// an agent action.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -10688,7 +10742,9 @@ func (c *ClientWithResponses) RestartCardWithBodyWithResponse(ctx context.Contex
 // `to: action`, which sends it to the bottom of its column's `ready` and releases its
 // workspace. Any other failed card goes to the bottom of its column's `ready` with its
 // attempts cleared and its workspace and agent slot released. `facts` are merged into the
-// card.
+// card. A frozen board refuses restart with 409 `board_frozen` (`board frozen — resume the
+// board first`) before changing any card, fact or event state, because restart can re-enter
+// an agent action.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

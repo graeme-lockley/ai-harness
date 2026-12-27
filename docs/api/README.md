@@ -120,10 +120,10 @@ currently served board, and a partial pair is 400 `invalid_request`; the body is
 strict-decoded, and an empty body means `{}`; returns 200 `BoardFreezeResponse{boards}` where each
 `BoardFreezeState` carries required `project`, `board`, `frozen` and `in_flight` agent-run count in
 serving order; 400 `invalid_request`, 404 `unknown_project` or `unknown_board`, 503
-`store_unavailable`; freeze/resume changes advance `seq` and emit a board snapshot on `/ws/board`,
-never stop in-flight runs or block manual actions, and are not card events; this slice only records
-and serves the flag, and agents do not pick up frozen-board work only once the next card enforces
-it),
+`store_unavailable`; freeze/resume changes advance `seq`, emit a board snapshot on `/ws/board` and
+wake the coordinator after commit without card events or report rows; a frozen board withholds new
+agent starts and agent dispatches, never stops in-flight runs or blocks manual actions, and refuses
+`restart` with 409 `board_frozen`),
 **`POST /cards`** (create a draft card, or submit it straight away; optional top-level `parent`
 card id or unique prefix is validated and linked), **`GET /cards/{ref}`**
 (a card by id or unique prefix, with its rendered file, position, attempts, failed flag, the
@@ -150,7 +150,8 @@ or fail the human step a card waits on, with a note and optional facts),
 and its attempts in place so only the publish runs again, while `action` sends it back to its
 column's `ready`, releasing workspace and slot — and `facts` are merged into the card; any
 other failed card goes back to its column's `ready`, releasing workspace and slot; `not_failed`
-otherwise), **`GET /agents`** (the agent slot pool, as `agents` in `/health`),
+otherwise; 409 `board_frozen` with `board frozen — resume the board first` while the board is
+frozen), **`GET /agents`** (the agent slot pool, as `agents` in `/health`),
 **`PUT /agents`** (resize the pool live and save it to `server.yaml`; lowering it burns down)
 and **`GET /logs?card=|slot=|run=[&limit=][&format=]`** (the end of a card's current or latest
 run log, or one run's log by id, at most 1 MiB; `format=transcript` returns an agent run's

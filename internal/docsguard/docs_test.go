@@ -2472,7 +2472,7 @@ func TestBoardFreezeDocs(t *testing.T) {
 		"`BoardFreezeResponse{boards}`",
 		"`BoardFreezeState`",
 		"`/ws/board`",
-		"this slice only records and serves the flag, and agents do not pick up frozen-board work only once the next card enforces it",
+		"a frozen board withholds new agent starts and agent dispatches, never stops in-flight runs or blocks manual actions, and refuses `restart` with 409 `board_frozen`",
 	)
 	contains("docs/codebase-map.md",
 		"| `internal/boardstate` |",
@@ -2602,4 +2602,21 @@ func TestTechnicalDesignDocumentsBoardFreeze(t *testing.T) {
 		}
 	}
 	assertAbsent(t, rel, "the coordinator and card service do not enforce it")
+}
+
+func TestOpenAPIDocumentsBoardFrozen(t *testing.T) {
+	const rel = "docs/api/openapi.yaml"
+	text := strings.Join(strings.Fields(read(t, rel)), " ")
+	for _, needle := range []string{
+		"A frozen board withholds new agent starts and agent dispatches while in-flight runs finish normally and command, land, human and card moves continue",
+		"manual actions are not blocked and `restart` on that board is refused with 409 `board_frozen`",
+		"A successful freeze wakes the coordinator after commit without creating card events or report rows.",
+		"a successful resume wakes the coordinator after commit so withheld agent work starts promptly without creating card events or report rows",
+		"A frozen board refuses restart with 409 `board_frozen` (`board frozen — resume the board first`) before changing any card, fact or event state, because restart can re-enter an agent action.",
+		"`ambiguous_card`, `not_failed`, `wrong_position` (the column is gone; use `move`) or `board_frozen` (`board frozen — resume the board first`) — only a failed card can be restarted, and not while its board is frozen",
+	} {
+		if !strings.Contains(text, needle) {
+			t.Errorf("%s: missing %q", rel, needle)
+		}
+	}
 }
