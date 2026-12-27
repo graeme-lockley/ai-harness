@@ -2698,6 +2698,19 @@ describe("project panel wiring", () => {
       expect($("chat-transcript").textContent).toContain("build board message");
       expect($("chat-branch").textContent).toBe("main");
       expect($("chat-dirty").textContent).toBe("+2 dirty");
+      expect($("chat-conn").textContent).toBe("busy");
+      expect($("chat-send").textContent).toBe("Stop");
+      expect(($("chat-queue-toggle") as HTMLButtonElement).hidden).toBe(false);
+
+      input.value = "build history message";
+      ($("chat-send") as HTMLButtonElement).click();
+      await settle();
+      expect(input.value).toBe("");
+      input.value = "/unknown-command";
+      ($("chat-send") as HTMLButtonElement).click();
+      await settle();
+      expect($("chat-error").hidden).toBe(false);
+      expect($("chat-error").textContent).toContain("Unknown command");
 
       await clickTab("files");
       oldWs.push({ type: "status", ts: "2026-12-24T05:00:01Z", data: buildStatus });
@@ -2721,7 +2734,17 @@ describe("project panel wiring", () => {
       expect($("chat-branch").textContent).toBe("");
       expect($("chat-branch").hidden).toBe(true);
       expect($("chat-dirty").textContent).toBe("");
+      expect($("chat-error").hidden).toBe(true);
+      expect($("chat-error").textContent).toBe("");
+      expect($("chat-conn").textContent).toBe("offline");
+      expect($("chat-send").textContent).toBe("Send");
+      expect($("chat-send").classList.contains("danger")).toBe(false);
+      expect(($("chat-queue-toggle") as HTMLButtonElement).hidden).toBe(true);
       expect(document.querySelector('#tabstrip .tab-item[data-id="chat"]')!.classList.contains("cue-working")).toBe(false);
+
+      input.value = "";
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+      expect(input.value).toBe("");
 
       oldOnMessage({ data: JSON.stringify({ type: "entry", ts: "2026-12-24T05:00:02Z", data: { entry: { at: "2026-12-24T05:00:02Z", kind: "user", text: "stale build message" } } }) });
       oldOnMessage({ data: JSON.stringify({ type: "status", ts: "2026-12-24T05:00:02Z", data: { ...buildStatus, branch: "stale-branch" } }) });

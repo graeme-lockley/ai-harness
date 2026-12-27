@@ -837,7 +837,7 @@ func TestUIUXBoardSelectorFullLabel(t *testing.T) {
 func TestUIUXBoardScopedChatFacts(t *testing.T) {
 	text := strings.Join(strings.Fields(read(t, "docs/ui-ux.md")), " ")
 	for _, needle := range []string{
-		"Selecting another board closes the old `/ws/session` socket, opens one with both `project` and `board`, clears the old transcript/status/cue/files state, ignores stale old-socket messages and loads the new board's draft and stream.",
+		"Selecting another board closes the old `/ws/session` socket, opens one with both `project` and `board`, clears the old transcript/status/cue/files state, history, errors and live connection/composer state, ignores stale old-socket messages and loads the new board's draft and stream.",
 		"Chat drafts are keyed exactly `harness:draft:<project>:<board>`, and a missing project or board reads and writes nothing.",
 		"Every session helper in `ui/src/api.js` and `ui/src/session.js` sends both `project` and `board`, including raw file URLs and URL-encoded board ids; every session call site in `ui/src/main.js` uses the active board.",
 		"The Chat header names the active board as `project · board` in a `#chat-board` pill before the branch pill; the session seat's `aria-label` and `title` name the active board (`Session idle · <board>`, `Session working · <board>`, `Session replied · <board>`).",

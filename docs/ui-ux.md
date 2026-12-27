@@ -1077,8 +1077,9 @@ the unsaved-edit guard first; on acceptance the session stream resubscribes to
 conversation, status and tree. Panel layout and card tabs stay per project, while Chat drafts
 and file edit buffers are scoped to `(project, board)` so no draft leaks from one board to
 another. Selecting another board closes the old `/ws/session` socket, opens one with both
-`project` and `board`, clears the old transcript/status/cue/files state, ignores stale
-old-socket messages and loads the new board's draft and stream. Chat drafts are keyed exactly
+`project` and `board`, clears the old transcript/status/cue/files state, history, errors and
+live connection/composer state, ignores stale old-socket messages and loads the new board's
+draft and stream. Chat drafts are keyed exactly
 `harness:draft:<project>:<board>`, and a missing project or board reads and writes nothing.
 Every session helper in `ui/src/api.js` and `ui/src/session.js` sends both `project` and `board`,
 including raw file URLs and URL-encoded board ids; every session call site in `ui/src/main.js`

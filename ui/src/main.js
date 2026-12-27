@@ -432,7 +432,6 @@ async function selectBoard({ project, board }) {
   // Restore draft for this project
   const input = $("chat-input");
   if (input) input.value = loadDraft(project, board, localStorage);
-  state.chat.contextChip = null;
   renderChatContextChips();
   renderStrip();
   syncPanelChrome();
@@ -4184,8 +4183,12 @@ function resetChatState() {
   state.chat.folds = new Map();
   state.chat.status = null;
   state.chat.cue = null;
+  state.chat.history = [];
+  state.chat.historyCursor = -1;
+  state.chat.contextChip = null;
   const transcript = $("chat-transcript");
   if (transcript) transcript.innerHTML = "";
+  showChatError("");
   const boardEl = $("chat-board");
   if (boardEl) boardEl.textContent = sessionBoardLabel(state.project, state.board);
   const branchEl = $("chat-branch");
@@ -4200,6 +4203,9 @@ function resetChatState() {
     ctxEl.textContent = "";
     ctxEl.hidden = true;
   }
+  setChatConn(false);
+  updateComposerButtons(false);
+  paintChatControls();
   paintSessionSeat();
 }
 
