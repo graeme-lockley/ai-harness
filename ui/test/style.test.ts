@@ -451,6 +451,7 @@ describe("header", () => {
 
 describe("board picker, freeze controls and banner", () => {
   test("the picker popover layers above the board with token surfaces and status cues", () => {
+    expect(decl("header", "overflow")).toBe("visible");
     expect(decl(".board-popover", "position")).toBe("absolute");
     expect(decl(".board-popover", "background")).toBe("var(--card)");
     expect(decl(".board-popover", "border")).toBe("1px solid var(--hairline)");

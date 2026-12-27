@@ -45,7 +45,8 @@
 @font-face { font-family: "Schibsted Grotesk"; src: url(/font.woff2) format("woff2"); font-weight: 400 700; font-display: swap; }
 * { box-sizing: border-box; }
 body { margin: 0; font: 14px/1.4 "Schibsted Grotesk", system-ui, sans-serif; color: var(--ink); background: var(--canvas); height: 100vh; display: flex; flex-direction: column; }
-header { display: flex; align-items: center; gap: 12px; padding: 8px 16px; background: var(--canvas); color: var(--ink); border-bottom: 1px solid var(--hairline); height: var(--header-h); flex-wrap: nowrap; min-width: 0; overflow: hidden; }
+/* overflow stays visible: the board popover is a header child and an overflow-hidden header clips it away. */
+header { display: flex; align-items: center; gap: 12px; padding: 8px 16px; background: var(--canvas); color: var(--ink); border-bottom: 1px solid var(--hairline); height: var(--header-h); flex-wrap: nowrap; min-width: 0; overflow: visible; }
 header strong { flex-shrink: 0; }
 .board-picker { position: relative; flex: 0 0 auto; }
 header .board-trigger { display: inline-flex; align-items: center; gap: var(--space-2); padding: 4px 6px; flex: 0 0 auto; max-width: none; white-space: nowrap; }

@@ -130,7 +130,8 @@ red danger, and the issue-page drawer.
   stays on one line, and remeasures when the options or the Schibsted Grotesk
   web font change. The popover groups boards by project in serving order and
   closes on Escape or outside pointerdown, restoring focus to the trigger or
-  the toggled row after a repaint.
+  the toggled row after a repaint. The header never clips it (`overflow: visible`):
+  an `overflow: hidden` header swallows the popover, leaving every row unclickable.
 - **Board picker and freeze cues.** The header trigger shows `owner/repo · board` with a
   `● Active` or `⏸ Frozen` status cue and opens a grouped `role="dialog"` popover
   (`boardPopoverHTML`): each project is a labelled group whose rows select the board and
