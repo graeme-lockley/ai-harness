@@ -78,6 +78,17 @@ describe("closedBodyHTML", () => {
     expect(positions.get(B)).toBe("closed");
   });
 
+  test("closed faces pass the current board to family chips", () => {
+    const parent = { id: A, title: "Parent on review", board: "build", column: "build", sub_column: "ready" };
+    const child = { id: B, title: "Closed child", board: "review", column: "closed" };
+    const html = closedBodyHTML({ cards: [card({ parent, children: [child] })], board: "build" });
+    expect(html).toContain(`data-kind="parent"`);
+    expect(html).toContain(`<small>build / ready</small>`);
+    expect(html).toContain(`data-kind="child"`);
+    expect(html).toContain(`<small>review · closed</small>`);
+    expect(html).toContain(`class="card face-compact"`);
+  });
+
   test("defaults positions when omitted so the body renders without options", () => {
     const html = closedBodyHTML({ cards: [card({ id: C, title: "Only" })] });
     expect(html).toContain(`data-id="${C}"`);

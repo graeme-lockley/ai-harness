@@ -10,6 +10,8 @@ import {
   depIndex,
   depMatch,
   esc,
+  familyChipHTML,
+  familyFaceHTML,
   holdingHTML,
   listHTML,
   seatsHTML,
@@ -532,6 +534,69 @@ describe("boardHTML", () => {
     expect(html).not.toContain("stranded");
     expect(html).toContain(`<span class="cwip">0 / ∞</span>`);
     expect(html).not.toContain(`class="cpub"`);
+  });
+});
+
+describe("family chips on faces", () => {
+  const A = "aaaaaaaa-1111-2222-3333-444444444444";
+  const B = "bbbbbbbb-1111-2222-3333-444444444444";
+  const C = "cccccccc-1111-2222-3333-444444444444";
+
+  test("card faces render parent and child chips with positions and no markup when absent", () => {
+    const plain = card({ position: { column: "build", sub_column: "ready" } });
+    expect(cardHTML(plain, "build/ready", ctx())).not.toContain("family");
+    expect(familyFaceHTML(plain, "build")).toBe("");
+
+    const parent = { id: A, title: "Parent card", board: "build", column: "build", sub_column: "ready" };
+    const child = { id: B, title: "Child card", board: "review", column: "review", sub_column: "done" };
+    const html = cardHTML(
+      card({ position: { column: "build", sub_column: "doing" }, parent, children: [child] }),
+      "build/doing",
+      { ...ctx(), board: "build" },
+    );
+    expect(html).toContain(`<div class="family">`);
+    expect(html).toContain(`class="family-chip parent"`);
+    expect(html).toContain(`data-kind="parent"`);
+    expect(html).toContain(`data-id="${A}"`);
+    expect(html).toContain(`<small>build / ready</small>`);
+    expect(html).toContain(`class="family-chip child"`);
+    expect(html).toContain(`data-kind="child"`);
+    expect(html).toContain(`data-id="${B}"`);
+    expect(html).toContain(`data-board="review"`);
+    expect(html).toContain(`<small>review · review / done</small>`);
+    expect(html.indexOf(`data-kind="parent"`)).toBeLessThan(html.indexOf(`data-kind="child"`));
+    expect(html.indexOf(`class="family"`)).toBeLessThan(html.indexOf(`class="cover"`));
+  });
+
+  test("child chips keep API order and show cross-board positions", () => {
+    const first = { id: B, title: "First child", board: "review", column: "build", sub_column: "ready" };
+    const second = { id: A, title: "Second child", board: "build", column: "review" };
+    const html = familyFaceHTML({ id: C, children: [first, second, first] }, "build");
+    expect(html).toContain(`<small>review · build / ready</small>`);
+    expect(html).toContain(`<small>review</small>`);
+    const ids = [...html.matchAll(/data-id="([^"]+)"/g)].map((m) => m[1]);
+    expect(ids).toEqual([B, A, B]);
+  });
+
+  test("family chips escape hostile summaries and carry id and target board", () => {
+    const hostile = {
+      id: `x" onmouseover="boom`,
+      title: `<script>alert(1)</script>`,
+      board: `b" onx="1`,
+      column: `c<&`,
+      sub_column: `s>`,
+    };
+    const html = familyChipHTML(hostile, "build", "parent");
+    expect(html).not.toContain("<script>");
+    expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(html).toContain(`href="#card/x&quot; onmouseover=&quot;boom"`);
+    expect(html).toContain(`data-id="x&quot; onmouseover=&quot;boom"`);
+    expect(html).toContain(`data-board="b&quot; onx=&quot;1"`);
+    expect(html).toContain(`title="Open &lt;script&gt;alert(1)&lt;/script&gt;"`);
+    expect(html).toContain(`<small>b&quot; onx=&quot;1 · c&lt;&amp; / s&gt;</small>`);
+    const bare = familyChipHTML({ id: A, title: "No position", board: "build" }, "build");
+    expect(bare).not.toContain("<small>");
+    expect(bare).toContain(`data-kind="child"`);
   });
 });
 

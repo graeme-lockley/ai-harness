@@ -171,6 +171,32 @@ describe("card faces", () => {
   });
 });
 
+describe("family chips", () => {
+  test("family chips use existing tokens and wrap inside faces and the Family block", () => {
+    expect(decl(".family", "display")).toBe("flex");
+    expect(decl(".family", "flex-wrap")).toBe("wrap");
+    expect(decl(".family", "gap")).toBe("var(--space-1)");
+    expect(decl(".family:empty", "display")).toBe("none");
+    expect(decl(".family-chip", "display")).toBe("inline-flex");
+    expect(decl(".family-chip", "max-width")).toBe("100%");
+    expect(decl(".family-chip", "border")).toBe("1px solid var(--hairline)");
+    expect(decl(".family-chip", "background")).toBe("var(--well)");
+    expect(decl(".family-chip", "color")).toBe("var(--ink)");
+    expect(decl(".family-chip", "border-radius")).toBe("var(--r-ctl)");
+    expect(decl(".family-chip:hover", "border-color")).toBe("var(--pine)");
+    expect(decl(".family-chip:hover", "color")).toBe("var(--pine)");
+    expect(decl(".family-title", "text-overflow")).toBe("ellipsis");
+    expect(decl(".family-chip small", "color")).toBe("var(--muted)");
+    expect(decl(".family-block", "display")).toBe("flex");
+    expect(decl(".family-row", "display")).toBe("flex");
+    expect(decl(".family-role", "color")).toBe("var(--muted)");
+    expect(decl(".family-list", "display")).toBe("flex");
+    expect(decl(".family-list", "flex-wrap")).toBe("wrap");
+    expect(decl(".d-family", "font-size")).toBe("12px");
+    expect(decl(".d-family:empty", "display")).toBe("none");
+  });
+});
+
 describe("covers and ribbons", () => {
   test("an empty cover collapses and a painted cover stays inside the card", () => {
     expect(decl(".cover", "display")).toBe("flex");

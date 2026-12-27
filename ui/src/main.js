@@ -583,7 +583,7 @@ function syncBoardExtent() {
 }
 
 function renderBoard() {
-  $("board-canvas").innerHTML = boardHTML(state.data, { selected: state.activeTab, positions: state.positions });
+  $("board-canvas").innerHTML = boardHTML(state.data, { selected: state.activeTab, positions: state.positions, board: state.board });
   observeBoardLayout();
   syncBoardExtent();
   paintFocus(false);
@@ -1884,6 +1884,7 @@ function renderClosedTab() {
     query: state.closedQuery,
     selected: state.activeTab,
     positions: state.closedPositions,
+    board: state.board,
   });
 }
 

@@ -5,6 +5,7 @@ import { seatModel, truncate as truncateSeat } from "./seats";
 import { actionMark, displayName, fill, gateSummary, wipText } from "./column";
 import { face, factEntries, shortBranch, subOf, truncate } from "./card";
 import { icon } from "./icons";
+import { familyLabel, familyWhere } from "./family";
 
 export const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 export const short = (id) => id.slice(0, 8);
@@ -12,6 +13,28 @@ export const short = (id) => id.slice(0, 8);
 export function where(card) {
   const p = card.position;
   return p.sub_column ? `${p.column} / ${p.sub_column}` : p.column;
+}
+
+// familyChipHTML is the shared clickable chip for face rows and the panel Family block.
+export function familyChipHTML(summary, currentBoard = "", kind = "child") {
+  const id = esc(summary?.id);
+  const board = esc(summary?.board);
+  const label = esc(familyLabel(summary));
+  const position = familyWhere(summary, currentBoard);
+  const small = position ? `<small>${esc(position)}</small>` : "";
+  const slug = esc(kind);
+  return `<a class="family-chip ${slug}" href="#card/${id}" data-id="${id}" data-board="${board}" data-kind="${slug}" title="Open ${label}"><span class="family-title">${label}</span>${small}</a>`;
+}
+
+// familyFaceHTML renders the parent and child chips on a card face in API child order.
+export function familyFaceHTML(card, currentBoard = "") {
+  const parent = card?.parent;
+  const children = Array.isArray(card?.children) ? card.children : [];
+  if (!parent && !children.length) return "";
+  const chips = [];
+  if (parent) chips.push(familyChipHTML(parent, currentBoard, "parent"));
+  for (const child of children) chips.push(familyChipHTML(child, currentBoard, "child"));
+  return `<div class="family">${chips.join("")}</div>`;
 }
 
 const blocksIndex = new WeakMap();
@@ -129,7 +152,7 @@ export function coverHTML({ graph, progress, ribbon } = {}) {
   return parts.join("");
 }
 
-export function cardHTML(c, where, { selected, positions, now = Date.now() } = {}) {
+export function cardHTML(c, where, { selected, positions, now = Date.now(), board = "" } = {}) {
   const prev = positions.get(c.id);
   const moved = prev !== undefined && prev !== where;
   positions.set(c.id, where);
@@ -181,9 +204,10 @@ export function cardHTML(c, where, { selected, positions, now = Date.now() } = {
     meta = joinBits(bits);
   }
   const metaHTML = meta ? `<div class="m">${meta}</div>` : "";
+  const family = familyFaceHTML(c, board);
   const cover = sub === "doing" ? `<div class="cover" data-id="${esc(c.id)}"></div>` : "";
   const prio = c.priority === "high" ? '<span class="prio" aria-label="high"></span>' : "";
-  return `<div class="${cls.join(" ")}" data-id="${c.id}" tabindex="0"><div class="t">${prio}${esc(c.title)}</div>${metaHTML}${cover}</div>`;
+  return `<div class="${cls.join(" ")}" data-id="${c.id}" tabindex="0"><div class="t">${prio}${esc(c.title)}</div>${metaHTML}${family}${cover}</div>`;
 }
 
 // The per-state icon table. The header stepper carries the icons and counts; the body shows

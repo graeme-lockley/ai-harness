@@ -26,11 +26,11 @@ export function closedShellHTML() {
     `<div class="closed-body"></div>`;
 }
 
-export function closedBodyHTML({ cards = [], query = "", selected = null, positions = new Map(), now } = {}) {
+export function closedBodyHTML({ cards = [], query = "", selected = null, positions = new Map(), now, board = "" } = {}) {
   const rows = closedRows(cards, query);
   if (!rows.length) {
     const sentence = cards.length ? "No matches" : "No closed cards";
     return `<div class="empty">${sentence}</div>`;
   }
-  return rows.map((c) => cardHTML(c, "closed", { selected, positions, now })).join("");
+  return rows.map((c) => cardHTML(c, "closed", { selected, positions, now, board })).join("");
 }
