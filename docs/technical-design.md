@@ -233,7 +233,7 @@ not because we plan to swap foundations later.
 | **Run-record reap** | First agent run that must survive a server crash (command and agent runs are otherwise settled in **Run records** and **Agent runs**) |
 | **Predicate expression language** | First board that needs non-default `next.when` |
 | **Agent vs coordinator forge credentials** | First dual-cred push/land need |
-| **Board session** | File API slices over the project's session workspace clone (`workspaces/<owner>/<repo>/session`); per-board clone and board-scoped file paths are deferred. The board session resource and its wire paths are settled under **Session**; the runner side under **Runner protocol** and **Session runs**; Conceptual and [ADR-0009](adr/0009-project-sessions.md) bind the behaviour. |
+| **Board session** | File API slices over that board's session workspace: tree / read / stale write / git status and diff, all through the `Resolve` helper. The board session resource and its wire paths are settled under **Session**; the runner side under **Runner protocol** and **Session runs**; Conceptual and [ADR-0009](adr/0009-project-sessions.md) bind the behaviour. |
 
 Do not block module init or `/health` on freshen, predicates, forge split, or sessions.
 

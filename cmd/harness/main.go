@@ -72,16 +72,17 @@ stdout, 2 when it cannot check; rebase rebases onto origin/main and pushes the b
 lease; --branch defaults to facts.branch from $HARNESS_FACTS, else the current branch, and main
 is refused)`,
 	"project": "Usage: harness project add <github-url> [--addr host:port]",
-	"session": `Usage: harness session --project owner/repo [-f] [--addr host:port]
-       harness session send --project owner/repo [--steer|--follow-up] -- <text>
-       harness session abort|new|compact --project owner/repo
-       harness session reset --project owner/repo [--branch <name>]
-       harness session model <name> --project owner/repo
+	"session": `Usage: harness session --project owner/repo --board <id> [-f] [--addr host:port]
+       harness session send --project owner/repo --board <id> [--steer|--follow-up] -- <text>
+       harness session abort|new|compact --project owner/repo --board <id>
+       harness session reset --project owner/repo --board <id> [--branch <name>]
+       harness session model <name> --project owner/repo --board <id>
        harness session cat|ls|diff [--project owner/repo] [path] [--addr host:port]
 (status prints the session; -f follows the session stream and prints transcript text until
 Ctrl-C. send joins the text after -- with spaces. cat needs a path; ls lists a directory and
 diff shows changes against HEAD; an omitted path is the session root or the whole tree. Without
---project cat/ls/diff resolve the single served project)`,
+--project cat/ls/diff resolve the single served project. Session commands default --project and
+--board to HARNESS_PROJECT and HARNESS_BOARD and need both outside a session)`,
 	"status": `Usage: harness status [--project owner/repo] [--board <id>] [--json | --watch] [--addr host:port]
 (--watch needs --project and --board: it redraws the board on every change, reconnecting when the
 stream closes, until Ctrl-C)`,
@@ -107,7 +108,7 @@ var commandFlags = map[string]map[string]bool{
 	"reorder":       {"--top": false, "--up": false, "--down": false},
 	"move":          {"--column": true},
 	"restart":       {"--to-action": false, "--fact": true},
-	"session":       {"--project": true, "-f": false, "--follow": false, "--steer": false, "--follow-up": false, "--branch": true},
+	"session":       {"--project": true, "--board": true, "-f": false, "--follow": false, "--steer": false, "--follow-up": false, "--branch": true},
 }
 
 func main() {
@@ -190,6 +191,12 @@ func run(
 	if _, ok := commandFlags[key]["--project"]; ok && flags["--project"] == "" && flags["--all"] == "" {
 		if v := getenv("HARNESS_PROJECT"); v != "" {
 			flags["--project"] = v
+		}
+	}
+	explicitBoard := flags["--board"]
+	if _, ok := commandFlags[key]["--board"]; ok && flags["--board"] == "" {
+		if v := getenv("HARNESS_BOARD"); v != "" {
+			flags["--board"] = v
 		}
 	}
 	jsonOut := flags["--json"] != ""
@@ -326,12 +333,12 @@ func run(
 		}
 		err = cmdRuns(stdout, newClient(client, addr), pos[0])
 	case "session":
-		project := flags["--project"]
+		project, board := flags["--project"], flags["--board"]
 		c := newClient(client, addr)
 		fileSub := len(pos) > 0 && (pos[0] == "cat" || pos[0] == "ls" || pos[0] == "diff")
 		switch {
 		case fileSub:
-			if len(pos) > 2 || (pos[0] == "cat" && len(pos) != 2) {
+			if len(pos) > 2 || (pos[0] == "cat" && len(pos) != 2) || explicitBoard != "" {
 				fmt.Fprintln(stderr, commandUsage[cmd])
 				return 2
 			}
@@ -340,16 +347,16 @@ func run(
 				path = pos[1]
 			}
 			err = cmdSession(stdout, stderr, c, project, pos[0], path)
-		case project == "":
+		case project == "" || board == "":
 			fmt.Fprintln(stderr, commandUsage[cmd])
 			return 2
 		case len(pos) == 0 && onlySessionFlags(flags, "-f", "--follow"):
 			if flags["-f"] != "" || flags["--follow"] != "" {
 				ctx, stop := watchContext()
 				defer stop()
-				err = cmdSessionFollow(ctx, stdout, addr, project)
+				err = cmdSessionFollow(ctx, stdout, addr, project, board)
 			} else {
-				err = cmdSessionStatus(stdout, c, project)
+				err = cmdSessionStatus(stdout, c, project, board)
 			}
 		case len(pos) == 1 && pos[0] == "send" && flags["--"] != "" &&
 			flags["--steer"] != "" && flags["--follow-up"] != "":
@@ -364,17 +371,17 @@ func run(
 			if flags["--follow-up"] != "" {
 				mode = "follow_up"
 			}
-			err = cmdSessionSend(c, project, flags["--"], mode)
+			err = cmdSessionSend(c, project, board, flags["--"], mode)
 		case len(pos) == 1 && pos[0] == "abort" && onlySessionFlags(flags):
-			err = cmdSessionAbort(c, project)
+			err = cmdSessionAbort(c, project, board)
 		case len(pos) == 1 && pos[0] == "new" && onlySessionFlags(flags):
-			err = cmdSessionNew(c, project)
+			err = cmdSessionNew(c, project, board)
 		case len(pos) == 1 && pos[0] == "compact" && onlySessionFlags(flags):
-			err = cmdSessionCompact(c, project)
+			err = cmdSessionCompact(c, project, board)
 		case len(pos) == 1 && pos[0] == "reset" && onlySessionFlags(flags, "--branch"):
-			err = cmdSessionReset(c, project, flags["--branch"])
+			err = cmdSessionReset(c, project, board, flags["--branch"])
 		case len(pos) == 2 && pos[0] == "model" && strings.TrimSpace(pos[1]) != "" && onlySessionFlags(flags):
-			err = cmdSessionModel(stdout, c, project, pos[1])
+			err = cmdSessionModel(stdout, c, project, board, pos[1])
 		default:
 			fmt.Fprintln(stderr, commandUsage[cmd])
 			return 2
@@ -436,17 +443,18 @@ Commands:
   logs <slot|card> [-f] [--card]               print a run log (-f follows the run until it ends)
   logs --run <id> [-f]                         print or follow one run's log by id
   runs <card>                                  list a card's runs, newest first
-  session --project <owner/repo> [-f]          session status (-f follows the stream)
-  session send --project <owner/repo> [--steer|--follow-up] -- <text>
-                                               send a message to the project session
-  session abort|new|compact --project ...      stop the turn, discard the conversation, compact
-  session reset --project ... [--branch <name>]  fetch, discard the tree, checkout origin/<branch>
-  session model <name> --project ...           switch the session model
+  session --project <owner/repo> --board <id> [-f]  session status (-f follows the stream)
+  session send --project ... --board <id> [--steer|--follow-up] -- <text>
+                                               send a message to the board session
+  session abort|new|compact --project ... --board <id>  stop the turn, discard the conversation, compact
+  session reset --project ... --board <id> [--branch <name>]  fetch, discard the tree, checkout origin/<branch>
+  session model <name> --project ... --board <id>  switch the session model
   session cat|ls|diff [--project p] [path]     read the session workspace (cat needs a path)
 
 Environment:
   HARNESS_ADDR          default server address (default %s)
   HARNESS_PROJECT       default --project (set by the harness in a project session)
+  HARNESS_BOARD         default --board (set by the harness in a board session)
   HARNESS_REQUIREMENTS  the card requirements card check reads (set by the harness in a command step)
   HARNESS_CARD          the card file card check reads without --file (set by the harness)
   HARNESS_FACTS         the card's facts JSON, for facts.branch in branch check and branch rebase

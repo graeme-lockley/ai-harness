@@ -15,11 +15,11 @@ import (
 	"github.com/graeme-lockley/ai-harness/api"
 )
 
-// onlySessionFlags reports whether flags holds nothing besides --addr, --project and the
-// allowed session flags.
+// onlySessionFlags reports whether flags holds nothing besides --addr, --project, --board
+// and the allowed session flags.
 func onlySessionFlags(flags map[string]string, allowed ...string) bool {
 	for k := range flags {
-		if k == "--addr" || k == "--project" {
+		if k == "--addr" || k == "--project" || k == "--board" {
 			continue
 		}
 		ok := false
@@ -36,8 +36,8 @@ func onlySessionFlags(flags map[string]string, allowed ...string) bool {
 	return true
 }
 
-func cmdSessionStatus(stdout io.Writer, c *api.ClientWithResponses, project string) error {
-	resp, err := c.GetSessionWithResponse(context.Background(), &api.GetSessionParams{Project: project})
+func cmdSessionStatus(stdout io.Writer, c *api.ClientWithResponses, project, board string) error {
+	resp, err := c.GetSessionWithResponse(context.Background(), &api.GetSessionParams{Project: project, Board: board})
 	if err != nil {
 		return fmt.Errorf("GET /session: %w", err)
 	}
@@ -51,9 +51,9 @@ func cmdSessionStatus(stdout io.Writer, c *api.ClientWithResponses, project stri
 	return err
 }
 
-func cmdSessionSend(c *api.ClientWithResponses, project, text, mode string) error {
+func cmdSessionSend(c *api.ClientWithResponses, project, board, text, mode string) error {
 	body := api.SessionMessageRequest{Text: text, Mode: api.SessionMessageRequestMode(mode)}
-	resp, err := c.SendSessionMessageWithResponse(context.Background(), &api.SendSessionMessageParams{Project: project}, body)
+	resp, err := c.SendSessionMessageWithResponse(context.Background(), &api.SendSessionMessageParams{Project: project, Board: board}, body)
 	if err != nil {
 		return fmt.Errorf("POST /session/messages: %w", err)
 	}
@@ -63,8 +63,8 @@ func cmdSessionSend(c *api.ClientWithResponses, project, text, mode string) erro
 	return nil
 }
 
-func cmdSessionAbort(c *api.ClientWithResponses, project string) error {
-	resp, err := c.AbortSessionWithResponse(context.Background(), &api.AbortSessionParams{Project: project})
+func cmdSessionAbort(c *api.ClientWithResponses, project, board string) error {
+	resp, err := c.AbortSessionWithResponse(context.Background(), &api.AbortSessionParams{Project: project, Board: board})
 	if err != nil {
 		return fmt.Errorf("POST /session/abort: %w", err)
 	}
@@ -74,8 +74,8 @@ func cmdSessionAbort(c *api.ClientWithResponses, project string) error {
 	return nil
 }
 
-func cmdSessionNew(c *api.ClientWithResponses, project string) error {
-	resp, err := c.NewSessionWithResponse(context.Background(), &api.NewSessionParams{Project: project})
+func cmdSessionNew(c *api.ClientWithResponses, project, board string) error {
+	resp, err := c.NewSessionWithResponse(context.Background(), &api.NewSessionParams{Project: project, Board: board})
 	if err != nil {
 		return fmt.Errorf("POST /session/new: %w", err)
 	}
@@ -85,8 +85,8 @@ func cmdSessionNew(c *api.ClientWithResponses, project string) error {
 	return nil
 }
 
-func cmdSessionReset(c *api.ClientWithResponses, project, branch string) error {
-	resp, err := c.ResetSessionWithResponse(context.Background(), &api.ResetSessionParams{Project: project}, api.SessionResetRequest{Branch: branch})
+func cmdSessionReset(c *api.ClientWithResponses, project, board, branch string) error {
+	resp, err := c.ResetSessionWithResponse(context.Background(), &api.ResetSessionParams{Project: project, Board: board}, api.SessionResetRequest{Branch: branch})
 	if err != nil {
 		return fmt.Errorf("POST /session/reset: %w", err)
 	}
@@ -96,8 +96,8 @@ func cmdSessionReset(c *api.ClientWithResponses, project, branch string) error {
 	return nil
 }
 
-func cmdSessionCompact(c *api.ClientWithResponses, project string) error {
-	resp, err := c.CompactSessionWithResponse(context.Background(), &api.CompactSessionParams{Project: project})
+func cmdSessionCompact(c *api.ClientWithResponses, project, board string) error {
+	resp, err := c.CompactSessionWithResponse(context.Background(), &api.CompactSessionParams{Project: project, Board: board})
 	if err != nil {
 		return fmt.Errorf("POST /session/compact: %w", err)
 	}
@@ -107,8 +107,8 @@ func cmdSessionCompact(c *api.ClientWithResponses, project string) error {
 	return nil
 }
 
-func cmdSessionModel(stdout io.Writer, c *api.ClientWithResponses, project, model string) error {
-	resp, err := c.SetSessionModelWithResponse(context.Background(), &api.SetSessionModelParams{Project: project}, api.SessionModelRequest{Model: model})
+func cmdSessionModel(stdout io.Writer, c *api.ClientWithResponses, project, board, model string) error {
+	resp, err := c.SetSessionModelWithResponse(context.Background(), &api.SetSessionModelParams{Project: project, Board: board}, api.SessionModelRequest{Model: model})
 	if err != nil {
 		return fmt.Errorf("PUT /session/model: %w", err)
 	}
@@ -156,8 +156,8 @@ func renderSessionStatus(s api.ProjectSessionStatus) string {
 
 // cmdSessionFollow prints a project session's transcript text as entries stream in, until ctx
 // ends or the stream closes.
-func cmdSessionFollow(ctx context.Context, stdout io.Writer, addr, project string) error {
-	q := url.Values{"project": {project}}
+func cmdSessionFollow(ctx context.Context, stdout io.Writer, addr, project, board string) error {
+	q := url.Values{"project": {project}, "board": {board}}
 	conn, resp, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(baseURL(addr), "http")+"/ws/session?"+q.Encode(), nil)
 	if resp != nil && resp.StatusCode != http.StatusSwitchingProtocols {
 		body, _ := io.ReadAll(resp.Body)
