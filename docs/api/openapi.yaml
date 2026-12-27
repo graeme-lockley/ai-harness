@@ -9,7 +9,7 @@ info:
     The server listens on loopback and only answers a loopback `Host` (or its
     listen address) and an allowed `Origin`; any other request is refused with
     403 and error code `forbidden_origin`.
-  version: 0.1.0
+  version: 0.2.0
 
 servers:
   - url: http://127.0.0.1:8741
@@ -1586,16 +1586,12 @@ paths:
       operationId: getSessionTree
       summary: List one directory of the session workspace
       description: |
-        One directory level of the session workspace of the served project named by `project`
-        (`owner/repo`). `path` is relative to the clone root and defaults to the root. `.git` is
-        never listed. Entries are sorted directories first, then by name.
+        One directory level of the session workspace of the served board named by `project`
+        (`owner/repo`) and `board`. `path` is relative to the clone root and defaults to the root.
+        `.git` is never listed. Entries are sorted directories first, then by name.
       parameters:
-        - name: project
-          in: query
-          required: true
-          description: The served project (`owner/repo`)
-          schema:
-            type: string
+        - $ref: "#/components/parameters/SessionProjectParam"
+        - $ref: "#/components/parameters/SessionBoardParam"
         - name: path
           in: query
           x-go-type-skip-optional-pointer: false
@@ -1616,13 +1612,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/SessionTree"
         "400":
-          description: "`invalid_request` — missing project"
+          description: "`invalid_request` — project or board is missing or blank"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
         "404":
-          description: "`unknown_project` (project not served) or `not_found` (path absent, or not a directory)"
+          description: "`unknown_project` or `unknown_board` (project or board not served), or `not_found` (path absent, or not a directory)"
           content:
             application/json:
               schema:
@@ -1646,7 +1642,8 @@ paths:
       operationId: getSessionFile
       summary: Read a file from the session workspace
       description: |
-        Reads one file of the session workspace (`path` relative to the clone root, required).
+        Reads one file of the session workspace of the served board named by `project` and
+        `board` (`path` relative to the clone root, required).
         The JSON form reports the file's size, the lowercase hex SHA-256 of its bytes as
         `version`, whether a NUL byte appears in the first 8 KiB (`binary`), whether the content
         is capped (`truncated`) and at most 1 MiB of UTF-8 text (`content`, empty when binary).
@@ -1655,12 +1652,8 @@ paths:
         sniffed content type, `X-Content-Type-Options: nosniff`, HTML and SVG forced to
         `text/plain`, and `Content-Disposition: inline` for images and PDFs.
       parameters:
-        - name: project
-          in: query
-          required: true
-          description: The served project (`owner/repo`)
-          schema:
-            type: string
+        - $ref: "#/components/parameters/SessionProjectParam"
+        - $ref: "#/components/parameters/SessionBoardParam"
         - name: path
           in: query
           required: true
@@ -1691,13 +1684,13 @@ paths:
                 type: string
                 format: binary
         "400":
-          description: "`invalid_request` — missing project or path"
+          description: "`invalid_request` — project, board or path is missing or blank"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
         "404":
-          description: "`unknown_project` (project not served) or `not_found` (path absent, or a directory)"
+          description: "`unknown_project` or `unknown_board` (project or board not served), or `not_found` (path absent, or a directory)"
           content:
             application/json:
               schema:
@@ -1719,19 +1712,16 @@ paths:
       operationId: putSessionFile
       summary: Write a file in the session workspace
       description: |
-        Writes `content` atomically (a temp file in the same directory renamed into place, keeping
-        the existing mode) and returns the new SHA-256 `version`. Parent directories are created.
+        Writes `content` to the session workspace of the served board named by `project` and
+        `board` atomically (a temp file in the same directory renamed into place, keeping the
+        existing mode) and returns the new SHA-256 `version`. Parent directories are created.
         `base_version: ""` means create and is refused with `file_exists` when the file already
         exists; otherwise `base_version` must match the current file's version, else `stale_file`
         with the current `version` in `error.details.version`. Writing through a symlink or into
         `.git` is refused with `forbidden_path`.
       parameters:
-        - name: project
-          in: query
-          required: true
-          description: The served project (`owner/repo`)
-          schema:
-            type: string
+        - $ref: "#/components/parameters/SessionProjectParam"
+        - $ref: "#/components/parameters/SessionBoardParam"
         - name: path
           in: query
           required: true
@@ -1758,13 +1748,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/SessionFileWriteResult"
         "400":
-          description: "`invalid_request` — missing project or path, or a malformed body"
+          description: "`invalid_request` — project, board or path is missing or blank, or a malformed body"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
         "404":
-          description: "`unknown_project` (project not served) or `not_found` (path is a directory)"
+          description: "`unknown_project` or `unknown_board` (project or board not served), or `not_found` (path is a directory)"
           content:
             application/json:
               schema:
@@ -1792,15 +1782,11 @@ paths:
     get:
       tags: [session]
       operationId: getSessionStatus
-      summary: Dirty set of the session workspace
-      description: The porcelain status entries of the session workspace's working tree against HEAD.
+      summary: Dirty set of one board's session workspace
+      description: The porcelain status entries of the served board's session working tree against HEAD.
       parameters:
-        - name: project
-          in: query
-          required: true
-          description: The served project (`owner/repo`)
-          schema:
-            type: string
+        - $ref: "#/components/parameters/SessionProjectParam"
+        - $ref: "#/components/parameters/SessionBoardParam"
       responses:
         "403":
           $ref: "#/components/responses/Forbidden"
@@ -1811,13 +1797,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/SessionStatus"
         "400":
-          description: "`invalid_request` — missing project"
+          description: "`invalid_request` — project or board is missing or blank"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
         "404":
-          description: "`unknown_project` — project not served"
+          description: "`unknown_project` or `unknown_board` — project or board not served"
           content:
             application/json:
               schema:
@@ -1841,16 +1827,12 @@ paths:
       operationId: getSessionDiff
       summary: Unified diff of the session workspace against HEAD
       description: |
-        Unified diff of the working tree against `HEAD` for one `path`, or for the whole tree
-        when `path` is absent. An untracked file diffs against empty. Output is capped at 1 MiB
-        and `truncated` is true when the cap cut it.
+        Unified diff of the served board's working tree against `HEAD` for one `path`, or for
+        the whole tree when `path` is absent. An untracked file diffs against empty. Output is
+        capped at 1 MiB and `truncated` is true when the cap cut it.
       parameters:
-        - name: project
-          in: query
-          required: true
-          description: The served project (`owner/repo`)
-          schema:
-            type: string
+        - $ref: "#/components/parameters/SessionProjectParam"
+        - $ref: "#/components/parameters/SessionBoardParam"
         - name: path
           in: query
           x-go-type-skip-optional-pointer: false
@@ -1871,13 +1853,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/SessionDiff"
         "400":
-          description: "`invalid_request` — missing project"
+          description: "`invalid_request` — project or board is missing or blank"
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
         "404":
-          description: "`unknown_project` (project not served) or `not_found` (path absent)"
+          description: "`unknown_project` or `unknown_board` (project or board not served), or `not_found` (path absent)"
           content:
             application/json:
               schema:
@@ -3938,11 +3920,14 @@ components:
 
     ProjectSessionStatus:
       type: object
-      required: [project, live, busy, model, branch, commit, ahead, behind, dirty, files]
+      required: [project, board, live, busy, model, branch, commit, ahead, behind, dirty, files]
       properties:
         project:
           type: string
           description: Project name, owner/repo
+        board:
+          type: string
+          description: Board id served by the project
         live:
           type: boolean
           description: Whether Pi is running for this session

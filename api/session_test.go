@@ -12,7 +12,7 @@ import (
 func TestSessionStatusJSONRoundTrip(t *testing.T) {
 	ctx := &api.SessionContext{Tokens: 1200, Limit: 200000, Percent: 0.6}
 	in := api.ProjectSessionStatus{
-		Project: "acme/tools", Live: true, Busy: true, Model: "reasoning",
+		Project: "acme/tools", Board: "build", Live: true, Busy: true, Model: "reasoning",
 		Branch: "main", Commit: "abc123", Ahead: 1, Behind: 2, Dirty: 1,
 		Files:   []api.ProjectSessionFile{{Path: "a.go", Xy: ".M"}, {Path: "b.go", Xy: "R.", RenamedFrom: "old.go"}},
 		Context: ctx, StartedAt: "2026-01-01T00:00:00Z", LastActivity: "2026-01-01T00:01:00Z",
@@ -25,7 +25,7 @@ func TestSessionStatusJSONRoundTrip(t *testing.T) {
 	if err := json.Unmarshal(b, &out); err != nil {
 		t.Fatal(err)
 	}
-	if out.Project != in.Project || !out.Live || !out.Busy || out.Model != "reasoning" ||
+	if out.Project != in.Project || out.Board != "build" || !out.Live || !out.Busy || out.Model != "reasoning" ||
 		out.Branch != "main" || out.Commit != "abc123" || out.Ahead != 1 || out.Behind != 2 || out.Dirty != 1 {
 		t.Fatalf("round-trip mismatch: %s", b)
 	}
@@ -41,7 +41,7 @@ func TestSessionStatusJSONRoundTrip(t *testing.T) {
 }
 
 func TestSessionStatusOmitsAbsentContextAndTimes(t *testing.T) {
-	b, err := json.Marshal(api.ProjectSessionStatus{Project: "acme/tools", Files: []api.ProjectSessionFile{}})
+	b, err := json.Marshal(api.ProjectSessionStatus{Project: "acme/tools", Board: "build", Files: []api.ProjectSessionFile{}})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -21,7 +21,7 @@ func TestSessionCat(t *testing.T) {
 	if code != 0 || out != "hello\n" || errOut != "" {
 		t.Fatalf("cat = %d %q %q", code, out, errOut)
 	}
-	if len(*got) != 1 || (*got)[0] != "GET /session/file?project=acme%2Ftools&path=dir%2Fa.txt" {
+	if len(*got) != 1 || (*got)[0] != "GET /session/file?project=acme%2Ftools&board=&path=dir%2Fa.txt" {
 		t.Fatalf("requests %v", *got)
 	}
 
@@ -129,7 +129,7 @@ func TestSessionLs(t *testing.T) {
 	if code != 0 || out != want || errOut != "" {
 		t.Fatalf("ls = %d %q %q\nwant %q", code, out, errOut, want)
 	}
-	if len(*got) != 1 || (*got)[0] != "GET /session/tree?project=p" {
+	if len(*got) != 1 || (*got)[0] != "GET /session/tree?project=p&board=" {
 		t.Fatalf("requests %v", *got)
 	}
 
@@ -138,7 +138,7 @@ func TestSessionLs(t *testing.T) {
 	if code != 0 || out != "KIND  PATH  SIZE  GIT  IGNORED\n" {
 		t.Fatalf("empty ls = %d %q", code, out)
 	}
-	if len(*got) != 1 || (*got)[0] != "GET /session/tree?project=acme%2Ftools&path=src%2Fgen" {
+	if len(*got) != 1 || (*got)[0] != "GET /session/tree?project=acme%2Ftools&board=&path=src%2Fgen" {
 		t.Fatalf("requests %v", *got)
 	}
 }
@@ -168,7 +168,7 @@ func TestSessionDiff(t *testing.T) {
 	if code != 0 || out != "diff --git a/a b/a\n" || errOut != "" {
 		t.Fatalf("diff = %d %q %q", code, out, errOut)
 	}
-	if len(*got) != 1 || (*got)[0] != "GET /session/diff?project=acme%2Ftools" {
+	if len(*got) != 1 || (*got)[0] != "GET /session/diff?project=acme%2Ftools&board=" {
 		t.Fatalf("requests %v", *got)
 	}
 
@@ -177,7 +177,7 @@ func TestSessionDiff(t *testing.T) {
 	if code != 0 || out != "abc" || errOut != "(truncated at 3 bytes)\n" {
 		t.Fatalf("truncated diff = %d %q %q", code, out, errOut)
 	}
-	if len(*got) != 1 || (*got)[0] != "GET /session/diff?project=p&path=dir%2Fa.txt" {
+	if len(*got) != 1 || (*got)[0] != "GET /session/diff?project=p&board=&path=dir%2Fa.txt" {
 		t.Fatalf("requests %v", *got)
 	}
 }

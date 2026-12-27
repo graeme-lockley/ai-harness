@@ -1633,6 +1633,9 @@ type ProjectSessionStatus struct {
 	// Behind Commits behind the branch's upstream
 	Behind int `json:"behind"`
 
+	// Board Board id served by the project
+	Board string `json:"board"`
+
 	// Branch The session workspace's checked-out branch, or empty when detached or never cloned
 	Branch string `json:"branch"`
 
@@ -2274,8 +2277,11 @@ type CompactSessionParams struct {
 
 // GetSessionDiffParams defines parameters for GetSessionDiff.
 type GetSessionDiffParams struct {
-	// Project The served project (`owner/repo`)
-	Project string `form:"project" json:"project"`
+	// Project Project name, owner/repo
+	Project SessionProjectParam `form:"project" json:"project"`
+
+	// Board Board id served by the project
+	Board SessionBoardParam `form:"board" json:"board"`
 
 	// Path Path relative to the session clone root; empty means the whole tree
 	Path *string `form:"path,omitempty" json:"path,omitempty"`
@@ -2283,8 +2289,11 @@ type GetSessionDiffParams struct {
 
 // GetSessionFileParams defines parameters for GetSessionFile.
 type GetSessionFileParams struct {
-	// Project The served project (`owner/repo`)
-	Project string `form:"project" json:"project"`
+	// Project Project name, owner/repo
+	Project SessionProjectParam `form:"project" json:"project"`
+
+	// Board Board id served by the project
+	Board SessionBoardParam `form:"board" json:"board"`
 
 	// Path File path relative to the session clone root
 	Path string `form:"path" json:"path"`
@@ -2295,8 +2304,11 @@ type GetSessionFileParams struct {
 
 // PutSessionFileParams defines parameters for PutSessionFile.
 type PutSessionFileParams struct {
-	// Project The served project (`owner/repo`)
-	Project string `form:"project" json:"project"`
+	// Project Project name, owner/repo
+	Project SessionProjectParam `form:"project" json:"project"`
+
+	// Board Board id served by the project
+	Board SessionBoardParam `form:"board" json:"board"`
 
 	// Path File path relative to the session clone root
 	Path string `form:"path" json:"path"`
@@ -2340,14 +2352,20 @@ type ResetSessionParams struct {
 
 // GetSessionStatusParams defines parameters for GetSessionStatus.
 type GetSessionStatusParams struct {
-	// Project The served project (`owner/repo`)
-	Project string `form:"project" json:"project"`
+	// Project Project name, owner/repo
+	Project SessionProjectParam `form:"project" json:"project"`
+
+	// Board Board id served by the project
+	Board SessionBoardParam `form:"board" json:"board"`
 }
 
 // GetSessionTreeParams defines parameters for GetSessionTree.
 type GetSessionTreeParams struct {
-	// Project The served project (`owner/repo`)
-	Project string `form:"project" json:"project"`
+	// Project Project name, owner/repo
+	Project SessionProjectParam `form:"project" json:"project"`
+
+	// Board Board id served by the project
+	Board SessionBoardParam `form:"board" json:"board"`
 
 	// Path Directory path relative to the session clone root; empty means the root
 	Path *string `form:"path,omitempty" json:"path,omitempty"`
@@ -3059,16 +3077,17 @@ type ClientInterface interface {
 
 	// GetSessionDiff Unified diff of the session workspace against HEAD
 	//
-	// Unified diff of the working tree against `HEAD` for one `path`, or for the whole tree
-	// when `path` is absent. An untracked file diffs against empty. Output is capped at 1 MiB
-	// and `truncated` is true when the cap cut it.
+	// Unified diff of the served board's working tree against `HEAD` for one `path`, or for
+	// the whole tree when `path` is absent. An untracked file diffs against empty. Output is
+	// capped at 1 MiB and `truncated` is true when the cap cut it.
 	//
 	// Corresponds with GET /session/diff (the `GetSessionDiff` operationId).
 	GetSessionDiff(ctx context.Context, params *GetSessionDiffParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetSessionFile Read a file from the session workspace
 	//
-	// Reads one file of the session workspace (`path` relative to the clone root, required).
+	// Reads one file of the session workspace of the served board named by `project` and
+	// `board` (`path` relative to the clone root, required).
 	// The JSON form reports the file's size, the lowercase hex SHA-256 of its bytes as
 	// `version`, whether a NUL byte appears in the first 8 KiB (`binary`), whether the content
 	// is capped (`truncated`) and at most 1 MiB of UTF-8 text (`content`, empty when binary).
@@ -3082,8 +3101,9 @@ type ClientInterface interface {
 
 	// PutSessionFileWithBody Write a file in the session workspace
 	//
-	// Writes `content` atomically (a temp file in the same directory renamed into place, keeping
-	// the existing mode) and returns the new SHA-256 `version`. Parent directories are created.
+	// Writes `content` to the session workspace of the served board named by `project` and
+	// `board` atomically (a temp file in the same directory renamed into place, keeping the
+	// existing mode) and returns the new SHA-256 `version`. Parent directories are created.
 	// `base_version: ""` means create and is refused with `file_exists` when the file already
 	// exists; otherwise `base_version` must match the current file's version, else `stale_file`
 	// with the current `version` in `error.details.version`. Writing through a symlink or into
@@ -3096,8 +3116,9 @@ type ClientInterface interface {
 
 	// PutSessionFile Write a file in the session workspace
 	//
-	// Writes `content` atomically (a temp file in the same directory renamed into place, keeping
-	// the existing mode) and returns the new SHA-256 `version`. Parent directories are created.
+	// Writes `content` to the session workspace of the served board named by `project` and
+	// `board` atomically (a temp file in the same directory renamed into place, keeping the
+	// existing mode) and returns the new SHA-256 `version`. Parent directories are created.
 	// `base_version: ""` means create and is refused with `file_exists` when the file already
 	// exists; otherwise `base_version` must match the current file's version, else `stale_file`
 	// with the current `version` in `error.details.version`. Writing through a symlink or into
@@ -3190,18 +3211,18 @@ type ClientInterface interface {
 	// Corresponds with POST /session/reset (the `ResetSession` operationId).
 	ResetSession(ctx context.Context, params *ResetSessionParams, body ResetSessionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// GetSessionStatus Dirty set of the session workspace
+	// GetSessionStatus Dirty set of one board's session workspace
 	//
-	// The porcelain status entries of the session workspace's working tree against HEAD.
+	// The porcelain status entries of the served board's session working tree against HEAD.
 	//
 	// Corresponds with GET /session/status (the `GetSessionStatus` operationId).
 	GetSessionStatus(ctx context.Context, params *GetSessionStatusParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetSessionTree List one directory of the session workspace
 	//
-	// One directory level of the session workspace of the served project named by `project`
-	// (`owner/repo`). `path` is relative to the clone root and defaults to the root. `.git` is
-	// never listed. Entries are sorted directories first, then by name.
+	// One directory level of the session workspace of the served board named by `project`
+	// (`owner/repo`) and `board`. `path` is relative to the clone root and defaults to the root.
+	// `.git` is never listed. Entries are sorted directories first, then by name.
 	//
 	// Corresponds with GET /session/tree (the `GetSessionTree` operationId).
 	GetSessionTree(ctx context.Context, params *GetSessionTreeParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -4231,9 +4252,9 @@ func (c *Client) CompactSession(ctx context.Context, params *CompactSessionParam
 
 // GetSessionDiff Unified diff of the session workspace against HEAD
 //
-// Unified diff of the working tree against `HEAD` for one `path`, or for the whole tree
-// when `path` is absent. An untracked file diffs against empty. Output is capped at 1 MiB
-// and `truncated` is true when the cap cut it.
+// Unified diff of the served board's working tree against `HEAD` for one `path`, or for
+// the whole tree when `path` is absent. An untracked file diffs against empty. Output is
+// capped at 1 MiB and `truncated` is true when the cap cut it.
 //
 // Corresponds with GET /session/diff (the `GetSessionDiff` operationId).
 func (c *Client) GetSessionDiff(ctx context.Context, params *GetSessionDiffParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -4250,7 +4271,8 @@ func (c *Client) GetSessionDiff(ctx context.Context, params *GetSessionDiffParam
 
 // GetSessionFile Read a file from the session workspace
 //
-// Reads one file of the session workspace (`path` relative to the clone root, required).
+// Reads one file of the session workspace of the served board named by `project` and
+// `board` (`path` relative to the clone root, required).
 // The JSON form reports the file's size, the lowercase hex SHA-256 of its bytes as
 // `version`, whether a NUL byte appears in the first 8 KiB (`binary`), whether the content
 // is capped (`truncated`) and at most 1 MiB of UTF-8 text (`content`, empty when binary).
@@ -4274,8 +4296,9 @@ func (c *Client) GetSessionFile(ctx context.Context, params *GetSessionFileParam
 
 // PutSessionFileWithBody Write a file in the session workspace
 //
-// Writes `content` atomically (a temp file in the same directory renamed into place, keeping
-// the existing mode) and returns the new SHA-256 `version`. Parent directories are created.
+// Writes `content` to the session workspace of the served board named by `project` and
+// `board` atomically (a temp file in the same directory renamed into place, keeping the
+// existing mode) and returns the new SHA-256 `version`. Parent directories are created.
 // `base_version: ""` means create and is refused with `file_exists` when the file already
 // exists; otherwise `base_version` must match the current file's version, else `stale_file`
 // with the current `version` in `error.details.version`. Writing through a symlink or into
@@ -4298,8 +4321,9 @@ func (c *Client) PutSessionFileWithBody(ctx context.Context, params *PutSessionF
 
 // PutSessionFile Write a file in the session workspace
 //
-// Writes `content` atomically (a temp file in the same directory renamed into place, keeping
-// the existing mode) and returns the new SHA-256 `version`. Parent directories are created.
+// Writes `content` to the session workspace of the served board named by `project` and
+// `board` atomically (a temp file in the same directory renamed into place, keeping the
+// existing mode) and returns the new SHA-256 `version`. Parent directories are created.
 // `base_version: ""` means create and is refused with `file_exists` when the file already
 // exists; otherwise `base_version` must match the current file's version, else `stale_file`
 // with the current `version` in `error.details.version`. Writing through a symlink or into
@@ -4472,9 +4496,9 @@ func (c *Client) ResetSession(ctx context.Context, params *ResetSessionParams, b
 	return c.Client.Do(req)
 }
 
-// GetSessionStatus Dirty set of the session workspace
+// GetSessionStatus Dirty set of one board's session workspace
 //
-// The porcelain status entries of the session workspace's working tree against HEAD.
+// The porcelain status entries of the served board's session working tree against HEAD.
 //
 // Corresponds with GET /session/status (the `GetSessionStatus` operationId).
 func (c *Client) GetSessionStatus(ctx context.Context, params *GetSessionStatusParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -4491,9 +4515,9 @@ func (c *Client) GetSessionStatus(ctx context.Context, params *GetSessionStatusP
 
 // GetSessionTree List one directory of the session workspace
 //
-// One directory level of the session workspace of the served project named by `project`
-// (`owner/repo`). `path` is relative to the clone root and defaults to the root. `.git` is
-// never listed. Entries are sorted directories first, then by name.
+// One directory level of the session workspace of the served board named by `project`
+// (`owner/repo`) and `board`. `path` is relative to the clone root and defaults to the root.
+// `.git` is never listed. Entries are sorted directories first, then by name.
 //
 // Corresponds with GET /session/tree (the `GetSessionTree` operationId).
 func (c *Client) GetSessionTree(ctx context.Context, params *GetSessionTreeParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -5913,6 +5937,14 @@ func NewGetSessionDiffRequest(server string, params *GetSessionDiffParams) (*htt
 			}
 		}
 
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "board", params.Board, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
 		if params.Path != nil {
 
 			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "path", *params.Path, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
@@ -5968,6 +6000,14 @@ func NewGetSessionFileRequest(server string, params *GetSessionFileParams) (*htt
 		var rawQueryFragments []string
 
 		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "project", params.Project, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "board", params.Board, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
 			return nil, err
 		} else {
 			for _, qp := range strings.Split(queryFrag, "&") {
@@ -6049,6 +6089,14 @@ func NewPutSessionFileRequestWithBody(server string, params *PutSessionFileParam
 		var rawQueryFragments []string
 
 		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "project", params.Project, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "board", params.Board, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
 			return nil, err
 		} else {
 			for _, qp := range strings.Split(queryFrag, "&") {
@@ -6387,6 +6435,14 @@ func NewGetSessionStatusRequest(server string, params *GetSessionStatusParams) (
 			}
 		}
 
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "board", params.Board, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
 		if encoded := queryValues.Encode(); encoded != "" {
 			rawQueryFragments = append(rawQueryFragments, encoded)
 		}
@@ -6430,6 +6486,14 @@ func NewGetSessionTreeRequest(server string, params *GetSessionTreeParams) (*htt
 		var rawQueryFragments []string
 
 		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "project", params.Project, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+			return nil, err
+		} else {
+			for _, qp := range strings.Split(queryFrag, "&") {
+				rawQueryFragments = append(rawQueryFragments, qp)
+			}
+		}
+
+		if queryFrag, err := runtime.StyleParamWithOptions("form", true, "board", params.Board, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
 			return nil, err
 		} else {
 			for _, qp := range strings.Split(queryFrag, "&") {
@@ -7149,9 +7213,9 @@ type ClientWithResponsesInterface interface {
 
 	// GetSessionDiffWithResponse Unified diff of the session workspace against HEAD
 	//
-	// Unified diff of the working tree against `HEAD` for one `path`, or for the whole tree
-	// when `path` is absent. An untracked file diffs against empty. Output is capped at 1 MiB
-	// and `truncated` is true when the cap cut it.
+	// Unified diff of the served board's working tree against `HEAD` for one `path`, or for
+	// the whole tree when `path` is absent. An untracked file diffs against empty. Output is
+	// capped at 1 MiB and `truncated` is true when the cap cut it.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -7160,7 +7224,8 @@ type ClientWithResponsesInterface interface {
 
 	// GetSessionFileWithResponse Read a file from the session workspace
 	//
-	// Reads one file of the session workspace (`path` relative to the clone root, required).
+	// Reads one file of the session workspace of the served board named by `project` and
+	// `board` (`path` relative to the clone root, required).
 	// The JSON form reports the file's size, the lowercase hex SHA-256 of its bytes as
 	// `version`, whether a NUL byte appears in the first 8 KiB (`binary`), whether the content
 	// is capped (`truncated`) and at most 1 MiB of UTF-8 text (`content`, empty when binary).
@@ -7176,8 +7241,9 @@ type ClientWithResponsesInterface interface {
 
 	// PutSessionFileWithBodyWithResponse Write a file in the session workspace
 	//
-	// Writes `content` atomically (a temp file in the same directory renamed into place, keeping
-	// the existing mode) and returns the new SHA-256 `version`. Parent directories are created.
+	// Writes `content` to the session workspace of the served board named by `project` and
+	// `board` atomically (a temp file in the same directory renamed into place, keeping the
+	// existing mode) and returns the new SHA-256 `version`. Parent directories are created.
 	// `base_version: ""` means create and is refused with `file_exists` when the file already
 	// exists; otherwise `base_version` must match the current file's version, else `stale_file`
 	// with the current `version` in `error.details.version`. Writing through a symlink or into
@@ -7190,8 +7256,9 @@ type ClientWithResponsesInterface interface {
 
 	// PutSessionFileWithResponse Write a file in the session workspace
 	//
-	// Writes `content` atomically (a temp file in the same directory renamed into place, keeping
-	// the existing mode) and returns the new SHA-256 `version`. Parent directories are created.
+	// Writes `content` to the session workspace of the served board named by `project` and
+	// `board` atomically (a temp file in the same directory renamed into place, keeping the
+	// existing mode) and returns the new SHA-256 `version`. Parent directories are created.
 	// `base_version: ""` means create and is refused with `file_exists` when the file already
 	// exists; otherwise `base_version` must match the current file's version, else `stale_file`
 	// with the current `version` in `error.details.version`. Writing through a symlink or into
@@ -7286,9 +7353,9 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /session/reset (the `ResetSession` operationId).
 	ResetSessionWithResponse(ctx context.Context, params *ResetSessionParams, body ResetSessionJSONRequestBody, reqEditors ...RequestEditorFn) (*ResetSessionResponse, error)
 
-	// GetSessionStatusWithResponse Dirty set of the session workspace
+	// GetSessionStatusWithResponse Dirty set of one board's session workspace
 	//
-	// The porcelain status entries of the session workspace's working tree against HEAD.
+	// The porcelain status entries of the served board's session working tree against HEAD.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -7297,9 +7364,9 @@ type ClientWithResponsesInterface interface {
 
 	// GetSessionTreeWithResponse List one directory of the session workspace
 	//
-	// One directory level of the session workspace of the served project named by `project`
-	// (`owner/repo`). `path` is relative to the clone root and defaults to the root. `.git` is
-	// never listed. Entries are sorted directories first, then by name.
+	// One directory level of the session workspace of the served board named by `project`
+	// (`owner/repo`) and `board`. `path` is relative to the clone root and defaults to the root.
+	// `.git` is never listed. Entries are sorted directories first, then by name.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -11361,9 +11428,9 @@ func (c *ClientWithResponses) CompactSessionWithResponse(ctx context.Context, pa
 
 // GetSessionDiffWithResponse Unified diff of the session workspace against HEAD
 //
-// Unified diff of the working tree against `HEAD` for one `path`, or for the whole tree
-// when `path` is absent. An untracked file diffs against empty. Output is capped at 1 MiB
-// and `truncated` is true when the cap cut it.
+// Unified diff of the served board's working tree against `HEAD` for one `path`, or for
+// the whole tree when `path` is absent. An untracked file diffs against empty. Output is
+// capped at 1 MiB and `truncated` is true when the cap cut it.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -11378,7 +11445,8 @@ func (c *ClientWithResponses) GetSessionDiffWithResponse(ctx context.Context, pa
 
 // GetSessionFileWithResponse Read a file from the session workspace
 //
-// Reads one file of the session workspace (`path` relative to the clone root, required).
+// Reads one file of the session workspace of the served board named by `project` and
+// `board` (`path` relative to the clone root, required).
 // The JSON form reports the file's size, the lowercase hex SHA-256 of its bytes as
 // `version`, whether a NUL byte appears in the first 8 KiB (`binary`), whether the content
 // is capped (`truncated`) and at most 1 MiB of UTF-8 text (`content`, empty when binary).
@@ -11400,8 +11468,9 @@ func (c *ClientWithResponses) GetSessionFileWithResponse(ctx context.Context, pa
 
 // PutSessionFileWithBodyWithResponse Write a file in the session workspace
 //
-// Writes `content` atomically (a temp file in the same directory renamed into place, keeping
-// the existing mode) and returns the new SHA-256 `version`. Parent directories are created.
+// Writes `content` to the session workspace of the served board named by `project` and
+// `board` atomically (a temp file in the same directory renamed into place, keeping the
+// existing mode) and returns the new SHA-256 `version`. Parent directories are created.
 // `base_version: ""` means create and is refused with `file_exists` when the file already
 // exists; otherwise `base_version` must match the current file's version, else `stale_file`
 // with the current `version` in `error.details.version`. Writing through a symlink or into
@@ -11420,8 +11489,9 @@ func (c *ClientWithResponses) PutSessionFileWithBodyWithResponse(ctx context.Con
 
 // PutSessionFileWithResponse Write a file in the session workspace
 //
-// Writes `content` atomically (a temp file in the same directory renamed into place, keeping
-// the existing mode) and returns the new SHA-256 `version`. Parent directories are created.
+// Writes `content` to the session workspace of the served board named by `project` and
+// `board` atomically (a temp file in the same directory renamed into place, keeping the
+// existing mode) and returns the new SHA-256 `version`. Parent directories are created.
 // `base_version: ""` means create and is refused with `file_exists` when the file already
 // exists; otherwise `base_version` must match the current file's version, else `stale_file`
 // with the current `version` in `error.details.version`. Writing through a symlink or into
@@ -11564,9 +11634,9 @@ func (c *ClientWithResponses) ResetSessionWithResponse(ctx context.Context, para
 	return ParseResetSessionResponse(rsp)
 }
 
-// GetSessionStatusWithResponse Dirty set of the session workspace
+// GetSessionStatusWithResponse Dirty set of one board's session workspace
 //
-// The porcelain status entries of the session workspace's working tree against HEAD.
+// The porcelain status entries of the served board's session working tree against HEAD.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -11581,9 +11651,9 @@ func (c *ClientWithResponses) GetSessionStatusWithResponse(ctx context.Context, 
 
 // GetSessionTreeWithResponse List one directory of the session workspace
 //
-// One directory level of the session workspace of the served project named by `project`
-// (`owner/repo`). `path` is relative to the clone root and defaults to the root. `.git` is
-// never listed. Entries are sorted directories first, then by name.
+// One directory level of the session workspace of the served board named by `project`
+// (`owner/repo`) and `board`. `path` is relative to the clone root and defaults to the root.
+// `.git` is never listed. Entries are sorted directories first, then by name.
 //
 // Returns a wrapper object for the known response body format(s).
 //
