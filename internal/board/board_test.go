@@ -362,17 +362,23 @@ func TestParseBoard_Rejects(t *testing.T) {
 		{"gate type", "b", "id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    gates:\n      - { id: g, type: vibes }\n",
 			`gate "g" type must be command, human, llm or card, not "vibes"`},
 		{"card gate without require", "b", "id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    gates:\n      - { id: g, type: card }\n",
-			`gate "g": a card gate needs require with at least one field, section, checklist, closed, resolved or children_closed requirement`},
+			`gate "g": a card gate needs require with at least one field, section, checklist, header, closed, resolved or children_closed requirement`},
 		{"card gate with an empty require", "b", "id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    gates:\n      - { id: g, type: card, require: {} }\n",
-			`a card gate needs require with at least one field, section, checklist, closed, resolved or children_closed requirement`},
+			`a card gate needs require with at least one field, section, checklist, header, closed, resolved or children_closed requirement`},
 		{"card gate with children_closed false only", "b", "id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    gates:\n      - { id: g, type: card, require: { children_closed: false } }\n",
-			`a card gate needs require with at least one field, section, checklist, closed, resolved or children_closed requirement`},
+			`a card gate needs require with at least one field, section, checklist, header, closed, resolved or children_closed requirement`},
 		{"require on a command gate", "b", "id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    gates:\n      - { id: g, type: command, run: x, require: { sections: [S] } }\n",
 			`gate "g": require is only for a card gate`},
 		{"require repeats a name", "b", "id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    gates:\n      - { id: g, type: card, require: { checklists: [Tasks, Tasks] } }\n",
 			`gate "g": require checklists: "Tasks" is listed twice`},
 		{"require has an empty name", "b", "id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    gates:\n      - { id: g, type: card, require: { fields: [\" \"] } }\n",
 			`gate "g": require fields: a name is empty`},
+		{"require header not title", "b", "id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    gates:\n      - { id: g, type: card, require: { header: [board] } }\n",
+			`gate "g": require header: only "title" can be required`},
+		{"require header empty name", "b", "id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    gates:\n      - { id: g, type: card, require: { header: [\" \"] } }\n",
+			`gate "g": require header: a name is empty`},
+		{"require header duplicate", "b", "id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    gates:\n      - { id: g, type: card, require: { header: [title, title] } }\n",
+			`gate "g": require header: "title" is listed twice`},
 		{"require unknown key", "b", "id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    gates:\n      - { id: g, type: card, require: { headings: [S] } }\n",
 			"field headings not found"},
 		{"publish type", "b", "id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    publish: { type: ship }\n",
@@ -546,6 +552,16 @@ func TestParseBoard_RequireChildrenClosed(t *testing.T) {
 	req := b.Columns[0].Gates[0].Require
 	if req == nil || !req.ChildrenClosed {
 		t.Errorf("require = %+v", req)
+	}
+}
+
+func TestParseBoard_RequireHeader(t *testing.T) {
+	b, errs := ParseBoard("b", []byte("id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    gates:\n      - { id: g, type: card, require: { header: [title] } }\n"))
+	if len(errs) != 0 {
+		t.Fatalf("errors = %v", errs)
+	}
+	if got := b.Columns[0].Gates[0].Require.Header; len(got) != 1 || got[0] != "title" {
+		t.Errorf("header = %v", got)
 	}
 }
 

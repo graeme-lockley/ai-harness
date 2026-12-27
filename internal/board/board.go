@@ -138,12 +138,14 @@ type Gate struct {
 }
 
 // Require names the template fields, sections and checklist sections a `card` gate checks,
-// the list fields whose named cards must be closed, the list fields whose entries must
-// resolve to exactly one existing card, and whether every child of the card must be closed.
+// the header keys it requires, the list fields whose named cards must be closed, the list
+// fields whose entries must resolve to exactly one existing card, and whether every child of
+// the card must be closed.
 type Require struct {
 	Fields         []string `yaml:"fields" json:"fields"`
 	Sections       []string `yaml:"sections" json:"sections"`
 	Checklists     []string `yaml:"checklists" json:"checklists"`
+	Header         []string `yaml:"header" json:"header"`
 	Closed         []string `yaml:"closed" json:"closed"`
 	Resolved       []string `yaml:"resolved" json:"resolved"`
 	ChildrenClosed bool     `yaml:"children_closed" json:"children_closed"`
@@ -397,14 +399,14 @@ func require(add func(string, ...any), label string, g Gate) {
 		return
 	case g.Type != Card:
 		return
-	case g.Require == nil || (len(g.Require.Fields)+len(g.Require.Sections)+len(g.Require.Checklists)+len(g.Require.Closed)+len(g.Require.Resolved) == 0 && !g.Require.ChildrenClosed):
-		add("%s: a card gate needs require with at least one field, section, checklist, closed, resolved or children_closed requirement", label)
+	case g.Require == nil || (len(g.Require.Fields)+len(g.Require.Sections)+len(g.Require.Checklists)+len(g.Require.Header)+len(g.Require.Closed)+len(g.Require.Resolved) == 0 && !g.Require.ChildrenClosed):
+		add("%s: a card gate needs require with at least one field, section, checklist, header, closed, resolved or children_closed requirement", label)
 		return
 	}
 	lists := []struct {
 		kind  string
 		names []string
-	}{{"fields", g.Require.Fields}, {"sections", g.Require.Sections}, {"checklists", g.Require.Checklists}, {"closed", g.Require.Closed}, {"resolved", g.Require.Resolved}}
+	}{{"fields", g.Require.Fields}, {"sections", g.Require.Sections}, {"checklists", g.Require.Checklists}, {"header", g.Require.Header}, {"closed", g.Require.Closed}, {"resolved", g.Require.Resolved}}
 	for _, l := range lists {
 		seen := map[string]bool{}
 		for _, n := range l.names {
@@ -415,6 +417,11 @@ func require(add func(string, ...any), label string, g Gate) {
 				add("%s: require %s: %q is listed twice", label, l.kind, n)
 			}
 			seen[n] = true
+		}
+	}
+	for _, n := range g.Require.Header {
+		if strings.TrimSpace(n) != "" && n != "title" {
+			add(`%s: require header: only "title" can be required`, label)
 		}
 	}
 }

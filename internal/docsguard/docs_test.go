@@ -1248,7 +1248,8 @@ func TestIdeationDocsDescribeDeliveringAndParentRelation(t *testing.T) {
 	)
 	assertAbsent(t, "docs/conceptual-design.md", "facts.emitted")
 	assertContains(t, "docs/technical-design.md",
-		"a `card` gate lacks `require` with at least one field, section, checklist, `closed`, `resolved` or `children_closed` requirement",
+		"a `card` gate lacks `require` with at least one field, section, checklist, `header`, `closed`, `resolved` or `children_closed` requirement",
+		"a `header` name is not `title` (only `\"title\"` can be required)",
 		"the optional `children_closed` boolean (absent when false)",
 		"a `children_closed` gate holds a card while any child of it",
 		"logs `INFO card waiting`",
