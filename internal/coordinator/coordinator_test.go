@@ -81,6 +81,20 @@ columns:
       - { id: dependencies, type: card, require: { closed: [depends_on] } }
 `
 
+// withChildrenGate adds a delivering column whose single gate waits on closed children.
+const withChildrenGate = `id: build
+version: 1
+entry: intake
+columns:
+  - id: intake
+    wip: unlimited
+    action: { type: human }
+  - id: delivering
+    wip: unlimited
+    gates:
+      - { id: children-closed, type: card, require: { children_closed: true } }
+`
+
 func fc(id, priority, column, sub string, rank, step int) cards.FlowCard {
 	return cards.FlowCard{ID: id, Priority: priority, Position: cards.Position{Column: column, SubColumn: sub}, Rank: rank, Step: step}
 }
@@ -1094,8 +1108,46 @@ func TestNextMove_WaitsOnlyAtADependencyGate(t *testing.T) {
 	}
 }
 
+func TestNextMove_WaitsOnlyAtAChildrenGate(t *testing.T) {
+	b := parse(t, withChildrenGate)
+	shape := parse(t, withCardGate)
+	open := func(c cards.FlowCard) cards.FlowCard {
+		c.ChildrenOpen = 2
+		return c
+	}
+	cases := []struct {
+		name  string
+		b     board.Board
+		flow  []cards.FlowCard
+		want  Move
+		found bool
+	}{
+		{"at the children gate with open children waits", b, []cards.FlowCard{open(fc("a", "normal", "delivering", "doing", 0, 0))}, Move{}, false},
+		{"at the children gate with no open children checks", b, []cards.FlowCard{fc("a", "normal", "delivering", "doing", 0, 0)}, Move{Check, "a"}, true},
+		{"ready with open children starts", b, []cards.FlowCard{open(fc("a", "normal", "delivering", "ready", 0, 0))}, Move{Start, "a"}, true},
+		{"human action with open children leaves a ready card reachable", b, []cards.FlowCard{
+			open(fc("a", "normal", "intake", "doing", 0, 0)), fc("r", "normal", "intake", "ready", 1, 0),
+		}, Move{Start, "r"}, true},
+		{"shape gate with open children checks", shape, []cards.FlowCard{open(fc("a", "normal", "intake", "doing", 0, 1))}, Move{Check, "a"}, true},
+		{"done card with open children publishes", b, []cards.FlowCard{open(fc("a", "normal", "intake", "done", 0, 0))}, Move{Publish, "a"}, true},
+		{"published card with open children pulls", b, []cards.FlowCard{open(fc("a", "normal", "intake", "published", 1, 0))}, Move{Pull, "a"}, true},
+	}
+	for _, tc := range cases {
+		got, found := NextMove(tc.b, tc.flow, 0, 0)
+		if got != tc.want || found != tc.found {
+			t.Errorf("%s: got %+v %v, want %+v %v", tc.name, got, found, tc.want, tc.found)
+		}
+	}
+}
+
 func TestNextMove_WaitingCardHoldsWIP(t *testing.T) {
-	b := parse(t, `id: build
+	cases := []struct {
+		name, yaml, column string
+		held               func(cards.FlowCard) cards.FlowCard
+	}{
+		{
+			name: "dependency gate",
+			yaml: `id: build
 version: 1
 entry: intake
 columns:
@@ -1106,12 +1158,37 @@ columns:
     wip: 1
     gates:
       - { id: dependencies, type: card, require: { closed: [depends_on] } }
-`)
-	held := fc("x", "normal", "deps", "doing", 0, 0)
-	held.DepsOpen = 1
-	published := fc("p", "normal", "intake", "published", 1, 0)
-	if got, found := NextMove(b, []cards.FlowCard{held, published}, 0, 0); found {
-		t.Errorf("waiting card did not hold WIP: %+v", got)
+`,
+			column: "deps",
+			held:   func(c cards.FlowCard) cards.FlowCard { c.DepsOpen = 1; return c },
+		},
+		{
+			name: "children gate",
+			yaml: `id: build
+version: 1
+entry: intake
+columns:
+  - id: intake
+    wip: unlimited
+    action: { type: human }
+  - id: delivering
+    wip: 1
+    gates:
+      - { id: children-closed, type: card, require: { children_closed: true } }
+`,
+			column: "delivering",
+			held:   func(c cards.FlowCard) cards.FlowCard { c.ChildrenOpen = 2; return c },
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			b := parse(t, tc.yaml)
+			held := tc.held(fc("x", "normal", tc.column, "doing", 0, 0))
+			published := fc("p", "normal", "intake", "published", 1, 0)
+			if got, found := NextMove(b, []cards.FlowCard{held, published}, 0, 0); found {
+				t.Errorf("waiting card did not hold WIP: %+v", got)
+			}
+		})
 	}
 }
 
@@ -1152,6 +1229,53 @@ func TestNextBoardMove_LogsWaitingOnce(t *testing.T) {
 	f.cards.flow["p1"] = []cards.FlowCard{flipped}
 	if m, ok, err := f.loop.nextBoardMove(ctx, "p1", b); err != nil || !ok || m != (Move{Check, "a"}) {
 		t.Fatalf("closed dependency did not reach check: %+v %v %v", m, ok, err)
+	}
+	f.cards.flow["p1"] = []cards.FlowCard{card}
+	if m, ok, err := f.loop.nextBoardMove(ctx, "p1", b); err != nil || ok {
+		t.Fatalf("waiting card moved again: %+v %v %v", m, ok, err)
+	}
+	if recs = f.records(t, "card waiting"); len(recs) != 2 {
+		t.Errorf("re-entering waiting logged %d records: %v", len(recs), recs)
+	}
+}
+
+func TestNextBoardMove_LogsChildrenWaitingOnce(t *testing.T) {
+	ctx := context.Background()
+	f := boardFixture(t, withChildrenGate, "p1")
+	b := board.Loaded{Ref: board.BoardRef{ID: "build"}, Board: parse(t, withChildrenGate)}
+	card := fc("a", "normal", "delivering", "doing", 0, 0)
+	card.ChildrenOpen = 2
+	f.cards.flow["p1"] = []cards.FlowCard{card}
+
+	for range 2 {
+		if m, ok, err := f.loop.nextBoardMove(ctx, "p1", b); err != nil || ok {
+			t.Fatalf("waiting card moved: %+v %v %v", m, ok, err)
+		}
+	}
+	recs := f.records(t, "card waiting")
+	if len(recs) != 1 {
+		t.Fatalf("card waiting records = %v", recs)
+	}
+	r := recs[0]
+	if r["level"] != "INFO" || r["card"] != "a" || r["column"] != "delivering" || r["step"] != "children-closed" ||
+		r["waiting"] != float64(2) || r["reason"] != "children open" {
+		t.Errorf("card waiting record = %v", r)
+	}
+	if _, ok := r["title"]; ok {
+		t.Errorf("card waiting record carries a title: %v", r)
+	}
+	if _, ok := r["body"]; ok {
+		t.Errorf("card waiting record carries a body: %v", r)
+	}
+	if strings.Contains(f.logs.String(), `"title"`) || strings.Contains(f.logs.String(), `"body"`) {
+		t.Errorf("log carries card content: %s", f.logs.String())
+	}
+
+	closed := card
+	closed.ChildrenOpen = 0
+	f.cards.flow["p1"] = []cards.FlowCard{closed}
+	if m, ok, err := f.loop.nextBoardMove(ctx, "p1", b); err != nil || !ok || m != (Move{Check, "a"}) {
+		t.Fatalf("closed children did not reach check: %+v %v %v", m, ok, err)
 	}
 	f.cards.flow["p1"] = []cards.FlowCard{card}
 	if m, ok, err := f.loop.nextBoardMove(ctx, "p1", b); err != nil || ok {
