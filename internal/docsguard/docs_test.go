@@ -1232,7 +1232,70 @@ func TestTechnicalDesignDescribesBoardSkillsAndAppendix(t *testing.T) {
 		"**Parent** (for any card with a parent, in every agent column: one read-only line naming the parent card's title, id, board and position",
 		"each directory under the workspace's `.pi/skills` explicitly with `--skill .pi/skills/<name>` in name order, except `harness-session`",
 		"mutating `harness` CLI commands are forbidden, while read-only `harness card show <card> [--json]` is allowed to follow the Parent pointer or a dependency",
+		"[README.md](../README.md)",
+		"[agents.md](agents.md)",
+		"[board-reference.md](board-reference.md)",
+		"[ADR-0013](adr/0013-documentation-entry-paths-and-shipped-skills.md)",
 	)
+	text := strings.Join(strings.Fields(read(t, "docs/technical-design.md")), " ")
+	for _, needle := range []string{
+		"Boards are configurable project configuration loaded from `.ai-harness/`",
+		"`internal/board` parses and validates both files with unknown YAML keys rejected",
+		"not by a hard-coded board layout",
+		"shipped workspace skills are the directories under `.pi/skills`",
+		"`harness-session` is denied to board runs because it is the operator's interactive project-session playbook",
+	} {
+		if !strings.Contains(text, needle) {
+			t.Errorf("docs/technical-design.md: missing %q", needle)
+		}
+	}
+}
+
+func TestConceptualDescribesShippedSkills(t *testing.T) {
+	const rel = "docs/conceptual-design.md"
+	assertContains(t, rel,
+		"[README.md](../README.md)",
+		"[agents.md](agents.md)",
+		"[board-reference.md](board-reference.md)",
+		"[ADR-0013](adr/0013-documentation-entry-paths-and-shipped-skills.md)",
+	)
+	text := strings.Join(strings.Fields(read(t, rel)), " ")
+	for _, needle := range []string{
+		"Boards are configurable project configuration loaded from `.ai-harness/`",
+		"the harness hard-codes no board layout",
+		"shipped workspace skills are the directories under `.pi/skills`",
+		"`conventional-commits`, `deep-modules`, `go-coverage`, `harness-gates`, `harness-planning`, `harness-session`, `ideation`, `incremental-commits` and `spec-spine`",
+		"Board runs pass `--approve` and `--no-skills` with one explicit `--skill .pi/skills/<name>` per workspace skill directory in name order",
+		"`harness-session` is denied to board runs because it is the operator's interactive project-session playbook",
+		"Session agents discover `harness-session` and every other workspace skill",
+		"Column prompts are self-contained and carry their own rules",
+	} {
+		if !strings.Contains(text, needle) {
+			t.Errorf("%s: missing %q", rel, needle)
+		}
+	}
+}
+
+func TestArchitectureDescribesEntryPathsAndConfigurableBoards(t *testing.T) {
+	const rel = "docs/architecture.md"
+	assertContains(t, rel,
+		"[README.md](../README.md)",
+		"[agents.md](agents.md)",
+		"[board-reference.md](board-reference.md)",
+		"[ADR-0013](adr/0013-documentation-entry-paths-and-shipped-skills.md)",
+	)
+	text := strings.Join(strings.Fields(read(t, rel)), " ")
+	for _, needle := range []string{
+		"Boards are configurable project configuration loaded from `.ai-harness/`",
+		"hard-codes no board layout",
+		"board runs receive every workspace `.pi/skills` directory through explicit `--skill .pi/skills/<name>` arguments except `harness-session`",
+		"session agents discover `harness-session` and every other workspace skill",
+		"Column prompts carry their own rules",
+	} {
+		if !strings.Contains(text, needle) {
+			t.Errorf("%s: missing %q", rel, needle)
+		}
+	}
 }
 
 func TestTechnicalDesignDescribesParentPointerAndReadOnlyContract(t *testing.T) {

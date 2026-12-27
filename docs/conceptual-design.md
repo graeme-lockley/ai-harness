@@ -4,7 +4,10 @@ Accepted. Frozen decisions are in **Invariants**; open decisions name which late
 
 This is the conceptual design in a set of three design documents plus a separate API package
 (OpenAPI + AsyncAPI). What each is for, how they relate, and where the API (sync and async) is
-designed, is in [README.md](README.md).
+designed, is in [README.md](README.md). The checkout entry map is the root [README.md](../README.md);
+[agents.md](agents.md) describes the human, session and board-agent entry paths and the shipped
+skills, and [board-reference.md](board-reference.md) is the structure-neutral reference for the
+configurable board format ([ADR-0013](adr/0013-documentation-entry-paths-and-shipped-skills.md)).
 
 ## Purpose
 
@@ -594,7 +597,10 @@ These are the load-bearing rules. Everything else is negotiable.
 ## Board definition
 
 Each project carries its own boards under `.ai-harness/boards/`. They are versioned with the
-code they govern, reviewed like any other change, and never shared between projects.
+code they govern, reviewed like any other change, and never shared between projects. Boards are
+configurable project configuration loaded from `.ai-harness/` and parsed and validated by
+`internal/board`; the harness hard-codes no board layout, and a project defines its own columns,
+actions, gates and flow as documented in [board-reference.md](board-reference.md).
 
 A board's freeze state is server-owned store state, never board YAML. The server seeds the boards
 already served at first rollout active, records later first-seen boards as frozen, and keeps
@@ -1580,6 +1586,19 @@ session({ model, workspace, session_dir }) → stream of events; further prompt 
   exchange for one process model and one output path everywhere an agent runs.
 - A second backend is out of scope. If one ever appears, it implements this wrapper; boards and
   the coordinator do not grow a `runner:` field.
+
+### Shipped skills and agent loading
+
+The shipped workspace skills are the directories under `.pi/skills`:
+`conventional-commits`, `deep-modules`, `go-coverage`, `harness-gates`, `harness-planning`,
+`harness-session`, `ideation`, `incremental-commits` and `spec-spine`. Board runs pass
+`--approve` and `--no-skills` with one explicit `--skill .pi/skills/<name>` per workspace skill
+directory in name order, so Pi does not auto-discover global skills; `harness-session` is denied
+to board runs because it is the operator's interactive project-session playbook. Session agents
+discover `harness-session` and every other workspace skill. Column prompts are self-contained and
+carry their own rules; they do not tell an agent to read a skill file as a startup step. The
+exact inventory and entry paths are in [agents.md](agents.md), locked by
+[ADR-0013](adr/0013-documentation-entry-paths-and-shipped-skills.md).
 
 ## CLI
 

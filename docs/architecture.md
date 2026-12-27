@@ -5,7 +5,10 @@ Accepted. Constrained by [conceptual-design.md](conceptual-design.md). Wire sche
 this document names the sync/async boundary those specs must cover. Language, store engine, and
 process internals are [Technical design](technical-design.md).
 
-What each document is for is in [README.md](README.md).
+What each document is for is in [README.md](README.md). The root [README.md](../README.md) is
+the checkout entry map, [agents.md](agents.md) describes the human, session and board-agent paths
+and shipped skills, and [board-reference.md](board-reference.md) documents the configurable board
+format ([ADR-0013](adr/0013-documentation-entry-paths-and-shipped-skills.md)).
 
 ## Purpose of this document
 
@@ -49,6 +52,21 @@ One **server process** on the operator's machine. It is the only process that:
   double agent capacity.
 
 Server config, model definitions, and `$SYSTEM_HOME` layout follow Conceptual **Topology**.
+
+### Entry paths and configurable boards
+
+Boards are configurable project configuration loaded from `.ai-harness/` in each project's
+definition clone; `harness.yaml` selects the served boards and each `.ai-harness/boards/<id>.board.yaml`
+declares its own columns, actions, gates and flow. The server reads and validates those files with
+`internal/board` and hard-codes no board layout; the schema and flow rules are in
+[board-reference.md](board-reference.md). The server spawns Pi through the runner for both board
+agents and session agents, with different workspace-skill loading: board runs receive every
+workspace `.pi/skills` directory through explicit `--skill .pi/skills/<name>` arguments except
+`harness-session`, because that skill is the operator's interactive project-session playbook,
+while session agents discover `harness-session` and every other workspace skill. Column prompts
+carry their own rules. The human, session and board-agent paths and the exact shipped-skill
+inventory are in [agents.md](agents.md), recorded by
+[ADR-0013](adr/0013-documentation-entry-paths-and-shipped-skills.md).
 
 ### Detached updater
 

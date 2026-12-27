@@ -5,7 +5,11 @@ Accepted. Constrained by [conceptual-design.md](conceptual-design.md) and
 wire lives in [`docs/runner/`](runner/). This document says how the pieces are built and how
 those packages grow. Infrastructure is target (not v0); product surface grows by slice.
 
-What each document is for is in [README.md](README.md).
+What each document is for is in [README.md](README.md). The root [README.md](../README.md) is
+the checkout entry map, [agents.md](agents.md) describes the human, session and board-agent paths
+and shipped skills, and [board-reference.md](board-reference.md) documents the configurable board
+format parsed and validated by `internal/board`
+([ADR-0013](adr/0013-documentation-entry-paths-and-shipped-skills.md)).
 
 ## Purpose of this document
 
@@ -87,6 +91,25 @@ as code appears.
   **`runner/`**.
 - **`runner/`** is the role; package manager nested inside — not renamed `bun/`.
 - **`internal/`** — not for the CLI.
+
+### Documentation entry paths and configurable boards
+
+Boards are configurable project configuration loaded from `.ai-harness/`: `harness.yaml`
+selects `integration` and the ordered `boards`, and each board lives at
+`.ai-harness/boards/<id>.board.yaml` with its own columns, actions, gates, publish, next and
+rework. `internal/board` parses and validates both files with unknown YAML keys rejected, and
+the schema, defaults and flow rules are owned by `internal/board/board.go`,
+`internal/board/flow.go` and [board-reference.md](board-reference.md), not by a hard-coded board
+layout. The shipped workspace skills are the directories under `.pi/skills`:
+`conventional-commits`, `deep-modules`, `go-coverage`, `harness-gates`, `harness-planning`,
+`harness-session`, `ideation`, `incremental-commits` and `spec-spine`. Board runs pass
+`--approve`, `--no-skills` and one explicit `--skill .pi/skills/<name>` per directory in name
+order except `harness-session`; session agents discover `harness-session` and every other
+workspace skill. `harness-session` is denied to board runs because it is the operator's
+interactive project-session playbook, and column prompts are self-contained and do not tell an
+agent to read a skill file as a startup step. The exact inventory and entry paths are in
+[agents.md](agents.md), locked by
+[ADR-0013](adr/0013-documentation-entry-paths-and-shipped-skills.md).
 
 ## Frozen infrastructure
 
