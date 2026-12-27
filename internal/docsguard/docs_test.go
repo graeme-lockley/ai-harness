@@ -2501,3 +2501,39 @@ func TestBoardFreezeDocs(t *testing.T) {
 		"Frozen bool `json:\"frozen\"`",
 	)
 }
+
+func TestCLIBoardFreezeDocs(t *testing.T) {
+	contains := func(rel string, needles ...string) {
+		t.Helper()
+		raw := read(t, rel)
+		flat := strings.Join(strings.Fields(raw), " ")
+		for _, needle := range needles {
+			if !strings.Contains(flat, needle) && !strings.Contains(raw, needle) {
+				t.Errorf("%s: missing %q", rel, needle)
+			}
+		}
+	}
+	contains("cmd/harness/main.go",
+		"board freeze <board>|--all [--project p]      freeze one served board or every served board",
+		"board resume <board>|--all [--project p]      resume one served board or every served board",
+		"Usage: harness board freeze <board> [--project owner/repo] [--addr host:port]",
+		"       harness board freeze --all [--addr host:port]",
+		"       harness board resume <board> [--project owner/repo] [--addr host:port]",
+		"       harness board resume --all [--addr host:port]",
+	)
+	contains("docs/conceptual-design.md",
+		"harness board freeze <board> [--project owner/repo]  # freeze one served board",
+		"harness board freeze --all                         # freeze every currently served board",
+		"harness board resume <board> [--project owner/repo]  # resume one served board",
+		"harness board resume --all                         # resume every currently served board",
+		"`board freeze|resume` are commands that set one served board's server-owned freeze state or, with `--all`, every currently served board",
+		"a bare board id is resolved through the served snapshot and refused as unknown or ambiguous",
+		"`status` marks frozen boards with ` (frozen)` and `--json` passes through each board's `frozen` field",
+	)
+	contains("docs/technical-design.md",
+		"CLI: `harness board freeze|resume <board> [--project owner/repo]` and `harness board freeze|resume --all` call those endpoints",
+		"a bare board id is resolved through `GET /boards`, refusing zero matches as `unknown_board` and multiple matches as `ambiguous_board` with the `--project owner/repo` hint without issuing a POST",
+		"the confirmation prints one line per returned board with its in-flight agent count (`no served boards` when empty)",
+		"`harness status` appends ` (frozen)` to frozen boards and `--json` passes through each board's `frozen` field",
+	)
+}

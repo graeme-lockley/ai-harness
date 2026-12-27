@@ -1593,7 +1593,11 @@ harness session model <name> --project owner/repo  # switch the session model
 call against the server's API — none of them reads or writes a repo, or the store, directly.
 `card check` reads only a card file and `$HARNESS_REQUIREMENTS`, so it works inside a workspace
 without board access. `status`, `agents`, `logs`, `card show`, `card check` and `session` (without a verb) are reads and
-change nothing; the rest are commands. Board agents may use the read-only `harness card show
+change nothing; the rest are commands. `board freeze|resume` are commands that set one served
+board's server-owned freeze state or, with `--all`, every currently served board; a bare board id
+is resolved through the served snapshot and refused as unknown or ambiguous, so pass
+`--project owner/repo` when more than one project serves it. `status` marks frozen boards with
+` (frozen)` and `--json` passes through each board's `frozen` field. Board agents may use the read-only `harness card show
 --json` to follow the Parent pointer their appendix carries, while mutating harness commands stay
 forbidden to board agents. `move` is legal only from
 `stranded`. `card edit` is refused while a run is in flight unless the card is already
