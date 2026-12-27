@@ -915,8 +915,13 @@ the UI gate.
 - **Full-size board and zoom controls.** The panel never narrows columns,
   folds empty ones, or changes card faces; it just takes its flex width beside
   the board, and closing it gives the board that space back. `main#board` is
-  the scroll container and `#board-canvas` is scaled with CSS `zoom` through
-  `--board-zoom`, so `scrollWidth` and `scrollHeight` track the zoomed board;
+  the scroll container and `#board-sizer` bounds its scroll range while
+  `#board-canvas` is scaled with CSS `zoom` through `--board-zoom`. The
+  navigator, dependency threads, and board scroll range use the laid-out
+  zoomed canvas (`#board-canvas` offset size times `--board-zoom`), at least
+  the client box, even when a browser leaves `scrollWidth` or `scrollHeight`
+  on the previous board; `#board-sizer` takes that zoomed canvas size and
+  clips overflow;
   the floating `#zoom` control, header, panel, dialogs and palette stay
   outside the canvas. The control has out, percentage label, in, reset and
   fit buttons (`out` / `reset` / `in` / `fit`). Levels run 50%–150% in steps

@@ -1315,3 +1315,26 @@ describe("card progress popover", () => {
     expect(indexHTML.indexOf('id="card-progress"')).toBeGreaterThan(indexHTML.indexOf("</aside>"));
   });
 });
+
+describe("documented board sizing", () => {
+  test("ui-ux.md documents navigator size from the laid-out zoomed board", () => {
+    const doc = readFileSync(new URL("../../docs/ui-ux.md", import.meta.url), "utf8").replace(/\s+/g, " ");
+    expect(doc).toContain("laid-out zoomed canvas");
+    expect(doc).toContain("#board-canvas");
+    expect(doc).toContain("--board-zoom");
+    expect(doc).toContain("scrollWidth");
+    expect(doc).toContain("scrollHeight");
+    expect(doc).toContain("#board-sizer");
+    expect(doc).toContain("navigator");
+    expect(doc).toContain("threads");
+  });
+
+  test("codebase map and technical design name the laid-out board measurement", () => {
+    const map = readFileSync(new URL("../../docs/codebase-map.md", import.meta.url), "utf8");
+    const design = readFileSync(new URL("../../docs/technical-design.md", import.meta.url), "utf8");
+    expect(map).toContain("laidOutContent");
+    expect(map).toContain("#board-sizer");
+    expect(design).toContain("laidOutContent");
+    expect(design).toContain("#board-sizer");
+  });
+});
