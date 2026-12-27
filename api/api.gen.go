@@ -948,7 +948,7 @@ type CardMoveRequest struct {
 type CardNewRequest struct {
 	Board string `json:"board"`
 
-	// Content The card file (frontmatter and body); omitted or empty starts from the template's body
+	// Content The card file (frontmatter and body); its frontmatter must include a non-empty `title`, and the body is taken from the supplied content, not the template's skeleton
 	Content string `json:"content,omitempty"`
 
 	// Parent Optional parent card id or unique prefix to link on creation
@@ -2571,10 +2571,12 @@ type ClientInterface interface {
 	// NewCardWithBody Create a card
 	//
 	// Creates a card in the board's `draft` holding column, or at the bottom of the entry
-	// column's `ready` when `submit` is true. Content is never judged: an undeclared field, a
-	// missing section or an unknown template is stored as written. The fixed header keys and
-	// `facts` keep the harness's values; discarded changes are listed in `notes`. An `id` in
-	// the content's frontmatter is used if no card has it.
+	// column's `ready` when `submit` is true. The content must include a non-empty `title`
+	// after trimming whitespace, or the request is refused with `missing_title`; the body is
+	// taken from the supplied content, not the template's skeleton. Content is otherwise not
+	// judged: an undeclared field, a missing section or an unknown template is stored as
+	// written. The fixed header keys and `facts` keep the harness's values; discarded changes
+	// are listed in `notes`. An `id` in the content's frontmatter is used if no card has it.
 	// When `submit` is set and the entry column is full, the card is still created, stays in
 	// `draft`, and a `column_full` note says so. The response carries `template_views`
 	// resolved from the template. An optional top-level `parent` links the new card to its
@@ -2588,10 +2590,12 @@ type ClientInterface interface {
 	// NewCard Create a card
 	//
 	// Creates a card in the board's `draft` holding column, or at the bottom of the entry
-	// column's `ready` when `submit` is true. Content is never judged: an undeclared field, a
-	// missing section or an unknown template is stored as written. The fixed header keys and
-	// `facts` keep the harness's values; discarded changes are listed in `notes`. An `id` in
-	// the content's frontmatter is used if no card has it.
+	// column's `ready` when `submit` is true. The content must include a non-empty `title`
+	// after trimming whitespace, or the request is refused with `missing_title`; the body is
+	// taken from the supplied content, not the template's skeleton. Content is otherwise not
+	// judged: an undeclared field, a missing section or an unknown template is stored as
+	// written. The fixed header keys and `facts` keep the harness's values; discarded changes
+	// are listed in `notes`. An `id` in the content's frontmatter is used if no card has it.
 	// When `submit` is set and the entry column is full, the card is still created, stays in
 	// `draft`, and a `column_full` note says so. The response carries `template_views`
 	// resolved from the template. An optional top-level `parent` links the new card to its
@@ -2649,10 +2653,12 @@ type ClientInterface interface {
 	//
 	// Replaces the fields and body of a card, in `draft` or anywhere in the flow while no
 	// command runs for it — the way a human meets a card gate before answering again.
-	// `title` and `priority` are taken from the content when present; the fixed header,
-	// `facts` and the parent link are kept. A content edit cannot set, change or clear the
-	// parent: `parent` is a reserved header key, so a `parent` key in the content is
-	// discarded with a note; use `PUT /cards/{ref}/parent` instead.
+	// `title` and `priority` are taken from the content when present; omitting `title` keeps
+	// the stored title, while an empty, whitespace-only or null `title` clears it and the
+	// edit is refused with `missing_title` when the result has no non-empty `title`. The
+	// fixed header, `facts` and the parent link are kept. A content edit cannot set, change
+	// or clear the parent: `parent` is a reserved header key, so a `parent` key in the
+	// content is discarded with a note; use `PUT /cards/{ref}/parent` instead.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -2663,10 +2669,12 @@ type ClientInterface interface {
 	//
 	// Replaces the fields and body of a card, in `draft` or anywhere in the flow while no
 	// command runs for it — the way a human meets a card gate before answering again.
-	// `title` and `priority` are taken from the content when present; the fixed header,
-	// `facts` and the parent link are kept. A content edit cannot set, change or clear the
-	// parent: `parent` is a reserved header key, so a `parent` key in the content is
-	// discarded with a note; use `PUT /cards/{ref}/parent` instead.
+	// `title` and `priority` are taken from the content when present; omitting `title` keeps
+	// the stored title, while an empty, whitespace-only or null `title` clears it and the
+	// edit is refused with `missing_title` when the result has no non-empty `title`. The
+	// fixed header, `facts` and the parent link are kept. A content edit cannot set, change
+	// or clear the parent: `parent` is a reserved header key, so a `parent` key in the
+	// content is discarded with a note; use `PUT /cards/{ref}/parent` instead.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -3380,10 +3388,12 @@ func (c *Client) ResumeBoards(ctx context.Context, body ResumeBoardsJSONRequestB
 // NewCardWithBody Create a card
 //
 // Creates a card in the board's `draft` holding column, or at the bottom of the entry
-// column's `ready` when `submit` is true. Content is never judged: an undeclared field, a
-// missing section or an unknown template is stored as written. The fixed header keys and
-// `facts` keep the harness's values; discarded changes are listed in `notes`. An `id` in
-// the content's frontmatter is used if no card has it.
+// column's `ready` when `submit` is true. The content must include a non-empty `title`
+// after trimming whitespace, or the request is refused with `missing_title`; the body is
+// taken from the supplied content, not the template's skeleton. Content is otherwise not
+// judged: an undeclared field, a missing section or an unknown template is stored as
+// written. The fixed header keys and `facts` keep the harness's values; discarded changes
+// are listed in `notes`. An `id` in the content's frontmatter is used if no card has it.
 // When `submit` is set and the entry column is full, the card is still created, stays in
 // `draft`, and a `column_full` note says so. The response carries `template_views`
 // resolved from the template. An optional top-level `parent` links the new card to its
@@ -3407,10 +3417,12 @@ func (c *Client) NewCardWithBody(ctx context.Context, contentType string, body i
 // NewCard Create a card
 //
 // Creates a card in the board's `draft` holding column, or at the bottom of the entry
-// column's `ready` when `submit` is true. Content is never judged: an undeclared field, a
-// missing section or an unknown template is stored as written. The fixed header keys and
-// `facts` keep the harness's values; discarded changes are listed in `notes`. An `id` in
-// the content's frontmatter is used if no card has it.
+// column's `ready` when `submit` is true. The content must include a non-empty `title`
+// after trimming whitespace, or the request is refused with `missing_title`; the body is
+// taken from the supplied content, not the template's skeleton. Content is otherwise not
+// judged: an undeclared field, a missing section or an unknown template is stored as
+// written. The fixed header keys and `facts` keep the harness's values; discarded changes
+// are listed in `notes`. An `id` in the content's frontmatter is used if no card has it.
 // When `submit` is set and the entry column is full, the card is still created, stays in
 // `draft`, and a `column_full` note says so. The response carries `template_views`
 // resolved from the template. An optional top-level `parent` links the new card to its
@@ -3518,10 +3530,12 @@ func (c *Client) AnswerCard(ctx context.Context, ref CardRefParam, body AnswerCa
 //
 // Replaces the fields and body of a card, in `draft` or anywhere in the flow while no
 // command runs for it — the way a human meets a card gate before answering again.
-// `title` and `priority` are taken from the content when present; the fixed header,
-// `facts` and the parent link are kept. A content edit cannot set, change or clear the
-// parent: `parent` is a reserved header key, so a `parent` key in the content is
-// discarded with a note; use `PUT /cards/{ref}/parent` instead.
+// `title` and `priority` are taken from the content when present; omitting `title` keeps
+// the stored title, while an empty, whitespace-only or null `title` clears it and the
+// edit is refused with `missing_title` when the result has no non-empty `title`. The
+// fixed header, `facts` and the parent link are kept. A content edit cannot set, change
+// or clear the parent: `parent` is a reserved header key, so a `parent` key in the
+// content is discarded with a note; use `PUT /cards/{ref}/parent` instead.
 //
 // Takes any type of body and a specified content type.
 //
@@ -3542,10 +3556,12 @@ func (c *Client) EditCardWithBody(ctx context.Context, ref CardRefParam, content
 //
 // Replaces the fields and body of a card, in `draft` or anywhere in the flow while no
 // command runs for it — the way a human meets a card gate before answering again.
-// `title` and `priority` are taken from the content when present; the fixed header,
-// `facts` and the parent link are kept. A content edit cannot set, change or clear the
-// parent: `parent` is a reserved header key, so a `parent` key in the content is
-// discarded with a note; use `PUT /cards/{ref}/parent` instead.
+// `title` and `priority` are taken from the content when present; omitting `title` keeps
+// the stored title, while an empty, whitespace-only or null `title` clears it and the
+// edit is refused with `missing_title` when the result has no non-empty `title`. The
+// fixed header, `facts` and the parent link are kept. A content edit cannot set, change
+// or clear the parent: `parent` is a reserved header key, so a `parent` key in the
+// content is discarded with a note; use `PUT /cards/{ref}/parent` instead.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -6549,10 +6565,12 @@ type ClientWithResponsesInterface interface {
 	// NewCardWithBodyWithResponse Create a card
 	//
 	// Creates a card in the board's `draft` holding column, or at the bottom of the entry
-	// column's `ready` when `submit` is true. Content is never judged: an undeclared field, a
-	// missing section or an unknown template is stored as written. The fixed header keys and
-	// `facts` keep the harness's values; discarded changes are listed in `notes`. An `id` in
-	// the content's frontmatter is used if no card has it.
+	// column's `ready` when `submit` is true. The content must include a non-empty `title`
+	// after trimming whitespace, or the request is refused with `missing_title`; the body is
+	// taken from the supplied content, not the template's skeleton. Content is otherwise not
+	// judged: an undeclared field, a missing section or an unknown template is stored as
+	// written. The fixed header keys and `facts` keep the harness's values; discarded changes
+	// are listed in `notes`. An `id` in the content's frontmatter is used if no card has it.
 	// When `submit` is set and the entry column is full, the card is still created, stays in
 	// `draft`, and a `column_full` note says so. The response carries `template_views`
 	// resolved from the template. An optional top-level `parent` links the new card to its
@@ -6566,10 +6584,12 @@ type ClientWithResponsesInterface interface {
 	// NewCardWithResponse Create a card
 	//
 	// Creates a card in the board's `draft` holding column, or at the bottom of the entry
-	// column's `ready` when `submit` is true. Content is never judged: an undeclared field, a
-	// missing section or an unknown template is stored as written. The fixed header keys and
-	// `facts` keep the harness's values; discarded changes are listed in `notes`. An `id` in
-	// the content's frontmatter is used if no card has it.
+	// column's `ready` when `submit` is true. The content must include a non-empty `title`
+	// after trimming whitespace, or the request is refused with `missing_title`; the body is
+	// taken from the supplied content, not the template's skeleton. Content is otherwise not
+	// judged: an undeclared field, a missing section or an unknown template is stored as
+	// written. The fixed header keys and `facts` keep the harness's values; discarded changes
+	// are listed in `notes`. An `id` in the content's frontmatter is used if no card has it.
 	// When `submit` is set and the entry column is full, the card is still created, stays in
 	// `draft`, and a `column_full` note says so. The response carries `template_views`
 	// resolved from the template. An optional top-level `parent` links the new card to its
@@ -6631,10 +6651,12 @@ type ClientWithResponsesInterface interface {
 	//
 	// Replaces the fields and body of a card, in `draft` or anywhere in the flow while no
 	// command runs for it — the way a human meets a card gate before answering again.
-	// `title` and `priority` are taken from the content when present; the fixed header,
-	// `facts` and the parent link are kept. A content edit cannot set, change or clear the
-	// parent: `parent` is a reserved header key, so a `parent` key in the content is
-	// discarded with a note; use `PUT /cards/{ref}/parent` instead.
+	// `title` and `priority` are taken from the content when present; omitting `title` keeps
+	// the stored title, while an empty, whitespace-only or null `title` clears it and the
+	// edit is refused with `missing_title` when the result has no non-empty `title`. The
+	// fixed header, `facts` and the parent link are kept. A content edit cannot set, change
+	// or clear the parent: `parent` is a reserved header key, so a `parent` key in the
+	// content is discarded with a note; use `PUT /cards/{ref}/parent` instead.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -6645,10 +6667,12 @@ type ClientWithResponsesInterface interface {
 	//
 	// Replaces the fields and body of a card, in `draft` or anywhere in the flow while no
 	// command runs for it — the way a human meets a card gate before answering again.
-	// `title` and `priority` are taken from the content when present; the fixed header,
-	// `facts` and the parent link are kept. A content edit cannot set, change or clear the
-	// parent: `parent` is a reserved header key, so a `parent` key in the content is
-	// discarded with a note; use `PUT /cards/{ref}/parent` instead.
+	// `title` and `priority` are taken from the content when present; omitting `title` keeps
+	// the stored title, while an empty, whitespace-only or null `title` clears it and the
+	// edit is refused with `missing_title` when the result has no non-empty `title`. The
+	// fixed header, `facts` and the parent link are kept. A content edit cannot set, change
+	// or clear the parent: `parent` is a reserved header key, so a `parent` key in the
+	// content is discarded with a note; use `PUT /cards/{ref}/parent` instead.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -10538,10 +10562,12 @@ func (c *ClientWithResponses) ResumeBoardsWithResponse(ctx context.Context, body
 // NewCardWithBodyWithResponse Create a card
 //
 // Creates a card in the board's `draft` holding column, or at the bottom of the entry
-// column's `ready` when `submit` is true. Content is never judged: an undeclared field, a
-// missing section or an unknown template is stored as written. The fixed header keys and
-// `facts` keep the harness's values; discarded changes are listed in `notes`. An `id` in
-// the content's frontmatter is used if no card has it.
+// column's `ready` when `submit` is true. The content must include a non-empty `title`
+// after trimming whitespace, or the request is refused with `missing_title`; the body is
+// taken from the supplied content, not the template's skeleton. Content is otherwise not
+// judged: an undeclared field, a missing section or an unknown template is stored as
+// written. The fixed header keys and `facts` keep the harness's values; discarded changes
+// are listed in `notes`. An `id` in the content's frontmatter is used if no card has it.
 // When `submit` is set and the entry column is full, the card is still created, stays in
 // `draft`, and a `column_full` note says so. The response carries `template_views`
 // resolved from the template. An optional top-level `parent` links the new card to its
@@ -10561,10 +10587,12 @@ func (c *ClientWithResponses) NewCardWithBodyWithResponse(ctx context.Context, c
 // NewCardWithResponse Create a card
 //
 // Creates a card in the board's `draft` holding column, or at the bottom of the entry
-// column's `ready` when `submit` is true. Content is never judged: an undeclared field, a
-// missing section or an unknown template is stored as written. The fixed header keys and
-// `facts` keep the harness's values; discarded changes are listed in `notes`. An `id` in
-// the content's frontmatter is used if no card has it.
+// column's `ready` when `submit` is true. The content must include a non-empty `title`
+// after trimming whitespace, or the request is refused with `missing_title`; the body is
+// taken from the supplied content, not the template's skeleton. Content is otherwise not
+// judged: an undeclared field, a missing section or an unknown template is stored as
+// written. The fixed header keys and `facts` keep the harness's values; discarded changes
+// are listed in `notes`. An `id` in the content's frontmatter is used if no card has it.
 // When `submit` is set and the entry column is full, the card is still created, stays in
 // `draft`, and a `column_full` note says so. The response carries `template_views`
 // resolved from the template. An optional top-level `parent` links the new card to its
@@ -10656,10 +10684,12 @@ func (c *ClientWithResponses) AnswerCardWithResponse(ctx context.Context, ref Ca
 //
 // Replaces the fields and body of a card, in `draft` or anywhere in the flow while no
 // command runs for it — the way a human meets a card gate before answering again.
-// `title` and `priority` are taken from the content when present; the fixed header,
-// `facts` and the parent link are kept. A content edit cannot set, change or clear the
-// parent: `parent` is a reserved header key, so a `parent` key in the content is
-// discarded with a note; use `PUT /cards/{ref}/parent` instead.
+// `title` and `priority` are taken from the content when present; omitting `title` keeps
+// the stored title, while an empty, whitespace-only or null `title` clears it and the
+// edit is refused with `missing_title` when the result has no non-empty `title`. The
+// fixed header, `facts` and the parent link are kept. A content edit cannot set, change
+// or clear the parent: `parent` is a reserved header key, so a `parent` key in the
+// content is discarded with a note; use `PUT /cards/{ref}/parent` instead.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -10676,10 +10706,12 @@ func (c *ClientWithResponses) EditCardWithBodyWithResponse(ctx context.Context, 
 //
 // Replaces the fields and body of a card, in `draft` or anywhere in the flow while no
 // command runs for it — the way a human meets a card gate before answering again.
-// `title` and `priority` are taken from the content when present; the fixed header,
-// `facts` and the parent link are kept. A content edit cannot set, change or clear the
-// parent: `parent` is a reserved header key, so a `parent` key in the content is
-// discarded with a note; use `PUT /cards/{ref}/parent` instead.
+// `title` and `priority` are taken from the content when present; omitting `title` keeps
+// the stored title, while an empty, whitespace-only or null `title` clears it and the
+// edit is refused with `missing_title` when the result has no non-empty `title`. The
+// fixed header, `facts` and the parent link are kept. A content edit cannot set, change
+// or clear the parent: `parent` is a reserved header key, so a `parent` key in the
+// content is discarded with a note; use `PUT /cards/{ref}/parent` instead.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

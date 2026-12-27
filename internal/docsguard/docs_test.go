@@ -2879,3 +2879,37 @@ func TestReworkQueuesIntoFullTargetDocs(t *testing.T) {
 		}
 	}
 }
+
+func TestDesignDocsRefuseMissingTitle(t *testing.T) {
+	assertContains(t, "docs/technical-design.md",
+		"The body is guidance only and is not used as a default card body: `card new` takes the body from the supplied content.",
+		"a card must keep a non-empty `title` after trimming whitespace",
+		"`missing_title`, 422",
+	)
+	assertContains(t, "docs/conceptual-design.md",
+		"Two things are refused. The first is frontmatter that is not valid YAML, apart from one recovery.",
+		"The second is a missing `title`: a card must have a non-empty `title` after trimming whitespace,",
+		"`missing_title`, 422",
+		"never a default body for a new card.",
+		"Only addressing errors, an existing id, a missing `title`, and frontmatter that is not valid YAML",
+	)
+	assertContains(t, "docs/api/openapi.yaml",
+		"`missing_title`",
+		"and the body is taken from the supplied content, not the template's skeleton",
+	)
+	assertContains(t, "ui/public/index.html",
+		"markdown with frontmatter, including a <code>title:</code> line",
+	)
+	for _, rel := range []string{"docs/technical-design.md", "docs/conceptual-design.md"} {
+		assertAbsent(t, rel,
+			"Card content is never rejected",
+			"a card created without content",
+			"Nothing else about content is refused",
+		)
+		text := strings.Join(strings.Fields(read(t, rel)), " ")
+		if strings.Contains(text, "with no content, the body starts as the template's body") {
+			t.Errorf("%s: still contains old template-body wording", rel)
+		}
+	}
+	assertAbsent(t, "ui/public/index.html", "empty uses the template")
+}

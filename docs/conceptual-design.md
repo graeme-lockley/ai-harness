@@ -917,18 +917,24 @@ The card has four parts:
 | **Facts** | The `facts:` map | Coordinator only, from its own records and action output. Materialized so the card's reader sees them |
 | **Body** | Freeform markdown, organised into the template's `##` sections | Humans and agents, through the card |
 
-Card content is never rejected — not by `card new`, `card edit`, or a harvest. Judging content is
-what `card` gates are for, and they judge it only once the card is in the flow. Two parts are
+Card content is not judged on write — not by `card new`, `card edit`, or a harvest. Judging content
+is what `card` gates are for, and they judge it only once the card is in the flow. Two parts are
 protected rather than judged: the fixed header keys (including `parent`, which only the parent
 operation changes) and the `facts:` map always keep the coordinator's values, and a write that
 changes them has that change discarded and noted in the run log or the command's reply. Anything else is stored as written — an undeclared key, a field
 of the wrong type, a missing section — and fails the next `card` gate that looks at it.
 
-One thing is refused: frontmatter that is not valid YAML, apart from one recovery. A top-level
-unquoted `pr_title` whose value is a Conventional Commits title (`type(scope): summary` or
-`type: summary`) is read as if quoted. Any other invalid frontmatter cannot be told apart as
+Two things are refused. The first is frontmatter that is not valid YAML, apart from one recovery.
+A top-level unquoted `pr_title` whose value is a Conventional Commits title (`type(scope): summary`
+or `type: summary`) is read as if quoted. Any other invalid frontmatter cannot be told apart as
 header, fields and body, so there is nothing to store; the write fails with the parse message and
 the card is unchanged. That is a syntax error, not a judgement about content.
+
+The second is a missing `title`: a card must have a non-empty `title` after trimming whitespace,
+so `card new` with no `title:` line (or an empty, whitespace-only or null one) and `card edit`
+that clears the title are refused (`missing_title`, 422) and leave the card unchanged. An edit
+that omits `title` keeps the stored title. That is a required header, not a judgement about
+content.
 
 Fields and facts are kept apart on purpose. A field is a claim — an estimate, a design link, a
 risk — and whoever works the card may change it. A fact is evidence — the branch, the PR, the
@@ -948,8 +954,7 @@ lives in the store with the rest of the card; changing it is a store write, not 
 ### Templates
 
 A template is a markdown file in `.ai-harness/templates/<id>.md`. Its frontmatter is the shape
-the harness checks; its body is guidance for whoever writes the card, and is the starting body
-of a card created without content.
+the harness checks; its body is guidance for whoever writes the card, never a default body for a new card.
 
 ```markdown
 ---
@@ -998,12 +1003,13 @@ with "template is not defined" until someone fixes the card.
 
 `harness card new` creates the card in the board's `draft` holding column. The coordinator
 writes the header from the command (`board`, `template`, `id`, `created_by`, `created_at`) and
-keeps the rest of the supplied content as written; with no content, the body starts as the
-template's body. The `id` is the one in the supplied frontmatter if no card has it, otherwise a
-new GUID; supplying an id that already exists is refused as already existing, which makes
-loading seed cards safe to repeat. Only addressing errors, an existing id, and frontmatter that
-is not valid YAML apart from the unquoted `pr_title` recovery refuse `card new`; an addressing
-error means a project or board that is not served, so the card has nowhere to live. A draft is
+keeps the rest of the supplied content as written: the body is taken from the supplied content,
+never from the template, and the frontmatter must carry a non-empty `title`. The `id` is the one
+in the supplied frontmatter if no card has it, otherwise a new GUID; supplying an id that already
+exists is refused as already existing, which makes loading seed cards safe to repeat.
+Only addressing errors, an existing id, a missing `title`, and frontmatter that is not valid YAML
+apart from the unquoted `pr_title` recovery refuse `card new`; an addressing error means a
+project or board that is not served, so the card has nowhere to live. A draft is
 the author's: it is outside the flow, counts against no WIP, and `harness card edit` may change
 it at any time.
 

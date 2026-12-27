@@ -811,10 +811,12 @@ paths:
       summary: Create a card
       description: |
         Creates a card in the board's `draft` holding column, or at the bottom of the entry
-        column's `ready` when `submit` is true. Content is never judged: an undeclared field, a
-        missing section or an unknown template is stored as written. The fixed header keys and
-        `facts` keep the harness's values; discarded changes are listed in `notes`. An `id` in
-        the content's frontmatter is used if no card has it.
+        column's `ready` when `submit` is true. The content must include a non-empty `title`
+        after trimming whitespace, or the request is refused with `missing_title`; the body is
+        taken from the supplied content, not the template's skeleton. Content is otherwise not
+        judged: an undeclared field, a missing section or an unknown template is stored as
+        written. The fixed header keys and `facts` keep the harness's values; discarded changes
+        are listed in `notes`. An `id` in the content's frontmatter is used if no card has it.
         When `submit` is set and the entry column is full, the card is still created, stays in
         `draft`, and a `column_full` note says so. The response carries `template_views`
         resolved from the template. An optional top-level `parent` links the new card to its
@@ -853,7 +855,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "422":
-          description: "`invalid_frontmatter` — the frontmatter is not valid YAML"
+          description: "`invalid_frontmatter` — the frontmatter is not valid YAML — or `missing_title` — the card has no non-empty `title`"
           content:
             application/json:
               schema:
@@ -1065,10 +1067,12 @@ paths:
       description: |
         Replaces the fields and body of a card, in `draft` or anywhere in the flow while no
         command runs for it — the way a human meets a card gate before answering again.
-        `title` and `priority` are taken from the content when present; the fixed header,
-        `facts` and the parent link are kept. A content edit cannot set, change or clear the
-        parent: `parent` is a reserved header key, so a `parent` key in the content is
-        discarded with a note; use `PUT /cards/{ref}/parent` instead.
+        `title` and `priority` are taken from the content when present; omitting `title` keeps
+        the stored title, while an empty, whitespace-only or null `title` clears it and the
+        edit is refused with `missing_title` when the result has no non-empty `title`. The
+        fixed header, `facts` and the parent link are kept. A content edit cannot set, change
+        or clear the parent: `parent` is a reserved header key, so a `parent` key in the
+        content is discarded with a note; use `PUT /cards/{ref}/parent` instead.
       requestBody:
         required: true
         content:
@@ -1103,7 +1107,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "422":
-          description: "`invalid_frontmatter`"
+          description: "`invalid_frontmatter` — the frontmatter is not valid YAML — or `missing_title` — the result has no non-empty `title`"
           content:
             application/json:
               schema:
@@ -2765,7 +2769,7 @@ components:
           type: string
         content:
           type: string
-          description: The card file (frontmatter and body); omitted or empty starts from the template's body
+          description: The card file (frontmatter and body); its frontmatter must include a non-empty `title`, and the body is taken from the supplied content, not the template's skeleton
         parent:
           type: string
           description: Optional parent card id or unique prefix to link on creation
