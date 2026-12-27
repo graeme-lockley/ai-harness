@@ -843,7 +843,8 @@ paths:
         Sets the card's structural parent to the named card, or clears it when `parent` is null
         or empty. The parent-child relation lives in the store as `cards.parent_id`; children are
         derived by query. A card may not be its own parent or create a cycle. Ordinary content
-        edits cannot change the parent and are refused with `parent_protected`.
+        edits cannot change the parent: a `parent` key in the card content is reserved and is
+        discarded with a note. Use this operation to set or clear the parent.
       requestBody:
         required: true
         content:
@@ -946,8 +947,8 @@ paths:
         command runs for it — the way a human meets a card gate before answering again.
         `title` and `priority` are taken from the content when present; the fixed header,
         `facts` and the parent link are kept. A content edit cannot set, change or clear the
-        parent: a `parent` field in the content is protected and the write is refused with
-        `parent_protected`; use `PUT /cards/{ref}/parent` instead.
+        parent: `parent` is a reserved header key, so a `parent` key in the content is
+        discarded with a note; use `PUT /cards/{ref}/parent` instead.
       requestBody:
         required: true
         content:
@@ -976,7 +977,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "409":
-          description: "`ambiguous_card`, `running` — a command is running for the card — `stale_revision` — the card changed since the edit started — or `parent_protected` — the content tried to change the parent"
+          description: "`ambiguous_card`, `running` — a command is running for the card — or `stale_revision` — the card changed since the edit started"
           content:
             application/json:
               schema:
@@ -2617,9 +2618,6 @@ components:
           type: integer
           x-go-type-skip-optional-pointer: false
           description: The revision the edit was based on; the edit is refused when the card has moved on
-        parent:
-          type: string
-          description: Protected; a content edit that tries to change the parent is refused with `parent_protected`
 
     CardAnswerRequest:
       type: object

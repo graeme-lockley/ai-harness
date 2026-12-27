@@ -105,21 +105,31 @@ workspaces are untouched), **`GET /boards`** (every project's boards in
 priority order, with columns, WIP limits, a `full` flag, sub-columns, each column's `definition` (the column's description, action, gates, publish, rework and next) and the cards in each —
 `CardRef`: title, priority, attempts, failed flag, the human step it awaits, the step it runs,
 its facts, `depends_on` (as declared), `waiting_on` (dependencies not yet `closed`, or
-unresolved, ambiguous or cyclic) and an optional compact `last_run` summary (absent when the
-card has never run; no summary, log or exit code) — plus the `draft`, `closed` and `stranded`
+unresolved, ambiguous or cyclic), required nullable `parent` and required `children` summaries
+(`CardSummary`: `id`, `title`, `board`, `column`, nullable `sub_column` and `position`; links
+include cross-board and holding-column cards, and `children` is always an array) and an optional
+compact `last_run` summary (absent when the card has never run; no summary, log or exit code) — plus the `draft`, `closed` and `stranded`
 holding columns;
 invalid boards carry their
 errors; optional `project` and `board` filters, 404 when one matches nothing; `seq` is the
 store seq the snapshot was read at),
-**`POST /cards`** (create a draft card, or submit it straight away), **`GET /cards/{ref}`**
+**`POST /cards`** (create a draft card, or submit it straight away; optional top-level `parent`
+card id or unique prefix is validated and linked), **`GET /cards/{ref}`**
 (a card by id or unique prefix, with its rendered file, position, attempts, failed flag, the
-step it is running and its last run — a card gate's check is a `gate` run with no log, its
-summary listing what is unmet),
+step it is running, required nullable `parent` and required `children` `CardSummary` summaries
+and its last run — a card gate's check is a `gate` run with no log, its summary listing what is
+unmet),
 **`GET /cards/{ref}/runs`** (the card's runs, newest first: `id`, `column`, `step`, `kind`,
 `attempt`, `started_at`, `ended_at`, `outcome`, `exit_code`, `model` and `has_log` — no summary,
 log path or log content; `[]` for a card with no runs),
 **`PUT /cards/{ref}/content`** (replace a card's content, in draft or in the flow; `running`
-while a command runs for it),
+while a command runs for it; `parent` is a reserved header key, so a content `parent` is
+discarded with a note),
+**`PUT /cards/{ref}/parent`** (set or clear the structural parent with `CardParentRequest`
+`{parent}`, a card id or unique prefix or `null`/empty to clear; returns the updated card;
+400 `invalid_request`, 404 `card_not_found` or `parent_not_found`, 409 `ambiguous_card`,
+`ambiguous_parent`, `parent_other_project`, `parent_self` or `parent_cycle`, 503
+`store_unavailable`),
 **`POST /cards/{ref}/submit`** (move a draft to the bottom of its entry column's `ready`;
 `column_full` when that column is at its WIP limit), **`POST /cards/{ref}/answer`** (pass
 or fail the human step a card waits on, with a note and optional facts),

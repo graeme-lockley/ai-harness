@@ -880,9 +880,6 @@ type CardContentRequest struct {
 	// Content The card file (frontmatter and body)
 	Content string `json:"content"`
 
-	// Parent Protected; a content edit that tries to change the parent is refused with `parent_protected`
-	Parent string `json:"parent,omitempty"`
-
 	// Revision The revision the edit was based on; the edit is refused when the card has moved on
 	Revision *int `json:"revision,omitempty"`
 }
@@ -2497,8 +2494,8 @@ type ClientInterface interface {
 	// command runs for it — the way a human meets a card gate before answering again.
 	// `title` and `priority` are taken from the content when present; the fixed header,
 	// `facts` and the parent link are kept. A content edit cannot set, change or clear the
-	// parent: a `parent` field in the content is protected and the write is refused with
-	// `parent_protected`; use `PUT /cards/{ref}/parent` instead.
+	// parent: `parent` is a reserved header key, so a `parent` key in the content is
+	// discarded with a note; use `PUT /cards/{ref}/parent` instead.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -2511,8 +2508,8 @@ type ClientInterface interface {
 	// command runs for it — the way a human meets a card gate before answering again.
 	// `title` and `priority` are taken from the content when present; the fixed header,
 	// `facts` and the parent link are kept. A content edit cannot set, change or clear the
-	// parent: a `parent` field in the content is protected and the write is refused with
-	// `parent_protected`; use `PUT /cards/{ref}/parent` instead.
+	// parent: `parent` is a reserved header key, so a `parent` key in the content is
+	// discarded with a note; use `PUT /cards/{ref}/parent` instead.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -2546,7 +2543,8 @@ type ClientInterface interface {
 	// Sets the card's structural parent to the named card, or clears it when `parent` is null
 	// or empty. The parent-child relation lives in the store as `cards.parent_id`; children are
 	// derived by query. A card may not be its own parent or create a cycle. Ordinary content
-	// edits cannot change the parent and are refused with `parent_protected`.
+	// edits cannot change the parent: a `parent` key in the card content is reserved and is
+	// discarded with a note. Use this operation to set or clear the parent.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -2558,7 +2556,8 @@ type ClientInterface interface {
 	// Sets the card's structural parent to the named card, or clears it when `parent` is null
 	// or empty. The parent-child relation lives in the store as `cards.parent_id`; children are
 	// derived by query. A card may not be its own parent or create a cycle. Ordinary content
-	// edits cannot change the parent and are refused with `parent_protected`.
+	// edits cannot change the parent: a `parent` key in the card content is reserved and is
+	// discarded with a note. Use this operation to set or clear the parent.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -3236,8 +3235,8 @@ func (c *Client) AnswerCard(ctx context.Context, ref CardRefParam, body AnswerCa
 // command runs for it — the way a human meets a card gate before answering again.
 // `title` and `priority` are taken from the content when present; the fixed header,
 // `facts` and the parent link are kept. A content edit cannot set, change or clear the
-// parent: a `parent` field in the content is protected and the write is refused with
-// `parent_protected`; use `PUT /cards/{ref}/parent` instead.
+// parent: `parent` is a reserved header key, so a `parent` key in the content is
+// discarded with a note; use `PUT /cards/{ref}/parent` instead.
 //
 // Takes any type of body and a specified content type.
 //
@@ -3260,8 +3259,8 @@ func (c *Client) EditCardWithBody(ctx context.Context, ref CardRefParam, content
 // command runs for it — the way a human meets a card gate before answering again.
 // `title` and `priority` are taken from the content when present; the fixed header,
 // `facts` and the parent link are kept. A content edit cannot set, change or clear the
-// parent: a `parent` field in the content is protected and the write is refused with
-// `parent_protected`; use `PUT /cards/{ref}/parent` instead.
+// parent: `parent` is a reserved header key, so a `parent` key in the content is
+// discarded with a note; use `PUT /cards/{ref}/parent` instead.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -3325,7 +3324,8 @@ func (c *Client) MoveCard(ctx context.Context, ref CardRefParam, body MoveCardJS
 // Sets the card's structural parent to the named card, or clears it when `parent` is null
 // or empty. The parent-child relation lives in the store as `cards.parent_id`; children are
 // derived by query. A card may not be its own parent or create a cycle. Ordinary content
-// edits cannot change the parent and are refused with `parent_protected`.
+// edits cannot change the parent: a `parent` key in the card content is reserved and is
+// discarded with a note. Use this operation to set or clear the parent.
 //
 // Takes any type of body and a specified content type.
 //
@@ -3347,7 +3347,8 @@ func (c *Client) SetCardParentWithBody(ctx context.Context, ref CardRefParam, co
 // Sets the card's structural parent to the named card, or clears it when `parent` is null
 // or empty. The parent-child relation lives in the store as `cards.parent_id`; children are
 // derived by query. A card may not be its own parent or create a cycle. Ordinary content
-// edits cannot change the parent and are refused with `parent_protected`.
+// edits cannot change the parent: a `parent` key in the card content is reserved and is
+// discarded with a note. Use this operation to set or clear the parent.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -6179,8 +6180,8 @@ type ClientWithResponsesInterface interface {
 	// command runs for it — the way a human meets a card gate before answering again.
 	// `title` and `priority` are taken from the content when present; the fixed header,
 	// `facts` and the parent link are kept. A content edit cannot set, change or clear the
-	// parent: a `parent` field in the content is protected and the write is refused with
-	// `parent_protected`; use `PUT /cards/{ref}/parent` instead.
+	// parent: `parent` is a reserved header key, so a `parent` key in the content is
+	// discarded with a note; use `PUT /cards/{ref}/parent` instead.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -6193,8 +6194,8 @@ type ClientWithResponsesInterface interface {
 	// command runs for it — the way a human meets a card gate before answering again.
 	// `title` and `priority` are taken from the content when present; the fixed header,
 	// `facts` and the parent link are kept. A content edit cannot set, change or clear the
-	// parent: a `parent` field in the content is protected and the write is refused with
-	// `parent_protected`; use `PUT /cards/{ref}/parent` instead.
+	// parent: `parent` is a reserved header key, so a `parent` key in the content is
+	// discarded with a note; use `PUT /cards/{ref}/parent` instead.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -6228,7 +6229,8 @@ type ClientWithResponsesInterface interface {
 	// Sets the card's structural parent to the named card, or clears it when `parent` is null
 	// or empty. The parent-child relation lives in the store as `cards.parent_id`; children are
 	// derived by query. A card may not be its own parent or create a cycle. Ordinary content
-	// edits cannot change the parent and are refused with `parent_protected`.
+	// edits cannot change the parent: a `parent` key in the card content is reserved and is
+	// discarded with a note. Use this operation to set or clear the parent.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -6240,7 +6242,8 @@ type ClientWithResponsesInterface interface {
 	// Sets the card's structural parent to the named card, or clears it when `parent` is null
 	// or empty. The parent-child relation lives in the store as `cards.parent_id`; children are
 	// derived by query. A card may not be its own parent or create a cycle. Ordinary content
-	// edits cannot change the parent and are refused with `parent_protected`.
+	// edits cannot change the parent: a `parent` key in the card content is reserved and is
+	// discarded with a note. Use this operation to set or clear the parent.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -9938,8 +9941,8 @@ func (c *ClientWithResponses) AnswerCardWithResponse(ctx context.Context, ref Ca
 // command runs for it — the way a human meets a card gate before answering again.
 // `title` and `priority` are taken from the content when present; the fixed header,
 // `facts` and the parent link are kept. A content edit cannot set, change or clear the
-// parent: a `parent` field in the content is protected and the write is refused with
-// `parent_protected`; use `PUT /cards/{ref}/parent` instead.
+// parent: `parent` is a reserved header key, so a `parent` key in the content is
+// discarded with a note; use `PUT /cards/{ref}/parent` instead.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -9958,8 +9961,8 @@ func (c *ClientWithResponses) EditCardWithBodyWithResponse(ctx context.Context, 
 // command runs for it — the way a human meets a card gate before answering again.
 // `title` and `priority` are taken from the content when present; the fixed header,
 // `facts` and the parent link are kept. A content edit cannot set, change or clear the
-// parent: a `parent` field in the content is protected and the write is refused with
-// `parent_protected`; use `PUT /cards/{ref}/parent` instead.
+// parent: `parent` is a reserved header key, so a `parent` key in the content is
+// discarded with a note; use `PUT /cards/{ref}/parent` instead.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -10011,7 +10014,8 @@ func (c *ClientWithResponses) MoveCardWithResponse(ctx context.Context, ref Card
 // Sets the card's structural parent to the named card, or clears it when `parent` is null
 // or empty. The parent-child relation lives in the store as `cards.parent_id`; children are
 // derived by query. A card may not be its own parent or create a cycle. Ordinary content
-// edits cannot change the parent and are refused with `parent_protected`.
+// edits cannot change the parent: a `parent` key in the card content is reserved and is
+// discarded with a note. Use this operation to set or clear the parent.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -10029,7 +10033,8 @@ func (c *ClientWithResponses) SetCardParentWithBodyWithResponse(ctx context.Cont
 // Sets the card's structural parent to the named card, or clears it when `parent` is null
 // or empty. The parent-child relation lives in the store as `cards.parent_id`; children are
 // derived by query. A card may not be its own parent or create a cycle. Ordinary content
-// edits cannot change the parent and are refused with `parent_protected`.
+// edits cannot change the parent: a `parent` key in the card content is reserved and is
+// discarded with a note. Use this operation to set or clear the parent.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //

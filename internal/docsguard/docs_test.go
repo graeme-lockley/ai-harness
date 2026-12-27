@@ -756,6 +756,14 @@ func TestCodebaseMapAddProject(t *testing.T) {
 		"read-only inspection",
 		"`Inspect` reads an existing clone or a temp clone removed on every return and writes no store row, mirror or cache",
 		"`project inspected` / `project inspection failed`",
+		"`KeyParent`",
+		"`parent` is a header key set only from `cards.parent_id`",
+		"`SetParent`",
+		"`loadFamily` reads one project-level index per `Get`/`Positions`",
+		"`handleSetCardParent` parses `{parent}`",
+		"required nullable `parent` and required `children` as `CardSummary`",
+		"`00011_name.sql`",
+		"never `facts.emitted`",
 	} {
 		assertContains(t, rel, needle)
 	}
@@ -2147,11 +2155,15 @@ func TestTechnicalDesignDocumentsCardFamilyAndReadOnlyShow(t *testing.T) {
 	const rel = "docs/technical-design.md"
 	text := strings.Join(strings.Fields(read(t, rel)), " ")
 	for _, needle := range []string{
-		"`parent_id` (a nullable self-referencing foreign key to `cards.id`)",
+		"`parent_id` (a nullable self-referencing foreign key to `cards.id` with `ON DELETE SET NULL`, indexed as `cards_parent`)",
 		"a card's children are derived by query over `cards.parent_id`, there is no `facts.emitted` or stored child-id list",
 		"ordinary content edits cannot change the parent",
-		"`PUT /cards/{ref}/parent` sets or clears it",
-		"refused with `stale_revision` (409) when the card has moved on or `parent_protected` (409) when the content tries to set, change or clear the parent",
+		"`PUT /cards/{ref}/parent` sets or clears the parent",
+		"`parent_id` (a nullable self-referencing foreign key to `cards.id` with `ON DELETE SET NULL`, indexed as `cards_parent`)",
+		"a `parent` key in content is discarded with a note",
+		"it does not bump `revision`, writes no `card_events` row and does not wake the coordinator",
+		"`parent_not_found`, 404",
+		"`parent_cycle`, 409",
 		"A `delivering` idea waits at its `children-close` `card` gate until every card whose `cards.parent_id` names it is `closed`",
 		"the coordinator closes the idea only through that gate and never closes a parent on emit",
 		"**Parent** (for any card with a parent, in every agent column: one read-only line naming the parent card id and title)",
@@ -2182,7 +2194,63 @@ func TestUIUXDocumentsCardFamily(t *testing.T) {
 	}
 }
 
-func TestOpenAPIDocumentsCardFamily(t *testing.T) {
+func TestAPIReadmeMatchesParentContract(t *testing.T) {
+	const rel = "docs/api/README.md"
+	assertContains(t, rel,
+		"`PUT /cards/{ref}/parent`",
+		"`CardParentRequest`",
+		"optional top-level `parent`",
+		"`CardSummary`: `id`, `title`, `board`, `column`, nullable `sub_column` and `position`",
+		"required nullable `parent` and required `children`",
+		"discarded with a note",
+		"`parent_not_found`",
+		"`parent_other_project`",
+		"`parent_cycle`",
+	)
+	assertAbsent(t, rel, "facts.emitted", "parent_protected")
+}
+
+func TestTechnicalDesignDocumentsParentRelation(t *testing.T) {
+	const rel = "docs/technical-design.md"
+	assertContains(t, rel,
+		"Down from 11 is refused while any `cards.parent_id` is non-null (`goose down from 11 would discard parent links: clear them, then retry`)",
+		"`parent` is now a reserved card header key",
+		"changes to `board`, `template`, `created_by`, `created_at`, `parent` and `facts` are discarded with a note",
+		"A `parent` key is reserved and never a template field",
+		"`cards` (migrations 2, 3 and 11)",
+		"`parent_id` (a nullable self-referencing foreign key to `cards.id` with `ON DELETE SET NULL`, indexed as `cards_parent`)",
+		"required nullable `parent` and required `children` summaries (`CardSummary`",
+		"`SetParent` resolves and validates an optional parent under the mutex",
+		"logs `INFO card parent set`",
+		"card created, submitted, edited, parent set, answered",
+	)
+	assertAbsent(t, rel, "parent_protected", "tries to set, change or clear the parent is refused")
+}
+
+func TestConceptualDesignDropsFactsEmitted(t *testing.T) {
+	const rel = "docs/conceptual-design.md"
+	raw := read(t, rel)
+	text := strings.Join(strings.Fields(raw), " ")
+	for _, needle := range []string{
+		"the structural family is stored as a nullable `cards.parent_id` self-reference",
+		"children are derived by query, never written as a fact list",
+		"`PUT /cards/{ref}/parent`",
+		"a supplied content `parent` is discarded with a note",
+	} {
+		if !strings.Contains(text, needle) && !strings.Contains(raw, needle) {
+			t.Errorf("%s: missing %q", rel, needle)
+		}
+	}
+	assertAbsent(t, rel,
+		"facts.emitted",
+		"parent_protected",
+		"moves the parent to `closed`",
+		"A card that emits moves to `closed`",
+		"There is no card hierarchy",
+	)
+}
+
+func TestOpenAPIContainsParentContract(t *testing.T) {
 	const rel = "docs/api/openapi.yaml"
 	assertContains(t, rel,
 		"/cards/{ref}/parent:",
@@ -2193,7 +2261,7 @@ func TestOpenAPIDocumentsCardFamily(t *testing.T) {
 		`      description: "`+"`invalid_request`"+` (malformed body)"`,
 		`      description: "`+"`card_not_found`"+` or `+"`parent_not_found`"+`"`,
 		`      description: "`+"`ambiguous_card`"+`, `+"`ambiguous_parent`"+`, `+"`parent_other_project`"+`, `+"`parent_self`"+` or `+"`parent_cycle`"+`"`,
-		"`parent_protected`",
+		"discarded with a note",
 		`        parent:
           nullable: true
           x-go-type-skip-optional-pointer: false
@@ -2217,6 +2285,7 @@ func TestOpenAPIDocumentsCardFamily(t *testing.T) {
           type: string
           description: Optional parent card id or unique prefix to link on creation`,
 	)
+	assertAbsent(t, rel, "`parent_protected`", "Protected; a content edit that tries to change the parent is refused")
 	assertContains(t, "api/api.gen.go",
 		"type CardSummary struct",
 		"Parent   *CardSummary",

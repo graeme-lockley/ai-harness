@@ -556,7 +556,7 @@ These are the load-bearing rules. Everything else is negotiable.
 | **Template** | A card shape in `.ai-harness/templates/`: declared fields, declared sections, and guidance. Says what a card can hold, not when it must hold it. |
 | **Field** | Authored `key → value` in the card's frontmatter, declared by the template. Agents and humans edit it through the card. |
 | **Fact** | `key → value` evidence recorded on the card. Written only by the coordinator. |
-| **Parent** | The card that emitted this card, stored as nullable `cards.parent_id`; protected from ordinary content edits and shown as a one-line pointer to board agents. |
+| **Parent** | The card that emitted this card, stored as nullable `cards.parent_id`, set or cleared only through `PUT /cards/{ref}/parent`, protected from ordinary content edits (a supplied content `parent` is discarded with a note) and shown as a one-line pointer to board agents. |
 | **Child** | A card whose `cards.parent_id` names another card; a card's children are derived by query, never stored as a fact list. |
 | **Delivering** | The declared ideation column after `refine` that holds an idea until its `children-close` `card` gate sees every child `closed`. It is a normal flow column, not a holding column. |
 | **Rank** | Derived from position, never stored: further right first, then nearer the top of its sub-column. |
@@ -880,16 +880,16 @@ The card has four parts:
 
 | Part | Keys / shape | Who writes it |
 |---|---|---|
-| **Header** | `id`, `board`, `template`, `created_by`, `created_at` (fixed at creation); `title`, `priority` | Coordinator at creation; `title` and `priority` editable through the card |
+| **Header** | `id`, `board`, `template`, `created_by`, `created_at` (fixed at creation); `parent` (family link, set or cleared through `PUT /cards/{ref}/parent`); `title`, `priority` | Coordinator at creation; `title` and `priority` editable through the card; `parent` editable only through the parent operation |
 | **Fields** | Any other top-level frontmatter key, declared by the template (`estimate`, `design_doc`) | Humans and agents, through the card |
 | **Facts** | The `facts:` map | Coordinator only, from its own records and action output. Materialized so the card's reader sees them |
 | **Body** | Freeform markdown, organised into the template's `##` sections | Humans and agents, through the card |
 
 Card content is never rejected — not by `card new`, `card edit`, or a harvest. Judging content is
 what `card` gates are for, and they judge it only once the card is in the flow. Two parts are
-protected rather than judged: the fixed header keys and the `facts:` map always keep the
-coordinator's values, and a write that changes them has that change discarded and noted in the
-run log or the command's reply. Anything else is stored as written — an undeclared key, a field
+protected rather than judged: the fixed header keys (including `parent`, which only the parent
+operation changes) and the `facts:` map always keep the coordinator's values, and a write that
+changes them has that change discarded and noted in the run log or the command's reply. Anything else is stored as written — an undeclared key, a field
 of the wrong type, a missing section — and fails the next `card` gate that looks at it.
 
 One thing is refused: frontmatter that is not valid YAML, apart from one recovery. A top-level
