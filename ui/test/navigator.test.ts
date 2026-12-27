@@ -7,6 +7,7 @@ import {
   defaultNavigator,
   dragScroll,
   fitScale,
+  laidOutContent,
   loadNavigator,
   markClass,
   navigatorSVG,
@@ -153,6 +154,54 @@ describe("navigator geometry", () => {
     expect(contentBounds({ width: "120", height: "80" })).toEqual({ left: 0, top: 0, width: 120, height: 80 });
     expect(contentBounds({ width: NaN, height: undefined })).toEqual({ left: 0, top: 0, width: 0, height: 0 });
     expect(contentBounds()).toEqual({ left: 0, top: 0, width: 0, height: 0 });
+  });
+
+  test("laidOutContent zooms the canvas and never shrinks below the client box", () => {
+    expect(laidOutContent({ canvasWidth: 1000, canvasHeight: 500, zoom: 1, clientWidth: 300, clientHeight: 200 })).toEqual({
+      left: 0,
+      top: 0,
+      width: 1000,
+      height: 500,
+    });
+    expect(laidOutContent({ canvasWidth: 1000, canvasHeight: 500, zoom: 0.5, clientWidth: 300, clientHeight: 200 })).toEqual({
+      left: 0,
+      top: 0,
+      width: 500,
+      height: 250,
+    });
+    expect(laidOutContent({ canvasWidth: 200, canvasHeight: 100, zoom: 1, clientWidth: 300, clientHeight: 200 })).toEqual({
+      left: 0,
+      top: 0,
+      width: 300,
+      height: 200,
+    });
+  });
+
+  test("laidOutContent treats a missing zoom as 1 and bad sizes as 0", () => {
+    for (const zoom of [undefined, NaN, Infinity, 0, -1]) {
+      expect(laidOutContent({ canvasWidth: 800, canvasHeight: 400, zoom, clientWidth: 100, clientHeight: 80 })).toEqual({
+        left: 0,
+        top: 0,
+        width: 800,
+        height: 400,
+      });
+    }
+    for (const bad of [undefined, NaN, Infinity]) {
+      expect(laidOutContent({ canvasWidth: bad, canvasHeight: bad, zoom: 1, clientWidth: bad, clientHeight: bad })).toEqual({
+        left: 0,
+        top: 0,
+        width: 0,
+        height: 0,
+      });
+    }
+    expect(laidOutContent({ canvasWidth: -100, canvasHeight: -50, zoom: 1, clientWidth: -10, clientHeight: -20 })).toEqual({
+      left: 0,
+      top: 0,
+      width: 0,
+      height: 0,
+    });
+    expect(laidOutContent()).toEqual({ left: 0, top: 0, width: 0, height: 0 });
+    expect(laidOutContent({})).toEqual({ left: 0, top: 0, width: 0, height: 0 });
   });
 
   test("fitScale picks the tighter ratio and rejects degenerate sides", () => {

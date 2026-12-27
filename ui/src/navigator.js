@@ -54,6 +54,26 @@ export function contentBounds(size) {
   };
 }
 
+const finiteSize = (value) => {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+};
+
+const finiteZoom = (value) => {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : 1;
+};
+
+export function laidOutContent({ canvasWidth, canvasHeight, zoom, clientWidth, clientHeight } = {}) {
+  const z = finiteZoom(zoom);
+  const cw = finiteSize(clientWidth);
+  const ch = finiteSize(clientHeight);
+  return contentBounds({
+    width: Math.max(cw, finiteSize(canvasWidth) * z),
+    height: Math.max(ch, finiteSize(canvasHeight) * z),
+  });
+}
+
 export function fitScale(content, box) {
   const cw = Number(content?.width);
   const ch = Number(content?.height);
