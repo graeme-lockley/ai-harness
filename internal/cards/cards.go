@@ -65,6 +65,8 @@ var (
 	ErrDependedOn = errors.New("depended on")
 	// ErrRunning: a command is running for the card.
 	ErrRunning = errors.New("running")
+	// ErrLanded: the card has land history and cannot be deleted.
+	ErrLanded = errors.New("landed")
 	// ErrStaleRevision: the edit was based on a revision the card has moved past.
 	ErrStaleRevision = errors.New("stale revision")
 	// ErrWaiting: the card is waiting at a dependency gate; nothing was recorded.
@@ -624,14 +626,32 @@ func checkParentCycle(ctx context.Context, tx *sql.Tx, cardID, parentID string) 
 	return nil
 }
 
-// Delete removes a draft card and its events. A card outside draft, or one a non-closed
-// card depends on, is refused and nothing is written.
+// hasLandRun reports whether cardID has any run of kind land, whatever its outcome.
+var hasLandRun = func(ctx context.Context, db *sql.DB, cardID string) (bool, error) {
+	var n int
+	err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM runs WHERE card_id = ? AND kind = 'land'`, cardID).Scan(&n)
+	return n > 0, err
+}
+
+// Delete removes a card in any column and its runs and events, releasing its workspace and
+// slot. A card that is running, has land history, or is depended on by a non-closed card on
+// the same board is refused and nothing is written. Run log files under runs/ remain on disk.
 func (s *Service) Delete(ctx context.Context, ref string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	c, err := s.draft(ctx, ref)
+	c, err := s.Get(ctx, ref)
 	if err != nil {
 		return err
+	}
+	if c.Running != "" {
+		return fmt.Errorf("%w: card %s is running %s", ErrRunning, c.ID, c.Running)
+	}
+	landed, err := hasLandRun(ctx, s.store.DB(), c.ID)
+	if err != nil {
+		return err
+	}
+	if landed {
+		return fmt.Errorf("%w: card %s has land history", ErrLanded, c.ID)
 	}
 	deps, err := s.dependants(ctx, c)
 	if err != nil {
@@ -640,26 +660,29 @@ func (s *Service) Delete(ctx context.Context, ref string) error {
 	if len(deps) > 0 {
 		return fmt.Errorf("%w: card %s is depended on by %s", ErrDependedOn, c.ID, strings.Join(deps, ", "))
 	}
+	var ws string
 	if _, err := s.store.Mutate(ctx, func(tx *sql.Tx, _ int64) error {
-		var runs, workspaces int
-		if err := tx.QueryRowContext(ctx,
-			`SELECT (SELECT COUNT(*) FROM runs WHERE card_id = ?),
-			        (SELECT COUNT(*) FROM workspaces WHERE card_id = ?)`, c.ID, c.ID).Scan(&runs, &workspaces); err != nil {
+		var err error
+		if ws, err = release(ctx, tx, c.ID); err != nil {
 			return err
 		}
-		if runs > 0 || workspaces > 0 {
-			return fmt.Errorf("%w: card %s has run history", ErrNotDraft, c.ID)
+		if _, err := tx.ExecContext(ctx, `DELETE FROM runs WHERE card_id = ?`, c.ID); err != nil {
+			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM card_events WHERE card_id = ?`, c.ID); err != nil {
 			return err
 		}
-		err := tx.QueryRowContext(ctx,
-			`DELETE FROM cards WHERE id = ? AND column_id = 'draft' RETURNING id`, c.ID).Scan(new(string))
-		return notDraft(err, c.ID)
+		err = tx.QueryRowContext(ctx, `DELETE FROM cards WHERE id = ? RETURNING id`, c.ID).Scan(new(string))
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("%w: card %s vanished under the lock", ErrCardNotFound, c.ID)
+		}
+		return err
 	}); err != nil {
 		return err
 	}
-	s.log.InfoContext(ctx, "card deleted", "project", c.ProjectName, "board", c.Board, "card", c.ID, "column", Draft)
+	s.releasedSlot(ctx, c, c.Slot)
+	s.logWorkspace(ctx, "workspace released", c, ws)
+	s.log.InfoContext(ctx, "card deleted", "project", c.ProjectName, "board", c.Board, "card", c.ID, "column", c.Position.Column)
 	s.notify(c.ProjectID)
 	return nil
 }
