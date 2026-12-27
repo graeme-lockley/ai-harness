@@ -18,6 +18,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/graeme-lockley/ai-harness/internal/board"
+	"github.com/graeme-lockley/ai-harness/internal/boardstate"
 	"github.com/graeme-lockley/ai-harness/internal/gitclient"
 	"github.com/graeme-lockley/ai-harness/internal/githubrepo"
 	"github.com/graeme-lockley/ai-harness/internal/sessionws"
@@ -77,6 +78,12 @@ type Project struct {
 	Mirror   MirrorStatus
 }
 
+// BoardLifecycle records board first-seen and disappearance for the registry's served boards.
+type BoardLifecycle interface {
+	Seed(context.Context, []boardstate.Key) error
+	Sync(context.Context, string, []string) error
+}
+
 // Registry registers projects and keeps their definition clones current.
 type Registry struct {
 	mu sync.Mutex
@@ -97,6 +104,8 @@ type Registry struct {
 	notify    func(projectID string)
 	// defined reports whether a board's model name is defined; nil skips the check.
 	defined func(name string) bool
+	// lifecycle persists per-board freeze state; nil skips persistence.
+	lifecycle BoardLifecycle
 }
 
 // Definitions is what a card on one board needs from its project's definitions.
@@ -239,6 +248,10 @@ func (r *Registry) SetNotifier(fn func(projectID string)) { r.notify = fn }
 // name it does not define is logged.
 func (r *Registry) SetModels(defined func(name string) bool) { r.defined = defined }
 
+// SetBoardLifecycle sets the board-state lifecycle called when boards are loaded and seeded at
+// startup; nil skips persistence.
+func (r *Registry) SetBoardLifecycle(lifecycle BoardLifecycle) { r.lifecycle = lifecycle }
+
 // Start registers urls in order, serves them first in that order, and refreshes every other
 // registered project. Refresh failures are recorded per project, not returned.
 func (r *Registry) Start(ctx context.Context, urls []string) error {
@@ -279,7 +292,21 @@ func (r *Registry) Start(ctx context.Context, urls []string) error {
 		r.refresh(ctx, p)
 		order = append(order, p.ID)
 	}
-	return r.setOrder(ctx, order)
+	if err := r.setOrder(ctx, order); err != nil {
+		return err
+	}
+	if r.lifecycle != nil {
+		var keys []boardstate.Key
+		for _, id := range order {
+			for _, b := range r.boards[id] {
+				keys = append(keys, boardstate.Key{ProjectID: id, Board: b.Ref.ID})
+			}
+		}
+		if err := r.lifecycle.Seed(ctx, keys); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Refresh pulls the named project's definition clone and reloads its boards and templates as
@@ -467,6 +494,11 @@ func (r *Registry) cacheBoards(ctx context.Context, p Project, loaded []board.Lo
 			r.checkModels(ctx, p, l)
 		} else {
 			r.log.WarnContext(ctx, "board invalid", "project", p.Name, "board", l.Ref.ID, "errors", l.Errors)
+		}
+	}
+	if r.lifecycle != nil {
+		if err := r.lifecycle.Sync(ctx, p.ID, r.boardIDs(p.ID)); err != nil {
+			r.log.WarnContext(ctx, "board state sync failed", "project", p.Name, "project_id", p.ID, "err", redactErr(err))
 		}
 	}
 }

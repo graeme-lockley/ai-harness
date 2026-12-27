@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/graeme-lockley/ai-harness/internal/boardstate"
 	"github.com/graeme-lockley/ai-harness/internal/gitclient"
 	"github.com/graeme-lockley/ai-harness/internal/githubrepo"
 	"github.com/graeme-lockley/ai-harness/internal/logging"
@@ -1446,4 +1447,153 @@ func TestCheckLand(t *testing.T) {
 			}
 		})
 	}
+}
+
+type lifecycleSync struct {
+	projectID string
+	boards    []string
+}
+
+type fakeLifecycle struct {
+	mu      sync.Mutex
+	seeds   [][]boardstate.Key
+	syncs   []lifecycleSync
+	seedErr error
+	syncErr error
+}
+
+func (l *fakeLifecycle) Seed(_ context.Context, keys []boardstate.Key) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.seeds = append(l.seeds, append([]boardstate.Key(nil), keys...))
+	return l.seedErr
+}
+
+func (l *fakeLifecycle) Sync(_ context.Context, projectID string, boards []string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.syncs = append(l.syncs, lifecycleSync{projectID: projectID, boards: append([]string(nil), boards...)})
+	return l.syncErr
+}
+
+func (l *fakeLifecycle) snapshot() ([][]boardstate.Key, []lifecycleSync) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([][]boardstate.Key(nil), l.seeds...), append([]lifecycleSync(nil), l.syncs...)
+}
+
+func twoBoardRemote(t *testing.T) string {
+	t.Helper()
+	return testgit.Bare(t, "main", map[string]string{
+		".ai-harness/harness.yaml":            "integration: branch\nboards:\n  - { id: build, priority: 1 }\n  - { id: ideas, priority: 2 }\n",
+		".ai-harness/boards/build.board.yaml": testgit.HarnessFiles[".ai-harness/boards/build.board.yaml"],
+		".ai-harness/boards/ideas.board.yaml": "id: ideas\nversion: 1\nentry: intake\ncolumns:\n  - id: intake\n    wip: unlimited\n    action: { type: human }\n",
+	})
+}
+
+func TestRegistryLifecycleSyncsOnLoads(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.remotes["acme/a"] = twoBoardRemote(t)
+	f.remote(t, "acme/b")
+	lc := &fakeLifecycle{}
+	f.reg.SetBoardLifecycle(lc)
+	a, _, err := f.reg.Register(ctx, "https://github.com/acme/a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _, err := f.reg.Register(ctx, "https://github.com/acme/b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.reg.Refresh(ctx, "acme/a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.reg.Pull(ctx, b.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, syncs := lc.snapshot()
+	want := []lifecycleSync{
+		{projectID: a.ID, boards: []string{"ideas", "build"}},
+		{projectID: b.ID, boards: []string{"build"}},
+		{projectID: a.ID, boards: []string{"ideas", "build"}},
+		{projectID: b.ID, boards: []string{"build"}},
+	}
+	if !reflect.DeepEqual(syncs, want) {
+		t.Fatalf("syncs = %+v, want %+v", syncs, want)
+	}
+}
+
+func TestRegistryLifecycleSeedsOnStart(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.remotes["acme/a"] = twoBoardRemote(t)
+	f.remote(t, "acme/b")
+	a, _, err := f.reg.Register(ctx, "https://github.com/acme/a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _, err := f.reg.Register(ctx, "https://github.com/acme/b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lc := &fakeLifecycle{}
+	f.reg.SetBoardLifecycle(lc)
+	if err := f.reg.Start(ctx, []string{"https://github.com/acme/b", "https://github.com/acme/a"}); err != nil {
+		t.Fatal(err)
+	}
+	seeds, _ := lc.snapshot()
+	if len(seeds) != 1 {
+		t.Fatalf("seeds = %+v, want one", seeds)
+	}
+	want := []boardstate.Key{
+		{ProjectID: b.ID, Board: "build"},
+		{ProjectID: a.ID, Board: "ideas"},
+		{ProjectID: a.ID, Board: "build"},
+	}
+	if !reflect.DeepEqual(seeds[0], want) {
+		t.Fatalf("seed keys = %+v, want %+v", seeds[0], want)
+	}
+}
+
+func TestRegistryLifecycleErrors(t *testing.T) {
+	ctx := context.Background()
+	t.Run("sync error is logged and does not fail loads", func(t *testing.T) {
+		f := newFixture(t)
+		f.remote(t, "acme/a")
+		lc := &fakeLifecycle{syncErr: errors.New("sync boom")}
+		f.reg.SetBoardLifecycle(lc)
+		a, _, err := f.reg.Register(ctx, "https://github.com/acme/a")
+		if err != nil {
+			t.Fatalf("Register failed on sync error: %v", err)
+		}
+		if _, err := f.reg.Refresh(ctx, "acme/a"); err != nil {
+			t.Fatalf("Refresh failed on sync error: %v", err)
+		}
+		if _, err := f.reg.Pull(ctx, a.ID); err != nil {
+			t.Fatalf("Pull failed on sync error: %v", err)
+		}
+		recs := f.records(t, "board state sync failed")
+		if len(recs) != 3 {
+			t.Fatalf("sync failure records = %d, want 3: %s", len(recs), f.logs.String())
+		}
+		for _, rec := range recs {
+			if rec["level"] != "WARN" || rec["project"] != "acme/a" || rec["project_id"] != a.ID ||
+				!strings.Contains(fmt.Sprint(rec["err"]), "sync boom") {
+				t.Errorf("sync failure record = %v", rec)
+			}
+		}
+	})
+	t.Run("seed error fails Start", func(t *testing.T) {
+		f := newFixture(t)
+		f.remote(t, "acme/a")
+		if _, _, err := f.reg.Register(ctx, "https://github.com/acme/a"); err != nil {
+			t.Fatal(err)
+		}
+		seedErr := errors.New("seed boom")
+		f.reg.SetBoardLifecycle(&fakeLifecycle{seedErr: seedErr})
+		if err := f.reg.Start(ctx, nil); !errors.Is(err, seedErr) {
+			t.Fatalf("Start error = %v, want %v", err, seedErr)
+		}
+	})
 }
