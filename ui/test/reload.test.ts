@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { boardSelectLabels } from "../src/boardselect";
 import { boardOptionsHTML, chooseReloadBoard, replaceProjectBoards } from "../src/reload";
 
 describe("reload model", () => {
@@ -72,5 +73,23 @@ describe("reload model", () => {
       '<option value="" disabled selected>No boards served</option>',
     );
     expect(boardOptionsHTML(null, "Empty")).toBe('<option value="" disabled selected>Empty</option>');
+  });
+
+  test("boardOptionsHTML emits the same labels as boardSelectLabels for boards and a placeholder", () => {
+    const boards = [
+      { project: "graeme-lockley/ai-harness", board: "build" },
+      { project: "acme/<b>", board: "ideas & more" },
+    ];
+    const optionLabels = (html: string) =>
+      [...html.matchAll(/<option[^>]*>([\s\S]*?)<\/option>/g)].map((m) =>
+        m[1].replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&"),
+      );
+    expect(optionLabels(boardOptionsHTML(boards))).toEqual(boardSelectLabels(boards));
+    expect(optionLabels(boardOptionsHTML(boards, "No boards served for acme/a."))).toEqual(
+      boardSelectLabels(boards, "No boards served for acme/a."),
+    );
+    expect(optionLabels(boardOptionsHTML([], "No boards served."))).toEqual(
+      boardSelectLabels([], "No boards served."),
+    );
   });
 });

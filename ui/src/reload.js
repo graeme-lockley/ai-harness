@@ -2,6 +2,7 @@
 // guard; these helpers keep `state.boards`, the selector options and fallback choice aligned
 // without touching any other project's entries.
 import { esc } from "./html";
+import { boardOptionLabel } from "./boardselect";
 
 // replaceProjectBoards returns a new selector list with every entry for `project` replaced, at
 // the position of its first existing entry (or appended when absent), by `boardIds` in order.
@@ -37,5 +38,5 @@ export function chooseReloadBoard(boards, { project, board, saved } = {}) {
 export function boardOptionsHTML(boards, placeholder = "") {
   const list = Array.isArray(boards) ? boards : [];
   const head = placeholder ? `<option value="" disabled selected>${esc(placeholder)}</option>` : "";
-  return head + list.map((b, i) => `<option value="${i}">${esc(b.project)} · ${esc(b.board)}</option>`).join("");
+  return head + list.map((b, i) => `<option value="${i}">${esc(boardOptionLabel(b))}</option>`).join("");
 }
