@@ -99,6 +99,7 @@ or re-litigate a settled ADR.
 | [0008](adr/0008-injected-slog-server-log.md) | Injected slog for the server log, separate from history events |
 | [0009](adr/0009-project-sessions.md) | One interactive Pi per project (dedicated seat, persistent workspace) |
 | [0010](adr/0010-unavailable-run-outcome.md) | The `unavailable` run outcome and per-project model backoff |
+| [0011](adr/0011-project-onboarding-setup-branch.md) | Project onboarding setup branch and registration |
 
 ## Conventions
 

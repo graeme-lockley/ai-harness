@@ -347,7 +347,9 @@ harness or invalid harness is reported inline in the dialog and the project is n
 registered; an already registered project is selected from the preflight without a second
 registration. Only an accepted add merges that project's boards into the selector, and the
 unsaved-edit guard runs before switching boards. No message echoes the raw input or
-credentials.
+credentials. In the add-project dialog, a repository with `main: true` and a missing or invalid
+harness hands off to the setup wizard instead of registering; a repository with `main: false`
+stays inline with the missing-`main` message.
 
 For a repository that is not ready to register, the harness can propose a setup through
 `POST /projects/setup`: a transient onboarding run inspects the repository statically in a
@@ -356,6 +358,18 @@ temporary inspection workspace with a harness-owned skill and returns a reviewed
 commits, pushes or registers anything, and never executes repository code or copies secrets.
 Setup workspaces and in-progress proposals are discarded on failure, cancel, shutdown or the
 next setup, and a server restart discards in-progress proposals.
+
+After the operator reviews and approves a proposal, the harness publishes it to a unique setup
+branch named `harness-setup-<session-id>` based on latest `origin/main`, committing only the
+reviewed `.ai-harness/` files with the fixed message `chore: add ai-harness project setup` and
+pushing without force. It never writes `main`, auto-merges, opens a pull request through a forge
+API or deletes a remote branch; the operator merges the setup branch on GitHub. The harness then
+checks latest `origin/main`: when that tree loads as a valid harness project with at least one
+board, it registers the project through the existing registry and discards the setup workspace.
+Loading the merged tree means squash and rebase merges are accepted without an ancestry test.
+Until then the session stays `applied` and can be retried; nothing is registered from the setup
+branch itself, and cancelling an applied session cleans only local state while the pushed branch
+remains on GitHub.
 
 ## Recovery
 
@@ -804,6 +818,15 @@ that order and does not look at a lower board while a higher one has an eligible
 higher board that always has work never yields. Everything about *why* one board is served before
 another — human pace, background throughput, how much WIP a board's columns allow — is board and
 project design. The coordinator only reads the number.
+
+Project onboarding uses the same config. Until `.ai-harness/harness.yaml` exists on `main`, a
+repository cannot be registered: a disposable setup workspace and harness-owned onboarding skill
+propose `.ai-harness/` files, and the operator reviews and approves a setup branch. The server
+pushes only the reviewed `.ai-harness/` changes to a unique setup branch without force, never
+writes `main`, auto-merges or opens a pull request; the operator merges on GitHub. The server
+re-checks latest `main` and registers the project only when that tree loads as a valid harness
+project through the existing registry; repositories without `main` remain out of scope.
+([ADR-0011](adr/0011-project-onboarding-setup-branch.md))
 
 ## Card
 

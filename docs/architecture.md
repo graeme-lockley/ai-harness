@@ -110,6 +110,17 @@ an untrusted clone and the workspace is not a sandbox: the prompt and skill forb
 repository code or copying secrets, validation never executes proposed scripts, and the run is
 bounded to 10 minutes.
 
+Publication is a separate, operator-approved step. The server pushes only the reviewed
+`.ai-harness/` proposal to a unique `harness-setup-<session-id>` branch based on latest
+`origin/main`, without force, and returns a GitHub compare URL; the operator opens and merges it
+in GitHub. It never merges the setup branch, never writes `main`, never force-pushes, never
+deletes a remote branch and never calls a forge API. Merge detection loads latest `origin/main`
+in a detached worktree as a valid harness project with at least one board, so squash and rebase
+merges are accepted without an ancestry test, and registration reuses `Registry.Register`; the
+pull-only `repos/<project>/` mirror and card `land` are unchanged. The controlled git publishing
+methods live on `gitclient.Exec` and onboarding consumes a narrow `PublishGit` interface, so the
+`Git` interface used by the registry and report fakes is not widened.
+
 Per-card workspace purge (disk housekeeping) stays separate from project purge.
 
 ### Agent pool
@@ -302,7 +313,7 @@ Technical design. Binding: [ADR-0002](adr/0002-land-in-workspace-repos-pull-only
 | `repos/<project>/` | Always on `main`. **Pull/read only.** Board definitions and on-`main` evidence. The harness never merges, commits, pushes, or checks out another branch here. |
 | `workspaces/<project>/<ws>/` | Pooled full clone, bound to one card while allocated. Board-agent product work, commands, push/PR prep, and coordinator **`land`** all run here. |
 | `workspaces/<project>/session/` | Persistent session clone, one per project, never pooled. Session-agent work and operator file edits run here. Never a card land tree ([ADR-0009](adr/0009-project-sessions.md)). |
-| `workspaces/<project>/setup/<session-id>/` | Disposable onboarding setup clone with the embedded harness-owned skill outside `repo/`. Never freshened, landed or used as a card or session workspace; removed on failure, cancel, shutdown or a new setup for the same project. |
+| `workspaces/<project>/setup/<session-id>/` | Disposable onboarding setup clone with the embedded harness-owned skill outside `repo/`. Never freshened, landed or used as a card or session workspace; removed on failure, cancel, shutdown or a new setup for the same project. An operator-approved apply publishes a setup branch from it and a finish after the manual merge removes it. |
 
 Card content is not part of the product path: it is harvested into the store; the workspace card
 file is gitignored. `land` merges **product** code only.

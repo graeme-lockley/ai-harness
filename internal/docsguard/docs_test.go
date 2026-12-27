@@ -1533,6 +1533,220 @@ func TestRunnerProtocolPinsSkills(t *testing.T) {
 	}
 }
 
+func TestUIUXSetupWizard(t *testing.T) {
+	const rel = "docs/ui-ux.md"
+	text := strings.Join(strings.Fields(read(t, rel)), " ")
+	for _, needle := range []string{
+		"**Project setup wizard.**",
+		"palette-only hand-off",
+		"no header, page or empty-state setup button",
+		"`#dlg-setup` sits after `#dlg-add-project`",
+		"`#setup-title`",
+		"`#setup-error` carrying `role=\"alert\"`",
+		"`#setup-actions` in a `<menu>`",
+		"`needs`, `prompts`, `inspecting`, `review` and `applied`",
+		"defaults to board `build` and integration `branch`",
+		"optional command overrides for `test`, `build`, `lint` and `format`",
+		"**Inspect and propose**",
+		"500ms timer",
+		"**Try again**",
+		"**Edit prompts** cancels the old session best-effort through `cancelSetup`",
+		"`prefsFromProposal`",
+		"`commandsHTML`",
+		"`proposalFilesHTML`",
+		"escaped read-only `<pre>` previews",
+		"**Apply setup branch**",
+		"**Check merge**",
+		"**The setup branch is not on main yet. Merge the pull request, then check again.**",
+		"`safeCompareURL` accepts the canonical",
+		"`https://github.com/<owner>/<repo>/compare/main...harness-setup-<id>?expand=1`",
+		"`target=\"_blank\" rel=\"noopener noreferrer\"`",
+		"no-blue link style",
+		"`Starting...`, `Applying...`, `Checking...`, `Cancelling...`",
+		"Escape, double submits and repeated clicks are ignored while a request is pending",
+		"**Cancel**, **Close**, Escape and the native dialog `cancel`",
+		"never delete or modify a remote branch",
+		"leaves the pushed branch on GitHub",
+		"late poll, start, apply or finish responses for a closed, reopened or superseded dialog are ignored",
+		"`#setup-board`",
+		"focus returns to it or `#board-select` on close",
+		"`replaceProjectBoards`",
+		"`boardOptionsHTML`",
+		"`registeredChoice`",
+		"`mayLeave()`",
+		"**No success notice is shown.**",
+		"Styles use existing tokens only",
+		"`#setup-board` on entering `prompts`",
+		"with `main: true`, a missing or invalid harness closes `#dlg-add-project` and hands off to the project setup wizard",
+		"`main: false` stays inline in `#dlg-add-project`",
+		"**Project setup wizard shipped.**",
+		"`ui/src/setupwizard.js`",
+		"no DOM, fetch, timers, clock or storage",
+		"`ui/src/api.js` owns `startSetup`, `setupSession`, `cancelSetup`, `applySetup` and `finishSetup`",
+		"The command palette lists **Add project from GitHub**",
+		"**Add project shipped.**",
+	} {
+		if !strings.Contains(text, needle) {
+			t.Errorf("%s: missing %q", rel, needle)
+		}
+	}
+}
+
+func TestOnboardingSetupBranchDocs(t *testing.T) {
+	technical := strings.Join(strings.Fields(read(t, "docs/technical-design.md")), " ")
+	for _, needle := range []string{
+		"**Setup publishing and registration**",
+		"without widening `gitclient.Git`",
+		"narrow `PublishGit` interface",
+		"`git fetch --prune origin`",
+		"`git check-ref-format --branch <branch>`",
+		"`git checkout -b <branch> origin/main`",
+		"`git add -- <paths...>`",
+		"`git commit -q -m <message> -- <paths...>`",
+		"`git rev-parse HEAD`",
+		"`git push -u origin refs/heads/<branch>:refs/heads/<branch>`",
+		"no `--force`, `--force-with-lease`, `--delete`, `--mirror` or forge API",
+		"`git rev-parse --verify --quiet <ref>^{commit}`",
+		"`git worktree add --detach -- <dest> <ref>`",
+		"`git worktree remove --force -- <dest>`",
+		"`harness-setup-<session-id>`",
+		"`chore: add ai-harness project setup`",
+		"`${canonical}/compare/main...harness-setup-<session-id>?expand=1`",
+		"`main_changed`",
+		"`invalid_proposal`",
+		"`not_merged`",
+		"`invalid_harness_config`",
+		"`SetupApplyResult{branch, commit, compare_url}`",
+		"`operationId: applySetup`",
+		"`operationId: finishSetup`",
+		"`POST /projects/setup/{id}/apply`",
+		"`POST /projects/setup/{id}/finish`",
+		"`409 invalid_state`",
+		"`404 unknown_setup`",
+		"`422 not_a_harness_project`",
+		"`502 git_failed`",
+		"`503 store_unavailable`",
+		"`INFO onboarding applied` (`project`, `session`, `branch`, `commit`)",
+		"`INFO onboarding registered` (`project`, `session`, `boards` count)",
+		"`WARN onboarding apply failed`",
+		"`WARN onboarding not merged`",
+		"`WARN onboarding register failed`",
+		"`WARN onboarding cleanup failed`",
+		"`githubrepo.RedactText`",
+		"never deleting or modifying a remote branch",
+		"accepts squash and rebase merges",
+		"`Registry.Register(ctx, url)`",
+		"never logs request bodies",
+		"**Project setup wizard**",
+		"`safeCompareURL`",
+		"`replaceProjectBoards`",
+		"`boardOptionsHTML`",
+		"`registeredChoice`",
+		"`mayLeave()`",
+		"blocks missing `main` inline; a repository with `main: true` and missing or invalid harness closes `#dlg-add-project` and hands off to `#dlg-setup`",
+	} {
+		if !strings.Contains(technical, needle) {
+			t.Errorf("docs/technical-design.md: missing %q", needle)
+		}
+	}
+
+	conceptual := strings.Join(strings.Fields(read(t, "docs/conceptual-design.md")), " ")
+	for _, needle := range []string{
+		"Project onboarding uses the same config.",
+		"disposable setup workspace and harness-owned onboarding skill",
+		"reviewed `.ai-harness/` changes to a unique setup branch without force",
+		"never writes `main`, auto-merges or opens a pull request",
+		"operator merges on GitHub",
+		"re-checks latest `main` and registers the project only when that tree loads as a valid harness project through the existing registry",
+		"repositories without `main` remain out of scope",
+		"`harness-setup-<session-id>`",
+		"`chore: add ai-harness project setup`",
+		"squash and rebase merges are accepted without an ancestry test",
+		"never writes `main`, auto-merges, opens a pull request through a forge API or deletes a remote branch",
+		"setup wizard instead of registering",
+		"stays inline with the missing-`main` message",
+		"`POST /projects/setup`",
+	} {
+		if !strings.Contains(conceptual, needle) {
+			t.Errorf("docs/conceptual-design.md: missing %q", needle)
+		}
+	}
+
+	architecture := strings.Join(strings.Fields(read(t, "docs/architecture.md")), " ")
+	for _, needle := range []string{
+		"### Project onboarding setup",
+		"Publication is a separate, operator-approved step",
+		"`harness-setup-<session-id>`",
+		"never merges the setup branch, never writes `main`, never force-pushes, never deletes a remote branch and never calls a forge API",
+		"squash and rebase merges are accepted without an ancestry test",
+		"reuses `Registry.Register`",
+		"narrow `PublishGit` interface",
+		"`Git` interface used by the registry and report fakes is not widened",
+		"pull-only `repos/<project>/` mirror and card `land` are unchanged",
+	} {
+		if !strings.Contains(architecture, needle) {
+			t.Errorf("docs/architecture.md: missing %q", needle)
+		}
+	}
+
+	readme := strings.Join(strings.Fields(read(t, "docs/api/README.md")), " ")
+	for _, needle := range []string{
+		"**`POST /projects/setup/{id}/apply`**",
+		"**`POST /projects/setup/{id}/finish`**",
+		"`SetupApplyResult{branch, commit, compare_url}`",
+		"`applied` with `branch`, `commit` and `compare_url`",
+		"`main_changed`",
+		"`invalid_proposal`",
+		"`not_merged`",
+		"`invalid_harness_config`",
+		"never deletes or modifies a remote branch",
+	} {
+		if !strings.Contains(readme, needle) {
+			t.Errorf("docs/api/README.md: missing %q", needle)
+		}
+	}
+
+	adr := strings.Join(strings.Fields(read(t, "docs/adr/0011-project-onboarding-setup-branch.md")), " ")
+	for _, needle := range []string{
+		"**Status:** accepted",
+		"disposable setup workspace",
+		"harness-owned skill",
+		"operator reviews",
+		"explicitly approves",
+		"reviewed `.ai-harness/` changes",
+		"unique setup branch named `harness-setup-<session-id>`",
+		"without force",
+		"never merges the setup branch, never writes `main`, never force-pushes, never deletes a remote branch and never opens a pull request through the GitHub API",
+		"squash and rebase merges",
+		"existing `Registry.Register`",
+		"Commit and fast-forward `main` directly",
+		"Merge through the GitHub API",
+		"Use commit ancestry as the merge test",
+		"Auto-register from `POST /projects` when setup is needed",
+		"fixed shared setup branch name",
+		"Delete the pushed branch on cancel",
+		"header or empty-state setup button",
+		"Put wizard state, polling and markup in `ui/src/main.js`",
+	} {
+		if !strings.Contains(adr, needle) {
+			t.Errorf("docs/adr/0011-project-onboarding-setup-branch.md: missing %q", needle)
+		}
+	}
+
+	const mapRel = "docs/codebase-map.md"
+	for _, needle := range []string{
+		"`ui/src/setupwizard.js`",
+		"`FetchOrigin`, `CheckoutNewBranch`, `CommitPaths`, `PushBranch`, `RefCommit`, `AddWorktree`, `RemoveWorktree`",
+		"`Skill`, `New` (`Manager`), `Start`, `Get`, `Cancel`, `Shutdown`, `Apply`, `Finish`",
+		"`POST /projects/setup/{id}/apply`, `POST /projects/setup/{id}/finish`",
+		"`registeredChoice`",
+		"`startSetup`, `setupSession`, `cancelSetup`, `applySetup`, `finishSetup`",
+		"`docs/adr/0011-project-onboarding-setup-branch.md`",
+	} {
+		assertContains(t, mapRel, needle)
+	}
+}
+
 func TestOnboardingOpenAPISchemas(t *testing.T) {
 	assertContains(t, "docs/api/openapi.yaml",
 		"/projects/setup:",

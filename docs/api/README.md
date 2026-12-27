@@ -79,9 +79,10 @@ bodies),
 validated `SetupProposal` carrying sorted full `.ai-harness/` files and commands with static
 evidence, `failed` with only a fixed safe reason code in `error`, or `applied` with `branch`,
 `commit` and `compare_url`; 404 `unknown_setup`, 503 `store_unavailable`),
-**`DELETE /projects/setup/{id}`** (cancel and clean a setup session, removing its disposable
-setup and log directories and returning 204 with no body; 404 `unknown_setup`, 500 `internal`,
-503 `store_unavailable`),
+**`DELETE /projects/setup/{id}`** (cancel and clean a setup session in any state including
+`applied`, removing its disposable setup and log directories and returning 204 with no body;
+never deletes or modifies a remote branch; 404 `unknown_setup`, 500 `internal`, 503
+`store_unavailable`),
 **`POST /projects/setup/{id}/apply`** (no request body; publish a `ready` proposal to
 `harness-setup-<session-id>` based on latest `origin/main` after detached-worktree revalidation,
 returning 200 `SetupApplyResult{branch, commit, compare_url}`; repeated calls on `applied`

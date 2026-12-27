@@ -247,11 +247,15 @@ red danger, and the issue-page drawer.
   any request. Neither message echoes raw input or credentials. Continue preflights the
   normalised URL with `POST /api/projects/inspect` (`Checking…`) before anything is
   registered: a missing `main` branch shows **This repository has no main branch. Push main
-  and try again.**, a missing harness shows **This repository is not an ai-harness project
-  yet: add .ai-harness/harness.yaml on main.**, an invalid harness shows **This repository's
-  harness.yaml is invalid: <errors>** inline, and no blocked repository calls
-  `POST /api/projects`. An already registered valid project is selected from the inspect
-  result without a second registration; an addable project continues to
+  and try again.** and stays inline in the dialog, while a repository with `main` and a
+  missing harness preflights **This repository is not an ai-harness project yet: add
+  .ai-harness/harness.yaml on main.** and an invalid harness preflights **This repository's
+  harness.yaml is invalid: <errors>** inline; with `main: true`, a missing or invalid harness
+  closes `#dlg-add-project` and hands off to the project setup wizard below instead of ending
+  at that inline message, and `main: false` stays inline in `#dlg-add-project` with its
+  missing-`main` copy even when harness is missing or invalid, and no blocked repository
+  calls `POST /api/projects`. An already registered valid project is selected from the
+  inspect result without a second registration; an addable project continues to
   `POST /api/projects` (`Adding…`). Server failures stay inline for retry (for example
   **Could not reach the repository: <detail>** or **The harness store is unavailable.
   Check the server and try again.**) and never echo raw input. While pending, duplicate
@@ -263,6 +267,70 @@ red danger, and the issue-page drawer.
   before switching to the project's first board, and declining the guard keeps the current
   board, tabs, editor text, panel, view and zoom untouched while the new selector entries
   remain. A project with no boards only merges selector entries.
+- **Project setup wizard.** The wizard is a palette-only hand-off from the add-project
+  dialog: there is no header, page or empty-state setup button. `#dlg-setup` sits after
+  `#dlg-add-project` as a wide modal (`width: min(880px, 92vw)`, body scrolling within a
+  maximum height) with a non-`method="dialog"` form, `#setup-title`, `#setup-body`, a hidden
+  `#setup-error` carrying `role="alert"`, and `#setup-actions` in a `<menu>`. The steps are
+  `needs`, `prompts`, `inspecting`, `review` and `applied`:
+  - `needs` names the repository, its canonical URL and whether `.ai-harness/harness.yaml`
+    on `main` is missing or invalid, and explains that a setup branch must be merged on
+    GitHub before registration. **Back** returns to `#dlg-add-project` with the URL
+    prefilled; **Start setup** opens `prompts`.
+  - `prompts` defaults to board `build` and integration `branch` and offers optional command
+    overrides for `test`, `build`, `lint` and `format`; a blank board shows **Enter a board
+    id.** and an integration outside `branch`/`main` shows **Integration must be branch or
+    main.** **Back** returns to `needs`; **Inspect and propose** posts
+    `POST /api/projects/setup` and enters `inspecting`.
+  - `inspecting` polls `GET /api/projects/setup/{id}` on a 500ms timer until the session is
+    `ready` or `failed`, while offering **Cancel**; the hint says the proposal may take a few
+    minutes and to keep the dialog open. A failed session and a poll error use fixed safe copy
+    and offer **Close** and **Edit prompts**, plus **Try again** on a poll error; **Try again**
+    resumes polling the same session without starting another. The timer stops immediately on
+    close, step change, cancel, terminal state or token change, and late poll, start, apply or
+    finish responses for a closed, reopened or superseded dialog are ignored.
+  - `review` shows board and integration, inferred commands through `commandsHTML` (name,
+    command in mono, evidence text), proposed files through `proposalFilesHTML` (sorted full
+    paths, escaped read-only `<pre>` previews in mono wells with scrolling, never Markdown
+    HTML or an executed command) and escaped notes, with empty states **No inferred
+    commands.** and **No files proposed.** Actions are **Cancel**, **Edit prompts** and
+    **Apply setup branch**. **Edit prompts** cancels the old session best-effort through
+    `cancelSetup`, stops timers, prefills board, integration and command overrides from
+    `prefsFromProposal` (or the current preferences when it failed before review) and returns
+    to `prompts`; resubmitting creates a new session and therefore a new setup branch.
+  - `applied` shows the setup branch, commit and an external **Compare and open pull request
+    on GitHub** link only when `safeCompareURL` accepts the canonical
+    `https://github.com/<owner>/<repo>/compare/main...harness-setup-<id>?expand=1` URL for
+    that project; otherwise it renders escaped plain text or no link. The link uses
+    `target="_blank" rel="noopener noreferrer"` and follows the no-blue link style: ink,
+    underlined, pine on hover and a pine focus ring. **Close** closes the wizard and leaves
+    the pushed branch on GitHub; **Check merge** calls `POST /api/projects/setup/{id}/finish`.
+    `not_merged` stays on `applied` with the exact copy **The setup branch is not on main
+    yet. Merge the pull request, then check again.**, and registration errors stay inline on
+    `applied` with mapped actionable copy. Success closes the wizard, merges the returned
+    project's boards with `replaceProjectBoards` and rebuilds `#board-select` with
+    `boardOptionsHTML` (using the no-boards placeholder only when the selector is empty)
+    without `loadBoards()` or duplicates for other projects, computes the first board with
+    `registeredChoice`, and calls `selectBoard()` only after `mayLeave()` accepts. If the
+    guard declines, the new selector entries remain visible while the current project, board
+    and workspace stay untouched. **No success notice is shown.**
+  - Every pending start, apply, finish or cancel disables all wizard controls and shows the
+    action-specific pending label (`Starting...`, `Applying...`, `Checking...`,
+    `Cancelling...`); Escape, double submits and repeated clicks are ignored while a request
+    is pending. Otherwise **Cancel**, **Close**, Escape and the native dialog `cancel` close
+    the wizard, call `cancelSetup` best-effort whenever a session exists (including
+    `applied`), increment the token, stop polling and clear timers; they clean only the local
+    setup session and never delete or modify a remote branch.
+  - Focus moves to `#setup-board` on entering `prompts`, to `#setup-title` or the first
+    control on other step changes and to `#setup-error` when an error appears. The opener is
+    saved before `showModal()` (ignoring anything inside a dialog) and focus returns to it or
+    `#board-select` on close; late responses never paint into a closed or reopened dialog.
+    All errors use fixed operator copy and never echo raw server or git errors, credentials,
+    repository input or proposed file content.
+  - Styles use existing tokens only: the dialog surface, backdrop, scrollable body and mono
+    command/file previews (`.setup-file-preview` scrolls in a `var(--canvas)` well), the
+    compare link and the non-italic `var(--rust)` alert line. `ui/src/setupwizard.js` owns the
+    pure model with no DOM, fetch, timers, clock or storage.
 
 ### What already works
 
@@ -1674,6 +1742,20 @@ Out of scope for this document to land; constraints for whoever does:
   copy styled from existing tokens. `addproject.test.ts`, `api.test.ts`, `palette.test.ts`,
   `main.test.ts` and `style.test.ts` pin the copy, forms, blocked preflight states,
   registered shortcut, merge, guard, stale responses and empty state.
+- **Project setup wizard shipped.** `ui/src/setupwizard.js` owns the pure wizard model
+  (`defaultPreferences`, `preferenceError`, `preferencesPayload`, `prefsFromProposal`,
+  `setupStartState`, `nextStep`, `pollDecision`, `needsSetupCopy`, `startErrorText`,
+  `pollErrorText`, `applyErrorText`, `finishErrorText`, `safeCompareURL`, `setupTitle`,
+  `setupBodyHTML`, `setupActionsHTML`, `setupError`, `commandsHTML`, `proposalFilesHTML`)
+  with no DOM, fetch, timers or storage; `ui/src/api.js` owns `startSetup`, `setupSession`,
+  `cancelSetup`, `applySetup` and `finishSetup`; `#dlg-setup` and `.setup` styles live in
+  `ui/public/index.html` and `ui/public/style.css`; `ui/src/main.js` owns the add-project
+  hand-off, polling timer, token and stale-response guards, dialog controls, focus restore
+  and the `replaceProjectBoards`/`registeredChoice`/`mayLeave()` registration flow.
+  `setupwizard.test.ts`, `api.test.ts`, `addproject.test.ts`, `main.test.ts` and
+  `style.test.ts` pin the steps, defaults, actions, pending labels, exact `not_merged` copy,
+  compare-link safety, escaping, edit/cancel/Escape rules, guard/selector/no-notice rules
+  and token-only styles.
 - **Dependency threads shipped as an SVG overlay.** `ui/src/html.js` exposes
   `depMatch` and `blocksOf` alongside `depIndex`, and `ui/src/threads.js`
   holds the pure edge and geometry vocabulary (`threadEdges`, `anchors`,

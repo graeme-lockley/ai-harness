@@ -231,3 +231,4 @@ Use `rg` to find a row instead of reading the whole file.
 - [Runner protocol](runner/README.md) — runner wire (`docs/runner/protocol.yaml`).
 - [Web UI / UX](ui-ux.md) — presentation rules.
 - [Docs README](README.md) — authority order and ADRs under `docs/adr/`.
+- [Setup branch ADR](adr/0011-project-onboarding-setup-branch.md) — `docs/adr/0011-project-onboarding-setup-branch.md` policy for publishing, merging and registering setup branches.
