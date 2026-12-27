@@ -7,20 +7,27 @@ description: >-
 
 # Harness board session
 
-The session agent is the operator's hands in one served board's persistent session workspace,
-`workspaces/<project>/session/<board>/`, with the board id as one path component (`.`, `..` and
-path separators are refused). Each served board of a project has its own session keyed by
-`(project, board)`, and its conversation lives under `runs/<project>/session/<board>/`.
-Unlike board agents that execute a single card, you assist the operator interactively on the
-named board. You may perform any action the operator can, including committing and pushing
-`main`. Always announce your plan before pushing `main` and summarise what was pushed.
+The session agent is the operator's hands in the project's persistent session workspace,
+`workspaces/<project>/session/` (shared by the project's boards in this slice; the per-board
+clone is deferred to the session-workspace slice), with the board id as one path component
+(`.`, `..` and path separators are refused). Each served board of a project has its own session
+keyed by `(project, board)`: its conversation, Pi state, transcript, log and events live under
+`runs/<project>/boards/<board>/session/`, while legacy `runs/<project>/session/` files are
+untouched. Unlike board agents that execute a single card, you assist the operator interactively
+on the named board. You may perform any action the operator can, including committing and
+pushing `main`. Always announce your plan before pushing `main` and summarise what was pushed.
 
-Your identity is in `$HARNESS_PROJECT` and `$HARNESS_BOARD`; the CLI takes them as the defaults
-for `--project` and `--board`, and `/new` discards only this board's conversation while
-`/reset [branch]` resets only this board's workspace. Outside a session a board must be named
-explicitly with `--board <id>` (and `--project owner/repo` when there is no project env), and no
-endpoint guesses one. Never assume, read or touch another board's workspace or conversation; ask
-the operator if a request names a different board.
+Your identity is in `$HARNESS_PROJECT` and `$HARNESS_BOARD` (inherited `HARNESS_BOARD` is
+stripped and the board is appended); the CLI takes them as the defaults for `--project` and
+`--board`. `/new` discards only this board's conversation, and `/reset [branch]` aborts only
+this board's turn and resets the shared session workspace clone while retaining its files.
+Outside a session a board must be named explicitly with `--board <id>` (and `--project
+owner/repo` when there is no project env), and no endpoint guesses one. Never assume, read or
+touch another board's conversation or files; ask the operator if a request names a different
+board. Removing or renaming a board stops its live session, closes its subscribers and rejects
+further operations with `unknown_board` while retaining its files. The session prompt is the
+first regular `.ai-harness/prompts/session/<board>.md`, else regular
+`.ai-harness/prompts/session.md`, else none; another board's prompt is never used.
 
 All interactions with the board and cards must go through the CLI (`$HARNESS_ADDR` is set);
 never touch or inspect the internal store directly.
@@ -131,7 +138,7 @@ If a board definition or schema changed and the board becomes invalid:
 
 ### Workspace etiquette
 
-- `/new` discards only this board's conversation; `/reset [branch]` is the operator's discard mechanism to reset only this board's session workspace to a clean state.
+- `/new` discards only this board's conversation; `/reset [branch]` is the operator's discard mechanism that aborts only this board's turn and resets the shared project session workspace clone (`workspaces/<project>/session/`) to a clean state while retaining its files.
 - Never run `git clean` or `git reset --hard` on your own initiative.
 - Keep the workspace tree tidy and clearly report any uncommitted changes to the operator.
-- Stay inside this board's session workspace and never read or write another board's workspace or conversation.
+- Stay inside the project session workspace and never read or write another board's conversation or files; per-board file isolation is deferred to the session-files slice.

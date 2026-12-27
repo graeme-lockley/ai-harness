@@ -96,16 +96,16 @@ sync:
         properties:
           cwd:
             type: string
-            description: The session workspace
+            description: The project session workspace clone (shared by its boards in this slice)
           model:
             type: string
             description: Pi model as provider/id; absent or empty for Pi's default
           session_dir:
             type: string
-            description: Directory where Pi keeps the conversation (runs/<owner>/<repo>/session/pi)
+            description: Directory where Pi keeps this board's conversation (runs/<owner>/<repo>/boards/<board>/session/pi)
           append_prompt:
             type: string
-            description: Path of a file whose contents are appended to Pi's system prompt
+            description: Path of the board prompt (session/<board>.md, else session.md, else omitted) appended to Pi's system prompt
           resume:
             type: boolean
             description: Continue the most recent conversation in session_dir (--continue)

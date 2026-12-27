@@ -23,14 +23,21 @@ Harness-generic shipped skills are embedded under `internal/skills` and reconcil
 loading rule in the [agent entry guide](../docs/agents.md). Models `reasoning` and `fast` must be
 mapped in `$SYSTEM_HOME/server.yaml` (this host: `litellm/reasoning`, `litellm/fast`).
 
-Each served board has its own session: the operator's interactive Pi with a persistent
-workspace at `workspaces/<project>/session/<board>/` (board id one path component) and its
-conversation under `runs/<project>/session/<board>/`, on its own session seat beside the board's
-N agent slots. `/new` affects only that board's conversation and `/reset [branch]` only that
-board's workspace. Its prompt lives at `.ai-harness/prompts/session.md` with the longer how-to
-in `.pi/skills/harness-session/`. The
-agent works on the named board through `$HARNESS_PROJECT` and `$HARNESS_BOARD` (`--project` and
-`--board` defaults); outside a session a board must be named explicitly.
+Each served board has its own session keyed by `(project, board)`: the operator's interactive Pi
+on its own session seat beside the board's N agent slots, with its conversation under
+`runs/<project>/boards/<board>/session/` (Pi session state, transcript, log, events). The
+project's persistent session workspace is `workspaces/<project>/session/` (shared by its boards
+in this slice; per-board clone deferred), and legacy `runs/<project>/session/` files are
+untouched. `/new` affects only that board's conversation; `/reset [branch]` aborts only that
+board's turn and resets the session workspace clone to `origin/<branch>` while retaining its
+files. The board id is one path component (`.`, `..` or a path separator is refused). Its prompt
+is the first regular `.ai-harness/prompts/session/<board>.md`, else regular
+`.ai-harness/prompts/session.md`, else none, and another board's prompt is never used; the longer
+how-to is `.pi/skills/harness-session/`. The agent works on the named board through
+`$HARNESS_PROJECT` and `$HARNESS_BOARD` (`--project` and `--board` defaults; inherited
+`HARNESS_BOARD` is stripped); outside a session a board must be named explicitly. Removing or
+renaming a board stops its live session, closes its subscribers and rejects further operations
+with `unknown_board` while retaining its files.
 
 ## Ideation path
 

@@ -184,14 +184,21 @@ the read-only `CommitsTouching` git verb; a refresh or git failure keeps the car
 `markers: []` and a redacted `markers_error` string that is omitted on success; 400
 `invalid_request`, 404 `unknown_project` or `unknown_board`, 409 `ambiguous_board` or
 `invalid_board`, 503 `store_unavailable`),
-**`GET /session?project=`** (a served project's
-session: `live`, `busy`, model, branch, commit, ahead/behind, porcelain `files`, optional
-`context` and timestamps; `live: false` and no git fields for a never-used project),
-**`POST /session/messages`** (send `text` with mode `prompt`, `steer` or `follow_up`),
-**`POST /session/abort`** (stop the turn, leave Pi live), **`POST /session/new`** (discard the
-conversation and leave the workspace), **`POST /session/reset`** (optional `branch`, default
-`main`: fetch, discard the tree and checkout `origin/<branch>`, 404 `unknown_branch` with the tree
-untouched), **`POST /session/compact`** (ask Pi to compact its context) and
+**`GET /session?project=&board=`** (a served board-keyed session named by `(project, board)`:
+`live`, `busy`, model, branch, commit, ahead/behind, porcelain `files`, optional `context` and
+timestamps; `live: false` and no git fields for a never-used board). All session endpoints
+require both `project` and `board` query parameters: missing or blank is 400 `invalid_request`,
+an unserved project is 404 `unknown_project`, and a board absent from the loaded board list or
+not one clean path segment (`.`, `..` or a path separator) is 404 `unknown_board`. A removed or
+renamed board stops its live session, closes its subscribers and rejects further operations
+with 404 `unknown_board` while retaining its files; legacy `runs/<project>/session/` files are
+untouched. **`POST /session/messages`** (send `text` with mode `prompt`, `steer` or
+`follow_up`), **`POST /session/abort`** (stop that board's turn, leave Pi live),
+**`POST /session/new`** (discard only that board's conversation and leave the workspace),
+**`POST /session/reset`** (optional `branch`, default `main`: abort only that board's turn,
+fetch, discard the tree and checkout `origin/<branch>` in the project session workspace clone
+`workspaces/<project>/session/` shared by its boards in this slice, 404 `unknown_branch` with the
+tree untouched), **`POST /session/compact`** (ask Pi to compact its context) and
 **`PUT /session/model`** (switch to a server-defined model name, 400 `unknown_model`; returns the
 session status),
 **`GET /session/tree?project=&path=`** (one directory level of the project's session
@@ -228,7 +235,8 @@ with the REST error envelope; pinged every 30s; closed with 1001, 1008, 1011 or 
 pool on connect and on every change) and **`/ws/logs?card=|slot=|run=[&format=]`** (one run log
 from its start as it grows in `log` messages carrying `format: "text"`, or an agent run's
 transcript entries as `transcript` messages, then an `end` message with the outcome and a 1000
-close), and **`/ws/session?project=`** (a project session: `status`, the bounded transcript as
-`entry` messages with `truncated` on the first when older entries were dropped, then live
-`status` and `entry` updates; pinged every 30s; closed with 1000, 1001, 1011 or 1013 as
-`asyncapi.yaml` describes).
+close), and **`/ws/session?project=&board=`** (a board session named by `(project, board)`: requires both
+query parameters with 400 `invalid_request` when missing and 404 `unknown_project`/`unknown_board`
+before upgrade; `status`, the bounded transcript as `entry` messages with `truncated` on the
+first when older entries were dropped, then live `status` and `entry` updates; pinged every 30s;
+closed with 1000, 1001, 1008 `board_gone`, 1011 or 1013 as `asyncapi.yaml` describes).

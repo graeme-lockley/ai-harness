@@ -18,12 +18,16 @@ The server **spawns** a runner process for a Pi run. The runner is not a daemon:
 the run, **connects back** to the server over **WebSocket**, speaks this protocol for the life
 of the run, and exits on completion or kill.
 
-A **project session** ([ADR-0009](../adr/0009-project-sessions.md)) uses the same runner in
+A **board session** ([ADR-0009](../adr/0009-project-sessions.md)) uses the same runner in
 **interactive** mode (`HARNESS_RUNNER_MODE=session`): the server sends `session` instead of
 `run`, then further `prompt` / `abort` / `command` messages against the same live Pi, and
-`end` when it is done. Pi keeps its conversation under `session_dir`
-(`runs/<owner>/<repo>/session/pi`) and resumes it when the server asks. In session mode the
-runner never sends `result` on its own; an unexpected Pi exit is reported as `exited`.
+`end` when it is done. Sessions are keyed by `(project, board)`: Pi keeps that board's
+conversation under `session_dir` (`runs/<owner>/<repo>/boards/<board>/session/pi`, legacy
+`runs/<owner>/<repo>/session/` untouched) and resumes it when the server asks. `cwd` is the
+project's session workspace clone (`workspaces/<owner>/<repo>/session/`, shared by its boards
+in this slice), and the child environment carries `HARNESS_PROJECT` and `HARNESS_BOARD` (any
+inherited `HARNESS_BOARD` is stripped and the spec board appended). In session mode the runner
+never sends `result` on its own; an unexpected Pi exit is reported as `exited`.
 
 ## Sync and async
 
@@ -43,7 +47,8 @@ then discovers each `.pi/skills/<name>` directory except `harness-session` and p
 `--skill .pi/skills/<name>` in name order.
 
 In session mode the server sends `session` with `cwd`, optional `model`, `session_dir`, optional
-`append_prompt` (a file path) and `resume` (a bool). `prompt` carries `text` and `mode` (`prompt`,
+`append_prompt` (a file path: the first regular `.ai-harness/prompts/session/<board>.md`, else
+regular `.ai-harness/prompts/session.md`, else omitted) and `resume` (a bool). `prompt` carries `text` and `mode` (`prompt`,
 `steer` or `follow_up`); `abort` stops the turn in flight and leaves Pi alive; `command` names one
 of `new_session`, `compact`, `set_model`, `get_state` or `get_session_stats` with optional `args`,
 and its envelope id is reused for Pi's RPC command so the matching `response` returns as
