@@ -752,6 +752,10 @@ Rules:
   accumulate by placing gates: a later column requires more because its gate lists more, not
   because the template knows about columns. A failing `card` gate reports every unmet
   requirement at once, and that list is what the retry prompt receives.
+- A `card` gate may also require the card's header `title` — `require: { header: [title] }` —
+  and reports `title: missing` when the stored title is blank after trimming. `title` is the
+  only header key that can be required; the rest are harness-set. This check is ordinary: the
+  gate fails and retries like any other unmet requirement, and never makes the card wait.
 - A `card` gate may require that the cards named by a list field — `require: { closed: [<field>] }` —
   are `closed`, so a card waits in its column until every card it depends on is closed. Unlike
   every other result, this gate has a third outcome: **waiting**. Dependencies hold a card only
