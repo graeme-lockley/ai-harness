@@ -34,8 +34,8 @@ func TestOpen_MigratesAndIsIdempotent(t *testing.T) {
 	if s.Path() != path {
 		t.Errorf("Path = %q", s.Path())
 	}
-	if from, to := s.Migrated(); from != 0 || to != 11 {
-		t.Errorf("first open Migrated = %d, %d; want 0, 11", from, to)
+	if from, to := s.Migrated(); from != 0 || to != 12 {
+		t.Errorf("first open Migrated = %d, %d; want 0, 12", from, to)
 	}
 	if _, err := s.DB().ExecContext(ctx,
 		`INSERT INTO projects (id, name, url, position, state, created_at) VALUES ('u1','a/b','https://github.com/a/b',0,'serving','t')`); err != nil {
@@ -57,8 +57,8 @@ func TestOpen_MigratesAndIsIdempotent(t *testing.T) {
 		t.Fatalf("reopen: %v", err)
 	}
 	defer s2.Close()
-	if from, to := s2.Migrated(); from != 11 || to != 11 {
-		t.Errorf("reopen Migrated = %d, %d; want 11, 11", from, to)
+	if from, to := s2.Migrated(); from != 12 || to != 12 {
+		t.Errorf("reopen Migrated = %d, %d; want 12, 12", from, to)
 	}
 	var n int
 	if err := s2.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM projects`).Scan(&n); err != nil || n != 1 {
@@ -277,8 +277,8 @@ func TestMigration10_UnavailableOutcome(t *testing.T) {
 func TestOpenMigratesTo11(t *testing.T) {
 	ctx := context.Background()
 	s := openTemp(t)
-	if from, to := s.Migrated(); from != 0 || to != 11 {
-		t.Fatalf("Migrated = %d, %d; want 0, 11", from, to)
+	if from, to := s.Migrated(); from != 0 || to != 12 {
+		t.Fatalf("Migrated = %d, %d; want 0, 12", from, to)
 	}
 	insertProjectAndCard(t, s)
 	var cols int
@@ -295,6 +295,92 @@ func TestOpenMigratesTo11(t *testing.T) {
 	if err := s.DB().QueryRowContext(ctx,
 		`SELECT COUNT(*) FROM pragma_foreign_key_list('cards') WHERE "from" = 'parent_id' AND "table" = 'cards' AND on_delete = 'SET NULL'`).Scan(&fks); err != nil || fks != 1 {
 		t.Fatalf("parent_id foreign keys = %d, err = %v; want 1", fks, err)
+	}
+}
+
+func TestOpenMigratesTo12(t *testing.T) {
+	ctx := context.Background()
+	s := openTemp(t)
+	insertProjectAndCard(t, s)
+	if _, err := s.DB().ExecContext(ctx,
+		`INSERT INTO board_state (project_id, board, frozen) VALUES ('u1', 'build', 0), ('u1', 'plan', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB().ExecContext(ctx, `INSERT INTO board_state_seeded (id) VALUES (1)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB().ExecContext(ctx, `INSERT INTO board_state_seeded (id) VALUES (2)`); err == nil {
+		t.Fatal("board_state_seeded accepted id 2")
+	}
+	if _, err := s.DB().ExecContext(ctx, `INSERT INTO board_state (project_id, board, frozen) VALUES ('u1', 'bad', 2)`); err == nil {
+		t.Fatal("board_state accepted frozen 2")
+	}
+	if _, err := s.DB().ExecContext(ctx, `INSERT INTO board_state (project_id, board, frozen) VALUES ('missing', 'build', 1)`); err == nil {
+		t.Fatal("board_state accepted a missing project")
+	}
+	if _, err := s.DB().ExecContext(ctx, `DELETE FROM cards WHERE id = 'c1'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB().ExecContext(ctx, `DELETE FROM projects WHERE id = 'u1'`); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := s.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM board_state`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("board_state rows after project delete = %d, err = %v; want 0", n, err)
+	}
+}
+
+func TestMigrationDown_RefusedWithFrozenBoards(t *testing.T) {
+	ctx := context.Background()
+	s := openTemp(t)
+	if _, err := s.DB().ExecContext(ctx,
+		`INSERT INTO projects (id, name, url, position, state, created_at) VALUES ('u1','a/b','u',0,'serving','t')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB().ExecContext(ctx,
+		`INSERT INTO board_state (project_id, board, frozen) VALUES ('u1', 'build', 0), ('u1', 'plan', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	p := downProvider(t, s)
+	_, err := p.DownTo(ctx, 11)
+	if err == nil || !strings.Contains(err.Error(), "goose down from 12 would discard frozen boards: resume every frozen board, then retry") {
+		t.Fatalf("DownTo(11) = %v; want the frozen-board refusal", err)
+	}
+	if v, err := p.GetDBVersion(ctx); err != nil || v != 12 {
+		t.Fatalf("version = %d, %v; want 12 after a refused downgrade", v, err)
+	}
+	var tables int
+	if err := s.DB().QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('board_state', 'board_state_seeded')`).Scan(&tables); err != nil || tables != 2 {
+		t.Fatalf("board state tables after refused down = %d, err = %v; want 2", tables, err)
+	}
+}
+
+func TestMigrationDown_BoardStateClean(t *testing.T) {
+	ctx := context.Background()
+	s := openTemp(t)
+	if _, err := s.DB().ExecContext(ctx,
+		`INSERT INTO projects (id, name, url, position, state, created_at) VALUES ('u1','a/b','u',0,'serving','t')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB().ExecContext(ctx,
+		`INSERT INTO board_state (project_id, board, frozen) VALUES ('u1', 'build', 0)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB().ExecContext(ctx, `INSERT INTO board_state_seeded (id) VALUES (1)`); err != nil {
+		t.Fatal(err)
+	}
+	p := downProvider(t, s)
+	if _, err := p.DownTo(ctx, 11); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := p.GetDBVersion(ctx); err != nil || v != 11 {
+		t.Fatalf("version = %d, %v; want 11", v, err)
+	}
+	var tables int
+	if err := s.DB().QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('board_state', 'board_state_seeded')`).Scan(&tables); err != nil || tables != 0 {
+		t.Fatalf("board state tables after clean down = %d, err = %v; want 0", tables, err)
 	}
 }
 

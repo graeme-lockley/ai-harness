@@ -261,7 +261,7 @@ func TestRun_ReposRegisteredAndServed(t *testing.T) {
 		clones[0]["dir"] != filepath.Join(home, "repos", "other", "tools") || clones[0]["level"] != "INFO" {
 		t.Errorf("clone records = %v", clones)
 	}
-	if s := byMsg(recs, "store opened"); len(s) != 1 || s[0]["from_version"] != float64(0) || s[0]["to_version"] != float64(11) {
+	if s := byMsg(recs, "store opened"); len(s) != 1 || s[0]["from_version"] != float64(0) || s[0]["to_version"] != float64(12) {
 		t.Errorf("store opened = %v", s)
 	}
 	if p := byMsg(recs, "pi probed"); len(p) != 1 || p[0]["found"] != true || p[0]["path"] != "/bin/pi" {
@@ -322,7 +322,7 @@ func TestRun_ReposRegisteredAndServed(t *testing.T) {
 	if len(byMsg(recs2, "git")) != 0 {
 		t.Error("info level must not log git command lines")
 	}
-	if s := byMsg(recs2, "store opened"); len(s) != 1 || s[0]["from_version"] != float64(11) || s[0]["to_version"] != float64(11) {
+	if s := byMsg(recs2, "store opened"); len(s) != 1 || s[0]["from_version"] != float64(12) || s[0]["to_version"] != float64(12) {
 		t.Errorf("store opened on restart = %v", s)
 	}
 	file, _ = os.ReadFile(serverLog)
