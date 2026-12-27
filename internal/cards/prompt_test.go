@@ -81,7 +81,7 @@ func TestDispatch_AgentJob(t *testing.T) {
 		"- Section `## Scope`\n",
 		"- Checklist `## Tasks`, every item ticked (not declared by template story)\n",
 		"## Harness contract", "`$HARNESS_CARD`", "`$HARNESS_OUTPUT`", `{"outcome": "stuck", "summary": "why"}`,
-		"Do not run the `harness` CLI; the card file, `$HARNESS_FACTS`, `$HARNESS_OUTPUT` and this appendix are your whole I/O contract.")
+		"Do not run mutating `harness` CLI commands; read-only `harness card show <card> [--json]` is allowed to follow the Parent pointer or a dependency. The card file, `$HARNESS_FACTS`, `$HARNESS_OUTPUT` and this appendix are your whole I/O contract.")
 	if strings.Contains(job.Appendix, "Previous attempt") || strings.Contains(job.Appendix, "cannot be checked") {
 		t.Errorf("a first attempt carries no evidence:\n%s", job.Appendix)
 	}
@@ -509,7 +509,7 @@ func TestAppendix_CardInPrompt(t *testing.T) {
 		contains(t, col+" card", got, "## The card\n\n", "id: "+id, "## Scope\n\nWhole card scope.", "## Risks\n\nWhole card risk.",
 			"do not `cat` `$HARNESS_CARD`", "do not `echo` `$HARNESS_*`", `echo "$HARNESS_FACTS"`,
 			"## Harness contract",
-			"Do not run the `harness` CLI; the card file, `$HARNESS_FACTS`, `$HARNESS_OUTPUT` and this appendix are your whole I/O contract.")
+			"Do not run mutating `harness` CLI commands; read-only `harness card show <card> [--json]` is allowed to follow the Parent pointer or a dependency. The card file, `$HARNESS_FACTS`, `$HARNESS_OUTPUT` and this appendix are your whole I/O contract.")
 		if strings.Index(got, "## The card") > strings.Index(got, "## Harness contract") {
 			t.Errorf("%s: The card must come before Harness contract:\n%s", col, got)
 		}
@@ -535,6 +535,18 @@ func TestAppendix_CardInPrompt(t *testing.T) {
 	f.exec(t, `UPDATE cards SET body = ? WHERE id = ?`, "## Context\n\nctx only.\n\n## Risks\n\nrisk only.\n", fallback)
 	got = f.dispatch(t, fallback).Appendix
 	contains(t, "build fallback", got, "## The card\n\n", "id: "+fallback, "## Context\n\nctx only.", "## Risks\n\nrisk only.")
+}
+
+func TestAppendix_HarnessContractAllowsReadOnlyCardShow(t *testing.T) {
+	f := promptFixture(t)
+	want := "Do not run mutating `harness` CLI commands; read-only `harness card show <card> [--json]` is allowed to follow the Parent pointer or a dependency. The card file, `$HARNESS_FACTS`, `$HARNESS_OUTPUT` and this appendix are your whole I/O contract."
+	for _, col := range []string{"plan", "build", "review", "fix"} {
+		got := f.dispatch(t, f.doing(t, col, 0)).Appendix
+		contains(t, col+" contract", got, want, "## Harness contract", `{"outcome": "stuck", "summary": "why"}`)
+		if strings.Contains(got, "Do not run the `harness` CLI") {
+			t.Errorf("%s keeps the old blanket CLI prohibition:\n%s", col, got)
+		}
+	}
 }
 
 func TestDispatch_ReviewEvidence(t *testing.T) {

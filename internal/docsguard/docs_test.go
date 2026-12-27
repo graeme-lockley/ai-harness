@@ -948,10 +948,19 @@ func TestADR0002UsesPooledWorkspacePath(t *testing.T) {
 func TestTechnicalDesignDescribesBoardSkillsAndAppendix(t *testing.T) {
 	assertContains(t, "docs/technical-design.md",
 		"**Other open cards** (in the `plan` column only",
-		"**Parent** (for any card with a parent, in every agent column: one read-only line naming the parent card id and title)",
+		"**Parent** (for any card with a parent, in every agent column: one read-only line naming the parent card's title, id, board and position",
 		"each directory under the workspace's `.pi/skills` explicitly with `--skill .pi/skills/<name>` in name order, except `harness-session`",
-		"board agents must not run the `harness` CLI for mutations, and the only permitted CLI use is the read-only `harness card show --json` to follow the Parent pointer",
+		"mutating `harness` CLI commands are forbidden, while read-only `harness card show <card> [--json]` is allowed to follow the Parent pointer or a dependency",
 	)
+}
+
+func TestTechnicalDesignDescribesParentPointerAndReadOnlyContract(t *testing.T) {
+	const rel = "docs/technical-design.md"
+	assertContains(t, rel,
+		"**Parent** (for any card with a parent, in every agent column: one read-only line naming the parent card's title, id, board and position, either `column` or `column/sub-column`, and ending with `harness card show <id> --json`; no parent body or Solution)",
+		"mutating `harness` CLI commands are forbidden, while read-only `harness card show <card> [--json]` is allowed to follow the Parent pointer or a dependency",
+	)
+	assertAbsent(t, rel, "board agents must not run the `harness` CLI")
 }
 
 func TestCodebaseMapNamesBoardSkillDenylist(t *testing.T) {
@@ -2169,8 +2178,8 @@ func TestTechnicalDesignDocumentsCardFamilyAndReadOnlyShow(t *testing.T) {
 		"`parent_cycle`, 409",
 		"A `delivering` idea waits at its `children-close` `card` gate until every card whose `cards.parent_id` names it is `closed`",
 		"the coordinator closes the idea only through that gate and never closes a parent on emit",
-		"**Parent** (for any card with a parent, in every agent column: one read-only line naming the parent card id and title)",
-		"board agents must not run the `harness` CLI for mutations, and the only permitted CLI use is the read-only `harness card show --json` to follow the Parent pointer",
+		"**Parent** (for any card with a parent, in every agent column: one read-only line naming the parent card's title, id, board and position, either `column` or `column/sub-column`, and ending with `harness card show <id> --json`; no parent body or Solution)",
+		"mutating `harness` CLI commands are forbidden, while read-only `harness card show <card> [--json]` is allowed to follow the Parent pointer or a dependency",
 	} {
 		if !strings.Contains(text, needle) {
 			t.Errorf("%s: missing %q", rel, needle)
