@@ -2620,3 +2620,27 @@ func TestOpenAPIDocumentsBoardFrozen(t *testing.T) {
 		}
 	}
 }
+
+func TestCodebaseMapNamesBoardFreezeOwners(t *testing.T) {
+	const rel = "docs/codebase-map.md"
+	text := read(t, rel)
+	for _, needle := range []string{
+		"`svc.SetFreezeState(boardState)`",
+		"`boardState.SetNotifier(loop.Wake)`",
+		"`(*Service).Frozen`",
+		"`(*Service).SetNotifier`",
+		"reads through the active `*sql.Tx` or `*sql.DB` and defaults a missing row to frozen `true`",
+		"`SetNotifier` runs once per affected project only after the `Store.Mutate` commit and failed mutations never notify",
+		"freeze/resume touches no cards, runs or `card_events` and wakes the coordinator through the notifier",
+		"`SetFreezeState`/`Frozen` over the `FreezeState` seam",
+		"`Start` refuses a frozen agent-slot column, `Dispatch` refuses frozen agent steps and `Restart` refuses any frozen board with wrapped `ErrFrozen` before writes inside the active `Store.Mutate` transaction",
+		"`Complete` and non-agent verbs stay unchanged and validation precedence stays ahead of the refusal",
+		"`nextBoardMove` reads `Cards.Frozen` per board and `nextMove` withholds only agent-column `Start` and agent `Dispatch` while frozen",
+		"a raced `ErrFrozen` ends that board's turn quietly and lookup errors fail the pass",
+		"`ErrFrozen` to 409 `board_frozen`",
+	} {
+		if !strings.Contains(text, needle) {
+			t.Errorf("%s: missing %q", rel, needle)
+		}
+	}
+}
