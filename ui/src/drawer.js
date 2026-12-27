@@ -3,7 +3,7 @@
 import { elapsedText, timedRun } from "./elapsed";
 import { factEntries } from "./card";
 import { displayName, SUB_ICON } from "./column";
-import { esc } from "./html";
+import { esc, familyChipHTML } from "./html";
 import { icon } from "./icons";
 import { renderMarkdown } from "./markdown";
 
@@ -26,6 +26,22 @@ export function drawerMeta(c) {
   if (c?.template) bits.push(`<span class="d-template">${esc(c.template)}</span>`);
   const id = `<button class="copy-id" data-copy="${esc(c?.id)}" title="Copy id" aria-label="Copy id">${icon("copy", { size: 12 })}<span>${esc(c?.id)}</span></button>`;
   return `${bits.length ? `${joinBits(bits)}${SEP}` : ""}${id}`;
+}
+
+// familyBlockHTML renders the card panel's Parent and Children rows with the shared chips.
+export function familyBlockHTML(card, currentBoard = "") {
+  const parent = card?.parent;
+  const children = Array.isArray(card?.children) ? card.children : [];
+  if (!parent && !children.length) return "";
+  const rows = [];
+  if (parent) {
+    rows.push(`<div class="family-row"><span class="family-role">Parent</span><div class="family-list">${familyChipHTML(parent, currentBoard, "parent")}</div></div>`);
+  }
+  if (children.length) {
+    const chips = children.map((child) => familyChipHTML(child, currentBoard, "child")).join("");
+    rows.push(`<div class="family-row"><span class="family-role">Children</span><div class="family-list">${chips}</div></div>`);
+  }
+  return `<div class="family-block"><strong>Family</strong>${rows.join("")}</div>`;
 }
 
 // tailLines keeps the last n lines of a log for the now strip; an empty log stays empty.

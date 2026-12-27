@@ -9,7 +9,7 @@ import { makeDiagrams } from "./diagrams";
 import { actionsHTML, blocksHTML, boardHTML, coverHTML, dependsHTML, depIndex, esc, seatsHTML, sessionSeatHTML, short, waitingHTML } from "./html";
 import { columnInfoHTML, infoRect } from "./columninfo";
 import { appendTail, lastLogLine, taskGraph, taskProgress } from "./covers";
-import { cardTab, cardTabsHTML, cardViewsHTML, drawerMeta, drawerTitle, evidenceHTML, nowStrip, tailLines } from "./drawer";
+import { cardTab, cardTabsHTML, cardViewsHTML, drawerMeta, drawerTitle, evidenceHTML, familyBlockHTML, nowStrip, tailLines } from "./drawer";
 import { overlayRect, threadEdges, threadsSVG } from "./threads";
 import { defaultTemplate } from "./card";
 import { cardIndex, poolStep, seatModel, seatTarget } from "./seats";
@@ -3134,6 +3134,7 @@ function renderCard() {
   if (!c) {
     $("d-title").innerHTML = "";
     $("d-meta").innerHTML = "";
+    $("d-family").innerHTML = "";
     $("d-deps").innerHTML = "";
     $("d-now").innerHTML = "";
     $("d-evidence").innerHTML = "";
@@ -3149,6 +3150,7 @@ function renderCard() {
   }
   $("d-title").innerHTML = drawerTitle(c);
   $("d-meta").innerHTML = drawerMeta(c);
+  $("d-family").innerHTML = familyBlockHTML(c, state.board);
   const index = depIndex(state.data || {});
   $("d-deps").innerHTML = waitingHTML(c, index) + dependsHTML(c, index) + blocksHTML(c, index);
   $("d-now").innerHTML = nowStrip(c, Date.now());

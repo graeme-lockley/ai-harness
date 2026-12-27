@@ -10,6 +10,7 @@ import {
   cardViewsHTML,
   evidenceHTML,
   factList,
+  familyBlockHTML,
   nowStrip,
   runOutcome,
   sections,
@@ -403,6 +404,41 @@ Scope text.
       `<div class="empty">This card has no sections yet.</div>`,
     );
     expect(cardViewsHTML({})).toContain(`<div class="empty">This card has no sections yet.</div>`);
+  });
+});
+
+describe("familyBlockHTML", () => {
+  const PARENT = "aaaaaaaa-1111-2222-3333-444444444444";
+  const CHILD = "bbbbbbbb-1111-2222-3333-444444444444";
+
+  test("familyBlockHTML renders labelled Parent and Children rows with clickable chips", () => {
+    const parent = { id: PARENT, title: "Parent card", board: "build", column: "build", sub_column: "doing" };
+    const child = { id: CHILD, title: "Child card", board: "review", column: "closed" };
+    const html = familyBlockHTML(card({ parent, children: [child] }), "build");
+    expect(html).toContain(`<div class="family-block"><strong>Family</strong>`);
+    expect(html).toContain(`<span class="family-role">Parent</span>`);
+    expect(html).toContain(`<span class="family-role">Children</span>`);
+    expect(html).toContain(`href="#card/${PARENT}"`);
+    expect(html).toContain(`data-id="${PARENT}"`);
+    expect(html).toContain(`data-kind="parent"`);
+    expect(html).toContain(`<small>build / doing</small>`);
+    expect(html).toContain(`href="#card/${CHILD}"`);
+    expect(html).toContain(`data-id="${CHILD}"`);
+    expect(html).toContain(`data-board="review"`);
+    expect(html).toContain(`data-kind="child"`);
+    expect(html).toContain(`<small>review · closed</small>`);
+    const parentOnly = familyBlockHTML(card({ parent }), "build");
+    expect(parentOnly).toContain("Parent");
+    expect(parentOnly).not.toContain("Children");
+    const childrenOnly = familyBlockHTML(card({ children: [child] }), "build");
+    expect(childrenOnly).toContain("Children");
+    expect(childrenOnly).not.toContain(">Parent<");
+  });
+
+  test("familyBlockHTML is empty for a card with no relatives", () => {
+    expect(familyBlockHTML(card())).toBe("");
+    expect(familyBlockHTML(card({ parent: null, children: [] }))).toBe("");
+    expect(familyBlockHTML(undefined)).toBe("");
   });
 });
 
