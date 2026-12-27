@@ -2415,3 +2415,89 @@ func TestOpenAPIContainsParentContract(t *testing.T) {
 		"SetCardParent",
 	)
 }
+
+func TestBoardFreezeDocs(t *testing.T) {
+	contains := func(rel string, needles ...string) {
+		t.Helper()
+		raw := read(t, rel)
+		flat := strings.Join(strings.Fields(raw), " ")
+		for _, needle := range needles {
+			if !strings.Contains(flat, needle) && !strings.Contains(raw, needle) {
+				t.Errorf("%s: missing %q", rel, needle)
+			}
+		}
+	}
+	contains("docs/conceptual-design.md",
+		"**Board freeze**",
+		"A board's freeze state is server-owned store state, never board YAML.",
+		"seeds the boards already served at first rollout active, records later first-seen boards as frozen",
+		"`GET /boards` and the board stream carry required `frozen`",
+		"`POST /boards/freeze` and `POST /boards/resume` set one board or every served board and report each board's `in_flight` agent-run count",
+		"This slice only records and serves freeze: existing runs are not stopped, manual actions are not blocked, and agents do not pick up frozen-board work only once the next card enforces it.",
+	)
+	contains("docs/architecture.md",
+		"| Board freeze state (`board_state` per project and board, seeded-active marker) | Server | `store/harness.db`, owned by the store | Server board-state resource on freeze/resume; never in board YAML or client state |",
+		"**Board freeze state is store state.**",
+		"The store owns one `frozen` flag per served board (`board_state` keyed by project and board) and a one-time seeded marker; board YAML never carries it.",
+		"`GET /boards` and `/ws/board` serve required `frozen` (missing state defaults frozen)",
+		"`POST /boards/freeze` / `POST /boards/resume` set flags through the server's board-state resource and log `INFO board frozen` / `board resumed` without card content or credentials.",
+		"board freeze / resume",
+	)
+	contains("docs/technical-design.md",
+		"Down from 12 is refused while any frozen board exists (`goose down from 12 would discard frozen boards: resume every frozen board, then retry`)",
+		"| **Board freeze state** |",
+		"`board_state (project_id TEXT NOT NULL REFERENCES projects (id) ON DELETE CASCADE, board TEXT NOT NULL, frozen INTEGER NOT NULL CHECK (frozen IN (0, 1)), PRIMARY KEY (project_id, board))`",
+		"`board_state_seeded (id INTEGER PRIMARY KEY CHECK (id = 1))`",
+		"`internal/boardstate` is a deep module over the store",
+		"`Seed(ctx, keys)` runs at the end of `Registry.Start` after `setOrder` has loaded every served project",
+		"`Sync(ctx, projectID, boardIDs)` is called by the registry under its lock from `cacheBoards` on register, refresh and pull",
+		"A `Sync` failure logs `WARN board state sync failed`",
+		"`Set(ctx, keys, frozen)` upserts each key in one `Store.Mutate`",
+		"counts each board's in-flight agent runs in the same transaction with `SELECT COUNT(*) FROM cards WHERE project_id = ? AND board = ? AND run_id IS NOT NULL`",
+		"advances `seq` once so `/ws/board` wakes, and writes no `cards`, `runs` or `card_events` rows and does not wake the coordinator",
+		"Each served board in `GET /boards` and `/ws/board` also carries required `frozen`: the stored flag when a `board_state` row exists, else the safe frozen default `true`; a store read failure is `503 store_unavailable`.",
+		"`POST /boards/freeze` (`operationId: freezeBoards`) and `POST /boards/resume` (`operationId: resumeBoards`)",
+		"`BoardFreezeRequest{project?, board?}` must give both fields to target one served board or neither to target every currently served board",
+		"BoardFreezeResponse{boards: []BoardFreezeState}",
+		"log INFO `board frozen` or `board resumed` with `project`, `board`, `all`, `in_flight`",
+		"This slice records and serves the flag only: the coordinator and card service do not enforce it, existing runs are not stopped, manual actions are not blocked, and agents do not pick up frozen-board work only once the next card enforces it",
+		"Board snapshots carry required `frozen`; freeze/resume changes wake the stream because `Store.Mutate` advances `seq`, without a card event or coordinator wake.",
+	)
+	contains("docs/api/README.md",
+		"each board carries required `frozen` (server-owned freeze state, not board YAML, default `true` when no state is stored)",
+		"**`POST /boards/freeze`** and **`POST /boards/resume`**",
+		"`BoardFreezeRequest{project?, board?}`",
+		"`BoardFreezeResponse{boards}`",
+		"`BoardFreezeState`",
+		"`/ws/board`",
+		"this slice only records and serves the flag, and agents do not pick up frozen-board work only once the next card enforces it",
+	)
+	contains("docs/codebase-map.md",
+		"| `internal/boardstate` |",
+		"`internal/boardstate`",
+		"`BoardLifecycle`",
+		"`SetBoardLifecycle`",
+		"`BoardFreezer`",
+		"`SetBoardFreezer`",
+		"migration 12 adds `board_state` and `board_state_seeded` and its down step refuses while any frozen board exists",
+	)
+	contains("docs/api/openapi.yaml",
+		"/boards/freeze:",
+		"operationId: freezeBoards",
+		"/boards/resume:",
+		"operationId: resumeBoards",
+		"BoardFreezeRequest:",
+		"BoardFreezeResponse:",
+		"BoardFreezeState:",
+		"required: [project, board, frozen, in_flight]",
+		"required: [id, priority, state, errors, entry, columns, draft, closed, stranded, frozen]",
+	)
+	contains("api/api.gen.go",
+		"type BoardFreezeRequest struct",
+		"type BoardFreezeResponse struct",
+		"type BoardFreezeState struct",
+		"FreezeBoardsWithResponse",
+		"ResumeBoardsWithResponse",
+		"Frozen bool `json:\"frozen\"`",
+	)
+}

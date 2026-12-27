@@ -551,6 +551,7 @@ These are the load-bearing rules. Everything else is negotiable.
 | **Project** | One application, one git repo. Holds `.ai-harness/` definitions. |
 | **Store** | Server-owned board data for one project: card content and state. |
 | **Board** | Per-project flow: columns, WIP, actions, gates. Never shared. |
+| **Board freeze** | Per-board server-owned flag stored in the store, never board YAML; `POST /boards/freeze` and `POST /boards/resume` set it. This slice records and serves the flag only: existing runs are not stopped, manual actions are not blocked, and agents do not pick up frozen-board work only once the next card enforces it. |
 | **Card** | The unit of work. Content and position both in the store. |
 | **Card priority** | `high` or `normal`, default `normal`. Deliberately rare. Never creates room. |
 | **Template** | A card shape in `.ai-harness/templates/`: declared fields, declared sections, and guidance. Says what a card can hold, not when it must hold it. |
@@ -585,6 +586,15 @@ These are the load-bearing rules. Everything else is negotiable.
 
 Each project carries its own boards under `.ai-harness/boards/`. They are versioned with the
 code they govern, reviewed like any other change, and never shared between projects.
+
+A board's freeze state is server-owned store state, never board YAML. The server seeds the boards
+already served at first rollout active, records later first-seen boards as frozen, and keeps
+flags across restarts and a board disappearing and returning. `GET /boards` and the board stream
+carry required `frozen` (defaulting to frozen when no state is stored), and
+`POST /boards/freeze` and `POST /boards/resume` set one board or every served board and report
+each board's `in_flight` agent-run count. This slice only records and serves freeze: existing runs
+are not stopped, manual actions are not blocked, and agents do not pick up frozen-board work only
+once the next card enforces it.
 
 ```yaml
 # .ai-harness/boards/delivery.board.yaml

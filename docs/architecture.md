@@ -152,6 +152,7 @@ publish phase on that workspace, not a parallel git job beside an agent run.
 | Board definitions, templates, `harness.yaml` | Project git | Remote + server `repos/<project>/` on `main` | Humans (git); server **pull/read only** on this clone |
 | Projects, card content, positions, facts, flags, allocations, parent-child relation, intents, held emit, `seq` | Server | `store/harness.db` (one per server; rows keyed by project UUID) | Coordinator only |
 | Parent-child family (`cards.parent_id` nullable self-reference, children derived by query) | Server | `store/harness.db`, owned by the store | Coordinator on emit and the parent operation; never a fact, never cached by a client |
+| Board freeze state (`board_state` per project and board, seeded-active marker) | Server | `store/harness.db`, owned by the store | Server board-state resource on freeze/resume; never in board YAML or client state |
 | Card workspace (product clone + gitignored `.harness/` files: card, review diff and commits) | Server | `workspaces/<project>/<ws>/`, bound to one card at a time | Coordinator (materialize, **`land`**); board agent/commands (product + card file); coordinator (harvest) |
 | Session workspace | Server | `workspaces/<project>/session/` | Session agent and the operator (files API); never a card land tree |
 | Session conversation | Server | `runs/<project>/session/` | Server / runner wrapper (Pi session file, transcript) |
@@ -182,6 +183,16 @@ children to their parent in the same write that creates them and never closes th
 emit; an idea closes only through the `delivering` column's `children-closed` gate once every
 child is `closed`. The API exposes the parent pointer and derived children, and the UI follows
 the relation by card id, switching board before opening a linked card tab.
+
+**Board freeze state is store state.** The store owns one `frozen` flag per served board
+(`board_state` keyed by project and board) and a one-time seeded marker; board YAML never carries
+it. The server seeds boards already served at first rollout active, records later first-seen
+boards as frozen, and keeps flags across restarts and a board disappearing and returning.
+`GET /boards` and `/ws/board` serve required `frozen` (missing state defaults frozen), and
+`POST /boards/freeze` / `POST /boards/resume` set flags through the server's board-state resource
+and log `INFO board frozen` / `board resumed` without card content or credentials. This slice
+only records and serves the flag: existing runs are not stopped, manual actions are not blocked,
+and agents do not pick up frozen-board work only once the next card enforces it.
 
 ### Run records
 
@@ -261,7 +272,8 @@ All clients use the same operations (Conceptual **API**). Wire form is the API p
 One request, one reply. Used for:
 
 - All **commands**: `card new` / `edit` / `submit`, `answer`, `reorder`, `restart`, `park`, `interrupt`,
-  `move`, project add/remove/refresh, project inspect, project setup, agent count, session send / abort / `/new` / `/reset` / `/model` /
+  `move`, project add/remove/refresh, project inspect, project setup, board freeze / resume,
+  agent count, session send / abort / `/new` / `/reset` / `/model` /
   `/compact`, session file write, `pause` / `resume` / `stop` / `terminate`.
 - **Point-in-time queries**: board snapshot, one card, one history page, agent list at a moment,
   a bounded log read without follow, session status, session file tree / read / git status and

@@ -121,7 +121,9 @@ strict-decoded, and an empty body means `{}`; returns 200 `BoardFreezeResponse{b
 `BoardFreezeState` carries required `project`, `board`, `frozen` and `in_flight` agent-run count in
 serving order; 400 `invalid_request`, 404 `unknown_project` or `unknown_board`, 503
 `store_unavailable`; freeze/resume changes advance `seq` and emit a board snapshot on `/ws/board`,
-never stop in-flight runs or block manual actions, and are not card events),
+never stop in-flight runs or block manual actions, and are not card events; this slice only records
+and serves the flag, and agents do not pick up frozen-board work only once the next card enforces
+it),
 **`POST /cards`** (create a draft card, or submit it straight away; optional top-level `parent`
 card id or unique prefix is validated and linked), **`GET /cards/{ref}`**
 (a card by id or unique prefix, with its rendered file, position, attempts, failed flag, the
