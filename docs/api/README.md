@@ -136,6 +136,13 @@ card id or unique prefix is validated and linked), **`GET /cards/{ref}`**
 step it is running, required nullable `parent` and required `children` `CardSummary` summaries
 and its last run — a card gate's check is a `gate` run with no log, its summary listing what is
 unmet),
+**`DELETE /cards/{ref}`** (delete a card in any column and its events: in one transaction it
+deletes the card's `runs` and `card_events` rows, releases its workspace binding and frees its
+slot, advances `seq` and notifies the project after commit; run log files under `runs/` remain
+on disk, and deleting a parent unlinks its children (`parent_id` becomes `NULL`) rather than
+deleting them, so open children survive; 204 with no body; 404 `card_not_found`; 409
+`ambiguous_card`, `depended_on` (an open card depends on it), `landed` (any land run, whatever
+its outcome) or `running` (a run is in flight); 503 `store_unavailable`),
 **`GET /cards/{ref}/runs`** (the card's runs, newest first: `id`, `column`, `step`, `kind`,
 `attempt`, `started_at`, `ended_at`, `outcome`, `exit_code`, `model` and `has_log` — no summary,
 log path or log content; `[]` for a card with no runs),

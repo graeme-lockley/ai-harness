@@ -919,11 +919,16 @@ paths:
     delete:
       tags: [cards]
       operationId: deleteCard
-      summary: Delete a draft card
+      summary: Delete a card in any column
       description: |
-        Removes a card in `draft` and its events. A card anywhere in the flow, in `closed`
-        or in `stranded` is refused, as is a draft with run history or one an open card
-        depends on.
+        Removes a card in any column — draft, in the flow, failed, closed or stranded — and
+        its events. In one transaction it deletes the card's `runs` and `card_events` rows,
+        releases its workspace binding and frees its slot, advancing `seq` and notifying the
+        project after commit. Run log files under `runs/` remain on disk. Deleting a parent
+        unlinks its children (`parent_id` becomes `NULL`) rather than deleting them, so open
+        children survive. Refused with 409 `running` while a run is in flight, `landed` when
+        the card has any `land` run whatever its outcome, and `depended_on` when an open card
+        depends on it.
       responses:
         "204":
           description: Deleted
@@ -936,7 +941,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "409":
-          description: "`ambiguous_card`, `not_draft` or `depended_on`"
+          description: "`ambiguous_card`, `depended_on`, `landed` or `running`"
           content:
             application/json:
               schema:

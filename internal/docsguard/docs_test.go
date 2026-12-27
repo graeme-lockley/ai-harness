@@ -503,6 +503,78 @@ func TestAPIReadmeMatchesRestartContract(t *testing.T) {
 	assertContains(t, "docs/api/openapi.yaml", "CardRestartRequest:", "enum: [action, publish]", "default: publish", "depends_on:", "waiting_on:", "last_run:")
 }
 
+func TestOpenAPIDocumentsCardDelete(t *testing.T) {
+	const rel = "docs/api/openapi.yaml"
+	text := read(t, rel)
+	const marker = "operationId: deleteCard"
+	start := strings.Index(text, marker)
+	if start < 0 {
+		t.Fatalf("%s: missing deleteCard operation", rel)
+	}
+	section := text[start:]
+	if end := strings.Index(section[len(marker):], "operationId:"); end >= 0 {
+		section = section[:len(marker)+end]
+	}
+	flat := strings.Join(strings.Fields(section), " ")
+	for _, needle := range []string{
+		"summary: Delete a card in any column",
+		"Removes a card in any column",
+		"`runs` and `card_events` rows",
+		"releases its workspace binding and frees its slot",
+		"advancing `seq` and notifying the project after commit",
+		"Run log files under `runs/` remain on disk",
+		"unlinks its children (`parent_id` becomes `NULL`) rather than deleting them, so open children survive",
+		"Refused with 409 `running` while a run is in flight, `landed` when the card has any `land` run whatever its outcome, and `depended_on` when an open card depends on it",
+		"`ambiguous_card`, `depended_on`, `landed` or `running`",
+	} {
+		if !strings.Contains(flat, needle) {
+			t.Errorf("%s delete section: missing %q", rel, needle)
+		}
+	}
+	for _, absent := range []string{"not_draft", "Delete a draft card"} {
+		if strings.Contains(flat, absent) {
+			t.Errorf("%s delete section: still contains %q", rel, absent)
+		}
+	}
+}
+
+func TestAPIReadmeDocumentsCardDelete(t *testing.T) {
+	const rel = "docs/api/README.md"
+	text := read(t, rel)
+	const marker = "**`DELETE /cards/{ref}`**"
+	start := strings.Index(text, marker)
+	if start < 0 {
+		t.Fatalf("%s: missing DELETE /cards/{ref} entry", rel)
+	}
+	section := text[start:]
+	const next = "**`GET /cards/{ref}/runs`**"
+	if end := strings.Index(section, next); end >= 0 {
+		section = section[:end]
+	}
+	flat := strings.Join(strings.Fields(section), " ")
+	for _, needle := range []string{
+		"delete a card in any column and its events",
+		"`runs` and `card_events` rows",
+		"releases its workspace binding and frees its slot",
+		"advances `seq` and notifies the project after commit",
+		"run log files under `runs/` remain on disk",
+		"unlinks its children (`parent_id` becomes `NULL`) rather than deleting them, so open children survive",
+		"204 with no body",
+		"404 `card_not_found`",
+		"409 `ambiguous_card`, `depended_on` (an open card depends on it), `landed` (any land run, whatever its outcome) or `running` (a run is in flight)",
+		"503 `store_unavailable`",
+	} {
+		if !strings.Contains(flat, needle) {
+			t.Errorf("%s delete section: missing %q", rel, needle)
+		}
+	}
+	for _, absent := range []string{"not_draft", "draft card"} {
+		if strings.Contains(flat, absent) {
+			t.Errorf("%s delete section: still contains %q", rel, absent)
+		}
+	}
+}
+
 func TestAPIReadmeMatchesSystemRestartContract(t *testing.T) {
 	rel := "docs/api/README.md"
 	text := read(t, rel)

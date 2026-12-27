@@ -2609,11 +2609,16 @@ type ClientInterface interface {
 	// Corresponds with POST /cards (the `NewCard` operationId).
 	NewCard(ctx context.Context, body NewCardJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// DeleteCard Delete a draft card
+	// DeleteCard Delete a card in any column
 	//
-	// Removes a card in `draft` and its events. A card anywhere in the flow, in `closed`
-	// or in `stranded` is refused, as is a draft with run history or one an open card
-	// depends on.
+	// Removes a card in any column — draft, in the flow, failed, closed or stranded — and
+	// its events. In one transaction it deletes the card's `runs` and `card_events` rows,
+	// releases its workspace binding and frees its slot, advancing `seq` and notifying the
+	// project after commit. Run log files under `runs/` remain on disk. Deleting a parent
+	// unlinks its children (`parent_id` becomes `NULL`) rather than deleting them, so open
+	// children survive. Refused with 409 `running` while a run is in flight, `landed` when
+	// the card has any `land` run whatever its outcome, and `depended_on` when an open card
+	// depends on it.
 	//
 	// Corresponds with DELETE /cards/{ref} (the `DeleteCard` operationId).
 	DeleteCard(ctx context.Context, ref CardRefParam, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -3446,11 +3451,16 @@ func (c *Client) NewCard(ctx context.Context, body NewCardJSONRequestBody, reqEd
 	return c.Client.Do(req)
 }
 
-// DeleteCard Delete a draft card
+// DeleteCard Delete a card in any column
 //
-// Removes a card in `draft` and its events. A card anywhere in the flow, in `closed`
-// or in `stranded` is refused, as is a draft with run history or one an open card
-// depends on.
+// Removes a card in any column — draft, in the flow, failed, closed or stranded — and
+// its events. In one transaction it deletes the card's `runs` and `card_events` rows,
+// releases its workspace binding and frees its slot, advancing `seq` and notifying the
+// project after commit. Run log files under `runs/` remain on disk. Deleting a parent
+// unlinks its children (`parent_id` becomes `NULL`) rather than deleting them, so open
+// children survive. Refused with 409 `running` while a run is in flight, `landed` when
+// the card has any `land` run whatever its outcome, and `depended_on` when an open card
+// depends on it.
 //
 // Corresponds with DELETE /cards/{ref} (the `DeleteCard` operationId).
 func (c *Client) DeleteCard(ctx context.Context, ref CardRefParam, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -6603,11 +6613,16 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /cards (the `NewCard` operationId).
 	NewCardWithResponse(ctx context.Context, body NewCardJSONRequestBody, reqEditors ...RequestEditorFn) (*NewCardResponse, error)
 
-	// DeleteCardWithResponse Delete a draft card
+	// DeleteCardWithResponse Delete a card in any column
 	//
-	// Removes a card in `draft` and its events. A card anywhere in the flow, in `closed`
-	// or in `stranded` is refused, as is a draft with run history or one an open card
-	// depends on.
+	// Removes a card in any column — draft, in the flow, failed, closed or stranded — and
+	// its events. In one transaction it deletes the card's `runs` and `card_events` rows,
+	// releases its workspace binding and frees its slot, advancing `seq` and notifying the
+	// project after commit. Run log files under `runs/` remain on disk. Deleting a parent
+	// unlinks its children (`parent_id` becomes `NULL`) rather than deleting them, so open
+	// children survive. Refused with 409 `running` while a run is in flight, `landed` when
+	// the card has any `land` run whatever its outcome, and `depended_on` when an open card
+	// depends on it.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -10612,11 +10627,16 @@ func (c *ClientWithResponses) NewCardWithResponse(ctx context.Context, body NewC
 	return ParseNewCardResponse(rsp)
 }
 
-// DeleteCardWithResponse Delete a draft card
+// DeleteCardWithResponse Delete a card in any column
 //
-// Removes a card in `draft` and its events. A card anywhere in the flow, in `closed`
-// or in `stranded` is refused, as is a draft with run history or one an open card
-// depends on.
+// Removes a card in any column — draft, in the flow, failed, closed or stranded — and
+// its events. In one transaction it deletes the card's `runs` and `card_events` rows,
+// releases its workspace binding and frees its slot, advancing `seq` and notifying the
+// project after commit. Run log files under `runs/` remain on disk. Deleting a parent
+// unlinks its children (`parent_id` becomes `NULL`) rather than deleting them, so open
+// children survive. Refused with 409 `running` while a run is in flight, `landed` when
+// the card has any `land` run whatever its outcome, and `depended_on` when an open card
+// depends on it.
 //
 // Returns a wrapper object for the known response body format(s).
 //
