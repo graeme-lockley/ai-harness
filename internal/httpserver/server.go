@@ -712,6 +712,8 @@ func cardError(w http.ResponseWriter, err error) bool {
 		writeError(w, http.StatusConflict, "not_failed", err.Error())
 	case errors.Is(err, cards.ErrNotStranded):
 		writeError(w, http.StatusConflict, "not_stranded", err.Error())
+	case errors.Is(err, cards.ErrFrozen):
+		writeError(w, http.StatusConflict, "board_frozen", err.Error())
 	case errors.Is(err, cards.ErrWrongPosition):
 		writeError(w, http.StatusConflict, "wrong_position", err.Error())
 	case err != nil:

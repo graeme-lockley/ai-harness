@@ -1260,6 +1260,19 @@ func TestRestartCard(t *testing.T) {
 	}
 }
 
+func TestRestartCard_FrozenBoard409(t *testing.T) {
+	cs := &stubCards{err: fmt.Errorf("%w: card 74b3 in board build", cards.ErrFrozen)}
+	rec := do(t, cardServer(cs), "POST", "/cards/74b3/restart", `{"to":"action"}`)
+	var e api.Error
+	if rec.Code != http.StatusConflict || json.Unmarshal(rec.Body.Bytes(), &e) != nil ||
+		e.Error.Code != "board_frozen" || !strings.Contains(e.Error.Message, "board frozen — resume the board first") {
+		t.Errorf("frozen restart = %d %s", rec.Code, rec.Body.String())
+	}
+	if len(cs.got) != 1 || cs.got[0] != "restart 74b3 true map[]" {
+		t.Errorf("calls = %q, want the restart attempt", cs.got)
+	}
+}
+
 func TestMoveCard(t *testing.T) {
 	cs := &stubCards{card: sampleCard}
 	rec := do(t, cardServer(cs), "POST", "/cards/74b3/move", `{"column":"intake"}`)
@@ -1505,6 +1518,7 @@ func TestCardErrors(t *testing.T) {
 		{cards.ErrNotAwaitingAnswer, http.StatusConflict, "not_awaiting_answer"},
 		{cards.ErrNotFailed, http.StatusConflict, "not_failed"},
 		{cards.ErrNotStranded, http.StatusConflict, "not_stranded"},
+		{cards.ErrFrozen, http.StatusConflict, "board_frozen"},
 		{cards.ErrWrongPosition, http.StatusConflict, "wrong_position"},
 		{errors.New("disk full"), http.StatusInternalServerError, "internal"},
 	}
