@@ -68,7 +68,6 @@ def render(child, parent, dep_ids):
         f"title: {yaml_quote(child['title'])}\n"
         "template: story\n"
         f"kind: {child['kind']}\n"
-        f"parent: {yaml_quote(parent)}\n"
         f"depends_on: {deps}\n"
         "---\n\n"
         "## Scope\n\n"
@@ -110,11 +109,17 @@ for proj in snapshot.get("projects") or []:
 if not project:
     die("idea card is not on a served board")
 
+def card_parent(card):
+    summary = card.get("parent")
+    if isinstance(summary, dict) and summary.get("id"):
+        return str(summary["id"])
+    fields = card.get("fields") or {}
+    return str(fields.get("parent") or "")
+
 existing = {}
 for cid in board_ids(snapshot, project, "build"):
     card = call("GET", "/cards/" + cid)
-    fields = card.get("fields") or {}
-    if str(fields.get("parent") or "") == parent:
+    if card_parent(card) == parent:
         existing[card.get("title")] = card
 
 created = []
@@ -126,6 +131,7 @@ for child in children:
             "board": "build",
             "template": "story",
             "content": render(child, parent, []),
+            "parent": parent,
         })
         existing[child["title"]] = found
     created.append(found)
@@ -149,7 +155,6 @@ for child, card in zip(children, created):
 
 pathlib.Path(out_path).write_text(json.dumps({
     "summary": f"emitted {len(emitted)} children to build",
-    "facts": {"emitted": ",".join(emitted)},
 }) + "\n")
 print(f"emit-children ok: {','.join(emitted)}")
 PY

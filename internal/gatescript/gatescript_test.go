@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"sync"
@@ -1171,9 +1172,9 @@ func TestEmitChildrenCreatesAndReuses(t *testing.T) {
 	f := newFixture(t)
 	const parent = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 	type stored struct {
-		id, title, column string
-		fields            map[string]any
-		revision          int
+		id, title, column, parent string
+		fields                    map[string]any
+		revision                  int
 	}
 	var mu sync.Mutex
 	cards := map[string]*stored{}
@@ -1184,6 +1185,22 @@ func TestEmitChildrenCreatesAndReuses(t *testing.T) {
 		writeJSON := func(v any) {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(v)
+		}
+		cardJSON := func(c *stored) map[string]any {
+			out := map[string]any{
+				"id": c.id, "title": c.title, "revision": c.revision, "fields": c.fields,
+				"position": map[string]string{"column": c.column}, "children": []any{},
+			}
+			if c.parent != "" {
+				out["parent"] = map[string]any{
+					"id": c.parent, "title": "Idea", "board": "ideation",
+					"column": "refine", "sub_column": "ready",
+					"position": map[string]any{"column": "refine", "sub_column": "ready"},
+				}
+			} else {
+				out["parent"] = nil
+			}
+			return out
 		}
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/boards":
@@ -1220,15 +1237,15 @@ func TestEmitChildrenCreatesAndReuses(t *testing.T) {
 				},
 			})
 		case r.Method == http.MethodPost && r.URL.Path == "/cards":
-			var req struct{ Content string }
+			var req struct{ Content, Parent string }
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 				t.Errorf("decode new card: %v", err)
 			}
 			posts++
 			id := fmt.Sprintf("11111111-2222-3333-4444-%012d", posts)
 			title := "Size the navigator"
-			cards[id] = &stored{id: id, title: title, column: "draft", revision: 1, fields: map[string]any{"parent": parent}}
-			writeJSON(map[string]any{"id": id, "title": title, "revision": 1, "fields": cards[id].fields, "position": map[string]string{"column": "draft"}})
+			cards[id] = &stored{id: id, title: title, column: "draft", parent: req.Parent, revision: 1, fields: map[string]any{}}
+			writeJSON(cardJSON(cards[id]))
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/cards/"):
 			id := strings.TrimPrefix(r.URL.Path, "/cards/")
 			c := cards[id]
@@ -1236,17 +1253,17 @@ func TestEmitChildrenCreatesAndReuses(t *testing.T) {
 				http.NotFound(w, r)
 				return
 			}
-			writeJSON(map[string]any{"id": c.id, "title": c.title, "revision": c.revision, "fields": c.fields, "position": map[string]string{"column": c.column}})
+			writeJSON(cardJSON(c))
 		case r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/content"):
 			id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/cards/"), "/content")
 			c := cards[id]
 			c.revision++
-			writeJSON(map[string]any{"id": c.id, "title": c.title, "revision": c.revision, "fields": c.fields, "position": map[string]string{"column": c.column}})
+			writeJSON(cardJSON(c))
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/submit"):
 			id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/cards/"), "/submit")
 			c := cards[id]
 			c.column = "plan"
-			writeJSON(map[string]any{"id": c.id, "title": c.title, "revision": c.revision, "fields": c.fields, "position": map[string]string{"column": "plan"}})
+			writeJSON(cardJSON(c))
 		default:
 			http.NotFound(w, r)
 		}
@@ -1265,8 +1282,12 @@ func TestEmitChildrenCreatesAndReuses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(raw), `"emitted"`) {
-		t.Fatalf("output missing emitted: %s", raw)
+	var outJSON map[string]any
+	if err := json.Unmarshal(raw, &outJSON); err != nil {
+		t.Fatalf("decode output: %v: %s", err, raw)
+	}
+	if outJSON["summary"] != "emitted 1 children to build" || len(outJSON) != 1 {
+		t.Fatalf("output = %s, want summary only", raw)
 	}
 	stdout, stderr, exit = f.run(t, ".ai-harness/gates/emit-children.sh", "HARNESS_CARD="+card, "HARNESS_OUTPUT="+out, "HARNESS_ADDR="+addr)
 	if exit != 0 {
@@ -1274,6 +1295,155 @@ func TestEmitChildrenCreatesAndReuses(t *testing.T) {
 	}
 	if posts != 1 {
 		t.Fatalf("posts = %d, want 1", posts)
+	}
+}
+
+func TestEmitChildrenUsesTopLevelParent(t *testing.T) {
+	f := newFixture(t)
+	const parent = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+	const childID = "11111111-2222-3333-4444-555555555555"
+	var mu sync.Mutex
+	gotParent, gotContent, revision, column := "", "", 1, "draft"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		writeJSON := func(v any) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(v)
+		}
+		card := map[string]any{
+			"id": childID, "title": "Size the navigator", "revision": revision,
+			"fields": map[string]any{}, "position": map[string]string{"column": column},
+			"children": []any{},
+			"parent": map[string]any{
+				"id": parent, "title": "Idea", "board": "ideation",
+				"column": "refine", "sub_column": "ready",
+				"position": map[string]any{"column": "refine", "sub_column": "ready"},
+			},
+		}
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/boards":
+			writeJSON(map[string]any{"projects": []any{map[string]any{
+				"name": "acme/tools",
+				"boards": []any{
+					map[string]any{"id": "ideation", "columns": []any{map[string]any{"ready": []map[string]string{{"id": parent}}}}},
+					map[string]any{"id": "build", "draft": []map[string]string{}, "columns": []any{map[string]any{"ready": []map[string]string{}}}},
+				},
+			}}})
+		case r.Method == http.MethodPost && r.URL.Path == "/cards":
+			var req struct{ Content, Parent string }
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Errorf("decode new card: %v", err)
+			}
+			gotParent, gotContent = req.Parent, req.Content
+			writeJSON(card)
+		case r.Method == http.MethodGet && r.URL.Path == "/cards/"+childID:
+			writeJSON(card)
+		case r.Method == http.MethodPut && r.URL.Path == "/cards/"+childID+"/content":
+			var req struct{ Content string }
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Errorf("decode edit: %v", err)
+			}
+			gotContent = req.Content
+			revision++
+			card["revision"] = revision
+			writeJSON(card)
+		case r.Method == http.MethodPost && r.URL.Path == "/cards/"+childID+"/submit":
+			column = "plan"
+			card["position"] = map[string]string{"column": column}
+			writeJSON(card)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	card := filepath.Join(f.root, "card.md")
+	out := filepath.Join(f.root, "output.json")
+	write(t, card, "---\nid: "+parent+"\n---\n\n## Children\n\n### Size the navigator\nkind: defect\ndocs: no\ndepends_on: none\nscope: Use the laid-out board size.\ncontext: ui/src/navigator.js\n", 0o644)
+	addr := strings.TrimPrefix(srv.URL, "http://")
+	stdout, stderr, exit := f.run(t, ".ai-harness/gates/emit-children.sh", "HARNESS_CARD="+card, "HARNESS_OUTPUT="+out, "HARNESS_ADDR="+addr)
+	if exit != 0 {
+		t.Fatalf("emit exit = %d; stdout:\n%s\nstderr:\n%s", exit, stdout, stderr)
+	}
+	if gotParent != parent {
+		t.Errorf("POST parent = %q, want %q", gotParent, parent)
+	}
+	if strings.Contains(gotContent, "parent:") || strings.Contains(gotContent, "\nparent:") {
+		t.Errorf("rendered content still carries parent header:\n%s", gotContent)
+	}
+	if !strings.Contains(gotContent, "kind: defect") || !strings.Contains(gotContent, "depends_on: []") {
+		t.Errorf("rendered content = %q", gotContent)
+	}
+}
+
+func TestEmitChildrenOmitsFactsEmitted(t *testing.T) {
+	f := newFixture(t)
+	const parent = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+	const childID = "11111111-2222-3333-4444-555555555555"
+	var mu sync.Mutex
+	revision, column, posts := 1, "draft", 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		writeJSON := func(v any) {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(v)
+		}
+		card := map[string]any{
+			"id": childID, "title": "Size the navigator", "revision": revision,
+			"fields": map[string]any{"parent": parent}, "position": map[string]string{"column": column},
+			"children": []any{},
+		}
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/boards":
+			writeJSON(map[string]any{"projects": []any{map[string]any{
+				"name": "acme/tools",
+				"boards": []any{
+					map[string]any{"id": "ideation", "columns": []any{map[string]any{"ready": []map[string]string{{"id": parent}}}}},
+					map[string]any{"id": "build", "draft": []map[string]string{{"id": childID}}, "columns": []any{map[string]any{"ready": []map[string]string{}}}},
+				},
+			}}})
+		case r.Method == http.MethodPost && r.URL.Path == "/cards":
+			posts++
+			http.Error(w, "must reuse legacy child", http.StatusInternalServerError)
+		case r.Method == http.MethodGet && r.URL.Path == "/cards/"+childID:
+			writeJSON(card)
+		case r.Method == http.MethodPut && r.URL.Path == "/cards/"+childID+"/content":
+			revision++
+			card["revision"] = revision
+			writeJSON(card)
+		case r.Method == http.MethodPost && r.URL.Path == "/cards/"+childID+"/submit":
+			column = "plan"
+			card["position"] = map[string]string{"column": column}
+			writeJSON(card)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	card := filepath.Join(f.root, "card.md")
+	out := filepath.Join(f.root, "output.json")
+	write(t, card, "---\nid: "+parent+"\n---\n\n## Children\n\n### Size the navigator\nkind: defect\ndocs: no\ndepends_on: none\nscope: Use the laid-out board size.\ncontext: ui/src/navigator.js\n", 0o644)
+	addr := strings.TrimPrefix(srv.URL, "http://")
+	stdout, stderr, exit := f.run(t, ".ai-harness/gates/emit-children.sh", "HARNESS_CARD="+card, "HARNESS_OUTPUT="+out, "HARNESS_ADDR="+addr)
+	if exit != 0 {
+		t.Fatalf("emit exit = %d; stdout:\n%s\nstderr:\n%s", exit, stdout, stderr)
+	}
+	if posts != 0 {
+		t.Errorf("posts = %d, want 0 (legacy fields.parent child reused)", posts)
+	}
+	raw, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("decode output: %v: %s", err, raw)
+	}
+	if !reflect.DeepEqual(got, map[string]any{"summary": "emitted 1 children to build"}) {
+		t.Errorf("output = %s, want summary only with no facts.emitted", raw)
 	}
 }
 
