@@ -562,6 +562,69 @@ func (e SessionTreeEntryKind) Valid() bool {
 	}
 }
 
+// Defines values for SetupCommandName.
+const (
+	SetupCommandNameBuild  SetupCommandName = "build"
+	SetupCommandNameFormat SetupCommandName = "format"
+	SetupCommandNameLint   SetupCommandName = "lint"
+	SetupCommandNameTest   SetupCommandName = "test"
+)
+
+// Valid indicates whether the value is a known member of the SetupCommandName enum.
+func (e SetupCommandName) Valid() bool {
+	switch e {
+	case SetupCommandNameBuild:
+		return true
+	case SetupCommandNameFormat:
+		return true
+	case SetupCommandNameLint:
+		return true
+	case SetupCommandNameTest:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SetupPreferencesIntegration.
+const (
+	SetupPreferencesIntegrationBranch SetupPreferencesIntegration = "branch"
+	SetupPreferencesIntegrationMain   SetupPreferencesIntegration = "main"
+)
+
+// Valid indicates whether the value is a known member of the SetupPreferencesIntegration enum.
+func (e SetupPreferencesIntegration) Valid() bool {
+	switch e {
+	case SetupPreferencesIntegrationBranch:
+		return true
+	case SetupPreferencesIntegrationMain:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SetupSessionState.
+const (
+	SetupSessionStateFailed  SetupSessionState = "failed"
+	SetupSessionStateReady   SetupSessionState = "ready"
+	SetupSessionStateRunning SetupSessionState = "running"
+)
+
+// Valid indicates whether the value is a known member of the SetupSessionState enum.
+func (e SetupSessionState) Valid() bool {
+	switch e {
+	case SetupSessionStateFailed:
+		return true
+	case SetupSessionStateReady:
+		return true
+	case SetupSessionStateRunning:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SystemRestartStatus.
 const (
 	SystemRestartStatusRestarting SystemRestartStatus = "restarting"
@@ -1760,6 +1823,104 @@ type SessionTreeEntry struct {
 // SessionTreeEntryKind defines model for SessionTreeEntry.Kind.
 type SessionTreeEntryKind string
 
+// SetupCommand defines model for SetupCommand.
+type SetupCommand struct {
+	// Command Proposed command
+	Command string `json:"command"`
+
+	// Evidence Static evidence for the command
+	Evidence string `json:"evidence"`
+
+	// Name Command role
+	Name SetupCommandName `json:"name"`
+}
+
+// SetupCommandName Command role
+type SetupCommandName string
+
+// SetupCommands defines model for SetupCommands.
+type SetupCommands struct {
+	// Build Optional build command override
+	Build string `json:"build,omitempty"`
+
+	// Format Optional format command override
+	Format string `json:"format,omitempty"`
+
+	// Lint Optional lint command override
+	Lint string `json:"lint,omitempty"`
+
+	// Test Optional test command override
+	Test string `json:"test,omitempty"`
+}
+
+// SetupFile defines model for SetupFile.
+type SetupFile struct {
+	// Content Full proposed file content
+	Content string `json:"content"`
+
+	// Path Repo-relative path under .ai-harness/
+	Path string `json:"path"`
+}
+
+// SetupPreferences defines model for SetupPreferences.
+type SetupPreferences struct {
+	// Board Board id to propose; defaults to build
+	Board    string        `json:"board,omitempty"`
+	Commands SetupCommands `json:"commands,omitempty"`
+
+	// Integration Integration philosophy; defaults to branch
+	Integration SetupPreferencesIntegration `json:"integration,omitempty"`
+}
+
+// SetupPreferencesIntegration Integration philosophy; defaults to branch
+type SetupPreferencesIntegration string
+
+// SetupProposal defines model for SetupProposal.
+type SetupProposal struct {
+	// Board Proposed board id
+	Board    string         `json:"board"`
+	Commands []SetupCommand `json:"commands"`
+
+	// Files Proposed `.ai-harness/` files with full content, sorted by path
+	Files []SetupFile `json:"files"`
+
+	// Integration Proposed integration philosophy
+	Integration string `json:"integration"`
+
+	// Notes Proposal notes, including any changed pre-existing .ai-harness/ paths
+	Notes []string `json:"notes"`
+}
+
+// SetupSession defines model for SetupSession.
+type SetupSession struct {
+	// Error Fixed safe failure reason code, present only when failed
+	Error string `json:"error,omitempty"`
+
+	// Id Setup session id
+	Id string `json:"id"`
+
+	// Project GitHub owner/repo
+	Project  string         `json:"project"`
+	Proposal *SetupProposal `json:"proposal,omitempty"`
+
+	// State Setup session state
+	State SetupSessionState `json:"state"`
+
+	// Url Canonical https://github.com/<owner>/<repo>
+	Url string `json:"url"`
+}
+
+// SetupSessionState Setup session state
+type SetupSessionState string
+
+// SetupStartRequest defines model for SetupStartRequest.
+type SetupStartRequest struct {
+	Preferences SetupPreferences `json:"preferences,omitempty"`
+
+	// Url https://github.com/<owner>/<repo>, with or without .git or a trailing slash
+	Url string `json:"url"`
+}
+
 // SystemRestart defines model for SystemRestart.
 type SystemRestart struct {
 	// Log Path to the restart log the detached updater appends to
@@ -2008,6 +2169,9 @@ type AddProjectJSONRequestBody = ProjectAddRequest
 
 // InspectProjectJSONRequestBody defines body for InspectProject for application/json ContentType.
 type InspectProjectJSONRequestBody = ProjectInspectRequest
+
+// StartSetupJSONRequestBody defines body for StartSetup for application/json ContentType.
+type StartSetupJSONRequestBody = SetupStartRequest
 
 // PutSessionFileJSONRequestBody defines body for PutSessionFile for application/json ContentType.
 type PutSessionFileJSONRequestBody = SessionFileWriteRequest
@@ -2420,6 +2584,61 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /projects/refresh (the `RefreshProject` operationId).
 	RefreshProject(ctx context.Context, params *RefreshProjectParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// StartSetupWithBody Start an onboarding setup proposal in a disposable workspace
+	//
+	// Starts one cardless onboarding agent run in a disposable setup workspace under
+	// `workspaces/<owner>/<repo>/setup/<session-id>/` with the embedded harness onboarding
+	// skill outside the clone. Synchronous preflight rejects already registered projects,
+	// repositories without `main` (probed read-only without cloning) and concurrent setup
+	// runs for the same project. The returned session is `running`; poll
+	// `GET /projects/setup/{id}` for `ready` with the validated proposal or `failed` with a
+	// fixed safe reason code. The server never commits, pushes, registers a project or
+	// writes the store for a setup session. The request body is limited to 64 KiB and
+	// unknown fields are rejected. Request bodies, prompt content, proposed file content,
+	// secret candidates and raw credentials are never logged.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /projects/setup (the `StartSetup` operationId).
+	StartSetupWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// StartSetup Start an onboarding setup proposal in a disposable workspace
+	//
+	// Starts one cardless onboarding agent run in a disposable setup workspace under
+	// `workspaces/<owner>/<repo>/setup/<session-id>/` with the embedded harness onboarding
+	// skill outside the clone. Synchronous preflight rejects already registered projects,
+	// repositories without `main` (probed read-only without cloning) and concurrent setup
+	// runs for the same project. The returned session is `running`; poll
+	// `GET /projects/setup/{id}` for `ready` with the validated proposal or `failed` with a
+	// fixed safe reason code. The server never commits, pushes, registers a project or
+	// writes the store for a setup session. The request body is limited to 64 KiB and
+	// unknown fields are rejected. Request bodies, prompt content, proposed file content,
+	// secret candidates and raw credentials are never logged.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /projects/setup (the `StartSetup` operationId).
+	StartSetup(ctx context.Context, body StartSetupJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CancelSetup Cancel and clean up an onboarding setup session
+	//
+	// Cancels the setup run, waits for it to stop, removes its disposable setup and log
+	// directories, forgets the session, and returns 204. It never commits, pushes,
+	// registers a project or writes the store.
+	//
+	// Corresponds with DELETE /projects/setup/{id} (the `CancelSetup` operationId).
+	CancelSetup(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetSetup Read an onboarding setup session
+	//
+	// Returns the in-memory setup session. `running` carries no proposal; `ready` carries
+	// the validated proposal with full sorted `.ai-harness/` files and commands with
+	// static evidence; `failed` carries only a fixed safe reason code in `error` and no
+	// proposal. Sessions vanish on restart.
+	//
+	// Corresponds with GET /projects/setup/{id} (the `GetSetup` operationId).
+	GetSetup(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetReport Board card history for a date window
 	//
@@ -3206,6 +3425,101 @@ func (c *Client) InspectProject(ctx context.Context, body InspectProjectJSONRequ
 // Corresponds with POST /projects/refresh (the `RefreshProject` operationId).
 func (c *Client) RefreshProject(ctx context.Context, params *RefreshProjectParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRefreshProjectRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// StartSetupWithBody Start an onboarding setup proposal in a disposable workspace
+//
+// Starts one cardless onboarding agent run in a disposable setup workspace under
+// `workspaces/<owner>/<repo>/setup/<session-id>/` with the embedded harness onboarding
+// skill outside the clone. Synchronous preflight rejects already registered projects,
+// repositories without `main` (probed read-only without cloning) and concurrent setup
+// runs for the same project. The returned session is `running`; poll
+// `GET /projects/setup/{id}` for `ready` with the validated proposal or `failed` with a
+// fixed safe reason code. The server never commits, pushes, registers a project or
+// writes the store for a setup session. The request body is limited to 64 KiB and
+// unknown fields are rejected. Request bodies, prompt content, proposed file content,
+// secret candidates and raw credentials are never logged.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /projects/setup (the `StartSetup` operationId).
+func (c *Client) StartSetupWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewStartSetupRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// StartSetup Start an onboarding setup proposal in a disposable workspace
+//
+// Starts one cardless onboarding agent run in a disposable setup workspace under
+// `workspaces/<owner>/<repo>/setup/<session-id>/` with the embedded harness onboarding
+// skill outside the clone. Synchronous preflight rejects already registered projects,
+// repositories without `main` (probed read-only without cloning) and concurrent setup
+// runs for the same project. The returned session is `running`; poll
+// `GET /projects/setup/{id}` for `ready` with the validated proposal or `failed` with a
+// fixed safe reason code. The server never commits, pushes, registers a project or
+// writes the store for a setup session. The request body is limited to 64 KiB and
+// unknown fields are rejected. Request bodies, prompt content, proposed file content,
+// secret candidates and raw credentials are never logged.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /projects/setup (the `StartSetup` operationId).
+func (c *Client) StartSetup(ctx context.Context, body StartSetupJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewStartSetupRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CancelSetup Cancel and clean up an onboarding setup session
+//
+// Cancels the setup run, waits for it to stop, removes its disposable setup and log
+// directories, forgets the session, and returns 204. It never commits, pushes,
+// registers a project or writes the store.
+//
+// Corresponds with DELETE /projects/setup/{id} (the `CancelSetup` operationId).
+func (c *Client) CancelSetup(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCancelSetupRequest(c.Server, id)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetSetup Read an onboarding setup session
+//
+// Returns the in-memory setup session. `running` carries no proposal; `ready` carries
+// the validated proposal with full sorted `.ai-harness/` files and commands with
+// static evidence; `failed` carries only a fixed safe reason code in `error` and no
+// proposal. Sessions vanish on restart.
+//
+// Corresponds with GET /projects/setup/{id} (the `GetSetup` operationId).
+func (c *Client) GetSetup(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetSetupRequest(c.Server, id)
 	if err != nil {
 		return nil, err
 	}
@@ -4382,6 +4696,114 @@ func NewRefreshProjectRequest(server string, params *RefreshProjectParams) (*htt
 	}
 
 	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewStartSetupRequest calls the generic StartSetup builder with application/json body
+func NewStartSetupRequest(server string, body StartSetupJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewStartSetupRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewStartSetupRequestWithBody constructs an http.Request for the StartSetup method, with any body, and a specified content type
+func NewStartSetupRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/projects/setup"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewCancelSetupRequest constructs an http.Request for the CancelSetup method
+func NewCancelSetupRequest(server string, id string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/projects/setup/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetSetupRequest constructs an http.Request for the GetSetup method
+func NewGetSetupRequest(server string, id string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/projects/setup/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -5581,6 +6003,65 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /projects/refresh (the `RefreshProject` operationId).
 	RefreshProjectWithResponse(ctx context.Context, params *RefreshProjectParams, reqEditors ...RequestEditorFn) (*RefreshProjectResponse, error)
+
+	// StartSetupWithBodyWithResponse Start an onboarding setup proposal in a disposable workspace
+	//
+	// Starts one cardless onboarding agent run in a disposable setup workspace under
+	// `workspaces/<owner>/<repo>/setup/<session-id>/` with the embedded harness onboarding
+	// skill outside the clone. Synchronous preflight rejects already registered projects,
+	// repositories without `main` (probed read-only without cloning) and concurrent setup
+	// runs for the same project. The returned session is `running`; poll
+	// `GET /projects/setup/{id}` for `ready` with the validated proposal or `failed` with a
+	// fixed safe reason code. The server never commits, pushes, registers a project or
+	// writes the store for a setup session. The request body is limited to 64 KiB and
+	// unknown fields are rejected. Request bodies, prompt content, proposed file content,
+	// secret candidates and raw credentials are never logged.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /projects/setup (the `StartSetup` operationId).
+	StartSetupWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*StartSetupResponse, error)
+
+	// StartSetupWithResponse Start an onboarding setup proposal in a disposable workspace
+	//
+	// Starts one cardless onboarding agent run in a disposable setup workspace under
+	// `workspaces/<owner>/<repo>/setup/<session-id>/` with the embedded harness onboarding
+	// skill outside the clone. Synchronous preflight rejects already registered projects,
+	// repositories without `main` (probed read-only without cloning) and concurrent setup
+	// runs for the same project. The returned session is `running`; poll
+	// `GET /projects/setup/{id}` for `ready` with the validated proposal or `failed` with a
+	// fixed safe reason code. The server never commits, pushes, registers a project or
+	// writes the store for a setup session. The request body is limited to 64 KiB and
+	// unknown fields are rejected. Request bodies, prompt content, proposed file content,
+	// secret candidates and raw credentials are never logged.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /projects/setup (the `StartSetup` operationId).
+	StartSetupWithResponse(ctx context.Context, body StartSetupJSONRequestBody, reqEditors ...RequestEditorFn) (*StartSetupResponse, error)
+
+	// CancelSetupWithResponse Cancel and clean up an onboarding setup session
+	//
+	// Cancels the setup run, waits for it to stop, removes its disposable setup and log
+	// directories, forgets the session, and returns 204. It never commits, pushes,
+	// registers a project or writes the store.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /projects/setup/{id} (the `CancelSetup` operationId).
+	CancelSetupWithResponse(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*CancelSetupResponse, error)
+
+	// GetSetupWithResponse Read an onboarding setup session
+	//
+	// Returns the in-memory setup session. `running` carries no proposal; `ready` carries
+	// the validated proposal with full sorted `.ai-harness/` files and commands with
+	// static evidence; `failed` carries only a fixed safe reason code in `error` and no
+	// proposal. Sessions vanish on restart.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /projects/setup/{id} (the `GetSetup` operationId).
+	GetSetupWithResponse(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*GetSetupResponse, error)
 
 	// GetReportWithResponse Board card history for a date window
 	//
@@ -7211,6 +7692,234 @@ func (r RefreshProjectResponse) ContentType() string {
 	return ""
 }
 
+type StartSetupResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON202 the response for an HTTP 202 `application/json` response
+	JSON202 *SetupSession
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *Error
+	// JSON502 the response for an HTTP 502 `application/json` response
+	JSON502 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON202 returns the response for an HTTP 202 `application/json` response
+func (r StartSetupResponse) GetJSON202() *SetupSession {
+	return r.JSON202
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r StartSetupResponse) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r StartSetupResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r StartSetupResponse) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r StartSetupResponse) GetJSON500() *Error {
+	return r.JSON500
+}
+
+// GetJSON502 returns the response for an HTTP 502 `application/json` response
+func (r StartSetupResponse) GetJSON502() *Error {
+	return r.JSON502
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r StartSetupResponse) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r StartSetupResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r StartSetupResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r StartSetupResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r StartSetupResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r StartSetupResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CancelSetupResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r CancelSetupResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r CancelSetupResponse) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r CancelSetupResponse) GetJSON500() *Error {
+	return r.JSON500
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r CancelSetupResponse) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r CancelSetupResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r CancelSetupResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CancelSetupResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CancelSetupResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CancelSetupResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetSetupResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *SetupSession
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetSetupResponse) GetJSON200() *SetupSession {
+	return r.JSON200
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetSetupResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetSetupResponse) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r GetSetupResponse) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r GetSetupResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetSetupResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetSetupResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetSetupResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetSetupResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetReportResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -8809,6 +9518,89 @@ func (c *ClientWithResponses) RefreshProjectWithResponse(ctx context.Context, pa
 	return ParseRefreshProjectResponse(rsp)
 }
 
+// StartSetupWithBodyWithResponse Start an onboarding setup proposal in a disposable workspace
+//
+// Starts one cardless onboarding agent run in a disposable setup workspace under
+// `workspaces/<owner>/<repo>/setup/<session-id>/` with the embedded harness onboarding
+// skill outside the clone. Synchronous preflight rejects already registered projects,
+// repositories without `main` (probed read-only without cloning) and concurrent setup
+// runs for the same project. The returned session is `running`; poll
+// `GET /projects/setup/{id}` for `ready` with the validated proposal or `failed` with a
+// fixed safe reason code. The server never commits, pushes, registers a project or
+// writes the store for a setup session. The request body is limited to 64 KiB and
+// unknown fields are rejected. Request bodies, prompt content, proposed file content,
+// secret candidates and raw credentials are never logged.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /projects/setup (the `StartSetup` operationId).
+func (c *ClientWithResponses) StartSetupWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*StartSetupResponse, error) {
+	rsp, err := c.StartSetupWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseStartSetupResponse(rsp)
+}
+
+// StartSetupWithResponse Start an onboarding setup proposal in a disposable workspace
+//
+// Starts one cardless onboarding agent run in a disposable setup workspace under
+// `workspaces/<owner>/<repo>/setup/<session-id>/` with the embedded harness onboarding
+// skill outside the clone. Synchronous preflight rejects already registered projects,
+// repositories without `main` (probed read-only without cloning) and concurrent setup
+// runs for the same project. The returned session is `running`; poll
+// `GET /projects/setup/{id}` for `ready` with the validated proposal or `failed` with a
+// fixed safe reason code. The server never commits, pushes, registers a project or
+// writes the store for a setup session. The request body is limited to 64 KiB and
+// unknown fields are rejected. Request bodies, prompt content, proposed file content,
+// secret candidates and raw credentials are never logged.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /projects/setup (the `StartSetup` operationId).
+func (c *ClientWithResponses) StartSetupWithResponse(ctx context.Context, body StartSetupJSONRequestBody, reqEditors ...RequestEditorFn) (*StartSetupResponse, error) {
+	rsp, err := c.StartSetup(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseStartSetupResponse(rsp)
+}
+
+// CancelSetupWithResponse Cancel and clean up an onboarding setup session
+//
+// Cancels the setup run, waits for it to stop, removes its disposable setup and log
+// directories, forgets the session, and returns 204. It never commits, pushes,
+// registers a project or writes the store.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /projects/setup/{id} (the `CancelSetup` operationId).
+func (c *ClientWithResponses) CancelSetupWithResponse(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*CancelSetupResponse, error) {
+	rsp, err := c.CancelSetup(ctx, id, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCancelSetupResponse(rsp)
+}
+
+// GetSetupWithResponse Read an onboarding setup session
+//
+// Returns the in-memory setup session. `running` carries no proposal; `ready` carries
+// the validated proposal with full sorted `.ai-harness/` files and commands with
+// static evidence; `failed` carries only a fixed safe reason code in `error` and no
+// proposal. Sessions vanish on restart.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /projects/setup/{id} (the `GetSetup` operationId).
+func (c *ClientWithResponses) GetSetupWithResponse(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*GetSetupResponse, error) {
+	rsp, err := c.GetSetup(ctx, id, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetSetupResponse(rsp)
+}
+
 // GetReportWithResponse Board card history for a date window
 //
 // Read-only report of the cards on a board that had a reportable event inside
@@ -10261,6 +11053,192 @@ func ParseRefreshProjectResponse(rsp *http.Response) (*RefreshProjectResponse, e
 			return nil, err
 		}
 		response.JSON502 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseStartSetupResponse parses an HTTP response from a StartSetupWithResponse call
+func ParseStartSetupResponse(rsp *http.Response) (*StartSetupResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &StartSetupResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
+		var dest SetupSession
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON202 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 502:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON502 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCancelSetupResponse parses an HTTP response from a CancelSetupWithResponse call
+func ParseCancelSetupResponse(rsp *http.Response) (*CancelSetupResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CancelSetupResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetSetupResponse parses an HTTP response from a GetSetupWithResponse call
+func ParseGetSetupResponse(rsp *http.Response) (*GetSetupResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetSetupResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SetupSession
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
 		var dest Error

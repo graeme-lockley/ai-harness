@@ -184,6 +184,163 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /projects/setup:
+    post:
+      tags: [projects]
+      operationId: startSetup
+      summary: Start an onboarding setup proposal in a disposable workspace
+      description: |
+        Starts one cardless onboarding agent run in a disposable setup workspace under
+        `workspaces/<owner>/<repo>/setup/<session-id>/` with the embedded harness onboarding
+        skill outside the clone. Synchronous preflight rejects already registered projects,
+        repositories without `main` (probed read-only without cloning) and concurrent setup
+        runs for the same project. The returned session is `running`; poll
+        `GET /projects/setup/{id}` for `ready` with the validated proposal or `failed` with a
+        fixed safe reason code. The server never commits, pushes, registers a project or
+        writes the store for a setup session. The request body is limited to 64 KiB and
+        unknown fields are rejected. Request bodies, prompt content, proposed file content,
+        secret candidates and raw credentials are never logged.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetupStartRequest"
+      responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "202":
+          description: Setup session started
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SetupSession"
+        "400":
+          description: "`invalid_request` (malformed body, unknown field, oversize body or invalid preferences) or `invalid_url`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          description: "`already_registered`, `no_main` or `setup_in_progress`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: "`internal`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "502":
+          description: "`git_failed` — remote probe failed, with URL credentials removed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "`store_unavailable`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /projects/setup/{id}:
+    get:
+      tags: [projects]
+      operationId: getSetup
+      summary: Read an onboarding setup session
+      description: |
+        Returns the in-memory setup session. `running` carries no proposal; `ready` carries
+        the validated proposal with full sorted `.ai-harness/` files and commands with
+        static evidence; `failed` carries only a fixed safe reason code in `error` and no
+        proposal. Sessions vanish on restart.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Setup session id
+      responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "200":
+          description: Setup session
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SetupSession"
+        "404":
+          description: "`unknown_setup` — no setup session has that id"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "`store_unavailable`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+    delete:
+      tags: [projects]
+      operationId: cancelSetup
+      summary: Cancel and clean up an onboarding setup session
+      description: |
+        Cancels the setup run, waits for it to stop, removes its disposable setup and log
+        directories, forgets the session, and returns 204. It never commits, pushes,
+        registers a project or writes the store.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+          description: Setup session id
+      responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "204":
+          description: Cancelled and cleaned up; no body
+        "404":
+          description: "`unknown_setup` — no setup session has that id"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: "`internal`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "`store_unavailable`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /projects/refresh:
     post:
       tags: [projects]
@@ -2679,6 +2836,121 @@ components:
           $ref: "#/components/schemas/Project"
           x-go-type-skip-optional-pointer: false
           description: The registered project, present only when registered
+
+    SetupStartRequest:
+      type: object
+      required: [url]
+      properties:
+        url:
+          type: string
+          description: https://github.com/<owner>/<repo>, with or without .git or a trailing slash
+        preferences:
+          $ref: "#/components/schemas/SetupPreferences"
+
+    SetupPreferences:
+      type: object
+      properties:
+        board:
+          type: string
+          description: Board id to propose; defaults to build
+        integration:
+          type: string
+          enum: [branch, main]
+          description: Integration philosophy; defaults to branch
+        commands:
+          $ref: "#/components/schemas/SetupCommands"
+
+    SetupCommands:
+      type: object
+      properties:
+        test:
+          type: string
+          description: Optional test command override
+        build:
+          type: string
+          description: Optional build command override
+        lint:
+          type: string
+          description: Optional lint command override
+        format:
+          type: string
+          description: Optional format command override
+
+    SetupSession:
+      type: object
+      required: [id, project, url, state]
+      properties:
+        id:
+          type: string
+          description: Setup session id
+        project:
+          type: string
+          description: GitHub owner/repo
+        url:
+          type: string
+          description: Canonical https://github.com/<owner>/<repo>
+        state:
+          type: string
+          enum: [running, ready, failed]
+          description: Setup session state
+        error:
+          type: string
+          description: Fixed safe failure reason code, present only when failed
+        proposal:
+          $ref: "#/components/schemas/SetupProposal"
+          x-go-type-skip-optional-pointer: false
+          description: Validated proposal, present only when ready
+
+    SetupProposal:
+      type: object
+      required: [board, integration, commands, files, notes]
+      properties:
+        board:
+          type: string
+          description: Proposed board id
+        integration:
+          type: string
+          description: Proposed integration philosophy
+        commands:
+          type: array
+          items:
+            $ref: "#/components/schemas/SetupCommand"
+        files:
+          type: array
+          items:
+            $ref: "#/components/schemas/SetupFile"
+          description: Proposed `.ai-harness/` files with full content, sorted by path
+        notes:
+          type: array
+          items:
+            type: string
+          description: Proposal notes, including any changed pre-existing .ai-harness/ paths
+
+    SetupFile:
+      type: object
+      required: [path, content]
+      properties:
+        path:
+          type: string
+          description: Repo-relative path under .ai-harness/
+        content:
+          type: string
+          description: Full proposed file content
+
+    SetupCommand:
+      type: object
+      required: [name, command, evidence]
+      properties:
+        name:
+          type: string
+          enum: [test, build, lint, format]
+          description: Command role
+        command:
+          type: string
+          description: Proposed command
+        evidence:
+          type: string
+          description: Static evidence for the command
 
     Project:
       type: object

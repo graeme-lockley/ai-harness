@@ -25,6 +25,7 @@ import (
 	"github.com/graeme-lockley/ai-harness/internal/githubrepo"
 	"github.com/graeme-lockley/ai-harness/internal/httpserver"
 	"github.com/graeme-lockley/ai-harness/internal/logging"
+	"github.com/graeme-lockley/ai-harness/internal/onboarding"
 	"github.com/graeme-lockley/ai-harness/internal/project"
 	"github.com/graeme-lockley/ai-harness/internal/report"
 	"github.com/graeme-lockley/ai-harness/internal/runner"
@@ -52,19 +53,20 @@ type git interface {
 
 // deps are the host seams run needs; tests replace them.
 type deps struct {
-	listen      func(network, address string) (net.Listener, error)
-	getenv      func(string) string
-	resolveHome func(flag string, getenv func(string) string) (string, error)
-	openStore   func(ctx context.Context, path string) (*store.Store, error)
-	openLog     func(path string) (*os.File, error)
-	newGit      func(log *slog.Logger) git
-	remoteFor   func(githubrepo.Repo) string
-	probePi     func() api.HealthPi
-	shutdown    func(hs *http.Server, ctx context.Context) error
-	executable  func() (string, error)
-	environ     func() []string
-	newRestart  func(systemrestart.Config, *slog.Logger) httpserver.SystemRestart
-	runUpdater  func(string) int
+	listen        func(network, address string) (net.Listener, error)
+	getenv        func(string) string
+	resolveHome   func(flag string, getenv func(string) string) (string, error)
+	openStore     func(ctx context.Context, path string) (*store.Store, error)
+	openLog       func(path string) (*os.File, error)
+	newGit        func(log *slog.Logger) git
+	remoteFor     func(githubrepo.Repo) string
+	probePi       func() api.HealthPi
+	shutdown      func(hs *http.Server, ctx context.Context) error
+	executable    func() (string, error)
+	environ       func() []string
+	newRestart    func(systemrestart.Config, *slog.Logger) httpserver.SystemRestart
+	newOnboarding func(onboarding.Config) httpserver.Onboarder
+	runUpdater    func(string) int
 }
 
 func defaultDeps() deps {
@@ -82,7 +84,8 @@ func defaultDeps() deps {
 		newRestart: func(cfg systemrestart.Config, log *slog.Logger) httpserver.SystemRestart {
 			return systemrestart.NewService(cfg, log)
 		},
-		runUpdater: updaterMode,
+		newOnboarding: func(cfg onboarding.Config) httpserver.Onboarder { return onboarding.New(cfg) },
+		runUpdater:    updaterMode,
 	}
 }
 
@@ -213,6 +216,12 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 	var sessionFiles *sessionfiles.Service
 	var agentHub *runner.Hub
 	var sessionSvc *session.Service
+	var onboarder httpserver.Onboarder
+	defer func() {
+		if onboarder != nil {
+			onboarder.Shutdown()
+		}
+	}()
 	stopLoop := func() {}
 	hub := boardstream.New(log)
 	st, err := d.openStore(ctx, layout.StoreDB())
@@ -248,6 +257,20 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 		sessionFiles = sessionfiles.New(newSessionWorkspaces(sessionManager), log)
 		executor := execute.New(g, layout.Root, log)
 		agentHub = runner.New(*runnerPath, log)
+		buildOnboarding := d.newOnboarding
+		if buildOnboarding == nil {
+			buildOnboarding = func(cfg onboarding.Config) httpserver.Onboarder { return onboarding.New(cfg) }
+		}
+		onboarder = buildOnboarding(onboarding.Config{
+			Git:           gitclient.Exec{Log: log},
+			Projects:      reg,
+			Transient:     agentHub,
+			Models:        cfg,
+			RemoteFor:     d.remoteFor,
+			WorkspacesDir: layout.WorkspacesDir(),
+			RunsDir:       layout.RunsDir(),
+			Log:           log,
+		})
 		sessionSvc = session.New(session.Config{
 			Projects:   reg,
 			Workspaces: session.ManagerWorkspaces(sessionManager),
@@ -298,6 +321,9 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 	srv := httpserver.New(snap, registrar, boards, cardSvc, log)
 	srv.SetGuard(httpserver.NewGuard(ln.Addr().String(), splitOrigins(*uiOrigin)))
 	srv.SetProjectInspector(inspector)
+	if onboarder != nil {
+		srv.SetOnboarder(onboarder)
+	}
 	exe, _ := d.executable()
 	srv.SetSystemRestart(d.newRestart(systemrestart.Config{
 		Executable: exe,
@@ -342,6 +368,10 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 	}
 	if sessionSvc != nil {
 		sessionSvc.EndAll()
+	}
+	if onboarder != nil {
+		onboarder.Shutdown()
+		onboarder = nil
 	}
 	hub.Close()
 	if agentHub != nil {

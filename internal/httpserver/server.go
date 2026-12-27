@@ -17,6 +17,7 @@ import (
 	"github.com/graeme-lockley/ai-harness/internal/cardfile"
 	"github.com/graeme-lockley/ai-harness/internal/cards"
 	"github.com/graeme-lockley/ai-harness/internal/githubrepo"
+	"github.com/graeme-lockley/ai-harness/internal/onboarding"
 	"github.com/graeme-lockley/ai-harness/internal/project"
 	"github.com/graeme-lockley/ai-harness/internal/runtime"
 )
@@ -31,6 +32,15 @@ type ProjectRegistrar interface {
 // when the store is unavailable.
 type ProjectInspector interface {
 	Inspect(ctx context.Context, rawURL string) (project.ProjectInspect, error)
+}
+
+// Onboarder starts, reads and cancels onboarding setup proposal sessions. Nil when the
+// store is unavailable.
+type Onboarder interface {
+	Start(ctx context.Context, req onboarding.StartRequest) (onboarding.Session, error)
+	Get(id string) (onboarding.Session, bool)
+	Cancel(id string) (bool, error)
+	Shutdown()
 }
 
 // BoardLister lists served boards per project. Nil when the store is unavailable.
@@ -59,6 +69,7 @@ type Server struct {
 	Snapshot     *runtime.Snapshot
 	projects     ProjectRegistrar
 	inspector    ProjectInspector
+	onboarder    Onboarder
 	boards       BoardLister
 	cards        CardService
 	hub          *boardstream.Hub
@@ -83,12 +94,18 @@ func (s *Server) SetGuard(g Guard) { s.guard = g }
 // unavailable.
 func (s *Server) SetProjectInspector(p ProjectInspector) { s.inspector = p }
 
+// SetOnboarder sets the onboarding setup service; nil means the store is unavailable.
+func (s *Server) SetOnboarder(o Onboarder) { s.onboarder = o }
+
 // New builds a server. projects, boards and cards are nil when the store did not open.
 func New(snap *runtime.Snapshot, projects ProjectRegistrar, boards BoardLister, cards CardService, log *slog.Logger) *Server {
 	s := &Server{Snapshot: snap, projects: projects, boards: boards, cards: cards, mux: http.NewServeMux(), log: log, restartRequested: make(chan struct{})}
 	s.mux.HandleFunc("GET /health", s.handleHealth)
 	s.mux.HandleFunc("POST /projects", s.handleAddProject)
 	s.mux.HandleFunc("POST /projects/inspect", s.handleInspectProject)
+	s.mux.HandleFunc("POST /projects/setup", s.handleStartSetup)
+	s.mux.HandleFunc("GET /projects/setup/{id}", s.handleGetSetup)
+	s.mux.HandleFunc("DELETE /projects/setup/{id}", s.handleCancelSetup)
 	s.mux.HandleFunc("POST /projects/refresh", s.handleRefreshProject)
 	s.mux.HandleFunc("GET /boards", s.handleBoards)
 	s.mux.HandleFunc("GET /report", s.handleReport)
@@ -247,6 +264,119 @@ func (s *Server) handleInspectProject(w http.ResponseWriter, r *http.Request) {
 		res.Project = &p
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+const maxSetupBody = 64 << 10
+
+func decodeStrictSetup(w http.ResponseWriter, r *http.Request, dst any) error {
+	r.Body = http.MaxBytesReader(w, r.Body, maxSetupBody)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return err
+	}
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		return errors.New("trailing JSON value")
+	}
+	return nil
+}
+
+func (s *Server) handleStartSetup(w http.ResponseWriter, r *http.Request) {
+	if s.onboarder == nil {
+		writeError(w, http.StatusServiceUnavailable, "store_unavailable", "the store is not open")
+		return
+	}
+	var req api.SetupStartRequest
+	if err := decodeStrictSetup(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", "body must be JSON {\"url\": \"...\"}")
+		return
+	}
+	sess, err := s.onboarder.Start(r.Context(), onboarding.StartRequest{
+		URL: req.Url,
+		Preferences: onboarding.Preferences{
+			Board:       req.Preferences.Board,
+			Integration: string(req.Preferences.Integration),
+			Commands: onboarding.Commands{
+				Test:   req.Preferences.Commands.Test,
+				Build:  req.Preferences.Commands.Build,
+				Lint:   req.Preferences.Commands.Lint,
+				Format: req.Preferences.Commands.Format,
+			},
+		},
+	})
+	if err != nil {
+		detail := githubrepo.RedactText(err.Error())
+		switch {
+		case errors.Is(err, onboarding.ErrInvalidRequest):
+			writeError(w, http.StatusBadRequest, "invalid_request", detail)
+		case errors.Is(err, onboarding.ErrInvalidURL):
+			writeError(w, http.StatusBadRequest, "invalid_url", detail)
+		case errors.Is(err, onboarding.ErrAlreadyRegistered):
+			writeError(w, http.StatusConflict, "already_registered", detail)
+		case errors.Is(err, onboarding.ErrNoMain):
+			writeError(w, http.StatusConflict, "no_main", detail)
+		case errors.Is(err, onboarding.ErrSetupInProgress):
+			writeError(w, http.StatusConflict, "setup_in_progress", detail)
+		case errors.Is(err, onboarding.ErrGit):
+			writeError(w, http.StatusBadGateway, "git_failed", detail)
+		case errors.Is(err, onboarding.ErrStoreUnavailable):
+			writeError(w, http.StatusServiceUnavailable, "store_unavailable", detail)
+		default:
+			writeError(w, http.StatusInternalServerError, "internal", detail)
+		}
+		return
+	}
+	writeJSON(w, http.StatusAccepted, toAPISetupSession(sess))
+}
+
+func (s *Server) handleGetSetup(w http.ResponseWriter, r *http.Request) {
+	if s.onboarder == nil {
+		writeError(w, http.StatusServiceUnavailable, "store_unavailable", "the store is not open")
+		return
+	}
+	sess, ok := s.onboarder.Get(r.PathValue("id"))
+	if !ok {
+		writeError(w, http.StatusNotFound, "unknown_setup", "no setup session has that id")
+		return
+	}
+	writeJSON(w, http.StatusOK, toAPISetupSession(sess))
+}
+
+func (s *Server) handleCancelSetup(w http.ResponseWriter, r *http.Request) {
+	if s.onboarder == nil {
+		writeError(w, http.StatusServiceUnavailable, "store_unavailable", "the store is not open")
+		return
+	}
+	ok, err := s.onboarder.Cancel(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", githubrepo.RedactText(err.Error()))
+		return
+	}
+	if !ok {
+		writeError(w, http.StatusNotFound, "unknown_setup", "no setup session has that id")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func toAPISetupSession(s onboarding.Session) api.SetupSession {
+	out := api.SetupSession{Id: s.ID, Project: s.Project, Url: s.URL, State: api.SetupSessionState(s.State), Error: s.Error}
+	if s.Proposal != nil {
+		p := &api.SetupProposal{
+			Board: s.Proposal.Board, Integration: s.Proposal.Integration,
+			Commands: make([]api.SetupCommand, 0, len(s.Proposal.Commands)),
+			Files:    make([]api.SetupFile, 0, len(s.Proposal.Files)),
+			Notes:    append([]string{}, s.Proposal.Notes...),
+		}
+		for _, c := range s.Proposal.Commands {
+			p.Commands = append(p.Commands, api.SetupCommand{Name: api.SetupCommandName(c.Name), Command: c.Command, Evidence: c.Evidence})
+		}
+		for _, f := range s.Proposal.Files {
+			p.Files = append(p.Files, api.SetupFile{Path: f.Path, Content: f.Content})
+		}
+		out.Proposal = p
+	}
+	return out
 }
 
 // toAPIProject maps a project row to the wire Project.

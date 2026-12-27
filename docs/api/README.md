@@ -65,6 +65,23 @@ absent, reads `.ai-harness/harness.yaml` from an existing definition clone or a 
 removed on every return, writes no store row, mirror or cache and never logs the raw URL;
 400 `invalid_request` for malformed JSON or a blank url, 400 `invalid_url`, 502 `git_failed`,
 500 `internal`, 503 `store_unavailable`, all error messages with URL credentials removed),
+**`POST /projects/setup`** (start a cardless onboarding setup proposal for an
+unregistered repository in a disposable workspace under
+`workspaces/<owner>/<repo>/setup/<session-id>/` with the embedded harness skill outside the
+clone; body `SetupStartRequest{url, preferences?}` with `SetupPreferences{board?, integration?,
+commands?}` and `SetupCommands{test?, build?, lint?, format?}`, limited to 64 KiB and
+strict-decoded with unknown fields rejected; returns 202 `SetupSession` in `running` state with
+no proposal; 400 `invalid_request` or `invalid_url`, 409 `already_registered`, `no_main` or
+`setup_in_progress`, 502 `git_failed` with URL credentials removed, 503 `store_unavailable`,
+500 `internal`; never commits, pushes, registers or writes the store and never logs request
+bodies),
+**`GET /projects/setup/{id}`** (read a setup session: `running`, `ready` with the
+validated `SetupProposal` carrying sorted full `.ai-harness/` files and commands with static
+evidence, or `failed` with only a fixed safe reason code in `error`; 404 `unknown_setup`, 503
+`store_unavailable`),
+**`DELETE /projects/setup/{id}`** (cancel and clean a setup session, removing its disposable
+setup and log directories and returning 204 with no body; 404 `unknown_setup`, 500 `internal`,
+503 `store_unavailable`),
 **`POST /projects/refresh?project=<owner/repo>`**
 (pull and reload only that project's board definitions with `git pull --ff-only origin main`,
 returning 204 with no body on success; 400 `invalid_request` when `project` is missing or

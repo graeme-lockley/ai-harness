@@ -25,6 +25,7 @@ import (
 	"github.com/graeme-lockley/ai-harness/internal/githubrepo"
 	"github.com/graeme-lockley/ai-harness/internal/httpserver"
 	"github.com/graeme-lockley/ai-harness/internal/logging"
+	"github.com/graeme-lockley/ai-harness/internal/onboarding"
 	"github.com/graeme-lockley/ai-harness/internal/requirements"
 	"github.com/graeme-lockley/ai-harness/internal/store"
 	"github.com/graeme-lockley/ai-harness/internal/syshome"
@@ -79,7 +80,8 @@ func testDeps(remotes map[string]string) (deps, chan string) {
 		newRestart: func(cfg systemrestart.Config, log *slog.Logger) httpserver.SystemRestart {
 			return systemrestart.NewService(cfg, log)
 		},
-		runUpdater: func(string) int { return 1 },
+		newOnboarding: func(cfg onboarding.Config) httpserver.Onboarder { return onboarding.New(cfg) },
+		runUpdater:    func(string) int { return 1 },
 	}
 	return d, addrs
 }
@@ -979,7 +981,7 @@ func TestSplitRepos(t *testing.T) {
 func TestDefaultDeps(t *testing.T) {
 	d := defaultDeps()
 	if d.listen == nil || d.getenv == nil || d.resolveHome == nil || d.openStore == nil || d.openLog == nil ||
-		d.probePi == nil || d.shutdown == nil || d.remoteFor != nil {
+		d.probePi == nil || d.shutdown == nil || d.remoteFor != nil || d.newOnboarding == nil {
 		t.Fatalf("deps = %+v", d)
 	}
 	log := logging.Discard()
@@ -991,6 +993,9 @@ func TestDefaultDeps(t *testing.T) {
 	}
 	if d.newRestart(systemrestart.Config{}, log) == nil {
 		t.Fatal("newRestart returned nil")
+	}
+	if d.newOnboarding(onboarding.Config{Log: log}) == nil {
+		t.Fatal("newOnboarding returned nil")
 	}
 }
 
