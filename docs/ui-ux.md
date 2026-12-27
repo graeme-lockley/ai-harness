@@ -876,8 +876,8 @@ project session, files, and open cards. Closing it gives the board that width ba
 Conceptual invariant 20 and [ADR-0009](adr/0009-project-sessions.md); this
 section is presentation only.
 
-**Shipped: the shell, the permanent Chat, Closed and Files tabs, card tabs, file tabs
-and code views.** The docked, resizable, closable panel, per-project persistence (a
+**Shipped: the shell, the permanent Chat, Closed and Files tabs, card tabs, card-tab
+progress detail, file tabs and code views.** The docked, resizable, closable panel, per-project persistence (a
 restored panel with no live tab opens on Chat), full-size board with zoom controls,
 tab strip (icon + label, close, middle-click close, drag reorder, overflow), the Chat
 tab, the pinned Closed tab (live count, filter, on-demand list), card tabs, the pinned
@@ -1027,7 +1027,20 @@ the UI gate.
     today (header, now strip, evidence, Plan / Body / Edit / Log / Raw).
     Opening a card, a file, or Focus chat **reopens the panel** on that tab
     if it was closed. Nothing covers the board: the sheet is retired when
-    card tabs ship.
+    card tabs ship. Every card tab's header action row includes a quiet
+    `info` control labelled **Card progress** (the same `.cinfo` treatment as
+    column headers). Clicking it toggles a fixed `#card-progress` dialog
+    anchored to the control, showing the card's title and short id,
+    project/board, position, current step, run elapsed and the same ordered
+    column stages as agent-seat hover with durations, live and rework markers
+    (including repeated column visits after rework), for closed, failed,
+    awaiting, non-running and running cards. The dialog has `role="dialog"`
+    semantics, a scrollable body for long histories and never fabricates a
+    seat `Pi` stat. Clicking the control again, Escape (returning focus to
+    the control), outside pointerdown, switching or closing the card tab,
+    closing the panel or changing boards dismisses it. Opening it never
+    changes the active tab, edit buffer, log socket, selection, stored state
+    or existing card actions, and board card faces gain no progress control.
 - **Chat is a tab, so opening a file hides the conversation.** That is
   accepted. The Chat tab's background cue, and the context chip when you
   return, keep the loop. Split-pane (chat beside a file) is out of the first
@@ -1503,8 +1516,10 @@ Out of scope for this document to land; constraints for whoever does:
   declined unsaved guard.
 - **Agent seat hover detail shipped.** `ui/src/seathover.js` owns the pure
   model and markup (`hoverRange`, `selectCardHistory`, `columnStages`,
-  `cardStep`, `seatDetailHTML`) with an explicit clock, no DOM, fetch or
-  storage, and escaped card/report strings. `html.js` gives held seats
+  `cardStep`, `seatDetailHTML`, `cardProgressHTML`) with an explicit clock, no
+  DOM, fetch or storage, and escaped card/report strings. `seatDetailHTML` and
+  `cardProgressHTML` share the head, meta, stats and stage helpers so their
+  markup cannot drift; card progress renders only `Step` and `Run`. `html.js` gives held seats
   `data-slot`, an aria-label without the UUID and no native `title`, and
   stamps live `.elapsed` spans with `data-started-at` from the index run.
   `main.js` keeps the coverage-exempt wiring: delegated mouse/focus entry on
@@ -1522,6 +1537,32 @@ Out of scope for this document to land; constraints for whoever does:
   and `main.test.ts` drives lazy fetch, request scope, keyboard parity,
   caching/dedupe, dismissal, in-place ticking, snapshot invalidation, focus
   preservation, both failure degradations and seat click.
+- **Card-tab progress detail shipped.** `ui/src/html.js` appends the quiet
+  `info` button (`data-act="progress"`, `aria-haspopup="dialog"`,
+  `aria-expanded="false"`, label/title **Card progress**) after the existing
+  card actions on every card state. `ui/public/index.html` places the hidden
+  `role="dialog"` `#card-progress` after `#seat-detail` and before
+  `#restart-overlay`, outside `#board-shell`; `ui/public/style.css` gives the
+  popover a fixed clickable surface and scrollable `.card-progress-body` from
+  the linen-and-pine tokens with no motion and no blue links. `main.js` owns
+  the coverage-exempt wiring: click toggle, placement through `columninfo.js`
+  `infoRect`, resize placement, re-anchor or close across `#d-actions`
+  repaints, focus return on Escape, dismissal on outside pointerdown, tab
+  switch/close, panel close and board switch, and a one-second in-place
+  elapsed tick preserving body scroll without fetching. The loader is shared
+  with seat hover (`loadCardDetail`): card progress uses the active tab's
+  card, lazily fetches only `/report`, shares the 15-second cache and in-flight
+  dedupe, and keeps report failure an error state (`Details unavailable`)
+  while hover keeps its ready-with-note fallback; failed reads delete in-flight
+  entries instead of becoming cache hits. Tests: `seathover.test.ts` pins the
+  card-progress states, escaping, repeated visits and omitted `Pi`;
+  `html.test.ts` pins the control on every card state and action order;
+  `style.test.ts` pins the overlay tokens, clickability, scroll body,
+  placement and open `.cinfo` state; `main.test.ts` drives open/render,
+  repeated build visits, toggle and every dismissal path, focus return, stale
+  fetch guards, report errors, shared cache and 15-second expiry, resize,
+  re-anchor across refresh, the in-place tick and unchanged tab/edit/action
+  state.
 - **100% UI coverage holds.** `ui/test/style.test.ts` asserts the token
   palette, the no-raw-colour scan, the canvas header, the self-hosted font
   and the retargeted rails/spacing decisions; `card.test.ts` exercises the
