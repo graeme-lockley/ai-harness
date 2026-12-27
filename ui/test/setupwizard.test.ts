@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import {
   applyErrorText,
   commandsHTML,
@@ -14,8 +15,12 @@ import {
   proposalFilesHTML,
   safeCompareURL,
   setupActionsHTML,
+  setupActivityHTML,
+  setupActivityStatus,
   setupBodyHTML,
+  setupElapsedText,
   setupError,
+  setupPhaseText,
   setupStartState,
   setupTitle,
   startErrorText,
@@ -577,5 +582,131 @@ describe("pollDecision and helper guards", () => {
     expect(pollDecision({ state: "failed" })).toBe("failed");
     expect(pollDecision({ state: "applied" })).toBe("stop");
     expect(pollDecision(undefined)).toBe("stop");
+  });
+});
+
+
+describe("live setup activity", () => {
+  const started = "2026-01-02T03:04:05Z";
+  const startedMs = Date.parse(started);
+  const session = (overrides: Record<string, unknown> = {}) => ({
+    state: "running",
+    phase: "preparing",
+    started_at: started,
+    last_activity_at: started,
+    activity: [{ at: started, text: "Starting setup" }],
+    ...overrides,
+  });
+  const inspecting = (overrides: Record<string, unknown> = {}) => ({
+    step: "inspecting",
+    project: "acme/tools",
+    session: session(overrides),
+  });
+
+  test("renders setup phase, elapsed, last activity and activity lines", () => {
+    expect(setupPhaseText("preparing")).toBe("Preparing the setup workspace...");
+    expect(setupPhaseText("proposing")).toBe("Analysing the repository...");
+    expect(setupPhaseText("validating")).toBe("Validating the setup proposal...");
+    expect(setupPhaseText("unknown")).toBe("Working on the setup proposal...");
+    expect(setupPhaseText(undefined)).toBe("Working on the setup proposal...");
+
+    expect(setupElapsedText(started, startedMs + 42_000)).toBe("Elapsed 42s");
+    expect(setupElapsedText(started, startedMs + 65_000)).toBe("Elapsed 1m 5s");
+    expect(setupElapsedText(started, startedMs - 5_000)).toBe("Elapsed 0s");
+    expect(setupElapsedText("not a date", startedMs + 10_000)).toBe("Elapsed 0s");
+    expect(setupElapsedText(undefined, startedMs + 10_000)).toBe("Elapsed 0s");
+    expect(setupElapsedText(started, undefined)).toBe("Elapsed 0s");
+    expect(setupElapsedText(started, Number.NaN)).toBe("Elapsed 0s");
+    expect(setupElapsedText(started, Number.POSITIVE_INFINITY)).toBe("Elapsed 0s");
+    expect(setupElapsedText(1234, 2234)).toBe("Elapsed 1s");
+    expect(setupElapsedText(Number.NaN, 2234)).toBe("Elapsed 0s");
+
+    const activity = [
+      { at: started, text: "Starting setup" },
+      { at: "2026-01-02T03:04:40Z", text: "tool read: <script>bad</script>" },
+    ];
+    const html = setupBodyHTML(
+      inspecting({
+        activity,
+        started_at: started,
+        last_activity_at: "2026-01-02T03:04:42Z",
+      }),
+      startedMs + 42_000,
+    );
+    expect(html).toContain('<p class="setup-phase">Preparing the setup workspace...</p>');
+    expect(html).toContain('<p class="setup-elapsed">Elapsed 42s</p>');
+    expect(html).toContain('<p class="setup-status">Last activity 5s ago.</p>');
+    expect(html).toContain('<ol class="setup-activity" aria-label="Setup activity">');
+    expect(html).toContain("<li>Starting setup</li>");
+    expect(html).toContain("<li>tool read: &lt;script&gt;bad&lt;/script&gt;</li>");
+    expect(html).not.toContain("<script>bad</script>");
+
+    expect(setupActivityStatus(activity, "2026-01-02T03:04:54.500Z", startedMs + 50_000)).toBe("Last activity just now.");
+    expect(setupActivityStatus(activity, "2026-01-02T03:04:55.000Z", startedMs + 50_000)).toBe("Last activity just now.");
+    expect(setupActivityStatus(activity, "2026-01-02T03:04:26Z", startedMs + 50_000)).toBe("Last activity 29s ago.");
+    expect(setupActivityStatus(activity, "2026-01-02T03:04:25Z", startedMs + 50_000)).toBe("No new activity for 30s.");
+    expect(setupActivityStatus(activity, startedMs + 1000, startedMs + 66_000)).toBe("No new activity for 1m 5s.");
+    expect(setupActivityStatus(activity, "invalid", startedMs + 50_000)).toBe("Last activity just now.");
+    expect(setupActivityStatus(activity, startedMs + 60_000, startedMs + 50_000)).toBe("Last activity just now.");
+    expect(setupActivityStatus(activity, started, undefined)).toBe("Last activity just now.");
+    expect(setupActivityStatus([], started, startedMs)).toBe("Waiting for the first activity...");
+    expect(setupActivityStatus(null, started, startedMs)).toBe("Waiting for the first activity...");
+
+    expect(setupActivityHTML([])).toBe("");
+    expect(setupActivityHTML(null)).toBe("");
+    expect(setupActivityHTML([{ at: started, text: "<b>x</b>" }])).toBe(
+      '<ol class="setup-activity" aria-label="Setup activity"><li>&lt;b&gt;x&lt;/b&gt;</li></ol>',
+    );
+
+    const fallbackHTML = setupBodyHTML(inspecting({ phase: undefined, activity: [] }), startedMs + 10_000);
+    expect(fallbackHTML).toContain("Working on the setup proposal...");
+    expect(fallbackHTML).toContain("Waiting for the first activity...");
+    expect(fallbackHTML).not.toContain("setup-activity");
+  });
+
+  test("shows waiting, quiet and failed activity states with escaped text", () => {
+    const activity = [{ at: started, text: "tool bash: echo <img src=x onerror=alert(1)>" }];
+    const waiting = setupBodyHTML(inspecting({ activity: [] }), startedMs + 10_000);
+    expect(waiting).toContain('<p class="setup-status">Waiting for the first activity...</p>');
+    expect(waiting).not.toContain("setup-status quiet");
+    expect(waiting).not.toContain("setup-activity");
+
+    const active = setupBodyHTML(
+      inspecting({ activity, last_activity_at: "2026-01-02T03:04:25Z" }),
+      startedMs + 50_000,
+    );
+    expect(active).toContain('<p class="setup-status quiet">No new activity for 30s.</p>');
+
+    const setupSource = readFileSync(new URL("../src/setupwizard.js", import.meta.url), "utf8");
+    for (const forbidden of ["Date.now", "new Date", "document", "fetch(", "setTimeout", "setInterval", "localStorage", "sessionStorage"]) {
+      expect(setupSource).not.toContain(forbidden);
+    }
+
+    const failed = {
+      step: "inspecting",
+      project: "acme/tools",
+      session: {
+        ...session(),
+        state: "failed",
+        error: "agent_failed",
+        activity,
+      },
+    };
+    const failedHTML = setupBodyHTML(failed, startedMs + 50_000);
+    expect(failedHTML).toContain("The setup proposal for <strong>acme/tools</strong> could not be created.");
+    expect(failedHTML).toContain('<p class="setup-last-activity">Last activity</p>');
+    expect(failedHTML).toContain('<ol class="setup-activity" aria-label="Setup activity">');
+    expect(failedHTML).toContain("<li>tool bash: echo &lt;img src=x onerror=alert(1)&gt;</li>");
+    expect(failedHTML).not.toContain("<img src=x");
+    expect(failedHTML).not.toContain("setup-status");
+    expect(failedHTML).not.toContain("nothing");
+
+    const failedEmpty = setupBodyHTML(
+      { ...failed, session: { ...failed.session, activity: [] } },
+      startedMs + 50_000,
+    );
+    expect(failedEmpty).toContain("The setup proposal for <strong>acme/tools</strong> could not be created.");
+    expect(failedEmpty).not.toContain("setup-last-activity");
+    expect(failedEmpty).not.toContain("setup-activity");
   });
 });

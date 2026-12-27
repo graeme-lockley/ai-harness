@@ -6860,6 +6860,123 @@ describe("add project from the command palette", () => {
   });
   const setupStartRequestsCount = () => setupRequests.filter((r) => r === "POST /api/projects/setup").length;
 
+  test("setup polling repaints activity without stealing focus or scroll", async () => {
+    await setup();
+    const realDateNow = Date.now;
+    const proto = HTMLElement.prototype as any;
+    const priorScrollHeight = Object.getOwnPropertyDescriptor(proto, "scrollHeight");
+    const priorClientHeight = Object.getOwnPropertyDescriptor(proto, "clientHeight");
+    let now = Date.parse("2026-01-02T03:04:10Z");
+    const startedAt = "2026-01-02T03:04:05Z";
+    const line = (at: string, text: string) => ({ at, text });
+    try {
+      Date.now = () => now;
+      Object.defineProperty(proto, "scrollHeight", {
+        configurable: true,
+        get(this: HTMLElement) {
+          return this.classList?.contains("setup-activity") ? 200 : 0;
+        },
+      });
+      Object.defineProperty(proto, "clientHeight", {
+        configurable: true,
+        get(this: HTMLElement) {
+          return this.classList?.contains("setup-activity") ? 100 : 0;
+        },
+      });
+      setupStartReply = () => ({
+        id: "setup-activity",
+        state: "running",
+        phase: "preparing",
+        started_at: startedAt,
+        last_activity_at: "2026-01-02T03:04:08Z",
+        activity: [line(startedAt, "Starting setup"), line("2026-01-02T03:04:08Z", "Cloning repository")],
+      });
+      setupSessionPlan = [
+        {
+          id: "setup-activity",
+          state: "running",
+          phase: "proposing",
+          started_at: startedAt,
+          last_activity_at: "2026-01-02T03:04:08Z",
+          activity: [line(startedAt, "Starting setup"), line("2026-01-02T03:04:08Z", "Cloning repository")],
+        },
+        {
+          id: "setup-activity",
+          state: "running",
+          phase: "validating",
+          started_at: startedAt,
+          last_activity_at: "2026-01-02T03:04:14Z",
+          activity: [
+            line(startedAt, "Starting setup"),
+            line("2026-01-02T03:04:08Z", "Cloning repository"),
+            line("2026-01-02T03:04:14Z", "Validating setup proposal"),
+          ],
+        },
+        {
+          id: "setup-activity",
+          state: "running",
+          phase: "validating",
+          started_at: startedAt,
+          last_activity_at: "2026-01-02T03:04:19Z",
+          activity: [
+            line(startedAt, "Starting setup"),
+            line("2026-01-02T03:04:08Z", "Cloning repository"),
+            line("2026-01-02T03:04:14Z", "Validating setup proposal"),
+            line("2026-01-02T03:04:19Z", "Checking manifest"),
+          ],
+        },
+      ];
+      await openSetupFromAdd("acme/activity");
+      ($("setup-start") as HTMLButtonElement).click();
+      await settle();
+      ($("setup-board") as HTMLInputElement).value = "build";
+      $("setup-form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await settle();
+      expect($("setup-body").textContent).toContain("Analysing the repository...");
+      expect($("setup-body").textContent).toContain("Elapsed 5s");
+      expect($("setup-body").textContent).toContain("Last activity 2s ago.");
+      expect($("setup-body").textContent).toContain("Cloning repository");
+
+      const oldCancel = $("setup-cancel") as HTMLButtonElement;
+      oldCancel.focus();
+      const oldWell = $("setup-body").querySelector(".setup-activity") as HTMLElement;
+      expect(oldWell).not.toBeNull();
+      oldWell.scrollTop = 100;
+      now += 5000;
+      await new Promise((r) => setTimeout(r, 550));
+      await settle();
+
+      const pinnedWell = $("setup-body").querySelector(".setup-activity") as HTMLElement;
+      expect(pinnedWell).not.toBe(oldWell);
+      expect($("setup-body").textContent).toContain("Validating the setup proposal...");
+      expect($("setup-body").textContent).toContain("Elapsed 10s");
+      expect($("setup-body").textContent).toContain("Validating setup proposal");
+      expect(pinnedWell.scrollTop).toBe(200);
+      const newCancel = $("setup-cancel") as HTMLButtonElement;
+      expect(newCancel).not.toBe(oldCancel);
+      expect(document.activeElement).toBe(newCancel);
+
+      pinnedWell.scrollTop = 25;
+      now += 5000;
+      await new Promise((r) => setTimeout(r, 550));
+      await settle();
+      const scrolledWell = $("setup-body").querySelector(".setup-activity") as HTMLElement;
+      expect(scrolledWell).not.toBe(pinnedWell);
+      expect($("setup-body").textContent).toContain("Checking manifest");
+      expect(scrolledWell.scrollTop).toBe(25);
+      expect(document.activeElement).toBe($("setup-cancel"));
+      ($("setup-cancel") as HTMLButtonElement).click();
+      await settle();
+    } finally {
+      Date.now = realDateNow;
+      delete proto.scrollHeight;
+      delete proto.clientHeight;
+      if (priorScrollHeight) Object.defineProperty(proto, "scrollHeight", priorScrollHeight);
+      if (priorClientHeight) Object.defineProperty(proto, "clientHeight", priorClientHeight);
+      resetAdd();
+    }
+  });
+
   test("setup wizard edit cancels the old session and regenerates", async () => {
     await setup();
     try {

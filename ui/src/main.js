@@ -4541,12 +4541,21 @@ function renderSetup({ focus = "auto" } = {}) {
   const s = setupState;
   if (!s || s.closed) return;
   $("setup-title").textContent = setupTitle(s);
-  $("setup-body").innerHTML = setupBodyHTML(s);
+  const focusedId = document.activeElement?.id ?? "";
+  const oldWell = $("setup-body").querySelector(".setup-activity");
+  const oldScrollTop = oldWell?.scrollTop ?? 0;
+  const pinned = !oldWell || oldWell.scrollHeight - oldScrollTop - oldWell.clientHeight <= 1;
+  $("setup-body").innerHTML = setupBodyHTML(s, Date.now());
   const err = $("setup-error");
   err.innerHTML = setupError(s);
   err.hidden = !s.error;
   $("setup-actions").innerHTML = setupActionsHTML(s);
-  if (focus === "none") return;
+  const well = $("setup-body").querySelector(".setup-activity");
+  if (well) well.scrollTop = pinned ? well.scrollHeight : oldScrollTop;
+  if (focus === "none") {
+    if (focusedId) document.getElementById(focusedId)?.focus();
+    return;
+  }
   if (focus === "error" || (focus === "auto" && s.error)) {
     err.focus();
     return;

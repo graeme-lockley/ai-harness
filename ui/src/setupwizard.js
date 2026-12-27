@@ -494,7 +494,64 @@ function appliedHTML(state) {
     ${link ? `<p class="setup-compare">${link}</p>` : ""}`;
 }
 
-export function setupBodyHTML(state) {
+function timestampMs(value) {
+  if (typeof value === "number") return Number.isFinite(value) ? value : NaN;
+  if (typeof value !== "string") return NaN;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : NaN;
+}
+
+function wholeSecondsSince(thenMs, nowMs) {
+  const now = Number.isFinite(nowMs) ? nowMs : 0;
+  if (!Number.isFinite(thenMs)) return 0;
+  const seconds = Math.floor((now - thenMs) / 1000);
+  return seconds > 0 ? seconds : 0;
+}
+
+function durationText(seconds) {
+  if (seconds < 60) return `${seconds}s`;
+  return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+}
+
+export function setupPhaseText(phase) {
+  switch (phase) {
+    case "preparing":
+      return "Preparing the setup workspace...";
+    case "proposing":
+      return "Analysing the repository...";
+    case "validating":
+      return "Validating the setup proposal...";
+    default:
+      return "Working on the setup proposal...";
+  }
+}
+
+export function setupElapsedText(startedAt, nowMs) {
+  const seconds = wholeSecondsSince(timestampMs(startedAt), nowMs);
+  return `Elapsed ${durationText(seconds)}`;
+}
+
+function activityStatusInfo(activity, lastActivityAt, nowMs) {
+  const list = Array.isArray(activity) ? activity : [];
+  if (!list.length) return { text: "Waiting for the first activity...", quiet: false };
+  const age = wholeSecondsSince(timestampMs(lastActivityAt), nowMs);
+  if (age < 1) return { text: "Last activity just now.", quiet: false };
+  if (age < 30) return { text: `Last activity ${durationText(age)} ago.`, quiet: false };
+  return { text: `No new activity for ${durationText(age)}.`, quiet: true };
+}
+
+export function setupActivityStatus(activity, lastActivityAt, nowMs) {
+  return activityStatusInfo(activity, lastActivityAt, nowMs).text;
+}
+
+export function setupActivityHTML(activity) {
+  const list = Array.isArray(activity) ? activity : [];
+  if (!list.length) return "";
+  const rows = list.map((entry) => `<li>${esc(entry?.text ?? "")}</li>`);
+  return `<ol class="setup-activity" aria-label="Setup activity">${rows.join("")}</ol>`;
+}
+
+export function setupBodyHTML(state, nowMs) {
   switch (state?.step) {
     case "needs":
       return `<p class="setup-copy">${esc(needsSetupCopy(state))}</p>
@@ -502,12 +559,22 @@ export function setupBodyHTML(state) {
     case "prompts":
       return promptsHTML(state);
     case "inspecting": {
-      const failed = state?.session?.state === "failed";
+      const session = state?.session;
+      const failed = session?.state === "failed";
+      const activityHTML = setupActivityHTML(session?.activity);
       if (failed) {
-        return `<p class="setup-copy">The setup proposal for <strong>${esc(state?.project ?? "")}</strong> could not be created.</p>`;
+        if (!activityHTML) {
+          return `<p class="setup-copy">The setup proposal for <strong>${esc(state?.project ?? "")}</strong> could not be created.</p>`;
+        }
+        return `<p class="setup-copy">The setup proposal for <strong>${esc(state?.project ?? "")}</strong> could not be created.</p>
+          <p class="setup-last-activity">Last activity</p>${activityHTML}`;
       }
+      const status = activityStatusInfo(session?.activity, session?.last_activity_at, nowMs);
       return `<p class="setup-copy">Inspecting <strong>${esc(state?.project ?? "")}</strong> and preparing a setup proposal...</p>
-        <p class="setup-hint">This may take a few minutes. Keep this dialog open while the proposal runs.</p>`;
+        <p class="setup-hint">This may take a few minutes. Keep this dialog open while the proposal runs.</p>
+        <p class="setup-phase">${esc(setupPhaseText(session?.phase))}</p>
+        <p class="setup-elapsed">${esc(setupElapsedText(session?.started_at, nowMs))}</p>
+        <p class="setup-status${status.quiet ? " quiet" : ""}">${esc(status.text)}</p>${activityHTML}`;
     }
     case "review":
       return reviewHTML(state);
