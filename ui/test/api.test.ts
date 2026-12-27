@@ -5,11 +5,13 @@ import {
   applySetup,
   cancelSetup,
   finishSetup,
+  freezeBoards,
   health,
   inspectProject,
   isStale,
   reloadProject,
   report,
+  resumeBoards,
   restartSystem,
   saveCard,
   sessionAbort,
@@ -50,6 +52,11 @@ beforeAll(() => {
       }
       if (url.pathname === "/api/boards") {
         return new Response(JSON.stringify({ boards: [] }), { headers: { "content-type": "application/json" } });
+      }
+      if ((url.pathname === "/api/boards/freeze" || url.pathname === "/api/boards/resume") && req.method === "POST") {
+        return new Response(JSON.stringify({ path: url.pathname, method: req.method, body: await req.json() }), {
+          headers: { "content-type": "application/json" },
+        });
       }
       if (url.pathname === "/api/projects/refresh" && req.method === "POST") {
         return new Response(JSON.stringify({ project: url.searchParams.get("project"), method: req.method }), {
@@ -273,6 +280,19 @@ describe("session api wrappers", () => {
       path: "/api/projects/setup/a%2Fb%20c/finish",
       method: "POST",
       body: null,
+    });
+  });
+
+  test("freezeBoards and resumeBoards post the exact body to /boards/freeze and /boards/resume", async () => {
+    expect(await freezeBoards({ project: "acme/tools", board: "build" }, { origin })).toEqual({
+      path: "/api/boards/freeze",
+      method: "POST",
+      body: { project: "acme/tools", board: "build" },
+    });
+    expect(await resumeBoards({}, { origin })).toEqual({
+      path: "/api/boards/resume",
+      method: "POST",
+      body: {},
     });
   });
 
