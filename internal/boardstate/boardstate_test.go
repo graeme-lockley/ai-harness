@@ -2,6 +2,7 @@ package boardstate
 
 import (
 	"context"
+	"database/sql"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -481,4 +482,126 @@ func TestBoardStateStoreErrors(t *testing.T) {
 			t.Error("Set on closed store should fail")
 		}
 	})
+}
+
+func TestBoardStateFrozenReadsFlagAndDefaultsFrozen(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	insertProject(t, s, "u1", "acme/tools")
+	svc := New(s)
+	// No stored row is the safe frozen default, even for a board of a known project.
+	if frozen, err := svc.Frozen(ctx, s.DB(), "u1", "build"); err != nil || !frozen {
+		t.Fatalf("missing row = %v, %v; want true, nil", frozen, err)
+	}
+	if _, err := svc.Set(ctx, []Key{{ProjectID: "u1", Board: "build"}, {ProjectID: "u1", Board: "plan"}}, true); err != nil {
+		t.Fatal(err)
+	}
+	if frozen, err := svc.Frozen(ctx, s.DB(), "u1", "build"); err != nil || !frozen {
+		t.Fatalf("frozen row = %v, %v; want true, nil", frozen, err)
+	}
+	if _, err := svc.Set(ctx, []Key{{ProjectID: "u1", Board: "build"}}, false); err != nil {
+		t.Fatal(err)
+	}
+	// A stored active flag and an active transaction read both report false.
+	var inTx bool
+	if _, err := s.Mutate(ctx, func(tx *sql.Tx, _ int64) error {
+		var err error
+		inTx, err = svc.Frozen(ctx, tx, "u1", "build")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if inTx {
+		t.Error("transaction read = true, want stored false")
+	}
+	if frozen, err := svc.Frozen(ctx, s.DB(), "u1", "build"); err != nil || frozen {
+		t.Fatalf("active row = %v, %v; want false, nil", frozen, err)
+	}
+	if frozen, err := svc.Frozen(ctx, s.DB(), "u1", "plan"); err != nil || !frozen {
+		t.Fatalf("still frozen row = %v, %v; want true, nil", frozen, err)
+	}
+	exec(t, s, `ALTER TABLE board_state RENAME TO board_state_old`)
+	if _, err := svc.Frozen(ctx, s.DB(), "u1", "build"); err == nil {
+		t.Fatal("expected read error")
+	}
+}
+
+func TestFreeze_NotifiesOnFreezeAndResume(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	insertProject(t, s, "u1", "acme/tools")
+	insertProject(t, s, "u2", "other/tools")
+	svc := New(s)
+	var got []string
+	svc.SetNotifier(func(projectID string) { got = append(got, projectID) })
+	keys := []Key{
+		{ProjectID: "u1", Board: "build"},
+		{ProjectID: "u1", Board: "plan"},
+		{ProjectID: "u2", Board: "build"},
+	}
+	if _, err := svc.Set(ctx, keys, true); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, []string{"u1", "u2"}) {
+		t.Fatalf("freeze notified %v, want each project once", got)
+	}
+	got = nil
+	if _, err := svc.Set(ctx, []Key{keys[0]}, false); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, []string{"u1"}) {
+		t.Fatalf("resume notified %v, want [u1]", got)
+	}
+	got = nil
+	if _, err := svc.Set(ctx, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	if got != nil {
+		t.Fatalf("empty set notified %v", got)
+	}
+}
+
+func TestFreeze_FailedMutationDoesNotNotify(t *testing.T) {
+	ctx := context.Background()
+	for name, setup := range map[string]func(*testing.T, *store.Store){
+		"insert error": func(t *testing.T, s *store.Store) {
+			exec(t, s, `CREATE TRIGGER boom BEFORE INSERT ON board_state BEGIN SELECT RAISE(ABORT, 'boom'); END`)
+		},
+		"commit error": func(t *testing.T, s *store.Store) {
+			exec(t, s, `CREATE TABLE commit_guard (pid TEXT REFERENCES projects(id) DEFERRABLE INITIALLY DEFERRED)`)
+			exec(t, s, `CREATE TRIGGER commit_fail AFTER INSERT ON board_state BEGIN INSERT INTO commit_guard (pid) VALUES ('missing'); END`)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := openStore(t)
+			insertProject(t, s, "u1", "acme/tools")
+			setup(t, s)
+			svc := New(s)
+			var got []string
+			svc.SetNotifier(func(projectID string) { got = append(got, projectID) })
+			if _, err := svc.Set(ctx, []Key{{ProjectID: "u1", Board: "build"}}, true); err == nil {
+				t.Fatal("expected mutation error")
+			}
+			if len(got) != 0 {
+				t.Fatalf("failed mutation notified %v", got)
+			}
+		})
+	}
+}
+
+func TestFreeze_NilNotifierNoPanic(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	insertProject(t, s, "u1", "acme/tools")
+	svc := New(s)
+	if _, err := svc.Set(ctx, []Key{{ProjectID: "u1", Board: "build"}}, true); err != nil {
+		t.Fatal(err)
+	}
+	svc.SetNotifier(nil)
+	if _, err := svc.Set(ctx, []Key{{ProjectID: "u1", Board: "build"}}, false); err != nil {
+		t.Fatal(err)
+	}
+	if frozen, err := svc.Frozen(ctx, s.DB(), "u1", "build"); err != nil || frozen {
+		t.Fatalf("after resume = %v, %v; want false, nil", frozen, err)
+	}
 }

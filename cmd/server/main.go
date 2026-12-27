@@ -249,6 +249,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 		boards = reg
 		freezer = boardState
 		svc := cards.New(st, reg, log)
+		svc.SetFreezeState(boardState)
 		reportSvc = report.New(st, reg, reg, g, log)
 		svc.SetWorkspaces(cards.Workspaces{Agents: *agents, Dir: layout.WorkspacesDir(), RunLogs: layout.RunsDir()})
 		svc.SetServerConfig(cfg)
@@ -298,6 +299,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 		agentHub.SetOnStatus(hub.Changed)
 		svc.SetNotifier(loop.Wake)
 		svc.SetSlotNotifier(loop.WakeAll)
+		boardState.SetNotifier(loop.Wake)
 		st.SetCommitted(func(int64) { hub.Changed() })
 		reg.SetNotifier(func(projectID string) {
 			loop.Wake(projectID)

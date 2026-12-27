@@ -4,6 +4,7 @@ package boardstate
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"strings"
 
 	"github.com/graeme-lockley/ai-harness/internal/store"
@@ -25,11 +26,16 @@ type Entry struct {
 
 // Service persists and reads board freeze state from the harness store.
 type Service struct {
-	st *store.Store
+	st       *store.Store
+	notifier func(projectID string)
 }
 
 // New builds a board-state service over the server's store.
 func New(st *store.Store) *Service { return &Service{st: st} }
+
+// SetNotifier sets the callback run once per project after Set commits. It is called after a
+// successful freeze or resume mutation and never after a failed one.
+func (s *Service) SetNotifier(notify func(projectID string)) { s.notifier = notify }
 
 func (s *Service) seeded(ctx context.Context) (bool, error) {
 	var n int
@@ -121,6 +127,22 @@ func (s *Service) States(ctx context.Context) (map[Key]bool, error) {
 	return out, rows.Err()
 }
 
+// Frozen reads one board's flag through q, which may be the store's DB or an active
+// transaction. A missing row is the safe frozen default.
+func (s *Service) Frozen(ctx context.Context, q store.Queryer, projectID, boardID string) (bool, error) {
+	var frozen int
+	err := q.QueryRowContext(ctx,
+		`SELECT frozen FROM board_state WHERE project_id = ? AND board = ?`,
+		projectID, boardID).Scan(&frozen)
+	if errors.Is(err, sql.ErrNoRows) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return frozen != 0, nil
+}
+
 // Set stores the flag for every key and reports each board's state and in-flight agent runs in
 // input order, all in one store mutation.
 func (s *Service) Set(ctx context.Context, keys []Key, frozen bool) ([]Entry, error) {
@@ -148,6 +170,16 @@ func (s *Service) Set(ctx context.Context, keys []Key, frozen bool) ([]Entry, er
 	})
 	if err != nil {
 		return nil, err
+	}
+	if s.notifier != nil {
+		seen := make(map[string]bool, len(keys))
+		for _, k := range keys {
+			if seen[k.ProjectID] {
+				continue
+			}
+			seen[k.ProjectID] = true
+			s.notifier(k.ProjectID)
+		}
 	}
 	return entries, nil
 }
