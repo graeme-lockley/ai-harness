@@ -164,3 +164,127 @@ func TestRootCause(t *testing.T) {
 		t.Errorf("rootCause = %q", got)
 	}
 }
+
+func TestParse_Views(t *testing.T) {
+	data := `---
+id: story
+version: 1
+sections:
+  - { heading: Scope }
+  - { heading: Tasks }
+  - { heading: Risks }
+views:
+  - { id: plan, label: Plan, sections: [Scope, Tasks] }
+  - { id: shape, label: Shape, sections: [Risks] }
+---
+`
+	tp, errs := Parse("story", []byte(data))
+	if len(errs) != 0 {
+		t.Fatalf("errors: %v", errs)
+	}
+	want := []View{
+		{ID: "plan", Label: "Plan", Sections: []string{"Scope", "Tasks"}},
+		{ID: "shape", Label: "Shape", Sections: []string{"Risks"}},
+	}
+	if !reflect.DeepEqual(tp.Views, want) {
+		t.Errorf("views = %+v, want %+v", tp.Views, want)
+	}
+	loaded := Loaded{Template: tp}
+	if !reflect.DeepEqual(loaded.Views(), want) {
+		t.Errorf("Loaded.Views = %+v, want %+v", loaded.Views(), want)
+	}
+}
+
+func TestParse_ViewsOptional(t *testing.T) {
+	for _, data := range []string{
+		"---\nid: story\nversion: 1\nsections:\n  - { heading: Scope }\n---\n",
+		"---\nid: story\nversion: 1\nsections:\n  - { heading: Scope }\nviews: []\n---\n",
+	} {
+		tp, errs := Parse("story", []byte(data))
+		if len(errs) != 0 {
+			t.Fatalf("errors: %v", errs)
+		}
+		if len(tp.Views) != 0 || (Loaded{Template: tp}).Views() != nil {
+			t.Errorf("views = %+v, Loaded.Views = %+v", tp.Views, (Loaded{Template: tp}).Views())
+		}
+	}
+}
+
+func TestParse_ViewsValidation(t *testing.T) {
+	cases := []struct{ name, data, want string }{
+		{"unknown view key", "---\nid: story\nversion: 1\nsections:\n  - { heading: Scope }\nviews:\n  - { id: plan, label: Plan, sections: [Scope], tab: x }\n---\n", "field tab not found"},
+		{"missing id", "---\nid: story\nversion: 1\nsections:\n  - { heading: Scope }\nviews:\n  - { label: Plan, sections: [Scope] }\n---\n", "views[0]: id is required"},
+		{"blank id", "---\nid: story\nversion: 1\nsections:\n  - { heading: Scope }\nviews:\n  - { id: \"  \", label: Plan, sections: [Scope] }\n---\n", "views[0]: id is required"},
+		{"duplicate id", "---\nid: story\nversion: 1\nsections:\n  - { heading: Scope }\nviews:\n  - { id: plan, label: Plan, sections: [Scope] }\n  - { id: plan, label: Again, sections: [Scope] }\n---\n", `view "plan": duplicate view id`},
+		{"missing label", "---\nid: story\nversion: 1\nsections:\n  - { heading: Scope }\nviews:\n  - { id: plan, sections: [Scope] }\n---\n", `view "plan": label is required`},
+		{"blank label", "---\nid: story\nversion: 1\nsections:\n  - { heading: Scope }\nviews:\n  - { id: plan, label: \" \\t \", sections: [Scope] }\n---\n", `view "plan": label is required`},
+		{"empty sections", "---\nid: story\nversion: 1\nsections:\n  - { heading: Scope }\nviews:\n  - { id: plan, label: Plan, sections: [] }\n---\n", `view "plan": at least one section is required`},
+		{"undeclared section", "---\nid: story\nversion: 1\nsections:\n  - { heading: Scope }\nviews:\n  - { id: plan, label: Plan, sections: [Scope, Missing] }\n---\n", `view "plan": section "Missing" is not declared by the template`},
+		{"missing section", "---\nid: story\nversion: 1\nsections:\n  - { heading: Scope }\n  - { heading: Risks }\nviews:\n  - { id: plan, label: Plan, sections: [Scope] }\n---\n", `section "Risks" is not in any view`},
+		{"section in two views", "---\nid: story\nversion: 1\nsections:\n  - { heading: Scope }\nviews:\n  - { id: plan, label: Plan, sections: [Scope] }\n  - { id: shape, label: Shape, sections: [Scope] }\n---\n", `section "Scope" appears in more than one view`},
+		{"repeated section in one view", "---\nid: story\nversion: 1\nsections:\n  - { heading: Scope }\nviews:\n  - { id: plan, label: Plan, sections: [Scope, Scope] }\n---\n", `section "Scope" appears in more than one view`},
+	}
+	for _, tc := range cases {
+		_, errs := Parse("story", []byte(tc.data))
+		if !strings.Contains(strings.Join(errs, "; "), tc.want) {
+			t.Errorf("%s: errors %v, want %q", tc.name, errs, tc.want)
+		}
+	}
+}
+
+func TestParse_ViewsValidationOrder(t *testing.T) {
+	data := `---
+id: story
+version: 1
+sections:
+  - { heading: Scope }
+  - { heading: Tasks }
+  - { heading: Risks }
+views:
+  - { id: "", label: "", sections: [] }
+  - { id: plan, label: Plan, sections: [Scope, Nope] }
+  - { id: plan, label: Again, sections: [Tasks, Risks, Tasks] }
+---
+`
+	_, errs := Parse("story", []byte(data))
+	want := []string{
+		"views[0]: id is required",
+		"views[0]: label is required",
+		"views[0]: at least one section is required",
+		`view "plan": section "Nope" is not declared by the template`,
+		`view "plan": duplicate view id`,
+		`section "Tasks" appears in more than one view`,
+	}
+	if !reflect.DeepEqual(errs, want) {
+		t.Errorf("errors = %v, want %v", errs, want)
+	}
+}
+
+func TestLoadedViews(t *testing.T) {
+	views := []View{
+		{ID: "plan", Label: "Plan", Sections: []string{"Scope", "Tasks"}},
+		{ID: "shape", Label: "Shape", Sections: nil},
+	}
+	loaded := Loaded{Template: Template{Views: views}}
+	got := loaded.Views()
+	if !reflect.DeepEqual(got, views) {
+		t.Fatalf("Views = %+v", got)
+	}
+	got[0].ID = "changed"
+	got[0].Sections[0] = "changed"
+	if views[0].ID != "plan" || views[0].Sections[0] != "Scope" {
+		t.Errorf("Views did not deep copy: original = %+v", views)
+	}
+	if got[1].Sections != nil {
+		t.Errorf("nil sections became %#v", got[1].Sections)
+	}
+	if v := (Loaded{}).Views(); v != nil {
+		t.Errorf("zero Loaded Views = %+v", v)
+	}
+	if v := (Loaded{Template: Template{Views: views}, Errors: []string{"bad"}}).Views(); v != nil {
+		t.Errorf("invalid Loaded Views = %+v", v)
+	}
+	if v := (Loaded{Template: Template{}}).Views(); v != nil {
+		t.Errorf("viewless Loaded Views = %+v", v)
+	}
+}

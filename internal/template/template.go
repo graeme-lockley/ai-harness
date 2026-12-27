@@ -22,6 +22,7 @@ type Template struct {
 	Version  int       `yaml:"version"`
 	Fields   []Field   `yaml:"fields"`
 	Sections []Section `yaml:"sections"`
+	Views    []View    `yaml:"views"`
 	Body     string    `yaml:"-"`
 }
 
@@ -38,6 +39,13 @@ type Section struct {
 	Heading  string `yaml:"heading"`
 	Kind     string `yaml:"kind"`
 	Guidance string `yaml:"guidance"`
+}
+
+// View is one ordered card view: a label and the declared sections it groups.
+type View struct {
+	ID       string   `yaml:"id"`
+	Label    string   `yaml:"label"`
+	Sections []string `yaml:"sections"`
 }
 
 // KindChecklist marks a section made of `- [ ]` items.
@@ -75,6 +83,22 @@ type Loaded struct {
 
 // Valid reports whether the template has no problems.
 func (l Loaded) Valid() bool { return len(l.Errors) == 0 }
+
+// Views returns the template's ordered views when it is valid, as a deep copy. It returns nil
+// for an invalid or unknown template, or one that declares no views.
+func (l Loaded) Views() []View {
+	if !l.Valid() || len(l.Template.Views) == 0 {
+		return nil
+	}
+	out := make([]View, len(l.Template.Views))
+	for i, v := range l.Template.Views {
+		out[i] = v
+		if v.Sections != nil {
+			out[i].Sections = append([]string(nil), v.Sections...)
+		}
+	}
+	return out
+}
 
 // LoadDir reads every `.ai-harness/templates/*.md` under repoDir, keyed by file id. A missing
 // directory means no templates.
@@ -166,6 +190,44 @@ func validate(t Template, wantID string) []string {
 		headings[s.Heading] = true
 		if s.Kind != "" && s.Kind != KindChecklist {
 			add("%s: kind must be checklist or absent, not %q", label, s.Kind)
+		}
+	}
+	if len(t.Views) > 0 {
+		seenIDs := map[string]bool{}
+		counts := map[string]int{}
+		for i, v := range t.Views {
+			label := fmt.Sprintf("view %q", v.ID)
+			switch {
+			case strings.TrimSpace(v.ID) == "":
+				label = fmt.Sprintf("views[%d]", i)
+				add("%s: id is required", label)
+			case seenIDs[v.ID]:
+				add("%s: duplicate view id", label)
+			default:
+				seenIDs[v.ID] = true
+			}
+			if strings.TrimSpace(v.Label) == "" {
+				add("%s: label is required", label)
+			}
+			if len(v.Sections) == 0 {
+				add("%s: at least one section is required", label)
+			}
+			for _, name := range v.Sections {
+				if headings[name] {
+					counts[name]++
+				} else {
+					add("%s: section %q is not declared by the template", label, name)
+				}
+			}
+		}
+		for _, s := range t.Sections {
+			switch counts[s.Heading] {
+			case 0:
+				add("section %q is not in any view", s.Heading)
+			case 1:
+			default:
+				add("section %q appears in more than one view", s.Heading)
+			}
 		}
 	}
 	return errs
