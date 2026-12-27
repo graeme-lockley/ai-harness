@@ -778,7 +778,10 @@ type Board struct {
 
 	// Errors Why the board is invalid; empty when valid
 	Errors []string `json:"errors"`
-	Id     string   `json:"id"`
+
+	// Frozen Server-owned freeze state, not board YAML
+	Frozen bool   `json:"frozen"`
+	Id     string `json:"id"`
 
 	// Priority From harness.yaml; higher is served first
 	Priority int        `json:"priority"`
@@ -790,6 +793,36 @@ type Board struct {
 
 // BoardState defines model for Board.State.
 type BoardState string
+
+// BoardFreezeRequest Both fields target one served board; neither targets every currently served board; exactly one is rejected.
+type BoardFreezeRequest struct {
+	// Board Board id for a single-board target
+	Board string `json:"board,omitempty"`
+
+	// Project Project name (`owner/repo`) for a single-board target
+	Project string `json:"project,omitempty"`
+}
+
+// BoardFreezeResponse defines model for BoardFreezeResponse.
+type BoardFreezeResponse struct {
+	// Boards Affected board states in request order (every served board in serving order for an all-boards request); always an array
+	Boards []BoardFreezeState `json:"boards"`
+}
+
+// BoardFreezeState defines model for BoardFreezeState.
+type BoardFreezeState struct {
+	// Board Board id
+	Board string `json:"board"`
+
+	// Frozen The stored freeze state after the operation
+	Frozen bool `json:"frozen"`
+
+	// InFlight Number of in-flight agent runs on the board
+	InFlight int `json:"in_flight"`
+
+	// Project Project name (`owner/repo`)
+	Project string `json:"project"`
+}
 
 // BoardsSnapshot defines model for BoardsSnapshot.
 type BoardsSnapshot struct {
@@ -2248,6 +2281,12 @@ type GetSessionTreeParams struct {
 // SetAgentsJSONRequestBody defines body for SetAgents for application/json ContentType.
 type SetAgentsJSONRequestBody = AgentsSetRequest
 
+// FreezeBoardsJSONRequestBody defines body for FreezeBoards for application/json ContentType.
+type FreezeBoardsJSONRequestBody = BoardFreezeRequest
+
+// ResumeBoardsJSONRequestBody defines body for ResumeBoards for application/json ContentType.
+type ResumeBoardsJSONRequestBody = BoardFreezeRequest
+
 // NewCardJSONRequestBody defines body for NewCard for application/json ContentType.
 type NewCardJSONRequestBody = CardNewRequest
 
@@ -2413,6 +2452,66 @@ type ClientInterface interface {
 	//
 	// Corresponds with GET /boards (the `GetBoards` operationId).
 	GetBoards(ctx context.Context, params *GetBoardsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// FreezeBoardsWithBody Freeze one board or every served board
+	//
+	// Freezes one served board when both `project` and `board` are given, or every currently
+	// served board when neither is given. Exactly one of `project` and `board` is 400
+	// `invalid_request`. Freeze state is server-owned operational state, not board YAML; it
+	// does not stop in-flight runs or block manual actions. The response reports each affected
+	// board's in-flight agent runs so the operator can see what a freeze is draining. The body
+	// is at most 64 KiB, strict-decoded with unknown fields and trailing JSON rejected; an
+	// empty body means `{}`. An all-boards request with no served boards returns `boards: []`.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /boards/freeze (the `FreezeBoards` operationId).
+	FreezeBoardsWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// FreezeBoards Freeze one board or every served board
+	//
+	// Freezes one served board when both `project` and `board` are given, or every currently
+	// served board when neither is given. Exactly one of `project` and `board` is 400
+	// `invalid_request`. Freeze state is server-owned operational state, not board YAML; it
+	// does not stop in-flight runs or block manual actions. The response reports each affected
+	// board's in-flight agent runs so the operator can see what a freeze is draining. The body
+	// is at most 64 KiB, strict-decoded with unknown fields and trailing JSON rejected; an
+	// empty body means `{}`. An all-boards request with no served boards returns `boards: []`.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /boards/freeze (the `FreezeBoards` operationId).
+	FreezeBoards(ctx context.Context, body FreezeBoardsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ResumeBoardsWithBody Resume one board or every served board
+	//
+	// Resumes one served board when both `project` and `board` are given, or every currently
+	// served board when neither is given. Exactly one of `project` and `board` is 400
+	// `invalid_request`. Resume clears the server-owned freeze state for the affected boards;
+	// it does not start runs itself. The response reports each affected board's frozen state
+	// and in-flight agent runs. The body is at most 64 KiB, strict-decoded with unknown fields
+	// and trailing JSON rejected; an empty body means `{}`. An all-boards request with no
+	// served boards returns `boards: []`.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /boards/resume (the `ResumeBoards` operationId).
+	ResumeBoardsWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ResumeBoards Resume one board or every served board
+	//
+	// Resumes one served board when both `project` and `board` are given, or every currently
+	// served board when neither is given. Exactly one of `project` and `board` is 400
+	// `invalid_request`. Resume clears the server-owned freeze state for the affected boards;
+	// it does not start runs itself. The response reports each affected board's frozen state
+	// and in-flight agent runs. The body is at most 64 KiB, strict-decoded with unknown fields
+	// and trailing JSON rejected; an empty body means `{}`. An all-boards request with no
+	// served boards returns `boards: []`.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /boards/resume (the `ResumeBoards` operationId).
+	ResumeBoards(ctx context.Context, body ResumeBoardsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// NewCardWithBody Create a card
 	//
@@ -3085,6 +3184,106 @@ func (c *Client) SetAgents(ctx context.Context, body SetAgentsJSONRequestBody, r
 // Corresponds with GET /boards (the `GetBoards` operationId).
 func (c *Client) GetBoards(ctx context.Context, params *GetBoardsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetBoardsRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// FreezeBoardsWithBody Freeze one board or every served board
+//
+// Freezes one served board when both `project` and `board` are given, or every currently
+// served board when neither is given. Exactly one of `project` and `board` is 400
+// `invalid_request`. Freeze state is server-owned operational state, not board YAML; it
+// does not stop in-flight runs or block manual actions. The response reports each affected
+// board's in-flight agent runs so the operator can see what a freeze is draining. The body
+// is at most 64 KiB, strict-decoded with unknown fields and trailing JSON rejected; an
+// empty body means `{}`. An all-boards request with no served boards returns `boards: []`.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /boards/freeze (the `FreezeBoards` operationId).
+func (c *Client) FreezeBoardsWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewFreezeBoardsRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// FreezeBoards Freeze one board or every served board
+//
+// Freezes one served board when both `project` and `board` are given, or every currently
+// served board when neither is given. Exactly one of `project` and `board` is 400
+// `invalid_request`. Freeze state is server-owned operational state, not board YAML; it
+// does not stop in-flight runs or block manual actions. The response reports each affected
+// board's in-flight agent runs so the operator can see what a freeze is draining. The body
+// is at most 64 KiB, strict-decoded with unknown fields and trailing JSON rejected; an
+// empty body means `{}`. An all-boards request with no served boards returns `boards: []`.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /boards/freeze (the `FreezeBoards` operationId).
+func (c *Client) FreezeBoards(ctx context.Context, body FreezeBoardsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewFreezeBoardsRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ResumeBoardsWithBody Resume one board or every served board
+//
+// Resumes one served board when both `project` and `board` are given, or every currently
+// served board when neither is given. Exactly one of `project` and `board` is 400
+// `invalid_request`. Resume clears the server-owned freeze state for the affected boards;
+// it does not start runs itself. The response reports each affected board's frozen state
+// and in-flight agent runs. The body is at most 64 KiB, strict-decoded with unknown fields
+// and trailing JSON rejected; an empty body means `{}`. An all-boards request with no
+// served boards returns `boards: []`.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /boards/resume (the `ResumeBoards` operationId).
+func (c *Client) ResumeBoardsWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewResumeBoardsRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ResumeBoards Resume one board or every served board
+//
+// Resumes one served board when both `project` and `board` are given, or every currently
+// served board when neither is given. Exactly one of `project` and `board` is 400
+// `invalid_request`. Resume clears the server-owned freeze state for the affected boards;
+// it does not start runs itself. The response reports each affected board's frozen state
+// and in-flight agent runs. The body is at most 64 KiB, strict-decoded with unknown fields
+// and trailing JSON rejected; an empty body means `{}`. An all-boards request with no
+// served boards returns `boards: []`.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /boards/resume (the `ResumeBoards` operationId).
+func (c *Client) ResumeBoards(ctx context.Context, body ResumeBoardsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewResumeBoardsRequest(c.Server, body)
 	if err != nil {
 		return nil, err
 	}
@@ -4296,6 +4495,86 @@ func NewGetBoardsRequest(server string, params *GetBoardsParams) (*http.Request,
 	if err != nil {
 		return nil, err
 	}
+
+	return req, nil
+}
+
+// NewFreezeBoardsRequest calls the generic FreezeBoards builder with application/json body
+func NewFreezeBoardsRequest(server string, body FreezeBoardsJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewFreezeBoardsRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewFreezeBoardsRequestWithBody constructs an http.Request for the FreezeBoards method, with any body, and a specified content type
+func NewFreezeBoardsRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/boards/freeze"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewResumeBoardsRequest calls the generic ResumeBoards builder with application/json body
+func NewResumeBoardsRequest(server string, body ResumeBoardsJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewResumeBoardsRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewResumeBoardsRequestWithBody constructs an http.Request for the ResumeBoards method, with any body, and a specified content type
+func NewResumeBoardsRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/boards/resume"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }
@@ -6096,6 +6375,66 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /boards (the `GetBoards` operationId).
 	GetBoardsWithResponse(ctx context.Context, params *GetBoardsParams, reqEditors ...RequestEditorFn) (*GetBoardsResponse, error)
 
+	// FreezeBoardsWithBodyWithResponse Freeze one board or every served board
+	//
+	// Freezes one served board when both `project` and `board` are given, or every currently
+	// served board when neither is given. Exactly one of `project` and `board` is 400
+	// `invalid_request`. Freeze state is server-owned operational state, not board YAML; it
+	// does not stop in-flight runs or block manual actions. The response reports each affected
+	// board's in-flight agent runs so the operator can see what a freeze is draining. The body
+	// is at most 64 KiB, strict-decoded with unknown fields and trailing JSON rejected; an
+	// empty body means `{}`. An all-boards request with no served boards returns `boards: []`.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /boards/freeze (the `FreezeBoards` operationId).
+	FreezeBoardsWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*FreezeBoardsResponse, error)
+
+	// FreezeBoardsWithResponse Freeze one board or every served board
+	//
+	// Freezes one served board when both `project` and `board` are given, or every currently
+	// served board when neither is given. Exactly one of `project` and `board` is 400
+	// `invalid_request`. Freeze state is server-owned operational state, not board YAML; it
+	// does not stop in-flight runs or block manual actions. The response reports each affected
+	// board's in-flight agent runs so the operator can see what a freeze is draining. The body
+	// is at most 64 KiB, strict-decoded with unknown fields and trailing JSON rejected; an
+	// empty body means `{}`. An all-boards request with no served boards returns `boards: []`.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /boards/freeze (the `FreezeBoards` operationId).
+	FreezeBoardsWithResponse(ctx context.Context, body FreezeBoardsJSONRequestBody, reqEditors ...RequestEditorFn) (*FreezeBoardsResponse, error)
+
+	// ResumeBoardsWithBodyWithResponse Resume one board or every served board
+	//
+	// Resumes one served board when both `project` and `board` are given, or every currently
+	// served board when neither is given. Exactly one of `project` and `board` is 400
+	// `invalid_request`. Resume clears the server-owned freeze state for the affected boards;
+	// it does not start runs itself. The response reports each affected board's frozen state
+	// and in-flight agent runs. The body is at most 64 KiB, strict-decoded with unknown fields
+	// and trailing JSON rejected; an empty body means `{}`. An all-boards request with no
+	// served boards returns `boards: []`.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /boards/resume (the `ResumeBoards` operationId).
+	ResumeBoardsWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ResumeBoardsResponse, error)
+
+	// ResumeBoardsWithResponse Resume one board or every served board
+	//
+	// Resumes one served board when both `project` and `board` are given, or every currently
+	// served board when neither is given. Exactly one of `project` and `board` is 400
+	// `invalid_request`. Resume clears the server-owned freeze state for the affected boards;
+	// it does not start runs itself. The response reports each affected board's frozen state
+	// and in-flight agent runs. The body is at most 64 KiB, strict-decoded with unknown fields
+	// and trailing JSON rejected; an empty body means `{}`. An all-boards request with no
+	// served boards returns `boards: []`.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /boards/resume (the `ResumeBoards` operationId).
+	ResumeBoardsWithResponse(ctx context.Context, body ResumeBoardsJSONRequestBody, reqEditors ...RequestEditorFn) (*ResumeBoardsResponse, error)
+
 	// NewCardWithBodyWithResponse Create a card
 	//
 	// Creates a card in the board's `draft` holding column, or at the bottom of the entry
@@ -6930,6 +7269,158 @@ func (r GetBoardsResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetBoardsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type FreezeBoardsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *BoardFreezeResponse
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r FreezeBoardsResponse) GetJSON200() *BoardFreezeResponse {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r FreezeBoardsResponse) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r FreezeBoardsResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r FreezeBoardsResponse) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r FreezeBoardsResponse) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r FreezeBoardsResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r FreezeBoardsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r FreezeBoardsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r FreezeBoardsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r FreezeBoardsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ResumeBoardsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *BoardFreezeResponse
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ResumeBoardsResponse) GetJSON200() *BoardFreezeResponse {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ResumeBoardsResponse) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ResumeBoardsResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ResumeBoardsResponse) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r ResumeBoardsResponse) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ResumeBoardsResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ResumeBoardsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ResumeBoardsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ResumeBoardsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ResumeBoardsResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -9821,6 +10312,90 @@ func (c *ClientWithResponses) GetBoardsWithResponse(ctx context.Context, params 
 	return ParseGetBoardsResponse(rsp)
 }
 
+// FreezeBoardsWithBodyWithResponse Freeze one board or every served board
+//
+// Freezes one served board when both `project` and `board` are given, or every currently
+// served board when neither is given. Exactly one of `project` and `board` is 400
+// `invalid_request`. Freeze state is server-owned operational state, not board YAML; it
+// does not stop in-flight runs or block manual actions. The response reports each affected
+// board's in-flight agent runs so the operator can see what a freeze is draining. The body
+// is at most 64 KiB, strict-decoded with unknown fields and trailing JSON rejected; an
+// empty body means `{}`. An all-boards request with no served boards returns `boards: []`.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /boards/freeze (the `FreezeBoards` operationId).
+func (c *ClientWithResponses) FreezeBoardsWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*FreezeBoardsResponse, error) {
+	rsp, err := c.FreezeBoardsWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseFreezeBoardsResponse(rsp)
+}
+
+// FreezeBoardsWithResponse Freeze one board or every served board
+//
+// Freezes one served board when both `project` and `board` are given, or every currently
+// served board when neither is given. Exactly one of `project` and `board` is 400
+// `invalid_request`. Freeze state is server-owned operational state, not board YAML; it
+// does not stop in-flight runs or block manual actions. The response reports each affected
+// board's in-flight agent runs so the operator can see what a freeze is draining. The body
+// is at most 64 KiB, strict-decoded with unknown fields and trailing JSON rejected; an
+// empty body means `{}`. An all-boards request with no served boards returns `boards: []`.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /boards/freeze (the `FreezeBoards` operationId).
+func (c *ClientWithResponses) FreezeBoardsWithResponse(ctx context.Context, body FreezeBoardsJSONRequestBody, reqEditors ...RequestEditorFn) (*FreezeBoardsResponse, error) {
+	rsp, err := c.FreezeBoards(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseFreezeBoardsResponse(rsp)
+}
+
+// ResumeBoardsWithBodyWithResponse Resume one board or every served board
+//
+// Resumes one served board when both `project` and `board` are given, or every currently
+// served board when neither is given. Exactly one of `project` and `board` is 400
+// `invalid_request`. Resume clears the server-owned freeze state for the affected boards;
+// it does not start runs itself. The response reports each affected board's frozen state
+// and in-flight agent runs. The body is at most 64 KiB, strict-decoded with unknown fields
+// and trailing JSON rejected; an empty body means `{}`. An all-boards request with no
+// served boards returns `boards: []`.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /boards/resume (the `ResumeBoards` operationId).
+func (c *ClientWithResponses) ResumeBoardsWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ResumeBoardsResponse, error) {
+	rsp, err := c.ResumeBoardsWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseResumeBoardsResponse(rsp)
+}
+
+// ResumeBoardsWithResponse Resume one board or every served board
+//
+// Resumes one served board when both `project` and `board` are given, or every currently
+// served board when neither is given. Exactly one of `project` and `board` is 400
+// `invalid_request`. Resume clears the server-owned freeze state for the affected boards;
+// it does not start runs itself. The response reports each affected board's frozen state
+// and in-flight agent runs. The body is at most 64 KiB, strict-decoded with unknown fields
+// and trailing JSON rejected; an empty body means `{}`. An all-boards request with no
+// served boards returns `boards: []`.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /boards/resume (the `ResumeBoards` operationId).
+func (c *ClientWithResponses) ResumeBoardsWithResponse(ctx context.Context, body ResumeBoardsJSONRequestBody, reqEditors ...RequestEditorFn) (*ResumeBoardsResponse, error) {
+	rsp, err := c.ResumeBoards(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseResumeBoardsResponse(rsp)
+}
+
 // NewCardWithBodyWithResponse Create a card
 //
 // Creates a card in the board's `draft` holding column, or at the bottom of the entry
@@ -10875,6 +11450,128 @@ func ParseGetBoardsResponse(rsp *http.Response) (*GetBoardsResponse, error) {
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseFreezeBoardsResponse parses an HTTP response from a FreezeBoardsWithResponse call
+func ParseFreezeBoardsResponse(rsp *http.Response) (*FreezeBoardsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &FreezeBoardsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest BoardFreezeResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseResumeBoardsResponse parses an HTTP response from a ResumeBoardsWithResponse call
+func ParseResumeBoardsResponse(rsp *http.Response) (*ResumeBoardsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ResumeBoardsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest BoardFreezeResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
 		var dest Forbidden

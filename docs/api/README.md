@@ -111,8 +111,17 @@ include cross-board and holding-column cards, and `children` is always an array)
 compact `last_run` summary (absent when the card has never run; no summary, log or exit code) — plus the `draft`, `closed` and `stranded`
 holding columns;
 invalid boards carry their
-errors; optional `project` and `board` filters, 404 when one matches nothing; `seq` is the
-store seq the snapshot was read at),
+errors; each board carries required `frozen` (server-owned freeze state, not board YAML, default
+`true` when no state is stored), optional `project` and `board` filters, 404 when one matches
+nothing; `seq` is the store seq the snapshot was read at),
+**`POST /boards/freeze`** and **`POST /boards/resume`** (set board freeze state from optional
+`BoardFreezeRequest{project?, board?}`; both fields target one served board, neither targets every
+currently served board, and a partial pair is 400 `invalid_request`; the body is at most 64 KiB,
+strict-decoded, and an empty body means `{}`; returns 200 `BoardFreezeResponse{boards}` where each
+`BoardFreezeState` carries required `project`, `board`, `frozen` and `in_flight` agent-run count in
+serving order; 400 `invalid_request`, 404 `unknown_project` or `unknown_board`, 503
+`store_unavailable`; freeze/resume changes advance `seq` and emit a board snapshot on `/ws/board`,
+never stop in-flight runs or block manual actions, and are not card events),
 **`POST /cards`** (create a draft card, or submit it straight away; optional top-level `parent`
 card id or unique prefix is validated and linked), **`GET /cards/{ref}`**
 (a card by id or unique prefix, with its rendered file, position, attempts, failed flag, the
@@ -195,10 +204,11 @@ checkout, a missing/dead or malformed UI handshake or an invalid listener/port, 
 `restart_in_progress` means a restart is already running, and 500 `restart_failed` means the
 detached updater could not be started).
 
-Shipped AsyncAPI channels: **`/ws/board?project=&board=&since=`** (one board: a full snapshot,
-stamped with the store `seq`, whenever it changes after the client's `GET /boards` snapshot at
-`since`; checked before the upgrade with the REST error envelope; pinged every 30s; closed with
-1001, 1008, 1011 or 1013 as `asyncapi.yaml` describes), **`/ws/agents`** (the whole agent slot
+Shipped AsyncAPI channels: **`/ws/board?project=&board=&since=`** (one board: a full snapshot
+with required `frozen`, stamped with the store `seq`, whenever it changes after the client's
+`GET /boards` snapshot at `since`, including freeze/resume changes; checked before the upgrade
+with the REST error envelope; pinged every 30s; closed with 1001, 1008, 1011 or 1013 as
+`asyncapi.yaml` describes), **`/ws/agents`** (the whole agent slot
 pool on connect and on every change) and **`/ws/logs?card=|slot=|run=[&format=]`** (one run log
 from its start as it grows in `log` messages carrying `format: "text"`, or an agent run's
 transcript entries as `transcript` messages, then an `end` message with the outcome and a 1000

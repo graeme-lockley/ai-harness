@@ -601,6 +601,112 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /boards/freeze:
+    post:
+      tags: [boards]
+      operationId: freezeBoards
+      summary: Freeze one board or every served board
+      description: |
+        Freezes one served board when both `project` and `board` are given, or every currently
+        served board when neither is given. Exactly one of `project` and `board` is 400
+        `invalid_request`. Freeze state is server-owned operational state, not board YAML; it
+        does not stop in-flight runs or block manual actions. The response reports each affected
+        board's in-flight agent runs so the operator can see what a freeze is draining. The body
+        is at most 64 KiB, strict-decoded with unknown fields and trailing JSON rejected; an
+        empty body means `{}`. An all-boards request with no served boards returns `boards: []`.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BoardFreezeRequest"
+      responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BoardFreezeResponse"
+        "400":
+          description: "`invalid_request` — malformed JSON, unknown field, trailing JSON, blank field, or a partial project/board pair"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "`unknown_project` or `unknown_board` — the target is not served"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "`store_unavailable` — the store or freezer is unavailable or a store read/write fails"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /boards/resume:
+    post:
+      tags: [boards]
+      operationId: resumeBoards
+      summary: Resume one board or every served board
+      description: |
+        Resumes one served board when both `project` and `board` are given, or every currently
+        served board when neither is given. Exactly one of `project` and `board` is 400
+        `invalid_request`. Resume clears the server-owned freeze state for the affected boards;
+        it does not start runs itself. The response reports each affected board's frozen state
+        and in-flight agent runs. The body is at most 64 KiB, strict-decoded with unknown fields
+        and trailing JSON rejected; an empty body means `{}`. An all-boards request with no
+        served boards returns `boards: []`.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BoardFreezeRequest"
+      responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BoardFreezeResponse"
+        "400":
+          description: "`invalid_request` — malformed JSON, unknown field, trailing JSON, blank field, or a partial project/board pair"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          description: "`unknown_project` or `unknown_board` — the target is not served"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "`store_unavailable` — the store or freezer is unavailable or a store read/write fails"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /report:
     get:
       tags: [reports]
@@ -2188,6 +2294,44 @@ components:
 
 
   schemas:
+    BoardFreezeRequest:
+      type: object
+      description: Both fields target one served board; neither targets every currently served board; exactly one is rejected.
+      properties:
+        project:
+          type: string
+          description: Project name (`owner/repo`) for a single-board target
+        board:
+          type: string
+          description: Board id for a single-board target
+
+    BoardFreezeResponse:
+      type: object
+      required: [boards]
+      properties:
+        boards:
+          type: array
+          items:
+            $ref: "#/components/schemas/BoardFreezeState"
+          description: Affected board states in request order (every served board in serving order for an all-boards request); always an array
+
+    BoardFreezeState:
+      type: object
+      required: [project, board, frozen, in_flight]
+      properties:
+        project:
+          type: string
+          description: Project name (`owner/repo`)
+        board:
+          type: string
+          description: Board id
+        frozen:
+          type: boolean
+          description: The stored freeze state after the operation
+        in_flight:
+          type: integer
+          description: Number of in-flight agent runs on the board
+
     BoardsSnapshot:
       type: object
       required: [seq, projects]
@@ -2220,7 +2364,7 @@ components:
 
     Board:
       type: object
-      required: [id, priority, state, errors, entry, columns, draft, closed, stranded]
+      required: [id, priority, state, errors, entry, columns, draft, closed, stranded, frozen]
       properties:
         id:
           type: string
@@ -2258,6 +2402,9 @@ components:
           items:
             $ref: "#/components/schemas/CardRef"
           description: Cards whose column disappeared
+        frozen:
+          type: boolean
+          description: Server-owned freeze state, not board YAML
 
     Column:
       type: object
