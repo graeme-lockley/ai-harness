@@ -150,7 +150,8 @@ publish phase on that workspace, not a parallel git job beside an agent run.
 | Data | Owner | Location | Writers |
 |---|---|---|---|
 | Board definitions, templates, `harness.yaml` | Project git | Remote + server `repos/<project>/` on `main` | Humans (git); server **pull/read only** on this clone |
-| Projects, card content, positions, facts, flags, allocations, intents, held emit, `seq` | Server | `store/harness.db` (one per server; rows keyed by project UUID) | Coordinator only |
+| Projects, card content, positions, facts, flags, allocations, parent-child relation, intents, held emit, `seq` | Server | `store/harness.db` (one per server; rows keyed by project UUID) | Coordinator only |
+| Parent-child family (`cards.parent_id` nullable self-reference, children derived by query) | Server | `store/harness.db`, owned by the store | Coordinator on emit and the parent operation; never a fact, never cached by a client |
 | Card workspace (product clone + gitignored `.harness/` files: card, review diff and commits) | Server | `workspaces/<project>/<ws>/`, bound to one card at a time | Coordinator (materialize, **`land`**); board agent/commands (product + card file); coordinator (harvest) |
 | Session workspace | Server | `workspaces/<project>/session/` | Session agent and the operator (files API); never a card land tree |
 | Session conversation | Server | `runs/<project>/session/` | Server / runner wrapper (Pi session file, transcript) |
@@ -173,6 +174,14 @@ serving.
 
 **Held emit** is durable store state on the card. Only the coordinator loop applies it (Conceptual
 invariant 16); the API does not. Apply-once / hold / replay rules stay Conceptual.
+
+**The parent-child relation is store state.** The store owns it as the nullable
+`cards.parent_id` self-reference; a card's children are derived by query over that column rather
+than from `facts.emitted`, a child-id list or client state. The coordinator links emitted
+children to their parent in the same write that creates them and never closes the parent on
+emit; an idea closes only through the `delivering` column's `children-close` gate once every
+child is `closed`. The API exposes the parent pointer and derived children, and the UI follows
+the relation by card id, switching board before opening a linked card tab.
 
 ### Run records
 
