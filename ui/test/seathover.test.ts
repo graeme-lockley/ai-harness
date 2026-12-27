@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  cardProgressHTML,
   cardStep,
   columnStages,
   hoverRange,
@@ -422,5 +423,85 @@ describe("seatDetailHTML", () => {
     expect(empty).toContain(`<span class="seat-detail-title">slot 0</span>`);
     expect(empty).toContain(`<span class="seat-detail-id"></span>`);
     expect(seatDetailHTML()).toContain("seat-detail-head");
+  });
+});
+
+describe("cardProgressHTML", () => {
+  test("cardProgressHTML keeps repeated column visits and omits the seat Pi stat", () => {
+    const ready = cardProgressHTML({
+      card: baseCard({ position: { column: "review", sub_column: "waiting" } }),
+      report: history(
+        [
+          { kind: "transition", at: at(1), to: "review", sub_column: "waiting" },
+          { kind: "rework", at: at(2), to: "build", sub_column: "doing" },
+          { kind: "transition", at: at(3), to: "review", sub_column: "waiting" },
+        ],
+        "build",
+      ),
+      now: NOW,
+      status: "ready",
+    });
+    expect(ready).toContain(`<div class="card-progress-body">`);
+    expect(ready).toContain(`<span class="seat-detail-stage-col">review / waiting</span>`);
+    expect(ready.match(/seat-detail-stage-col/g)).toHaveLength(4);
+    expect(ready).toContain(`<span class="seat-detail-rework">rework</span>`);
+    expect(ready).toContain(`<span class="seat-detail-live">live</span>`);
+    expect(ready).not.toContain(">Pi<");
+    expect(ready).toContain(">Step<");
+    expect(ready).toContain(">Run<");
+    expect(ready).toContain("build / doing");
+  });
+
+  test("cardProgressHTML renders loading, unavailable and ready states for a card", () => {
+    const loading = cardProgressHTML({ card: baseCard(), status: "loading" });
+    expect(loading).toContain("Hover detail card");
+    expect(loading).toContain("Loading card progress…");
+    expect(loading).not.toContain("seat-detail-meta");
+
+    const error = cardProgressHTML({ card: baseCard(), now: NOW, status: "error" });
+    expect(error).toContain("Hover detail card");
+    expect(error).toContain("1m 00s");
+    expect(error).toContain("Details unavailable");
+
+    const ready = cardProgressHTML({
+      card: baseCard({ running: "", awaiting: "human" }),
+      report: null,
+      now: NOW,
+      status: "ready",
+    });
+    expect(ready).toContain("awaiting human");
+    expect(ready).toContain("History unavailable or incomplete.");
+    expect(ready).toContain("acme/tools / build");
+
+    const empty = cardProgressHTML();
+    expect(empty).toContain(`<span class="seat-detail-title">Card progress</span>`);
+    expect(empty).toContain(`<span class="seat-detail-id"></span>`);
+    expect(empty).toContain(`<span class="seat-detail-position">—</span>`);
+  });
+
+  test("cardProgressHTML escapes card fields and never prints a UUID", () => {
+    const html = cardProgressHTML({
+      card: baseCard({
+        title: `<script>alert(1)</script>`,
+        project: { name: `<b>project</b>` },
+        board: `<i>board</i>`,
+        position: { column: `<u>build</u>`, sub_column: `<em>doing</em>` },
+        running: `<strong>run</strong>`,
+      }),
+      report: history([], `<svg>plan</svg>`),
+      now: NOW,
+      status: "ready",
+    });
+    expect(html).not.toContain("<script");
+    expect(html).not.toContain("<b>");
+    expect(html).not.toContain("<i>board");
+    expect(html).not.toContain("<u>");
+    expect(html).not.toContain("<strong>");
+    expect(html).not.toContain("<svg");
+    expect(html).not.toContain(ID);
+    expect(html).toContain(ID.slice(0, 8));
+    expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(html).toContain("&lt;b&gt;project&lt;/b&gt;");
+    expect(html).toContain("&lt;svg&gt;plan&lt;/svg&gt;");
   });
 });

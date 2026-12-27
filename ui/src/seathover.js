@@ -185,13 +185,49 @@ function stageWhere(stage) {
   return stage.sub_column ? `${stage.column} / ${stage.sub_column}` : stage.column;
 }
 
+function positionText(card) {
+  const p = card?.position || {};
+  return p.sub_column ? `${p.column || "—"} / ${p.sub_column}` : p.column || "—";
+}
+
+function detailHeadHTML(title, shortId) {
+  return `<div class="seat-detail-head"><span class="seat-detail-title">${esc(title)}</span><span class="seat-detail-id">${esc(shortId)}</span></div>`;
+}
+
+function detailMetaHTML(card, position) {
+  const project = card?.project?.name || "—";
+  const board = card?.board || "—";
+  return `<div class="seat-detail-meta"><span class="seat-detail-project">${esc(project)} / ${esc(board)}</span><span class="seat-detail-position">${esc(position)}</span></div>`;
+}
+
+function detailStatsHTML(entries) {
+  const stats = entries
+    .map(
+      (entry) =>
+        `<span class="seat-detail-stat"><span class="seat-detail-label">${esc(entry.label)}</span> <span class="seat-detail-value${entry.cls ? ` ${entry.cls}` : ""}">${esc(entry.value)}</span></span>`,
+    )
+    .join("");
+  return `<div class="seat-detail-stats">${stats}</div>`;
+}
+
+function detailStagesHTML(stages) {
+  const stageList = stages
+    .map(
+      (s) =>
+        `<li class="seat-detail-stage${s.live ? " live" : ""}${s.rework ? " rework" : ""}"><span class="seat-detail-stage-col">${esc(stageWhere(s))}</span><span class="seat-detail-duration">${esc(s.duration)}</span>${s.live ? `<span class="seat-detail-live">live</span>` : ""}${s.rework ? `<span class="seat-detail-rework">rework</span>` : ""}</li>`,
+    )
+    .join("");
+  const note = stages.complete === false ? `<div class="seat-detail-note">History unavailable or incomplete.</div>` : "";
+  return `<ol class="seat-detail-stages">${stageList}</ol>${note}`;
+}
+
 // seatDetailHTML renders the fixed popover body. Loading and error keep the seat identity;
 // ready renders the fetched card only, never the board index's guessed project or title.
 export function seatDetailHTML({ slot, seat, card, report, now, status } = {}) {
   const rawId = card?.id || seat?.cardId || "";
   const shortId = rawId ? short(rawId) : "";
   const title = card?.title || seat?.title || shortId || (slot !== undefined ? `slot ${slot}` : "");
-  const head = `<div class="seat-detail-head"><span class="seat-detail-title">${esc(title)}</span><span class="seat-detail-id">${esc(shortId)}</span></div>`;
+  const head = detailHeadHTML(title, shortId);
 
   if (status === "loading") {
     return `${head}<div class="seat-detail-loading">Loading card details…</div>`;
@@ -200,20 +236,39 @@ export function seatDetailHTML({ slot, seat, card, report, now, status } = {}) {
     return `${head}<div class="seat-detail-unavailable"><span class="seat-detail-elapsed">${esc(seat?.elapsed || "—")}</span> Details unavailable</div>`;
   }
 
-  const p = card?.position || {};
-  const position = p.sub_column ? `${p.column || "—"} / ${p.sub_column}` : p.column || "—";
-  const project = card?.project?.name || "—";
-  const board = card?.board || "—";
+  const position = positionText(card);
   const pi = seat?.piStatus || "—";
   const step = cardStep(card);
   const runElapsed = elapsedText(timedRun(card), now) || "—";
-  const stages = columnStages(card, report, now);
-  const stageList = stages
-    .map(
-      (s) =>
-        `<li class="seat-detail-stage${s.live ? " live" : ""}${s.rework ? " rework" : ""}"><span class="seat-detail-stage-col">${esc(stageWhere(s))}</span><span class="seat-detail-duration">${esc(s.duration)}</span>${s.live ? `<span class="seat-detail-live">live</span>` : ""}${s.rework ? `<span class="seat-detail-rework">rework</span>` : ""}</li>`,
-    )
-    .join("");
-  const note = stages.complete === false ? `<div class="seat-detail-note">History unavailable or incomplete.</div>` : "";
-  return `${head}<div class="seat-detail-meta"><span class="seat-detail-project">${esc(project)} / ${esc(board)}</span><span class="seat-detail-position">${esc(position)}</span></div><div class="seat-detail-stats"><span class="seat-detail-stat"><span class="seat-detail-label">Pi</span> <span class="seat-detail-value">${esc(pi)}</span></span><span class="seat-detail-stat"><span class="seat-detail-label">Step</span> <span class="seat-detail-value">${esc(step)}</span></span><span class="seat-detail-stat"><span class="seat-detail-label">Run</span> <span class="seat-detail-value seat-detail-elapsed">${esc(runElapsed)}</span></span></div><ol class="seat-detail-stages">${stageList}</ol>${note}`;
+  const stats = detailStatsHTML([
+    { label: "Pi", value: pi },
+    { label: "Step", value: step },
+    { label: "Run", value: runElapsed, cls: "seat-detail-elapsed" },
+  ]);
+  return `${head}${detailMetaHTML(card, position)}${stats}${detailStagesHTML(columnStages(card, report, now))}`;
+}
+
+// cardProgressHTML renders the card-tab progress popover body. It shares the seat-detail
+// markup helpers but never invents a seat Pi status; missing history degrades to a note
+// and loading/error keep the card identity instead of rendering an empty box.
+export function cardProgressHTML({ card, report, now, status } = {}) {
+  const rawId = card?.id || "";
+  const shortId = rawId ? short(rawId) : "";
+  const title = card?.title || shortId || "Card progress";
+  const head = detailHeadHTML(title, shortId);
+  const runElapsed = elapsedText(timedRun(card), now) || "—";
+
+  if (status === "loading") {
+    return `<div class="card-progress-body">${head}<div class="seat-detail-loading">Loading card progress…</div></div>`;
+  }
+  if (status === "error") {
+    return `<div class="card-progress-body">${head}<div class="seat-detail-unavailable"><span class="seat-detail-elapsed">${esc(runElapsed)}</span> Details unavailable</div></div>`;
+  }
+
+  const stats = detailStatsHTML([
+    { label: "Step", value: cardStep(card) },
+    { label: "Run", value: runElapsed, cls: "seat-detail-elapsed" },
+  ]);
+  const body = `${head}${detailMetaHTML(card, positionText(card))}${stats}${detailStagesHTML(columnStages(card, report, now))}`;
+  return `<div class="card-progress-body">${body}</div>`;
 }
