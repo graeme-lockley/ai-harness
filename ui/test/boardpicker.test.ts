@@ -60,6 +60,10 @@ describe("boardpicker grouping and trigger", () => {
       label: "No boards served for acme/a.",
       status: "",
     });
+    expect(boardTriggerModel(boards, { project: "acme/c", board: "", placeholder: "No boards served for acme/c." })).toEqual({
+      label: "No boards served for acme/c.",
+      status: "",
+    });
     expect(boardTriggerModel(boards, { project: "acme/c", board: "ops" })).toEqual({
       label: "acme/c · ops",
       status: "",
@@ -104,6 +108,13 @@ describe("boardpicker popover", () => {
     expect(html).toContain(`<button type="button" class="board-row-select" disabled>No boards served for &lt;acme&gt;.</button>`);
     expect(html).not.toContain("Freeze all boards");
     expect(boardPopoverHTML(null, null)).toContain("board-row-empty");
+  });
+
+  test("boardPopoverHTML keeps the empty placeholder row alongside other projects", () => {
+    const html = boardPopoverHTML(boards, { project: "acme/c", board: "", placeholder: "No boards served for acme/c." });
+    expect(html).toContain(`<div class="board-row board-row-empty"><button type="button" class="board-row-select" disabled>No boards served for acme/c.</button></div>`);
+    expect(html.indexOf("board-row-empty")).toBeLessThan(html.indexOf(`aria-label="acme/a"`));
+    expect(html).toContain("Freeze all boards");
   });
 });
 

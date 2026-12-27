@@ -3,7 +3,7 @@
 import { afterAll, beforeAll, describe, expect, jest, mock, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { emptyBoardsHTML } from "../src/addproject";
-import { BOARD_SELECT_ARROW_PX, BOARD_SELECT_MIN_PX, boardSelectWidth } from "../src/boardselect";
+import { BOARD_SELECT_ARROW_PX, BOARD_SELECT_MIN_PX, BOARD_SELECT_STATUS_PX, boardSelectWidth } from "../src/boardselect";
 
 const PROJECT = "acme/tools";
 const ID = "9b41c6e2-336a-4f5a-911d-4df84063e656";
@@ -108,6 +108,10 @@ const restartRequests: string[] = [];
 let refreshFailure: string | null = null;
 const refreshRequests: string[] = [];
 let reloadedBoards: { project: string; ids: string[] } | null = null;
+const freezeRequests: { path: string; body: Record<string, unknown> }[] = [];
+let freezeFailure: { status: number; code: string; message: string } | null = null;
+let freezeReply: ((body: Record<string, unknown>, path: string) => unknown) | null = null;
+let freezeGate: Promise<void> | null = null;
 let inspectFailure: { status: number; code: string; message: string } | null = null;
 let addFailure: { status: number; code: string; message: string } | null = null;
 let inspectGate: Promise<void> | null = null;
@@ -150,21 +154,21 @@ let closedRuns: unknown[] = [];
 let abortFailure: string | null = null;
 let savedClipboard: PropertyDescriptor | undefined;
 const route = (path: string): unknown => {
-  if (path === "/api/boards") return { projects: [{ name: PROJECT, boards: [{ id: "build" }, { id: "review" }] }] };
+  if (path === "/api/boards") return { projects: [{ name: PROJECT, boards: [{ id: "build", frozen: false }, { id: "review", frozen: false }] }] };
   if (path.startsWith("/api/boards?")) {
     if (reloadedBoards) {
       const url = new URL(path, "http://localhost:8742");
       const project = url.searchParams.get("project") || PROJECT;
       const wanted = url.searchParams.get("board");
       const ids = reloadedBoards.project === project ? reloadedBoards.ids : [];
-      const boards = ids.map((id) => ({ ...BOARD, id }));
+      const boards = ids.map((id) => ({ ...BOARD, id, frozen: false }));
       if (wanted) {
         const hit = boards.find((b) => b.id === wanted);
         return { seq: 1, projects: [{ name: project, boards: hit ? [hit] : boards.slice(0, 1) }] };
       }
       return { seq: 1, projects: [{ name: project, boards }] };
     }
-    return { seq: 1, projects: [{ name: PROJECT, boards: [BOARD] }] };
+    return { seq: 1, projects: [{ name: PROJECT, boards: [{ ...BOARD, frozen: false }] }] };
   }
   if (path === "/api/health") return { models: healthModels, agents: { slots: 1, held: 0, running: [] } };
   if (path === `/api/cards/${ID}`) return CARD;
@@ -351,6 +355,18 @@ const settle = async () => {
   for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 5));
 };
 const $ = (id: string) => document.getElementById(id)!;
+const boardTrigger = () => $("board-select") as HTMLButtonElement;
+const boardLabel = () => $("board-select").querySelector(".board-label")?.textContent ?? "";
+const boardStatus = () => $("board-select").querySelector(".board-status")?.textContent ?? "";
+const pickerRows = () => [...document.querySelectorAll("#board-popover .board-row-select")] as HTMLElement[];
+const boardOptionTexts = () => [...document.querySelectorAll("#board-popover .board-row-select .board-row-label")].map((el) => el.textContent ?? "");
+const chooseBoard = async (project: string, board: string) => {
+  if ($("board-popover").hidden) boardTrigger().click();
+  const row = pickerRows().find((r) => r.dataset.project === project && r.dataset.board === board);
+  if (!row) throw new Error(`board row missing: ${project}/${board}`);
+  row.click();
+  await settle();
+};
 const selected = () => [...document.querySelectorAll("#tabstrip .tab-item")].filter((t) => t.getAttribute("aria-selected") === "true").map((t) => (t as HTMLElement).dataset.id);
 const shown = () => ["chat-tab", "card-tab", "files-tab", "file-tab", "closed-tab", "report-view"].filter((id) => !$(id).hidden);
 const clickTab = async (id: string) => {
@@ -519,6 +535,24 @@ beforeAll(async () => {
       }
       return Response.json({ status: "restarting", log: "/tmp/restart.log" }, { status: 202 });
     }
+    if ((path === "/api/boards/freeze" || path === "/api/boards/resume") && init?.method === "POST") {
+      const body = init.body ? JSON.parse(String(init.body)) : {};
+      freezeRequests.push({ path, body });
+      if (freezeGate) await freezeGate;
+      if (freezeFailure) {
+        return Response.json({ error: { code: freezeFailure.code, message: freezeFailure.message } }, { status: freezeFailure.status });
+      }
+      if (freezeReply) return Response.json(freezeReply(body, path));
+      const frozen = path.endsWith("/freeze");
+      const updates =
+        body.project && body.board
+          ? [{ project: body.project, board: body.board, frozen }]
+          : [
+              { project: PROJECT, board: "build", frozen },
+              { project: PROJECT, board: "review", frozen },
+            ];
+      return Response.json({ boards: updates });
+    }
     if (abortFailure && path.startsWith("/api/session/abort")) {
       return Response.json({ error: { code: "abort_failed", message: abortFailure } }, { status: 500 });
     }
@@ -572,7 +606,7 @@ beforeAll(async () => {
     configurable: true,
   });
   mock.module(new URL("/editor.js", location.href).href, () => ({ default: fakeEditorChunk }));
-  const bootSelect = $("board-select") as HTMLSelectElement;
+  const bootSelect = $("board-select") as HTMLButtonElement;
   bootSelect.style.padding = "4px 6px";
   bootSelect.style.border = "1px solid black";
   boardSelectMeasureWidths.set(`${PROJECT} · build`, 260);
@@ -580,7 +614,7 @@ beforeAll(async () => {
   HTMLElement.prototype.getBoundingClientRect = boardSelectMeasureRect as typeof HTMLElement.prototype.getBoundingClientRect;
   await import("../src/main.js");
   await settle();
-  initialBoardSelectWidth = ($("board-select") as HTMLSelectElement).style.width;
+  initialBoardSelectWidth = ($("board-select") as HTMLButtonElement).style.width;
   HTMLElement.prototype.getBoundingClientRect = savedGetBoundingClientRect;
   boardSelectMeasureWidths.clear();
 });
@@ -1591,10 +1625,7 @@ describe("project panel wiring", () => {
     // Start from Chat on a freshly selected board so no tree is loaded yet and this test
     // owns its own 0 -> 1 fetch transition.
     await clickTab("chat");
-    const select = $("board-select") as HTMLSelectElement;
-    select.value = "0";
-    select.dispatchEvent(new Event("change"));
-    await settle();
+    await chooseBoard(PROJECT, "build");
     const before = treeCalls();
     await clickTab("files");
     expect(treeCalls()).toBe(before + 1);
@@ -1637,10 +1668,7 @@ describe("project panel wiring", () => {
     const treeCalls = () => requests.filter((r) => r.startsWith("/api/session/tree")).length;
     await clickTab("chat");
     const before = treeCalls();
-    const select = $("board-select") as HTMLSelectElement;
-    select.value = "0";
-    select.dispatchEvent(new Event("change"));
-    await settle();
+    await chooseBoard(PROJECT, "build");
     expect(selected()).toEqual(["chat"]);
     expect(treeCalls()).toBe(before);
     await clickTab("files");
@@ -1651,10 +1679,7 @@ describe("project panel wiring", () => {
     const treeCalls = () => requests.filter((r) => r.startsWith("/api/session/tree")).length;
     localStorage.setItem(`harness:panel:${PROJECT}`, JSON.stringify({ open: true, width: null, tabIds: ["chat"], active: "files" }));
     const before = treeCalls();
-    const select = $("board-select") as HTMLSelectElement;
-    select.value = "0";
-    select.dispatchEvent(new Event("change"));
-    await settle();
+    await chooseBoard(PROJECT, "build");
     expect(treeCalls()).toBe(before + 1);
     expect(selected()).toEqual(["files"]);
     expect(shown()).toEqual(["files-tab"]);
@@ -1980,10 +2005,7 @@ describe("project panel wiring", () => {
     try {
       const before = cardCalls();
       localStorage.setItem(panelKey, JSON.stringify({ open: true, width: null, tabIds: ["chat", ACTIVE, ID], active: ID }));
-      const select = $("board-select") as HTMLSelectElement;
-      select.value = "0";
-      select.dispatchEvent(new Event("change"));
-      await settle();
+      await chooseBoard(PROJECT, "build");
       expect(selected()).toEqual([ID]);
       expect(cardCalls()).toBe(before);
 
@@ -2449,10 +2471,7 @@ describe("project panel wiring", () => {
     try {
       await closeLeftoverTabs();
       await clickTab("chat");
-      const select = $("board-select") as HTMLSelectElement;
-      select.value = "0";
-      select.dispatchEvent(new Event("change"));
-      await settle();
+      await chooseBoard(PROJECT, "build");
       await clickTab("files");
       (document.querySelector('#files-tab .tree-node[data-path="README.md"]') as HTMLElement).click();
       await settle();
@@ -2507,10 +2526,7 @@ describe("project panel wiring", () => {
   test("directory link failure leaves no spinner and shows the tree error", async () => {
     await closeLeftoverTabs();
     await clickTab("chat");
-    const select = $("board-select") as HTMLSelectElement;
-    select.value = "0";
-    select.dispatchEvent(new Event("change"));
-    await settle();
+    await chooseBoard(PROJECT, "build");
     await openDocReadme();
     treeFailureDir = "docs/api";
     try {
@@ -2625,10 +2641,7 @@ describe("chat model select wiring", () => {
   test("no configured models hides the model select", async () => {
     healthModels = [];
     try {
-      const boardSelect = $("board-select") as HTMLSelectElement;
-      boardSelect.value = "0";
-      boardSelect.dispatchEvent(new Event("change"));
-      await settle();
+      await chooseBoard(PROJECT, "build");
       const ws = sessionWS();
       ws.onopen?.();
       ws.push({ type: "status", ts: "2026-12-24T04:24:00Z", data: status("") });
@@ -2757,10 +2770,7 @@ describe("board zoom wiring", () => {
 
 describe("board navigator wiring", () => {
   const reselect = async () => {
-    const select = $("board-select") as HTMLSelectElement;
-    select.value = "0";
-    select.dispatchEvent(new Event("change"));
-    await settle();
+    await chooseBoard(PROJECT, "build");
   };
   const measure = (contentWidth: number, contentHeight: number, clientWidth: number, clientHeight: number) => {
     const board = $("board");
@@ -3407,10 +3417,7 @@ describe("board navigator wiring", () => {
 describe("Closed tab wiring", () => {
   const secondId = "22222222-3333-4444-5555-666666666666";
   const reselect = async () => {
-    const select = $("board-select") as HTMLSelectElement;
-    select.value = "0";
-    select.dispatchEvent(new Event("change"));
-    await settle();
+    await chooseBoard(PROJECT, "build");
   };
   const input = () => $("closed-tab").querySelector(".closed-filter-input") as HTMLInputElement;
   const filter = async (value: string) => {
@@ -3488,10 +3495,7 @@ describe("Family link wiring", () => {
   const secondId = "22222222-3333-4444-5555-666666666666";
   const tabIds = () => [...document.querySelectorAll("#tabstrip .tab-item")].map((t) => (t as HTMLElement).dataset.id);
   const resetBoard = async () => {
-    const s = $("board-select") as HTMLSelectElement;
-    s.value = "0";
-    s.dispatchEvent(new Event("change"));
-    await settle();
+    await chooseBoard(PROJECT, "build");
   };
   const setup = async () => {
     boardGate = null;
@@ -3528,10 +3532,7 @@ describe("Family link wiring", () => {
     requests.length = 0;
   };
   const reloadFixtures = async () => {
-    const s = $("board-select") as HTMLSelectElement;
-    s.value = "0";
-    s.dispatchEvent(new Event("change"));
-    await settle();
+    await chooseBoard(PROJECT, "build");
     requests.length = 0;
   };
 
@@ -3569,7 +3570,7 @@ describe("Family link wiring", () => {
       expect(chip.textContent).toContain("review · build / ready");
       chip.click();
       await settle();
-      expect(($("board-select") as HTMLSelectElement).value).toBe("1");
+      expect(boardLabel()).toBe(`${PROJECT} · review`);
       expect(localStorage.getItem("board")).toBe(`${PROJECT}/review`);
       expect(requests).toContain("/api/boards?project=acme%2Ftools&board=review");
       expect(requests).toContain(`/api/cards/${CROSS}`);
@@ -3625,7 +3626,7 @@ describe("Family link wiring", () => {
       requests.length = 0;
       chip.click();
       await settle();
-      expect(($("board-select") as HTMLSelectElement).value).toBe("1");
+      expect(boardLabel()).toBe(`${PROJECT} · review`);
       expect(localStorage.getItem("board")).toBe(`${PROJECT}/review`);
       expect(requests).toContain("/api/boards?project=acme%2Ftools&board=review");
       expect(requests).toContain(`/api/cards/${CROSS}`);
@@ -3667,7 +3668,7 @@ describe("Family link wiring", () => {
       chip.click();
       await settle();
       expect(prompts).toBe(1);
-      expect(($("board-select") as HTMLSelectElement).value).toBe("0");
+      expect(boardLabel()).toBe(`${PROJECT} · build`);
       expect(localStorage.getItem("board")).toBe(`${PROJECT}/build`);
       expect(requests.some((r) => r.includes("board=review"))).toBe(false);
       expect(requests).not.toContain(`/api/cards/${CROSS}`);
@@ -3702,13 +3703,10 @@ describe("Family link wiring", () => {
       const chip = document.querySelector(`#board .card[data-id="${ACTIVE}"] .family-chip`) as HTMLElement;
       chip.click();
       await started;
-      const s = $("board-select") as HTMLSelectElement;
-      s.value = "0";
-      s.dispatchEvent(new Event("change"));
-      await settle();
+      await chooseBoard(PROJECT, "build");
       release();
       await settle();
-      expect(($("board-select") as HTMLSelectElement).value).toBe("0");
+      expect(boardLabel()).toBe(`${PROJECT} · build`);
       expect(localStorage.getItem("board")).toBe(`${PROJECT}/build`);
       expect(requests).not.toContain(`/api/cards/${CROSS}`);
       expect(tabIds()).not.toContain(CROSS);
@@ -3767,10 +3765,7 @@ describe("Report view wiring", () => {
     reportFailure = null;
     reportPayload = null;
     reportRequests.length = 0;
-    const select = $("board-select") as HTMLSelectElement;
-    select.value = "0";
-    select.dispatchEvent(new Event("change"));
-    await settle();
+    await chooseBoard(PROJECT, "build");
   };
   const rangeButton = (range: string) =>
     [...$("report-view").querySelectorAll(".chart-range-option")].find((el) => (el as HTMLElement).dataset.range === range) as HTMLElement;
@@ -4000,10 +3995,7 @@ describe("Report view wiring", () => {
       await showBoard();
       localStorage.setItem(`harness:view:${PROJECT}`, JSON.stringify({ mode: "report", scroll: { left: 180, top: 420 } }));
       localStorage.setItem(`harness:zoom:${PROJECT}`, JSON.stringify({ zoom: 1.25 }));
-      const select = $("board-select") as HTMLSelectElement;
-      select.value = "0";
-      select.dispatchEvent(new Event("change"));
-      await settle();
+      await chooseBoard(PROJECT, "build");
       expect($("report-view").hidden).toBe(false);
       expect($("board").hidden).toBe(true);
       expect($("report-view").querySelector(".report-body")).not.toBeNull();
@@ -4027,10 +4019,7 @@ describe("Report view wiring", () => {
     const originalPanel = localStorage.getItem(`harness:panel:${PROJECT}`);
     localStorage.removeItem(`harness:view:${PROJECT}`);
     localStorage.setItem(`harness:panel:${PROJECT}`, JSON.stringify({ open: true, width: null, tabIds: ["chat", "report"], active: "report" }));
-    const select = $("board-select") as HTMLSelectElement;
-    select.value = "0";
-    select.dispatchEvent(new Event("change"));
-    await settle();
+    await chooseBoard(PROJECT, "build");
     expect($("report-view").hidden).toBe(false);
     expect($("board").hidden).toBe(true);
     expect(document.querySelector('#tabstrip [data-id="report"]')).toBeNull();
@@ -4219,10 +4208,7 @@ describe("Report view wiring", () => {
         cards,
       };
     };
-    const select = $("board-select") as HTMLSelectElement;
-    select.value = "0";
-    select.dispatchEvent(new Event("change"));
-    await settle();
+    await chooseBoard(PROJECT, "build");
     await openReport();
     const tab = $("report-view");
     const section = tab.querySelector('[data-report-section="burnup"]');
@@ -4289,9 +4275,7 @@ describe("Report view wiring", () => {
     expect(tab.querySelector(".burnup-hint")).toBeNull();
     expect(reportRequests).toHaveLength(1);
 
-    select.value = "0";
-    select.dispatchEvent(new Event("change"));
-    await settle();
+    await chooseBoard(PROJECT, "build");
     await openReport();
     expect((tab.querySelector("[data-burnup-ids]") as HTMLInputElement).value).toBe("abcdef01 zzzz");
     expect(tab.querySelector(".burnup-warn")!.textContent).toContain("unknown: zzzz");
@@ -4331,10 +4315,7 @@ describe("Report view wiring", () => {
         ],
       };
     };
-    const select = $("board-select") as HTMLSelectElement;
-    select.value = "0";
-    select.dispatchEvent(new Event("change"));
-    await settle();
+    await chooseBoard(PROJECT, "build");
     await openReport();
     const tab = $("report-view");
     expect(tab.querySelector(".burnup-chart")).not.toBeNull();
@@ -4846,23 +4827,18 @@ describe("column info popover wiring", () => {
   });
 
   test("selecting another board closes the dialog", async () => {
-    const select = $("board-select") as HTMLSelectElement;
     const ws = boardWS();
     try {
       stubRect(colBtn("build"), 100, 100);
       await open("build");
       expect(info().hidden).toBe(false);
-      select.value = "1";
-      select.dispatchEvent(new Event("change"));
-      await settle();
+      await chooseBoard(PROJECT, "review");
       ws.push({ type: "board", seq: 9104, data: { board: BOARD } });
       await settle();
       expect(info().hidden).toBe(true);
       expect(info().innerHTML).toBe("");
     } finally {
-      select.value = "0";
-      select.dispatchEvent(new Event("change"));
-      await settle();
+      await chooseBoard(PROJECT, "build");
       ws.push({ type: "board", seq: 9105, data: { board: BOARD } });
       await settle();
     }
@@ -5374,11 +5350,8 @@ describe("card tab progress detail wiring", () => {
     agentsWS().push({ type: "agents", data: { slots: 1, held: 0, running: [] } });
     boardWS().push({ type: "board", seq: seq++, data: { board: BOARD } });
     await settle();
-    const s = $("board-select") as HTMLSelectElement;
-    if (s.value !== "0") {
-      s.value = "0";
-      s.dispatchEvent(new Event("change"));
-      await settle();
+    if (boardLabel() !== `${PROJECT} · build`) {
+      await chooseBoard(PROJECT, "build");
     }
     const panelOpen = document.querySelector("#panel-toggle")!.getAttribute("aria-expanded");
     if (panelOpen === "false") $("panel-toggle").click();
@@ -5579,10 +5552,7 @@ describe("card tab progress detail wiring", () => {
       btn()!.click();
       await settle();
       expect(detail().hidden).toBe(false);
-      const s = $("board-select") as HTMLSelectElement;
-      s.value = "1";
-      s.dispatchEvent(new Event("change"));
-      await settle();
+      await chooseBoard(PROJECT, "review");
       expect(detail().hidden).toBe(true);
     } finally {
       await cleanup();
@@ -5724,10 +5694,7 @@ describe("agent seat selection wiring", () => {
     crossCard = baseCrossCard();
     activeCard = ACTIVE_CARD;
     localStorage.setItem(`harness:panel:${PROJECT}`, JSON.stringify({ open: true, width: null, tabIds: ["chat"], active: null }));
-    const s = $("board-select") as HTMLSelectElement;
-    s.value = "0";
-    s.dispatchEvent(new Event("change"));
-    await settle();
+    await chooseBoard(PROJECT, "build");
     agentsWS().push({ type: "agents", data: { slots: running.length, held: running.length, running } });
     await settle();
     $("pool-notice").hidden = true;
@@ -5749,10 +5716,7 @@ describe("agent seat selection wiring", () => {
     await clickTab("chat");
     agentsWS().push({ type: "agents", data: { slots: 0, held: 0, running: [] } });
     await settle();
-    const s = $("board-select") as HTMLSelectElement;
-    s.value = "0";
-    s.dispatchEvent(new Event("change"));
-    await settle();
+    await chooseBoard(PROJECT, "build");
     $("pool-notice").hidden = true;
     $("pool-notice").textContent = "";
     localStorage.setItem(`harness:panel:${PROJECT}`, JSON.stringify({ open: true, width: null, tabIds: ["chat"], active: null }));
@@ -5769,7 +5733,7 @@ describe("agent seat selection wiring", () => {
       expect(requests.filter((r) => r === `/api/cards/${ACTIVE}`)).toHaveLength(1);
       expect(requests.some((r) => r.startsWith("/api/boards?"))).toBe(false);
       expect(boardSockets().length).toBe(beforeBoards);
-      expect(($("board-select") as HTMLSelectElement).value).toBe("0");
+      expect(boardLabel()).toBe(`${PROJECT} · build`);
       expect(selected()).toEqual([ACTIVE]);
       expect(shown()).toEqual(["card-tab"]);
       expect(logActive()).toBe(true);
@@ -5787,7 +5751,7 @@ describe("agent seat selection wiring", () => {
       seatFor(CROSS)!.click();
       await settle();
       await settle();
-      expect(($("board-select") as HTMLSelectElement).value).toBe("1");
+      expect(boardLabel()).toBe(`${PROJECT} · review`);
       expect(localStorage.getItem("board")).toBe(`${PROJECT}/review`);
       expect(boardSockets().length).toBe(beforeBoards + 1);
       expect(boardSockets().at(-1)!.url).toContain("board=review");
@@ -5819,14 +5783,14 @@ describe("agent seat selection wiring", () => {
       seatFor(CROSS)!.click();
       await settle();
       expect(requests).toContain(`/api/cards/${CROSS}`);
-      expect(($("board-select") as HTMLSelectElement).value).toBe("0");
+      expect(boardLabel()).toBe(`${PROJECT} · build`);
       seatFor(ACTIVE)!.click();
       await settle();
       expect(selected()).toEqual([ACTIVE]);
       crossCardGate = null;
       resolveGate();
       await settle();
-      expect(($("board-select") as HTMLSelectElement).value).toBe("0");
+      expect(boardLabel()).toBe(`${PROJECT} · build`);
       expect(selected()).toEqual([ACTIVE]);
       expect(tabIds()).not.toContain(CROSS);
       expect(requests.some((r) => r.includes("board=review"))).toBe(false);
@@ -5846,18 +5810,15 @@ describe("agent seat selection wiring", () => {
       seatFor(CROSS)!.click();
       await settle();
       expect(requests).toContain(`/api/cards/${CROSS}`);
-      const s = $("board-select") as HTMLSelectElement;
-      s.value = "1";
-      s.dispatchEvent(new Event("change"));
-      await settle();
+      await chooseBoard(PROJECT, "review");
       const boardsAfterManual = boardSockets().length;
       const chosen = selected();
-      expect(s.value).toBe("1");
+      expect(boardLabel()).toBe(`${PROJECT} · review`);
       expect(localStorage.getItem("board")).toBe(`${PROJECT}/review`);
       crossCardGate = null;
       resolveGate();
       await settle();
-      expect(s.value).toBe("1");
+      expect(boardLabel()).toBe(`${PROJECT} · review`);
       expect(localStorage.getItem("board")).toBe(`${PROJECT}/review`);
       expect(boardSockets().length).toBe(boardsAfterManual);
       expect(selected()).toEqual(chosen);
@@ -5884,7 +5845,7 @@ describe("agent seat selection wiring", () => {
       await settle();
       expect($("pool-notice").hidden).toBe(false);
       expect($("pool-notice").textContent).toContain("card offline");
-      expect(($("board-select") as HTMLSelectElement).value).toBe("0");
+      expect(boardLabel()).toBe(`${PROJECT} · build`);
       expect(boardSockets().length).toBe(beforeBoards);
       expect(openBoardSocket()).toBe(ws);
       expect(selected()).toEqual(beforeSelected);
@@ -5907,7 +5868,7 @@ describe("agent seat selection wiring", () => {
       await settle();
       expect($("pool-notice").hidden).toBe(false);
       expect($("pool-notice").textContent).toBe("card has no owning board");
-      expect(($("board-select") as HTMLSelectElement).value).toBe("0");
+      expect(boardLabel()).toBe(`${PROJECT} · build`);
       expect(boardSockets().length).toBe(beforeBoards);
       expect(selected()).toEqual(beforeSelected);
       expect(tabIds()).not.toContain(CROSS);
@@ -5919,7 +5880,7 @@ describe("agent seat selection wiring", () => {
       await settle();
       expect($("pool-notice").hidden).toBe(false);
       expect($("pool-notice").textContent).toBe("card has no owning board");
-      expect(($("board-select") as HTMLSelectElement).value).toBe("0");
+      expect(boardLabel()).toBe(`${PROJECT} · build`);
       expect(boardSockets().length).toBe(beforeBoards);
       expect(selected()).toEqual(beforeSelected);
       expect(tabIds()).not.toContain(CROSS);
@@ -5954,7 +5915,7 @@ describe("agent seat selection wiring", () => {
       await settle();
       expect(prompts).toBe(1);
       expect(requests.some((r) => r.includes("board=review"))).toBe(false);
-      expect(($("board-select") as HTMLSelectElement).value).toBe("0");
+      expect(boardLabel()).toBe(`${PROJECT} · build`);
       expect(boardSockets().length).toBe(beforeBoards);
       expect(selected()).toEqual(beforeSelected);
       expect(shown()).toEqual(beforeShown);
@@ -5992,10 +5953,7 @@ describe("board reload palette action", () => {
     localStorage.setItem(`harness:panel:${PROJECT}`, JSON.stringify({ open: true, width: null, tabIds: ["chat"], active: null }));
     localStorage.setItem(`harness:zoom:${PROJECT}`, JSON.stringify({ zoom: 1.25 }));
     localStorage.removeItem(`harness:view:${PROJECT}`);
-    const s = $("board-select") as HTMLSelectElement;
-    s.value = "0";
-    s.dispatchEvent(new Event("change"));
-    await settle();
+    await chooseBoard(PROJECT, "build");
     $("notice").hidden = true;
     $("notice").textContent = "";
     requests.length = 0;
@@ -6006,10 +5964,7 @@ describe("board reload palette action", () => {
     refreshFailure = null;
     reloadedBoards = { project: PROJECT, ids: ["build", "review"] };
     await triggerReload();
-    const s = $("board-select") as HTMLSelectElement;
-    s.value = "0";
-    s.dispatchEvent(new Event("change"));
-    await settle();
+    await chooseBoard(PROJECT, "build");
     reloadedBoards = null;
     refreshFailure = null;
     requests.length = 0;
@@ -6071,10 +6026,9 @@ describe("board reload palette action", () => {
       expect(refreshRequests).toEqual([`POST /api/projects/refresh?project=${encodeURIComponent(PROJECT)}`]);
       expect(requests).toContain(`/api/boards?project=${encodeURIComponent(PROJECT)}`);
       expect(requests).toContain(`/api/boards?project=${encodeURIComponent(PROJECT)}&board=build`);
-      const sel = $("board-select") as HTMLSelectElement;
-      expect(sel.options.length).toBe(3);
-      expect(sel.options[2].textContent).toBe(`${PROJECT} · ideas`);
-      expect(sel.value).toBe("0");
+      expect(boardOptionTexts()).toHaveLength(3);
+      expect(boardOptionTexts()[2]).toBe(`${PROJECT} · ideas`);
+      expect(boardLabel()).toBe(`${PROJECT} · build`);
       expect($("col-info").hidden).toBe(true);
       expect(selected()).toEqual(beforeSelected);
       expect(shown()).toEqual(beforeShown);
@@ -6125,9 +6079,8 @@ describe("board reload palette action", () => {
         `/api/boards?project=${encodeURIComponent(PROJECT)}&board=build`,
       ]);
       expect(requests.some((r) => r.startsWith("/api/projects?") || r === "/api/projects")).toBe(false);
-      const sel = $("board-select") as HTMLSelectElement;
-      expect(sel.options.length).toBe(3);
-      expect(sel.options[2].textContent).toBe(`${PROJECT} · ideas`);
+      expect(boardOptionTexts()).toHaveLength(3);
+      expect(boardOptionTexts()[2]).toBe(`${PROJECT} · ideas`);
     } finally {
       await cleanup();
     }
@@ -6139,11 +6092,8 @@ describe("board reload palette action", () => {
       reloadedBoards = { project: PROJECT, ids: ["review", "ideas"] };
       localStorage.setItem("board", `${PROJECT}/ideas`);
       await triggerReload("reload");
-      const sel = $("board-select") as HTMLSelectElement;
-      expect(sel.options.length).toBe(2);
-      expect(sel.options[0].textContent).toBe(`${PROJECT} · review`);
-      expect(sel.options[1].textContent).toBe(`${PROJECT} · ideas`);
-      expect(sel.value).toBe("1");
+      expect(boardOptionTexts()).toEqual([`${PROJECT} · review`, `${PROJECT} · ideas`]);
+      expect(boardLabel()).toBe(`${PROJECT} · ideas`);
       expect(localStorage.getItem("board")).toBe(`${PROJECT}/ideas`);
       expect(requests).toContain(`/api/boards?project=${encodeURIComponent(PROJECT)}&board=ideas`);
       expect(openBoardSocket().url).toContain("board=ideas");
@@ -6183,7 +6133,7 @@ describe("board reload palette action", () => {
       expect(requests).toContain(`/api/boards?project=${encodeURIComponent(PROJECT)}`);
       expect(requests.some((r) => r.includes("&board="))).toBe(false);
       expect($("board-select").innerHTML).toBe(selBefore);
-      expect(($("board-select") as HTMLSelectElement).value).toBe("0");
+      expect(boardLabel()).toBe(`${PROJECT} · build`);
       expect(openBoardSocket()).toBe(boardWS);
       expect(boardWS.closed).toBe(false);
       expect(selected()).toEqual(beforeSelected);
@@ -6207,12 +6157,11 @@ describe("board reload palette action", () => {
       const agentsCount = live.filter((s) => s.path === "/ws/agents").length;
       reloadedBoards = { project: PROJECT, ids: [] };
       await triggerReload("reload");
-      const sel = $("board-select") as HTMLSelectElement;
-      expect(sel.options.length).toBe(1);
-      expect(sel.options[0].disabled).toBe(true);
-      expect(sel.options[0].selected).toBe(true);
-      expect(sel.options[0].textContent).toBe(`No boards served for ${PROJECT}.`);
-      expect(sel.value).toBe("");
+      expect(boardLabel()).toBe(`No boards served for ${PROJECT}.`);
+      const emptyRow = document.querySelector("#board-popover .board-row-empty button") as HTMLButtonElement | null;
+      expect(emptyRow).not.toBeNull();
+      expect(emptyRow!.disabled).toBe(true);
+      expect(emptyRow!.textContent).toBe(`No boards served for ${PROJECT}.`);
       expect($("board-canvas").querySelector(".empty")!.textContent).toBe(`No boards served for ${PROJECT}.`);
       expect(oldWS.closed).toBe(true);
       expect(boardSockets().filter((s) => !s.closed)).toHaveLength(0);
@@ -6263,8 +6212,8 @@ describe("board reload palette action", () => {
 });
 
 describe("add project from the command palette", () => {
-  const sel = () => $("board-select") as HTMLSelectElement;
-  const optionTexts = () => [...sel().options].map((o) => o.textContent);
+  const sel = () => boardTrigger();
+  const optionTexts = () => boardOptionTexts();
   const errorText = () => $("add-project-error").textContent;
   const openDialog = () => $("dlg-add-project") as HTMLDialogElement;
   const input = () => $("add-project-url") as HTMLInputElement;
@@ -6313,11 +6262,8 @@ describe("add project from the command palette", () => {
     if (openDialog().open) openDialog().close();
     if (setupDlg().open) setupDlg().close();
     await settle();
-    const idx = optionTexts().findIndex((t) => t === `${PROJECT} · build`);
-    if (idx >= 0 && sel().value !== String(idx)) {
-      sel().value = String(idx);
-      sel().dispatchEvent(new Event("change"));
-      await settle();
+    if (optionTexts().includes(`${PROJECT} · build`) && boardLabel() !== `${PROJECT} · build`) {
+      await chooseBoard(PROJECT, "build");
     }
     $("notice").hidden = true;
     $("notice").textContent = "";
@@ -6453,8 +6399,7 @@ describe("add project from the command palette", () => {
       expect(texts).toContain("acme/new · review");
       expect(texts.filter((t) => t === "acme/new · build")).toHaveLength(1);
       expect(texts.filter((t) => t === `${PROJECT} · build`)).toHaveLength(1);
-      const idx = texts.indexOf("acme/new · build");
-      expect(sel().value).toBe(String(idx));
+      expect(boardLabel()).toBe("acme/new · build");
       expect(requests.filter((r) => r.startsWith("/api/projects"))).toEqual([
         "/api/projects/inspect",
         "/api/projects",
@@ -6487,7 +6432,7 @@ describe("add project from the command palette", () => {
       expect(addRequests).toHaveLength(0);
       expect(optionTexts()).toContain("acme/reg · ops");
       expect(optionTexts().filter((t) => t === "acme/reg · ops")).toHaveLength(1);
-      expect(sel().value).toBe(String(optionTexts().indexOf("acme/reg · ops")));
+      expect(boardLabel()).toBe("acme/reg · ops");
       expect(requests).toContain(`/api/boards?project=${encodeURIComponent("acme/reg")}&board=ops`);
       expect(openDialog().open).toBe(false);
     } finally {
@@ -6565,7 +6510,7 @@ describe("add project from the command palette", () => {
       expect(addRequests).toEqual(["https://github.com/acme/guarded"]);
       expect(optionTexts()).toContain("acme/guarded · build");
       expect(optionTexts()).toContain(`${PROJECT} · build`);
-      expect(sel().value).toBe(String(optionTexts().indexOf(`${PROJECT} · build`)));
+      expect(boardLabel()).toBe(`${PROJECT} · build`);
       expect(openBoardSocket()).toBe(boardWS);
       expect(boardWS.closed).toBe(false);
       expect(selected()).toEqual(beforeSelected);
@@ -7197,7 +7142,7 @@ describe("add project from the command palette", () => {
       expect($("notice").hidden).toBe(true);
       expect(optionTexts()).toContain("acme/registered · build");
       expect(optionTexts()).toContain("acme/registered · review");
-      expect(sel().value).toBe(String(optionTexts().indexOf("acme/registered · build")));
+      expect(boardLabel()).toBe("acme/registered · build");
       expect(requests).toContain(`/api/boards?project=${encodeURIComponent("acme/registered")}&board=build`);
       expect(openBoardSocket().url).toContain(`project=${encodeURIComponent("acme/registered")}&board=build`);
       expect(requests.some((r) => r.startsWith("/api/projects/refresh"))).toBe(false);
@@ -7243,7 +7188,7 @@ describe("add project from the command palette", () => {
       expect(prompts).toBe(1);
       expect(setupDlg().open).toBe(false);
       expect(optionTexts()).toContain("acme/guarded · build");
-      expect(sel().value).toBe(String(optionTexts().indexOf(`${PROJECT} · build`)));
+      expect(boardLabel()).toBe(`${PROJECT} · build`);
       expect(openBoardSocket()).toBe(boardWS);
       expect(boardWS.closed).toBe(false);
       expect(selected()).toEqual(beforeSelected);
@@ -7267,6 +7212,488 @@ describe("add project from the command palette", () => {
     expect(host.querySelector("a")).toBeNull();
     const css = readFileSync(new URL("../public/style.css", import.meta.url), "utf8");
     expect(css).not.toMatch(/\.empty\s*\{[^}]*font-style\s*:\s*italic/);
+  });
+});
+
+describe("board freeze controls wiring", () => {
+  const reloadRow = (query = "reload") => {
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true }));
+    const input = $("palette-input") as HTMLInputElement;
+    input.value = query;
+    input.dispatchEvent(new Event("input"));
+    return document.querySelector(`#palette-list .palette-item[data-id="reload-board"]`) as HTMLElement | null;
+  };
+
+  const triggerReload = async () => {
+    const row = reloadRow();
+    expect(row).not.toBeNull();
+    row!.click();
+    await settle();
+  };
+
+  const ensureBuild = async () => {
+    reloadedBoards = { project: PROJECT, ids: ["build", "review"] };
+    try {
+      await triggerReload();
+    } finally {
+      reloadedBoards = null;
+    }
+    if (boardLabel() !== `${PROJECT} · build`) await chooseBoard(PROJECT, "build");
+  };
+
+  const openPopover = () => {
+    if ($("board-popover").hidden) boardTrigger().click();
+  };
+
+  const rowFor = (project: string, board: string) => {
+    openPopover();
+    return [...document.querySelectorAll("#board-popover .board-row")].find((row) => {
+      const select = row.querySelector(".board-row-select") as HTMLElement | null;
+      return select?.dataset.project === project && select?.dataset.board === board;
+    }) as HTMLElement | undefined;
+  };
+
+  const toggleRow = async (project: string, board: string, action: "freeze" | "resume") => {
+    const row = rowFor(project, board);
+    expect(row).toBeDefined();
+    const btn = row!.querySelector(`.board-row-toggle[data-action="${action}"]`) as HTMLButtonElement | null;
+    expect(btn).not.toBeNull();
+    btn!.focus();
+    btn!.click();
+    await settle();
+  };
+
+  const clickBulk = async (action: "freeze-all" | "resume-all") => {
+    openPopover();
+    const btn = document.querySelector(`#board-popover .board-bulk[data-action="${action}"]`) as HTMLButtonElement | null;
+    expect(btn).not.toBeNull();
+    btn!.click();
+    await settle();
+  };
+
+  const cleanup = async () => {
+    freezeFailure = null;
+    freezeReply = null;
+    $("notice").hidden = true;
+    $("notice").textContent = "";
+    if (!$("board-popover").hidden) {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      await settle();
+    }
+    await ensureBuild();
+    await chooseBoard(PROJECT, "build");
+  };
+
+  test("board picker restores focus to the toggled row after a repaint", async () => {
+    freezeFailure = null;
+    freezeReply = null;
+    try {
+      await ensureBuild();
+      if (boardStatus() === "⏸ Frozen") await toggleRow(PROJECT, "build", "resume");
+      const before = freezeRequests.length;
+      const row = rowFor(PROJECT, "build");
+      expect(row).toBeDefined();
+      const btn = row!.querySelector('.board-row-toggle[data-action="freeze"]') as HTMLButtonElement;
+      expect(btn).not.toBeNull();
+      btn.focus();
+      expect(document.activeElement).toBe(btn);
+      btn.click();
+      await settle();
+      expect(freezeRequests.slice(before)).toEqual([
+        { path: "/api/boards/freeze", body: { project: PROJECT, board: "build" } },
+      ]);
+      expect(boardStatus()).toBe("⏸ Frozen");
+      expect($("board-popover").hidden).toBe(false);
+      const active = document.activeElement as HTMLElement;
+      expect(active.dataset.project).toBe(PROJECT);
+      expect(active.dataset.board).toBe("build");
+      expect(active.dataset.action).toBe("resume");
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("frozen selected board shows the exact banner and keeps board and card controls usable", async () => {
+    freezeFailure = null;
+    freezeReply = null;
+    try {
+      await ensureBuild();
+      if (boardStatus() !== "⏸ Frozen") await toggleRow(PROJECT, "build", "freeze");
+      const banner = $("board-banner");
+      expect(banner.hidden).toBe(false);
+      expect(banner.textContent).toBe("Frozen — no new agent work starts. Command and human steps still run.");
+      expect(boardTrigger().disabled).toBe(false);
+      expect(boardStatus()).toBe("⏸ Frozen");
+      const card = document.querySelector(`#board-canvas .card[data-id="${ACTIVE}"]`) as HTMLElement | null;
+      expect(card).not.toBeNull();
+      card!.click();
+      await settle();
+      expect($("card-tab").hidden).toBe(false);
+      const row = rowFor(PROJECT, "build");
+      expect(row).toBeDefined();
+      const select = row!.querySelector(".board-row-select") as HTMLButtonElement;
+      expect(select.disabled).toBe(false);
+      expect(row!.querySelector(".board-row-toggle")!.textContent).toBe("Resume");
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("server refusal on a frozen board shows its message in the notice area", async () => {
+    freezeFailure = { status: 409, code: "board_frozen", message: "board is frozen" };
+    freezeReply = null;
+    $("notice").hidden = true;
+    $("notice").textContent = "";
+    try {
+      await ensureBuild();
+      await toggleRow(PROJECT, "build", "freeze");
+      expect($("notice").hidden).toBe(false);
+      expect($("notice").textContent).toBe("board_frozen: board is frozen");
+      expect($("notice").className).toBe("notice err");
+      expect(boardStatus()).not.toBe("⏸ Frozen");
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("active board hides the frozen banner", async () => {
+    freezeFailure = null;
+    freezeReply = null;
+    try {
+      await ensureBuild();
+      expect($("board-banner").hidden).toBe(true);
+      expect($("board-banner").textContent).toBe("");
+      await toggleRow(PROJECT, "build", "freeze");
+      expect($("board-banner").hidden).toBe(false);
+      const before = freezeRequests.length;
+      await clickPaletteAction("resume", "resume-board");
+      expect(freezeRequests.slice(before)).toEqual([
+        { path: "/api/boards/resume", body: { project: PROJECT, board: "build" } },
+      ]);
+      expect($("board-banner").hidden).toBe(true);
+      expect($("board-banner").textContent).toBe("");
+      expect(boardStatus()).toBe("● Active");
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("bulk freeze and resume call the API for every board with an empty body", async () => {
+    freezeFailure = null;
+    freezeReply = null;
+    try {
+      await ensureBuild();
+      const before = freezeRequests.length;
+      await clickBulk("freeze-all");
+      expect(freezeRequests.slice(before)).toEqual([{ path: "/api/boards/freeze", body: {} }]);
+      expect(boardStatus()).toBe("⏸ Frozen");
+      await clickBulk("resume-all");
+      expect(freezeRequests.slice(before)).toEqual([
+        { path: "/api/boards/freeze", body: {} },
+        { path: "/api/boards/resume", body: {} },
+      ]);
+      expect(boardStatus()).toBe("● Active");
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("frozen board shows the waiting marker only on ready cards in frozen agent-action columns", async () => {
+    const reviewCol = BOARD.columns[1] as { ready: { id: string; title: string; priority: string }[] };
+    const previousReviewReady = reviewCol.ready;
+    const reviewReady = { id: "4c1e7a10-2222-4333-8444-555566667777", title: "Review ready card", priority: "normal" };
+    reviewCol.ready = [reviewReady];
+    freezeFailure = null;
+    freezeReply = null;
+    try {
+      await ensureBuild();
+      if (boardStatus() !== "⏸ Frozen") await toggleRow(PROJECT, "build", "freeze");
+      const buildCard = document.querySelector(`#board-canvas .card[data-id="${ACTIVE}"]`) as HTMLElement | null;
+      expect(buildCard).not.toBeNull();
+      expect(buildCard!.querySelector(".cue.waiting-frozen")?.textContent).toBe("Waiting — board frozen");
+      const reviewCard = [...document.querySelectorAll("#board-canvas .card")].find((el) =>
+        el.textContent?.includes("Review ready card"),
+      ) as HTMLElement | undefined;
+      expect(reviewCard).toBeDefined();
+      expect(reviewCard!.querySelector(".cue.waiting-frozen")).toBeNull();
+      await toggleRow(PROJECT, "build", "resume");
+      expect(document.querySelector(`#board-canvas .card[data-id="${ACTIVE}"] .cue.waiting-frozen`)).toBeNull();
+    } finally {
+      reviewCol.ready = previousReviewReady;
+      await cleanup();
+    }
+  });
+
+  test("board picker opens grouped by project, highlights the current board and switches boards from a row", async () => {
+    freezeFailure = null;
+    freezeReply = null;
+    try {
+      await ensureBuild();
+      expect(boardTrigger().getAttribute("aria-expanded")).toBe("false");
+      const row = rowFor(PROJECT, "build");
+      expect(row).toBeDefined();
+      expect($("board-popover").hidden).toBe(false);
+      expect(boardTrigger().getAttribute("aria-expanded")).toBe("true");
+      const groups = [...document.querySelectorAll("#board-popover .board-group")];
+      expect(groups.map((g) => g.getAttribute("aria-label"))).toEqual([PROJECT]);
+      expect(document.querySelector("#board-popover .board-group-head")!.textContent).toBe(PROJECT);
+      const current = row!.querySelector(".board-row-select") as HTMLElement;
+      expect(current.classList.contains("current")).toBe(true);
+      expect(current.getAttribute("aria-current")).toBe("true");
+      const otherRow = rowFor(PROJECT, "review");
+      const other = otherRow!.querySelector(".board-row-select") as HTMLElement;
+      expect(other.classList.contains("current")).toBe(false);
+      expect(other.getAttribute("aria-current")).toBeNull();
+      other.click();
+      await settle();
+      expect(boardLabel()).toBe(`${PROJECT} · review`);
+      expect($("board-popover").hidden).toBe(true);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("board picker closes on Escape and outside click and returns focus to the trigger", async () => {
+    freezeFailure = null;
+    freezeReply = null;
+    try {
+      await ensureBuild();
+      openPopover();
+      expect($("board-popover").hidden).toBe(false);
+      expect(boardTrigger().getAttribute("aria-expanded")).toBe("true");
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      await settle();
+      expect($("board-popover").hidden).toBe(true);
+      expect(boardTrigger().getAttribute("aria-expanded")).toBe("false");
+      expect(document.activeElement).toBe(boardTrigger());
+
+      openPopover();
+      const focused = document.activeElement as HTMLElement;
+      expect(focused.classList.contains("board-row-select")).toBe(true);
+      document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
+      await settle();
+      expect($("board-popover").hidden).toBe(true);
+      expect(document.activeElement).toBe(boardTrigger());
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("board picker guard decline keeps the current board and returns focus to the trigger", async () => {
+    freezeFailure = null;
+    freezeReply = null;
+    const dlg = $("dlg-confirm") as any;
+    const hadOwn = Object.prototype.hasOwnProperty.call(dlg, "showModal");
+    const originalShowModal = dlg.showModal;
+    let edit: HTMLTextAreaElement | null = null;
+    let savedText = "";
+    try {
+      await ensureBuild();
+      (document.querySelector(`#board-canvas .card[data-id="${ACTIVE}"]`) as HTMLElement).click();
+      await settle();
+      (document.querySelector('.tabs button[data-tab="edit"]') as HTMLElement).click();
+      edit = $("d-edit") as HTMLTextAreaElement;
+      savedText = edit.value;
+      edit.value = "unsaved board picker draft";
+      edit.dispatchEvent(new Event("input"));
+      let prompts = 0;
+      dlg.showModal = () => {
+        prompts++;
+        dlg.returnValue = "";
+        dlg.onclose?.();
+      };
+      openPopover();
+      const target = pickerRows().find((r) => r.dataset.project === PROJECT && r.dataset.board === "review")!;
+      target.click();
+      await settle();
+      expect(prompts).toBe(1);
+      expect(boardLabel()).toBe(`${PROJECT} · build`);
+      expect($("board-popover").hidden).toBe(true);
+      expect(document.activeElement).toBe(boardTrigger());
+      edit.value = savedText;
+      edit.dispatchEvent(new Event("input"));
+    } finally {
+      if (hadOwn) dlg.showModal = originalShowModal;
+      else delete dlg.showModal;
+      await cleanup();
+    }
+  });
+
+  test("row freeze and resume call the API for that project and board without switching and apply the response immediately", async () => {
+    freezeFailure = null;
+    freezeReply = null;
+    try {
+      await ensureBuild();
+      const before = freezeRequests.length;
+      let row = rowFor(PROJECT, "review")!;
+      expect(row.querySelector(".board-status")!.textContent).toBe("● Active");
+      const freezeBtn = row.querySelector('.board-row-toggle[data-action="freeze"]') as HTMLButtonElement;
+      expect(freezeBtn).not.toBeNull();
+      freezeBtn.click();
+      await settle();
+      expect(freezeRequests.slice(before)).toEqual([
+        { path: "/api/boards/freeze", body: { project: PROJECT, board: "review" } },
+      ]);
+      expect(boardLabel()).toBe(`${PROJECT} · build`);
+      expect(boardStatus()).toBe("● Active");
+      expect($("board-banner").hidden).toBe(true);
+      row = rowFor(PROJECT, "review")!;
+      expect(row.querySelector(".board-status")!.textContent).toBe("⏸ Frozen");
+      const resumeBtn = row.querySelector('.board-row-toggle[data-action="resume"]') as HTMLButtonElement;
+      expect(resumeBtn).not.toBeNull();
+      resumeBtn.click();
+      await settle();
+      expect(freezeRequests.slice(before)).toEqual([
+        { path: "/api/boards/freeze", body: { project: PROJECT, board: "review" } },
+        { path: "/api/boards/resume", body: { project: PROJECT, board: "review" } },
+      ]);
+      row = rowFor(PROJECT, "review")!;
+      expect(row.querySelector(".board-status")!.textContent).toBe("● Active");
+      expect(boardLabel()).toBe(`${PROJECT} · build`);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("board picker shows freeze errors in the notice area and re-enables controls", async () => {
+    freezeFailure = { status: 409, code: "board_frozen", message: "board is frozen" };
+    freezeReply = null;
+    $("notice").hidden = true;
+    $("notice").textContent = "";
+    try {
+      await ensureBuild();
+      openPopover();
+      const btn = document.querySelector(
+        `#board-popover .board-row-toggle[data-action="freeze"][data-project="${PROJECT}"][data-board="build"]`,
+      ) as HTMLButtonElement;
+      expect(btn).not.toBeNull();
+      expect(btn.disabled).toBe(false);
+      btn.click();
+      await settle();
+      expect($("notice").hidden).toBe(false);
+      expect($("notice").textContent).toBe("board_frozen: board is frozen");
+      expect($("notice").className).toBe("notice err");
+      expect(
+        (document.querySelector(`#board-popover .board-row-toggle[data-action="freeze"][data-project="${PROJECT}"][data-board="build"]`) as HTMLButtonElement)
+          .disabled,
+      ).toBe(false);
+      expect((document.querySelector('#board-popover .board-bulk[data-action="freeze-all"]') as HTMLButtonElement).disabled).toBe(false);
+      expect(boardStatus()).not.toBe("⏸ Frozen");
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("freeze requests ignore duplicate clicks while pending", async () => {
+    freezeFailure = null;
+    freezeReply = null;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    freezeGate = gate;
+    try {
+      await ensureBuild();
+      const before = freezeRequests.length;
+      await clickPaletteAction("freeze", "freeze-board");
+      expect(freezeRequests.slice(before)).toEqual([
+        { path: "/api/boards/freeze", body: { project: PROJECT, board: "build" } },
+      ]);
+      openPopover();
+      expect(
+        (document.querySelector(`#board-popover .board-row-toggle[data-project="${PROJECT}"][data-board="build"]`) as HTMLButtonElement)
+          .disabled,
+      ).toBe(true);
+      expect((document.querySelector('#board-popover .board-bulk[data-action="freeze-all"]') as HTMLButtonElement).disabled).toBe(true);
+      await clickPaletteAction("freeze", "freeze-all-boards");
+      expect(freezeRequests.slice(before)).toEqual([
+        { path: "/api/boards/freeze", body: { project: PROJECT, board: "build" } },
+      ]);
+      release();
+      freezeGate = null;
+      await settle();
+      expect(freezeRequests.slice(before)).toEqual([
+        { path: "/api/boards/freeze", body: { project: PROJECT, board: "build" } },
+      ]);
+      expect((document.querySelector('#board-popover .board-bulk[data-action="freeze-all"]') as HTMLButtonElement).disabled).toBe(false);
+    } finally {
+      release();
+      freezeGate = null;
+      await cleanup();
+    }
+  });
+
+  test("palette Freeze this board and Resume this board target the selected board", async () => {
+    freezeFailure = null;
+    freezeReply = null;
+    try {
+      await ensureBuild();
+      const before = freezeRequests.length;
+      await clickPaletteAction("freeze", "freeze-board");
+      expect(freezeRequests.slice(before)).toEqual([
+        { path: "/api/boards/freeze", body: { project: PROJECT, board: "build" } },
+      ]);
+      expect(boardStatus()).toBe("⏸ Frozen");
+      expect(boardLabel()).toBe(`${PROJECT} · build`);
+      await clickPaletteAction("resume", "resume-board");
+      expect(freezeRequests.slice(before)).toEqual([
+        { path: "/api/boards/freeze", body: { project: PROJECT, board: "build" } },
+        { path: "/api/boards/resume", body: { project: PROJECT, board: "build" } },
+      ]);
+      expect(boardStatus()).toBe("● Active");
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("palette Freeze all boards and Resume all boards target every board", async () => {
+    freezeFailure = null;
+    freezeReply = null;
+    try {
+      await ensureBuild();
+      const before = freezeRequests.length;
+      await clickPaletteAction("freeze", "freeze-all-boards");
+      expect(freezeRequests.slice(before)).toEqual([{ path: "/api/boards/freeze", body: {} }]);
+      expect(boardStatus()).toBe("⏸ Frozen");
+      await clickPaletteAction("resume", "resume-all-boards");
+      expect(freezeRequests.slice(before)).toEqual([
+        { path: "/api/boards/freeze", body: {} },
+        { path: "/api/boards/resume", body: {} },
+      ]);
+      expect(boardStatus()).toBe("● Active");
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("websocket board snapshot updates picker status, banner and ready cue immediately", async () => {
+    freezeFailure = null;
+    freezeReply = null;
+    try {
+      await ensureBuild();
+      const ws = live.filter((s) => s.path === "/ws/board" && !s.closed).at(-1)!;
+      const frozenBoard = { ...BOARD, frozen: true };
+      ws.push({ type: "board", ts: "2026-12-24T04:20:00Z", seq: 91, data: { project: { id: "proj", name: PROJECT }, board: frozenBoard } });
+      await settle();
+      expect(boardStatus()).toBe("⏸ Frozen");
+      expect($("board-banner").hidden).toBe(false);
+      expect($("board-banner").textContent).toBe("Frozen — no new agent work starts. Command and human steps still run.");
+      expect(document.querySelector(`#board-canvas .card[data-id="${ACTIVE}"] .cue.waiting-frozen`)?.textContent).toBe(
+        "Waiting — board frozen",
+      );
+      ws.push({
+        type: "board",
+        ts: "2026-12-24T04:21:00Z",
+        seq: 92,
+        data: { project: { id: "proj", name: PROJECT }, board: { ...BOARD, frozen: false } },
+      });
+      await settle();
+      expect(boardStatus()).toBe("● Active");
+      expect($("board-banner").hidden).toBe(true);
+      expect(document.querySelector(`#board-canvas .card[data-id="${ACTIVE}"] .cue.waiting-frozen`)).toBeNull();
+    } finally {
+      await cleanup();
+    }
   });
 });
 
@@ -7482,8 +7909,8 @@ describe("restart harness palette action", () => {
 });
 
 describe("header board selector sizing", () => {
-  const sel = () => $("board-select") as HTMLSelectElement;
-  const CHROME = 6 + 6 + 1 + 1 + BOARD_SELECT_ARROW_PX;
+  const sel = () => $("board-select") as HTMLButtonElement;
+  const CHROME = 6 + 6 + 1 + 1 + BOARD_SELECT_ARROW_PX + BOARD_SELECT_STATUS_PX;
   const widthFor = (widths: number[]) =>
     `${boardSelectWidth({ widths, chrome: CHROME, min: BOARD_SELECT_MIN_PX })}px`;
   const reloadRow = (query = "reload") => {
@@ -7500,12 +7927,9 @@ describe("header board selector sizing", () => {
     await settle();
   };
   const switchTo = async (label: string) => {
-    const s = sel();
-    const idx = [...s.options].findIndex((o) => o.textContent === label);
-    expect(idx).toBeGreaterThanOrEqual(0);
-    s.value = String(idx);
-    s.dispatchEvent(new Event("change"));
-    await settle();
+    const row = pickerRows().find((r) => r.querySelector(".board-row-label")?.textContent === label);
+    expect(row).toBeDefined();
+    await chooseBoard(row!.dataset.project!, row!.dataset.board!);
   };
   const installBoardMeasure = (
     widths: Record<string, number>,
@@ -7557,11 +7981,11 @@ describe("header board selector sizing", () => {
     try {
       reloadedBoards = { project: PROJECT, ids: ["build", "review", "ideas"] };
       await triggerReload();
-      expect([...sel().options].map((o) => o.textContent)).toContain(`${PROJECT} · ideas`);
+      expect(boardOptionTexts()).toContain(`${PROJECT} · ideas`);
       expect(sel().style.width).toBe(widthFor([300, 250, 420]));
       reloadedBoards = { project: PROJECT, ids: ["build"] };
       await triggerReload();
-      const labels = [...sel().options].map((o) => o.textContent);
+      const labels = boardOptionTexts();
       expect(labels).toContain(`${PROJECT} · build`);
       expect(labels).not.toContain(`${PROJECT} · review`);
       expect(sel().style.width).toBe(widthFor([300]));
@@ -7583,7 +8007,8 @@ describe("header board selector sizing", () => {
     try {
       reloadedBoards = { project: PROJECT, ids: [] };
       await triggerReload();
-      expect(sel().options[0].textContent).toBe(placeholder);
+      expect(boardLabel()).toBe(placeholder);
+      expect(document.querySelector("#board-popover .board-row-empty button")!.textContent).toBe(placeholder);
       expect(sel().style.width).toBe(widthFor([345]));
       reloadedBoards = { project: PROJECT, ids: ["build", "review"] };
       await triggerReload();
@@ -7597,7 +8022,7 @@ describe("header board selector sizing", () => {
       input.value = "acme/sized";
       $("add-project-form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
       await settle();
-      expect([...sel().options].map((o) => o.textContent)).toContain("acme/sized · build");
+      expect(boardOptionTexts()).toContain("acme/sized · build");
       expect(sel().style.width).toBe(widthFor([300, 370]));
     } finally {
       inspectPayload = null;

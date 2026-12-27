@@ -418,8 +418,8 @@ describe("header", () => {
     expect(decl("header", "height")).toBe("var(--header-h)");
     expect(decl("header", "flex-wrap")).toBe("nowrap");
     expect(decl("header strong", "flex-shrink")).toBe("0");
-    expect(decl("header select", "max-width")).toBeUndefined();
-    expect(decl("header select", "flex")).toBe("0 0 auto");
+    expect(rules.has("header select")).toBe(false);
+    expect(decl(".board-picker", "flex")).toBe("0 0 auto");
     expect(decl(".agents", "flex-wrap")).toBe("nowrap");
     expect(css).not.toContain("aside#drawer");
     expect(css).not.toContain("#scrim");
@@ -433,9 +433,11 @@ describe("header", () => {
     expect(decl(".board-select-measure", "visibility")).toBe("hidden");
     expect(decl(".board-select-measure", "pointer-events")).toBe("none");
     expect(decl(".board-select-measure", "white-space")).toBe("pre");
-    expect(decl("header select", "padding")).toBe("4px 6px");
-    expect(decl("header select", "flex")).toBe("0 0 auto");
-    expect(decl("header select", "max-width")).toBeUndefined();
+    expect(decl(".board-picker", "position")).toBe("relative");
+    expect(decl("header .board-trigger", "padding")).toBe("4px 6px");
+    expect(decl("header .board-trigger", "flex")).toBe("0 0 auto");
+    expect(decl("header .board-trigger", "max-width")).toBe("none");
+    expect(decl("header .board-trigger", "white-space")).toBe("nowrap");
     expect(decl(".chat-meta-select", "max-width")).toBe("120px");
   });
 
@@ -444,6 +446,33 @@ describe("header", () => {
     expect(decl("header", "color")).toBe("var(--ink)");
     expect(decl("header", "border-bottom")).toBe("1px solid var(--hairline)");
     expect(css.toLowerCase()).not.toContain("#24292f");
+  });
+});
+
+describe("board picker, freeze controls and banner", () => {
+  test("the picker popover layers above the board with token surfaces and status cues", () => {
+    expect(decl(".board-popover", "position")).toBe("absolute");
+    expect(decl(".board-popover", "background")).toBe("var(--card)");
+    expect(decl(".board-popover", "border")).toBe("1px solid var(--hairline)");
+    expect(decl(".board-popover", "box-shadow")).toBe("var(--shadow-overlay)");
+    expect(decl(".board-group-head", "color")).toBe("var(--muted)");
+    expect(decl(".board-row-select.current", "background")).toBe("var(--pine-soft)");
+    expect(decl(".board-row-select.current", "color")).toBe("var(--pine)");
+    expect(decl(".board-row-select .board-status", "color")).toBe("var(--muted)");
+    expect(decl(`.board-row-toggle[data-action="resume"]`, "color")).toBe("var(--ochre)");
+    expect(decl(".board-popover-footer", "border-top")).toBe("1px solid var(--hairline)");
+    expect(decl(".board-bulk", "flex")).toBe("1");
+  });
+
+  test("frozen banner sits in the canvas flow and waiting cue is quiet", () => {
+    expect(decl(".board-banner", "position")).toBeUndefined();
+    expect(decl(".board-banner", "padding")).toBe("var(--space-2) var(--space-4)");
+    expect(decl(".board-banner", "background")).toBe("var(--ochre-soft)");
+    expect(decl(".board-banner", "color")).toBe("var(--ink)");
+    expect(decl(".board-banner", "border-bottom")).toBe("1px solid var(--ochre)");
+    expect(decl(".board-banner", "font-size")).toBe("12px");
+    expect(decl(".waiting-frozen", "color")).toBe("var(--muted)");
+    expect(decl(".waiting-frozen", "font-size")).toBe("11px");
   });
 });
 

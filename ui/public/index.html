@@ -10,7 +10,11 @@
 <body>
   <header>
     <strong>ai-harness</strong>
-    <select id="board-select" title="Board"></select>
+    <div class="board-picker">
+      <button id="board-select" class="board-trigger" type="button" title="Board" aria-haspopup="dialog" aria-expanded="false" aria-controls="board-popover"></button>
+      <span class="board-select-measure" aria-hidden="true"></span>
+      <div id="board-popover" class="board-popover" role="dialog" aria-label="Boards" hidden></div>
+    </div>
     <span id="conn" class="pill">…</span>
     <span id="agents" class="agents"></span>
     <span id="session-seat-container"></span>
@@ -19,6 +23,7 @@
     <span class="spacer"></span>
     <button id="panel-toggle" class="ghost" title="Toggle panel" aria-label="Toggle panel"></button>
   </header>
+  <div id="board-banner" class="board-banner" role="status" hidden></div>
 
   <div id="app">
     <div id="board-shell">

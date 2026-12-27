@@ -41,7 +41,7 @@ export function boardTriggerModel(boards, opts = {}) {
   const list = boardObjects(boards).map(normalizeBoard);
   if (!list.length) return { label: placeholder, status: "" };
   const hit = list.find((b) => b.project === project && b.board === board);
-  if (!hit) return { label: boardOptionLabel({ project, board }), status: "" };
+  if (!hit) return placeholder ? { label: placeholder, status: "" } : { label: boardOptionLabel({ project, board }), status: "" };
   return { label: boardOptionLabel(hit), status: boardStatus(hit.frozen).cue };
 }
 
@@ -58,6 +58,9 @@ export function boardPopoverHTML(boards, opts = {}) {
   if (!list.length) {
     return `<div class="board-row board-row-empty"><button type="button" class="board-row-select" disabled>${esc(placeholder)}</button></div>`;
   }
+  const head = placeholder
+    ? `<div class="board-row board-row-empty"><button type="button" class="board-row-select" disabled>${esc(placeholder)}</button></div>`
+    : "";
   const sections = boardGroups(list)
     .map((group) => {
       const rows = group.boards
@@ -74,7 +77,7 @@ export function boardPopoverHTML(boards, opts = {}) {
       return `<div class="board-group" role="group" aria-label="${esc(group.project)}"><div class="board-group-head">${esc(group.project)}</div>${rows}</div>`;
     })
     .join("");
-  return `${sections}<div class="board-popover-footer"><button type="button" class="board-bulk" data-action="freeze-all"${disabled}>Freeze all boards</button><button type="button" class="board-bulk" data-action="resume-all"${disabled}>Resume all boards</button></div>`;
+  return `${head}${sections}<div class="board-popover-footer"><button type="button" class="board-bulk" data-action="freeze-all"${disabled}>Freeze all boards</button><button type="button" class="board-bulk" data-action="resume-all"${disabled}>Resume all boards</button></div>`;
 }
 
 export function boardListFromSnapshot(snapshot) {

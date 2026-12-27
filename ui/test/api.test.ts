@@ -283,12 +283,15 @@ describe("session api wrappers", () => {
     });
   });
 
-  test("freezeBoards and resumeBoards post the exact body to /boards/freeze and /boards/resume", async () => {
+  test("freezeBoards posts the target body to /boards/freeze", async () => {
     expect(await freezeBoards({ project: "acme/tools", board: "build" }, { origin })).toEqual({
       path: "/api/boards/freeze",
       method: "POST",
       body: { project: "acme/tools", board: "build" },
     });
+  });
+
+  test("resumeBoards posts the target body to /boards/resume", async () => {
     expect(await resumeBoards({}, { origin })).toEqual({
       path: "/api/boards/resume",
       method: "POST",

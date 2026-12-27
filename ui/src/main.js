@@ -15,14 +15,15 @@ import { defaultTemplate } from "./card";
 import { cardIndex, poolStep, seatModel, seatTarget } from "./seats";
 import { elapsedText, timedRun } from "./elapsed";
 import { cardProgressHTML, hoverRange, seatDetailHTML } from "./seathover";
-import { addProject, api, applySetup, cancelSetup, finishSetup, health, inspectProject, isStale, reloadProject, report as reportApi, restartSystem, saveCard, sessionAbort, sessionCompact, sessionModel, sessionNew, sessionReset, sessionSend, sessionStatus, setupSession, startSetup, wsURL } from "./api";
+import { addProject, api, applySetup, cancelSetup, finishSetup, freezeBoards, health, inspectProject, isStale, reloadProject, report as reportApi, restartSystem, resumeBoards, saveCard, sessionAbort, sessionCompact, sessionModel, sessionNew, sessionReset, sessionSend, sessionStatus, setupSession, startSetup, wsURL } from "./api";
 import { editView, guard, setAsk } from "./edits";
 import { confirmHTML, confirmSpec } from "./confirm";
 import { RESTART_POLL_MS, RESTART_TIMEOUT_MS, restartStep, restartView, startRestart } from "./restart";
 import { showNotice } from "./notice";
 import { actionTarget, paletteHTML, paletteItems } from "./palette";
-import { boardOptionsHTML, chooseReloadBoard, replaceProjectBoards } from "./reload";
-import { boardSelectLabels, boardSelectWidth, BOARD_SELECT_MIN_PX, BOARD_SELECT_ARROW_PX } from "./boardselect";
+import { chooseReloadBoard, replaceProjectBoards } from "./reload";
+import { boardSelectLabels, boardSelectWidth, BOARD_SELECT_MIN_PX, BOARD_SELECT_ARROW_PX, BOARD_SELECT_STATUS_PX } from "./boardselect";
+import { FROZEN_BANNER_TEXT, applyBoardSnapshot, applyFreezeResponse, boardListFromSnapshot, boardPopoverHTML, boardTriggerHTML, boardTriggerModel, freezeActionFor, freezeRequestBody, freezeTargetForAction, isBoardFrozen } from "./boardpicker";
 import { emptyBoardsHTML, inspectErrorText, inspectSummary, normalizeProjectInput, projectErrorText, projectInputError, registeredChoice } from "./addproject";
 import { nextStep, preferenceError, preferencesPayload, setupActionsHTML, setupBodyHTML, setupError, setupStartState, setupTitle } from "./setupwizard";
 import { boardCards, moveColumn, moveFocus } from "./focus";
@@ -74,7 +75,7 @@ const $ = (id) => document.getElementById(id);
 let logView = loadLogView(localStorage);
 
 const state = {
-  boards: [], // [{project, board}]
+  boards: [], // [{project, board, frozen}]
   project: null,
   board: null,
   data: null, // current board snapshot
@@ -102,6 +103,8 @@ const state = {
   tickTimer: null,
   focus: null, // { column, cardId }
   paletteOpen: false,
+  boardPopoverOpen: false,
+  freezeBusy: false,
   openInfo: null, // { column: "<col id>" } | null
   seatHover: null, // { slot, cardId, anchor, hover, focus, status, card, report } | null
   seatHoverCache: new Map(), // cardId -> { at, card, report, promise }
@@ -214,6 +217,8 @@ function newTabState(id) {
 // ---------- board selection + stream ----------
 
 let lastBoardSelect = { sel: null, labels: [] };
+let boardPickerPlaceholder = "";
+let pendingBoardFocus = null;
 
 function sizeBoardSelect(sel, labels) {
   const parent = sel.parentElement;
@@ -243,7 +248,8 @@ function sizeBoardSelect(sel, labels) {
     px(computed.paddingRight) +
     px(computed.borderLeftWidth) +
     px(computed.borderRightWidth) +
-    BOARD_SELECT_ARROW_PX;
+    BOARD_SELECT_ARROW_PX +
+    BOARD_SELECT_STATUS_PX;
   const widths = labels.map((label) => {
     mirror.textContent = label;
     return mirror.getBoundingClientRect().width;
@@ -256,9 +262,51 @@ function sizeBoardSelect(sel, labels) {
   sel.style.width = `${boardSelectWidth({ widths, chrome, min: BOARD_SELECT_MIN_PX })}px`;
 }
 
-function renderBoardSelect(sel, boards, placeholder = "") {
-  sel.innerHTML = boardOptionsHTML(boards, placeholder);
-  const labels = boardSelectLabels(boards, placeholder);
+function findPopoverControl({ project = "", board = "", action = null }, pop) {
+  const buttons = pop ? Array.from(pop.querySelectorAll("button")) : [];
+  const sameRow = (b) => b.dataset.project === project && b.dataset.board === board;
+  if (action) {
+    const exact = buttons.find((b) => sameRow(b) && b.dataset.action === action);
+    if (exact) return exact;
+    const toggle = buttons.find((b) => sameRow(b) && b.classList.contains("board-row-toggle"));
+    if (toggle) return toggle;
+  }
+  const enabled = buttons.filter((b) => !b.disabled);
+  let control = enabled.find((b) => sameRow(b) && b.classList.contains("board-row-select")) || null;
+  if (!control) control = enabled.find((b) => sameRow(b) && b.classList.contains("board-row-toggle")) || null;
+  if (!control) control = enabled.find((b) => sameRow(b)) || null;
+  if (!control && !project && !board) control = enabled[0] || null;
+  return control;
+}
+
+function renderBoardPicker(placeholder) {
+  const sel = $("board-select");
+  if (!sel) return;
+  const effective = placeholder === undefined ? (state.boards.length ? "" : boardPickerPlaceholder) : placeholder;
+  boardPickerPlaceholder = effective;
+  const pop = $("board-popover");
+  const active = document.activeElement;
+  let focusKey = null;
+  if (state.boardPopoverOpen && active && pop?.contains(active)) {
+    focusKey = {
+      project: active.dataset?.project ?? "",
+      board: active.dataset?.board ?? "",
+      action: active.dataset?.action ?? null,
+    };
+    pendingBoardFocus = focusKey;
+  } else if (!state.boardPopoverOpen) {
+    pendingBoardFocus = null;
+  } else if (active && active !== document.body) {
+    pendingBoardFocus = null;
+  }
+  const model = boardTriggerModel(state.boards, { project: state.project ?? "", board: state.board ?? "", placeholder: effective });
+  sel.innerHTML = boardTriggerHTML(model);
+  sel.setAttribute("aria-expanded", String(state.boardPopoverOpen));
+  if (pop) {
+    pop.hidden = !state.boardPopoverOpen;
+    pop.innerHTML = boardPopoverHTML(state.boards, { project: state.project ?? "", board: state.board ?? "", placeholder: effective, busy: state.freezeBusy });
+  }
+  const labels = boardSelectLabels(state.boards, effective);
   lastBoardSelect = { sel, labels };
   sizeBoardSelect(sel, labels);
   if (document.fonts?.ready) {
@@ -270,29 +318,76 @@ function renderBoardSelect(sel, boards, placeholder = "") {
       })
       .catch(() => {});
   }
+  if (state.boardPopoverOpen && pendingBoardFocus) {
+    const next = findPopoverControl(pendingBoardFocus, pop);
+    if (next && !next.disabled) {
+      next.focus?.();
+      pendingBoardFocus = null;
+    }
+  } else if (focusKey) {
+    (sel || $("board-select"))?.focus?.();
+  }
+}
+
+function openBoardPopover() {
+  state.boardPopoverOpen = true;
+  renderBoardPicker();
+  const pop = $("board-popover");
+  const current = findPopoverControl({ project: state.project ?? "", board: state.board ?? "" }, pop);
+  const fallback = pop?.querySelector("button:not([disabled])") || $("board-select");
+  (current || fallback)?.focus?.();
+}
+
+function closeBoardPopover({ focus = false } = {}) {
+  if (state.boardPopoverOpen) {
+    state.boardPopoverOpen = false;
+    renderBoardPicker();
+  }
+  if (focus) $("board-select")?.focus?.();
+}
+
+function toggleBoardPopover() {
+  if (state.boardPopoverOpen) closeBoardPopover({ focus: true });
+  else openBoardPopover();
+}
+
+async function submitFreeze(kind, target) {
+  if (state.freezeBusy) return;
+  state.freezeBusy = true;
+  renderBoardPicker();
+  try {
+    const body = freezeRequestBody(target);
+    const response = kind === "freeze" ? await freezeBoards(body) : await resumeBoards(body);
+    state.boards = applyFreezeResponse(state.boards, response);
+    if (state.data) {
+      state.data = { ...state.data, frozen: isBoardFrozen(state.boards, state.project, state.board, state.data.frozen === true) };
+    }
+    renderBoardPicker();
+    if (state.data) renderBoard();
+  } catch (err) {
+    showNotice($("notice"), err?.message ?? String(err));
+  } finally {
+    state.freezeBusy = false;
+    renderBoardPicker();
+  }
 }
 
 async function loadBoards() {
   const snap = await api("GET", "/boards");
-  state.boards = snap.projects.flatMap((p) => p.boards.map((b) => ({ project: p.name, board: b.id })));
-  const sel = $("board-select");
-  renderBoardSelect(sel, state.boards);
+  state.boards = boardListFromSnapshot(snap);
+  renderBoardPicker();
   const saved = localStorage.getItem("board");
   const idx = Math.max(0, state.boards.findIndex((b) => `${b.project}/${b.board}` === saved));
-  sel.value = String(idx);
   if (state.boards.length) selectBoard(state.boards[idx]);
   else $("board-canvas").innerHTML = emptyBoardsHTML();
 }
 
 async function selectBoard({ project, board }) {
   state.boardEpoch++;
-  const sel = $("board-select");
-  if (sel) {
-    const idx = state.boards.findIndex((b) => b.project === project && b.board === board);
-    if (idx >= 0) sel.value = String(idx);
-  }
   state.project = project;
   state.board = board;
+  state.boardPopoverOpen = false;
+  renderBoardPicker();
   closeColumnInfo();
   closeCardProgress();
   localStorage.setItem("board", `${project}/${board}`);
@@ -398,6 +493,7 @@ function setConn(ok, why = "") {
 
 function applyBoard(board) {
   if (!board) return;
+  state.boards = applyBoardSnapshot(state.boards, state.project, state.board, board);
   const prevIds = state.lastKnownCardIds;
   state.data = board;
   state.index = cardIndex(board);
@@ -406,6 +502,7 @@ function applyBoard(board) {
   state.lastKnownCardIds = currentIds;
 
   if (pendingRestore) restoreProjectTabs();
+  renderBoardPicker();
   renderBoard();
   renderStrip();
   paintAgents();
@@ -584,7 +681,13 @@ function syncBoardExtent() {
 }
 
 function renderBoard() {
-  $("board-canvas").innerHTML = boardHTML(state.data, { selected: state.activeTab, positions: state.positions, board: state.board });
+  const frozen = isBoardFrozen(state.boards, state.project, state.board, state.data?.frozen === true);
+  const banner = $("board-banner");
+  if (banner) {
+    banner.hidden = !frozen;
+    banner.textContent = frozen ? FROZEN_BANNER_TEXT : "";
+  }
+  $("board-canvas").innerHTML = boardHTML(state.data, { selected: state.activeTab, positions: state.positions, board: state.board, frozen });
   observeBoardLayout();
   syncBoardExtent();
   paintFocus(false);
@@ -871,6 +974,12 @@ window.addEventListener("resize", () => {
 document.addEventListener("pointerdown", (e) => {
   const target = e.target;
   const closest = (selector) => target && typeof target.closest === "function" ? target.closest(selector) : null;
+  if (state.boardPopoverOpen && !closest(".board-picker")) {
+    const pop = $("board-popover");
+    const active = document.activeElement;
+    const focusInside = !!(active && (pop?.contains(active) || active === $("board-select")));
+    closeBoardPopover({ focus: focusInside });
+  }
   if (state.seatHover) {
     const onSeat = closest(".seat.held[data-id]");
     if (!onSeat) dismissSeatHover();
@@ -4759,10 +4868,7 @@ async function mergeSetupProject(project) {
   const boards = Array.isArray(project.boards) ? project.boards : [];
   const nextBoards = replaceProjectBoards(state.boards, name, boards);
   state.boards = nextBoards;
-  const sel = $("board-select");
-  renderBoardSelect(sel, nextBoards, nextBoards.length ? "" : `No boards served for ${name}.`);
-  const currentIdx = nextBoards.findIndex((b) => b.project === state.project && b.board === state.board);
-  sel.value = currentIdx >= 0 ? String(currentIdx) : nextBoards.length ? "0" : "";
+  renderBoardPicker(nextBoards.length ? "" : `No boards served for ${name}.`);
   if (name === state.project && boards.includes(state.board)) {
     closeColumnInfo();
     closeCardProgress();
@@ -4884,10 +4990,7 @@ async function mergeAddedProject(project) {
   const boards = Array.isArray(project.boards) ? project.boards : [];
   const nextBoards = replaceProjectBoards(state.boards, name, boards);
   state.boards = nextBoards;
-  const sel = $("board-select");
-  renderBoardSelect(sel, nextBoards);
-  const currentIdx = nextBoards.findIndex((b) => b.project === state.project && b.board === state.board);
-  sel.value = currentIdx >= 0 ? String(currentIdx) : nextBoards.length ? "0" : "";
+  renderBoardPicker();
   if (name === state.project && boards.includes(state.board)) {
     closeColumnInfo();
     closeCardProgress();
@@ -5019,14 +5122,33 @@ $("dlg-setup").addEventListener("close", () => {
   }
 });
 
-$("board-select").addEventListener("change", async (e) => {
-  state.seatNav++;
-  if (!(await mayLeave())) {
-    const idx = state.boards.findIndex((b) => b.project === state.project && b.board === state.board);
-    e.target.value = String(Math.max(0, idx));
+$("board-select").addEventListener("click", () => {
+  toggleBoardPopover();
+});
+
+$("board-popover").addEventListener("click", async (e) => {
+  const btn = e.target.closest("button");
+  if (!btn || btn.disabled) return;
+  if (btn.classList.contains("board-row-select")) {
+    const target = { project: btn.dataset.project, board: btn.dataset.board };
+    closeBoardPopover();
+    state.seatNav++;
+    if (!(await mayLeave())) {
+      $("board-select")?.focus?.();
+      return;
+    }
+    await selectBoard(target);
+    $("board-select")?.focus?.();
     return;
   }
-  await selectBoard(state.boards[Number(e.target.value)]);
+  const action = btn.dataset.action || "";
+  if (action === "freeze-all" || action === "resume-all") {
+    await submitFreeze(action === "freeze-all" ? "freeze" : "resume", { all: true });
+    return;
+  }
+  if (action === "freeze" || action === "resume") {
+    await submitFreeze(action, { project: btn.dataset.project, board: btn.dataset.board });
+  }
 });
 
 // ---------- command palette and keyboard flow ----------
@@ -5166,15 +5288,12 @@ async function choosePaletteItem(item) {
       }
       const boardIds = (snap.projects || [])
         .filter((p) => p.name === project)
-        .flatMap((p) => (p.boards || []).map((b) => b.id));
+        .flatMap((p) => (p.boards || []).map((b) => ({ id: b.id, frozen: b.frozen })));
       const nextBoards = replaceProjectBoards(state.boards, project, boardIds);
       const choice = chooseReloadBoard(nextBoards, { project, board: state.board, saved: localStorage.getItem("board") });
       if (choice && choice.project === project && choice.board === state.board) {
         state.boards = nextBoards;
-        const sel = $("board-select");
-        renderBoardSelect(sel, nextBoards);
-        const idx = nextBoards.findIndex((b) => b.project === project && b.board === state.board);
-        sel.value = String(Math.max(0, idx));
+        renderBoardPicker();
         closeColumnInfo();
         closeCardProgress();
         await snapshotAndStream();
@@ -5182,13 +5301,10 @@ async function choosePaletteItem(item) {
       }
       if (!(await mayLeave())) return;
       state.boards = nextBoards;
-      const sel = $("board-select");
       if (choice) {
-        renderBoardSelect(sel, nextBoards);
         await selectBoard(choice);
         return;
       }
-      renderBoardSelect(sel, nextBoards, `No boards served for ${project}.`);
       clearTimeout(reconnectTimer);
       if (state.boardWS) {
         const ws = state.boardWS;
@@ -5200,6 +5316,7 @@ async function choosePaletteItem(item) {
       }
       state.project = project;
       state.board = "";
+      renderBoardPicker(`No boards served for ${project}.`);
       closeColumnInfo();
       closeCardProgress();
       $("board-canvas").innerHTML = `<p class="empty">No boards served for ${esc(project)}.</p>`;
@@ -5228,6 +5345,16 @@ async function choosePaletteItem(item) {
       closePalette();
       toggleNavigator();
       return;
+    case "freeze-board":
+    case "resume-board":
+    case "freeze-all-boards":
+    case "resume-all-boards": {
+      closePalette();
+      const kind = freezeActionFor(item.data.action);
+      const target = freezeTargetForAction(item.data.action, { project: state.project, board: state.board });
+      if (kind && target) await submitFreeze(kind, target);
+      return;
+    }
   }
 }
 
@@ -5357,6 +5484,11 @@ $("palette-slots").addEventListener("submit", async (e) => {
 
 document.addEventListener("keydown", async (e) => {
   if (!$("restart-overlay").hidden || document.querySelector("dialog[open]")) return;
+  if (state.boardPopoverOpen && e.key === "Escape") {
+    e.preventDefault();
+    closeBoardPopover({ focus: true });
+    return;
+  }
   const target = e.target;
   const inField = !!(target && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)));
   const mode = state.paletteOpen ? "palette" : isReportMode() ? "report" : inField ? "edit" : "board";

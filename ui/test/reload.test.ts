@@ -32,7 +32,7 @@ describe("reload model", () => {
     expect(replaceProjectBoards(null, "acme/a", ["build"])).toEqual([{ project: "acme/a", board: "build", frozen: true }]);
   });
 
-  test("replaceProjectBoards defaults string ids to frozen and keeps object flags", () => {
+  test("replaceProjectBoards preserves frozen flags and defaults new string board ids to frozen", () => {
     expect(replaceProjectBoards([], "acme/a", [{ id: "build", frozen: false }, { id: "review", frozen: true }, { id: "ideas" }, null])).toEqual([
       { project: "acme/a", board: "build", frozen: false },
       { project: "acme/a", board: "review", frozen: true },
