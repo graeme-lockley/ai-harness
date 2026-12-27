@@ -2292,6 +2292,30 @@ func TestUIUXDocumentsCardFamily(t *testing.T) {
 	}
 }
 
+func TestUIUXFamilyLinksShipped(t *testing.T) {
+	const rel = "docs/ui-ux.md"
+	text := strings.Join(strings.Fields(read(t, rel)), " ")
+	for _, needle := range []string{
+		"**Structural card family links shipped.**",
+		"`ui/src/family.js` holds the pure family vocabulary (`familyWhere`, `familyLabel`, `familyTarget`)",
+		"prefix the board only when it differs from the current board",
+		"`familyTarget` returns `{id, board, switch}` or null",
+		"`ui/src/html.js` exports `familyChipHTML` and `familyFaceHTML`",
+		"parent chip then the child chips in API order on board and Closed faces",
+		"emitting no family markup when a card has neither relative",
+		"`ui/src/drawer.js` exports `familyBlockHTML`",
+		"`#d-family` above `#d-deps` renders the labelled Parent and Children rows",
+		"`openFamilyLink`, which opens same-board relatives directly",
+		"runs `mayLeave()`, awaits `selectBoard`, verifies `state.boardEpoch === epoch + 1`",
+		"`ui/public/style.css` keeps family chips on existing tokens",
+		"the unsaved-edit guard and a superseded switch",
+	} {
+		if !strings.Contains(text, needle) {
+			t.Errorf("%s: missing %q", rel, needle)
+		}
+	}
+}
+
 func TestAPIReadmeMatchesParentContract(t *testing.T) {
 	const rel = "docs/api/README.md"
 	assertContains(t, rel,

@@ -1721,6 +1721,30 @@ Out of scope for this document to land; constraints for whoever does:
   fetch guards, report errors, shared cache and 15-second expiry, resize,
   re-anchor across refresh, the in-place tick and unchanged tab/edit/action
   state.
+- **Structural card family links shipped.** `ui/src/family.js` holds the pure
+  family vocabulary (`familyWhere`, `familyLabel`, `familyTarget`) with no DOM,
+  markup or module state: positions name the column and optional sub-column,
+  prefix the board only when it differs from the current board, labels prefer
+  the title and fall back to the short id, and `familyTarget` returns
+  `{id, board, switch}` or null so one helper owns the board-switch decision.
+  `ui/src/html.js` exports `familyChipHTML` and `familyFaceHTML`, and
+  `cardHTML` renders the parent chip then the child chips in API order on board
+  and Closed faces with escaped summaries and safe `#card/<id>` hrefs, emitting
+  no family markup when a card has neither relative. `ui/src/drawer.js` exports
+  `familyBlockHTML`, and `#d-family` above `#d-deps` renders the labelled
+  Parent and Children rows (cleared when no card is active); `ui/src/main.js`
+  passes the current board through faces, closed view and panel, returns early
+  for `.family-chip` in the `#board` and `#closed-tab` handlers, and handles
+  chips in the delegated document listener through `openFamilyLink`, which
+  opens same-board relatives directly and for cross-board relatives runs
+  `mayLeave()`, awaits `selectBoard`, verifies `state.boardEpoch === epoch + 1`
+  and `state.board === target.board`, then opens the relative's card tab.
+  `ui/public/style.css` keeps family chips on existing tokens and wraps long
+  rows inside faces and the Family block. Tests: `family.test.ts`,
+  `html.test.ts`, `closed.test.ts`, `drawer.test.ts`, `style.test.ts` and
+  `main.test.ts` cover the model, escaping, face/closed/panel markup, token
+  styling, click precedence, cross-board switch-before-tab, the unsaved-edit
+  guard and a superseded switch.
 - **100% UI coverage holds.** `ui/test/style.test.ts` asserts the token
   palette, the no-raw-colour scan, the canvas header, the self-hosted font
   and the retargeted rails/spacing decisions; `card.test.ts` exercises the
