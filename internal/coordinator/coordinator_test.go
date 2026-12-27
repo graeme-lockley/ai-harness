@@ -302,19 +302,37 @@ type fakeCards struct {
 	// slots is the free agent slots, slotsErr what FreeSlots fails with.
 	slots    int
 	slotsErr error
+	// frozen maps projectID/boardID to the board's freeze flag; frozenErr fails every lookup.
+	frozen      map[string]bool
+	frozenErr   error
+	frozenCalls []string
 	// exhausted are the cards whose Dispatch fails them past their escalation ladder.
 	exhausted map[string]bool
 	// completeCtx is the context the last Complete was given.
 	completeCtx context.Context
 }
 
-func (f *fakeCards) Flow(_ context.Context, projectID, _ string) ([]cards.FlowCard, error) {
+func (f *fakeCards) Flow(_ context.Context, projectID, boardID string) ([]cards.FlowCard, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.flowErr != nil {
 		return nil, f.flowErr
 	}
+	if list, ok := f.flow[projectID+"/"+boardID]; ok {
+		return append([]cards.FlowCard(nil), list...), nil
+	}
 	return append([]cards.FlowCard(nil), f.flow[projectID]...), nil
+}
+
+func (f *fakeCards) Frozen(_ context.Context, projectID, boardID string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	key := projectID + "/" + boardID
+	f.frozenCalls = append(f.frozenCalls, key)
+	if f.frozenErr != nil {
+		return false, f.frozenErr
+	}
+	return f.frozen[key], nil
 }
 
 func (f *fakeCards) verb(verb, id string, move func(*cards.FlowCard)) error {
@@ -1401,5 +1419,210 @@ columns:
 	}
 	if recs := strings.Count(logs.String(), `"msg":"coordinator pass failed"`); recs != 0 {
 		t.Errorf("pass failed: %s", logs.String())
+	}
+}
+
+func TestNextMove_FrozenBoardWithholdsAgentMoves(t *testing.T) {
+	b := parse(t, withAgent)
+	held := func(c cards.FlowCard) cards.FlowCard { c.Bound, c.Slotted = true, true; return c }
+	ready := fc("r", "normal", "build", "ready", 0, 0)
+	doing := held(fc("d", "normal", "build", "doing", 0, 0))
+	for _, tc := range []struct {
+		name string
+		flow []cards.FlowCard
+	}{
+		{"ready agent column", []cards.FlowCard{ready}},
+		{"doing agent step", []cards.FlowCard{doing}},
+	} {
+		got, found := nextMove(b, tc.flow, 1, 1, true, true)
+		if found {
+			t.Errorf("%s: frozen board selected %+v", tc.name, got)
+		}
+	}
+	if got, found := nextMove(b, []cards.FlowCard{ready}, 1, 1, true, false); !found || got != (Move{Start, "r"}) {
+		t.Errorf("active board ready move = %+v %v", got, found)
+	}
+	if got, found := nextMove(b, []cards.FlowCard{doing}, 1, 1, true, false); !found || got != (Move{Dispatch, "d"}) {
+		t.Errorf("active board doing move = %+v %v", got, found)
+	}
+}
+
+const withFreezePhases = `id: build
+version: 1
+entry: intake
+columns:
+  - id: intake
+    wip: unlimited
+    action: { type: human }
+    publish: { type: keep }
+  - id: cmd
+    wip: unlimited
+    action: { type: command, run: make }
+    gates:
+      - { id: shape, type: card, require: { sections: [Scope] } }
+    publish: { type: command, run: ship }
+`
+
+func TestNextMove_FrozenBoardAllowsNonAgentMoves(t *testing.T) {
+	b := parse(t, withFreezePhases)
+	bound := func(c cards.FlowCard) cards.FlowCard { c.Bound = true; return c }
+	cases := []struct {
+		name string
+		flow []cards.FlowCard
+		want Move
+	}{
+		{"start human column", []cards.FlowCard{fc("h", "normal", "intake", "ready", 0, 0)}, Move{Start, "h"}},
+		{"publish keep", []cards.FlowCard{fc("h", "normal", "intake", "done", 0, 0)}, Move{Publish, "h"}},
+		{"pull", []cards.FlowCard{fc("h", "normal", "intake", "published", 0, 0)}, Move{Pull, "h"}},
+		{"start command column", []cards.FlowCard{fc("c", "normal", "cmd", "ready", 0, 0)}, Move{Start, "c"}},
+		{"dispatch command", []cards.FlowCard{bound(fc("c", "normal", "cmd", "doing", 0, 0))}, Move{Dispatch, "c"}},
+		{"check card gate", []cards.FlowCard{bound(fc("c", "normal", "cmd", "doing", 0, 1))}, Move{Check, "c"}},
+		{"finish", []cards.FlowCard{bound(fc("c", "normal", "cmd", "doing", 0, 2))}, Move{Finish, "c"}},
+		{"dispatch command publish", []cards.FlowCard{bound(fc("c", "normal", "cmd", "done", 0, 0))}, Move{Dispatch, "c"}},
+		{"strand", []cards.FlowCard{fc("s", "normal", "gone", "ready", 0, 0)}, Move{Strand, "s"}},
+	}
+	for _, tc := range cases {
+		got, found := nextMove(b, tc.flow, 1, 0, true, true)
+		if !found || got != tc.want {
+			t.Errorf("%s: frozen board got %+v %v, want %+v", tc.name, got, found, tc.want)
+		}
+	}
+}
+
+func TestPass_FrozenBoardWithholdsAgentWork(t *testing.T) {
+	ctx := context.Background()
+	b := parse(t, withFreezePhases+`  - id: build
+    wip: unlimited
+    action: { type: agent, prompt: prompts/implement.md }
+`)
+	f := boardFixture(t, withFreezePhases+`  - id: build
+    wip: unlimited
+    action: { type: agent, prompt: prompts/implement.md }
+`, "p1")
+	f.cards.b = b
+	f.cards.free, f.cards.slots = 1, 1
+	f.cards.frozen = map[string]bool{"p1/build": true}
+	held := agentCard("a")
+	f.cards.flow["p1"] = []cards.FlowCard{
+		held,
+		fc("r", "normal", "build", "ready", 0, 0),
+		fc("c", "normal", "cmd", "ready", 0, 0),
+		fc("h", "normal", "intake", "ready", 0, 0),
+	}
+	wait := f.loop.pass(ctx)
+	t.Logf("DEBUG wait=%v logs=%s flow=%+v free=%d slots=%d frozen=%v direct=%+v", wait, f.logs.String(), f.cards.flow["p1"], f.cards.free, f.cards.slots, f.cards.frozen, func() Move {
+		m, _ := nextMove(b, f.cards.flow["p1"], f.cards.free, f.cards.slots, true, true)
+		return m
+	}())
+	want := []string{"start c", "dispatch c", "start h"}
+	if !reflect.DeepEqual(f.cards.calls, want) {
+		t.Errorf("calls = %v, want %v", f.cards.calls, want)
+	}
+	if len(f.exec.jobs) != 1 || f.exec.jobs[0].Card != "c" {
+		t.Errorf("jobs = %+v, want only command c", f.exec.jobs)
+	}
+	if len(f.records(t, "coordinator pass failed")) != 0 {
+		t.Errorf("frozen agent work failed the pass: %v", f.records(t, "coordinator pass failed"))
+	}
+}
+
+func TestPass_FreezeIsPerBoard(t *testing.T) {
+	ctx := context.Background()
+	b := parse(t, withAgent)
+	fl := boardFixture(t, withAgent, "p1")
+	fl.cards.b = b
+	fl.cards.free, fl.cards.slots = 1, 1
+	fl.cards.frozen = map[string]bool{"p1/frozen": true}
+	fl.cards.flow["p1/frozen"] = []cards.FlowCard{fc("r", "normal", "build", "ready", 0, 0)}
+	fl.cards.flow["p1/active"] = []cards.FlowCard{fc("a", "normal", "build", "ready", 0, 0)}
+	fl.loop.boards = stubBoards{pbs: []project.ProjectBoards{{
+		Project: project.Project{ID: "p1", Name: "acme/p1"},
+		Boards: []board.Loaded{
+			{Ref: board.BoardRef{ID: "frozen"}, Board: b},
+			{Ref: board.BoardRef{ID: "active"}, Board: b},
+		},
+	}}}
+	fl.loop.pass(ctx)
+	if want := []string{"start a", "dispatch a"}; !reflect.DeepEqual(fl.cards.calls, want) {
+		t.Errorf("calls = %v, want %v", fl.cards.calls, want)
+	}
+	if len(fl.exec.jobs) != 1 || fl.exec.jobs[0].Card != "a" {
+		t.Errorf("jobs = %v, want dispatch of a", fl.exec.jobs)
+	}
+	wantFrozen := []string{"p1/frozen", "p1/active", "p1/frozen", "p1/active", "p1/active", "p1/active"}
+	if !reflect.DeepEqual(fl.cards.frozenCalls, wantFrozen) {
+		t.Errorf("frozen calls = %v, want %v", fl.cards.frozenCalls, wantFrozen)
+	}
+}
+
+func TestPass_ErrFrozenEndsBoardTurnQuietly(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name string
+		verb string
+		flow []cards.FlowCard
+	}{
+		{"start", Start, []cards.FlowCard{fc("r", "normal", "build", "ready", 0, 0)}},
+		{"dispatch", Dispatch, []cards.FlowCard{agentCard("a")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := boardFixture(t, withAgent, "p1")
+			f.cards.free, f.cards.slots = 1, 1
+			f.cards.flow["p1"] = tc.flow
+			f.cards.fail[tc.verb] = fmt.Errorf("raced freeze: %w", cards.ErrFrozen)
+			f.loop.pass(ctx)
+			want := []string{strings.ToLower(tc.verb) + " " + tc.flow[0].ID}
+			if !reflect.DeepEqual(f.cards.calls, want) {
+				t.Errorf("calls = %v, want %v", f.cards.calls, want)
+			}
+			if len(f.records(t, "coordinator pass failed")) != 0 {
+				t.Errorf("ErrFrozen logged a pass failure: %v", f.records(t, "coordinator pass failed"))
+			}
+			if len(f.exec.jobs) != 0 || f.cards.flow["p1"][0].Position.SubColumn != tc.flow[0].Position.SubColumn {
+				t.Errorf("refused move changed card or ran job: %+v jobs %v", f.cards.flow["p1"][0], f.exec.jobs)
+			}
+		})
+	}
+}
+
+func TestPass_ErrFrozenRetriesOnWake(t *testing.T) {
+	ctx := context.Background()
+	f := boardFixture(t, withAgent, "p1")
+	f.cards.free, f.cards.slots = 1, 1
+	f.cards.flow["p1"] = []cards.FlowCard{fc("r", "normal", "build", "ready", 0, 0)}
+	f.cards.fail[Start] = fmt.Errorf("raced freeze: %w", cards.ErrFrozen)
+	f.loop.pass(ctx)
+	if want := []string{"start r"}; !reflect.DeepEqual(f.cards.calls, want) {
+		t.Fatalf("calls = %v, want %v", f.cards.calls, want)
+	}
+	f.loop.Wake("p1")
+	f.loop.pass(ctx)
+	if want := []string{"start r", "start r", "dispatch r"}; !reflect.DeepEqual(f.cards.calls, want) {
+		t.Errorf("after wake calls = %v, want %v", f.cards.calls, want)
+	}
+	if len(f.exec.jobs) != 1 || f.exec.jobs[0].Card != "r" {
+		t.Errorf("after wake jobs = %v, want dispatch of r", f.exec.jobs)
+	}
+	if len(f.records(t, "coordinator pass failed")) != 0 {
+		t.Errorf("ErrFrozen logged a pass failure: %v", f.records(t, "coordinator pass failed"))
+	}
+}
+
+func TestPass_FrozenLookupErrorFailsPass(t *testing.T) {
+	ctx := context.Background()
+	f := boardFixture(t, withAgent, "p1")
+	f.cards.free, f.cards.slots = 1, 1
+	f.cards.flow["p1"] = []cards.FlowCard{fc("r", "normal", "build", "ready", 0, 0)}
+	f.cards.frozenErr = errors.New("freeze unavailable")
+	f.loop.pass(ctx)
+	if len(f.cards.calls) != 0 {
+		t.Errorf("freeze lookup failure still moved cards: %v", f.cards.calls)
+	}
+	if want := []string{"p1/build"}; !reflect.DeepEqual(f.cards.frozenCalls, want) {
+		t.Errorf("frozen calls = %v, want %v", f.cards.frozenCalls, want)
+	}
+	recs := f.records(t, "coordinator pass failed")
+	if len(recs) != 1 || recs[0]["err"] != "freeze unavailable" || recs[0]["project"] != "acme/p1" || recs[0]["level"] != "WARN" {
+		t.Errorf("coordinator pass failed = %v", recs)
 	}
 }

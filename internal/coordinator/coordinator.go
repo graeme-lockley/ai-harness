@@ -30,6 +30,7 @@ import (
 // Cards is the card resource as the loop uses it.
 type Cards interface {
 	Flow(ctx context.Context, projectID, boardID string) ([]cards.FlowCard, error)
+	Frozen(ctx context.Context, projectID, boardID string) (bool, error)
 	Start(ctx context.Context, id string) error
 	Finish(ctx context.Context, id string) error
 	Check(ctx context.Context, id string) error
@@ -250,7 +251,7 @@ func (l *Loop) project(ctx context.Context, pb project.ProjectBoards) (int, erro
 			}
 			if err := l.apply(ctx, pb.Project.ID, pb.Project.Name, m); err != nil && !errors.Is(err, cards.ErrLadderExhausted) {
 				if errors.Is(err, cards.ErrColumnFull) || errors.Is(err, cards.ErrWrongPosition) || errors.Is(err, cards.ErrNoWorkspace) ||
-					errors.Is(err, cards.ErrNoSlot) || errors.Is(err, cards.ErrWaiting) {
+					errors.Is(err, cards.ErrNoSlot) || errors.Is(err, cards.ErrWaiting) || errors.Is(err, cards.ErrFrozen) {
 					break
 				}
 				return moved, err
@@ -306,7 +307,11 @@ func (l *Loop) nextBoardMove(ctx context.Context, projectID string, b board.Load
 	if err != nil {
 		return Move{}, false, err
 	}
-	m, ok := nextMove(b.Board, flow, free, slots, l.modelOpen(projectID, l.now()))
+	frozen, err := l.cards.Frozen(ctx, projectID, b.Ref.ID)
+	if err != nil {
+		return Move{}, false, err
+	}
+	m, ok := nextMove(b.Board, flow, free, slots, l.modelOpen(projectID, l.now()), frozen)
 	return m, ok, nil
 }
 
@@ -416,12 +421,13 @@ func waitingAtGate(b board.Board, c cards.FlowCard) (int, string, bool) {
 // card still counts against WIP. Within each phase, cards are taken by priority (high first),
 // then further right, then nearer the top.
 func NextMove(b board.Board, flow []cards.FlowCard, freeWorkspaces, freeSlots int) (Move, bool) {
-	return nextMove(b, flow, freeWorkspaces, freeSlots, true)
+	return nextMove(b, flow, freeWorkspaces, freeSlots, true, false)
 }
 
-// nextMove is NextMove with the project's model gate: when agentReady is false an agent action
-// step is not dispatched, though every other move remains available.
-func nextMove(b board.Board, flow []cards.FlowCard, freeWorkspaces, freeSlots int, agentReady bool) (Move, bool) {
+// nextMove is NextMove with the project's model gate and the board's freeze flag: when
+// agentReady is false an agent action step is not dispatched; when frozen, agent Start and
+// Dispatch are withheld, though every non-agent move remains available.
+func nextMove(b board.Board, flow []cards.FlowCard, freeWorkspaces, freeSlots int, agentReady, frozen bool) (Move, bool) {
 	totals := map[string]int{}
 	index := map[string]int{}
 	for i, c := range b.Columns {
@@ -479,7 +485,7 @@ func nextMove(b board.Board, flow []cards.FlowCard, freeWorkspaces, freeSlots in
 			case board.Command:
 				return verbIf(canRun(c), Dispatch)
 			case board.Agent:
-				return verbIf(canRunAgent(c) && agentReady, Dispatch)
+				return verbIf(canRunAgent(c) && agentReady && !frozen, Dispatch)
 			}
 			return ""
 		}},
@@ -495,7 +501,7 @@ func nextMove(b board.Board, flow []cards.FlowCard, freeWorkspaces, freeSlots in
 			return verbIf(next == board.Closed || ok && target.Open(totals[next]), Pull)
 		}},
 		{cards.Ready, func(_ cards.FlowCard, col board.Column) string {
-			return verbIf(col.Workable() && (!col.NeedsWorkspace() || freeWorkspaces > 0) && (!col.NeedsSlot() || freeSlots > 0), Start)
+			return verbIf(col.Workable() && (!col.NeedsWorkspace() || freeWorkspaces > 0) && (!col.NeedsSlot() || freeSlots > 0 && !frozen), Start)
 		}},
 	}
 	for _, ph := range phases {
