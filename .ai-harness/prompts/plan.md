@@ -80,6 +80,7 @@ Do **not** tick Tasks or Quality — those gates run later.
    `kind` (defect→`fix`, refactor→`refactor`, gap→`feat` or `docs`,
    improvement→`feat`/`perf`/`test`); scope is the main package or area (`gitclient`, `cards`,
    `docs`). A later column opens the PR with it.
+10. **`title`** (frontmatter field) is the card's board title, shown on the board and turned into the branch slug — keep the author's title or write a short non-empty imperative phrase from the Scope, and never blank it.
 
 ## Spec spine
 
@@ -140,7 +141,8 @@ If you cannot plan without implementing, write `{"outcome":"stuck","summary":"�
 
 ## Output
 
-Write `$HARNESS_OUTPUT` as JSON: `{"summary":"one line"}`. `estimate`, `kind`, `pr_title` and
-`depends_on` are frontmatter fields on the card file, not facts — edit them there. Any change
-the planner makes to the author's `depends_on` list is also explained in Approach
-(`Dependencies: …`). Keep `kind` as the card already has it unless it is wrong.
+Write `$HARNESS_OUTPUT` as JSON: `{"summary":"one line"}`. `estimate`, `kind`, `pr_title`, `title`
+and `depends_on` are frontmatter fields on the card file, not facts — edit them there. `title`
+must stay non-empty. Any change the planner makes to the author's `depends_on` list is also
+explained in Approach (`Dependencies: …`). Keep `kind` as the card already has it unless it is
+wrong.

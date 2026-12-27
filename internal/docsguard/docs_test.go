@@ -1144,6 +1144,24 @@ func TestPlanPromptCarriesItsSkillRules(t *testing.T) {
 	}
 }
 
+func TestPlanPromptRequiresTheCardTitle(t *testing.T) {
+	const rule = "**`title`** (frontmatter field) is the card's board title, shown on the board and turned into the branch slug — keep the author's title or write a short non-empty imperative phrase from the Scope, and never blank it."
+	assertContains(t, ".ai-harness/prompts/plan.md", rule)
+	assertContains(t, ".pi/skills/harness-planning/SKILL.md", rule)
+	text := read(t, ".ai-harness/prompts/plan.md")
+	start := strings.Index(text, "## Output")
+	if start < 0 {
+		t.Fatal(".ai-harness/prompts/plan.md: missing ## Output")
+	}
+	output := strings.Join(strings.Fields(text[start:]), " ")
+	if !strings.Contains(output, "`estimate`, `kind`, `pr_title`, `title` and `depends_on` are frontmatter fields on the card file") {
+		t.Errorf(".ai-harness/prompts/plan.md Output must list title as a frontmatter field:\n%s", output)
+	}
+	if !strings.Contains(output, "`title` must stay non-empty") {
+		t.Errorf(".ai-harness/prompts/plan.md Output must say title stays non-empty:\n%s", output)
+	}
+}
+
 func TestPlanPromptNamesTestsInApproach(t *testing.T) {
 	assertContains(t, ".ai-harness/prompts/plan.md",
 		"For every Acceptance bullet, name the exact `Test…` or `test(…)` that locks it, never \"add tests\" or a manual check.",

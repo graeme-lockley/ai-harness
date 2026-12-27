@@ -46,6 +46,7 @@ flowchart TD
 Set `estimate` (`s`/`m`/`l`), keep `kind` (`defect`/`refactor`/`gap`/`improvement`) accurate,
 write `pr_title`: a Conventional Commits title ≤80 chars, type from `kind`
 (`fix`/`refactor`/`feat`/`docs`/…), scope the main package. The `pr` column opens the PR with it.
+**`title`** (frontmatter field) is the card's board title, shown on the board and turned into the branch slug — keep the author's title or write a short non-empty imperative phrase from the Scope, and never blank it.
 
 ## Named tests
 
