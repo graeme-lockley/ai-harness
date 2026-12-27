@@ -1176,6 +1176,51 @@ func TestIdeationBoardIsServedAndWorkable(t *testing.T) {
 	assertContains(t, ".pi/skills/ideation/SKILL.md", "Do not add a skill directory per column.")
 }
 
+func TestIdeationDocsDescribeDeliveringAndParentRelation(t *testing.T) {
+	assertContains(t, "docs/conceptual-design.md",
+		"capture ─► shape ─► refine ─► delivering ─► closed",
+		"`children-closed` gate sees every child `closed`",
+		"The `delivering` gate requires `children_closed: true`",
+		"an idea then waits in `delivering` until its `children-closed` gate passes",
+		"emits cards with parent_id",
+	)
+	assertAbsent(t, "docs/conceptual-design.md", "facts.emitted")
+	assertContains(t, "docs/technical-design.md",
+		"a `card` gate lacks `require` with at least one field, section, checklist, `closed`, `resolved` or `children_closed` requirement",
+		"the optional `children_closed` boolean (absent when false)",
+		"a `children_closed` gate holds a card while any child of it",
+		"logs `INFO card waiting`",
+		"`waiting` as the open child count and `reason` `\"children open\"`",
+		"A `delivering` idea waits at its `children-closed` `card` gate",
+	)
+	assertContains(t, "docs/codebase-map.md",
+		"`Require.ChildrenClosed`",
+		"`Step.WaitsOnChildren`",
+		"`FlowCard.ChildrenOpen`",
+		"`waitingAtGate`",
+		"serves `children_closed` on `ColumnDefinitionRequire` only when true",
+		"no content `parent:` or `Builds on:` line",
+	)
+	assertContains(t, ".ai-harness/README.md",
+		"capture → shape → release → refine → delivering → closed",
+		"links each child through the card parent relation",
+		"`children-closed` gate",
+	)
+	assertContains(t, ".ai-harness/prompts/refine.md",
+		"top-level card parent relation",
+		"waits in `delivering` until every emitted child is closed",
+		"`parent:` header",
+		"`Builds on:` line",
+	)
+	assertContains(t, ".pi/skills/ideation/SKILL.md",
+		"`refine` → `delivering` → `closed`",
+		"`children-closed` `card` gate requiring `children_closed: true`",
+		"top-level `parent`",
+		"no `facts.emitted`",
+		"relation endpoint across every column",
+	)
+}
+
 func TestStoryTemplateSeparatesBuildsOnFromDependsOn(t *testing.T) {
 	const rel = ".ai-harness/templates/story.md"
 	assertContains(t, rel,
@@ -2144,7 +2189,7 @@ func TestADR0012DocumentsStructuralCardFamily(t *testing.T) {
 		"nullable self-referencing `parent_id` foreign key",
 		"Children are derived by query over `parent_id`; there is no `facts.emitted` key",
 		"`delivering` is a declared ideation column.",
-		"`card` gate `children-close` that waits until every child of the idea is `closed`",
+		"`card` gate `children-closed` that waits until every child of the idea is `closed`",
 		"the three reserved holding columns (`draft`, `closed`, `stranded`) stay exactly as they are",
 		"No close-on-emit.",
 		"read-only `harness card show --json` while still forbidding mutating commands",
@@ -2167,10 +2212,10 @@ func TestConceptualDescribesDeliveringAndParentFamily(t *testing.T) {
 		"capture ─► shape ─► refine ─► delivering ─► closed",
 		"emits cards with parent_id",
 		"does not close on emit",
-		"declared `delivering` column until its `children-close` gate sees every child `closed`",
+		"declared `delivering` column until its `children-closed` gate sees every child `closed`",
 		"the structural family is stored as a nullable `cards.parent_id` self-reference",
 		"a card's children are derived by query",
-		"`delivering` (a normal declared column after `refine`, unlimited WIP and keep publish, with a `children-close` `card` gate that waits until every child is `closed`)",
+		"`delivering` (a normal declared column after `refine`, unlimited WIP and keep publish, with a `children-closed` `card` gate that waits until every child is `closed`)",
 		"one store write creates the children together with `cards.parent_id` naming the emitting card; the parent stays in its column and is not closed on emit",
 		"Board agents may use the read-only `harness card show --json` to follow the Parent pointer",
 	} {
@@ -2195,7 +2240,7 @@ func TestArchitectureOwnsCardFamily(t *testing.T) {
 		"The store owns it as the nullable `cards.parent_id` self-reference",
 		"a card's children are derived by query over that column rather than from `facts.emitted`",
 		"never closes the parent on emit",
-		"an idea closes only through the `delivering` column's `children-close` gate once every child is `closed`",
+		"an idea closes only through the `delivering` column's `children-closed` gate once every child is `closed`",
 		"UI follows the relation by card id, switching board before opening a linked card tab",
 	} {
 		if !strings.Contains(text, needle) {
@@ -2217,7 +2262,7 @@ func TestTechnicalDesignDocumentsCardFamilyAndReadOnlyShow(t *testing.T) {
 		"it does not bump `revision`, writes no `card_events` row and does not wake the coordinator",
 		"`parent_not_found`, 404",
 		"`parent_cycle`, 409",
-		"A `delivering` idea waits at its `children-close` `card` gate until every card whose `cards.parent_id` names it is `closed`",
+		"A `delivering` idea waits at its `children-closed` `card` gate until every card whose `cards.parent_id` names it is `closed`",
 		"the coordinator closes the idea only through that gate and never closes a parent on emit",
 		"**Parent** (for any card with a parent, in every agent column: one read-only line naming the parent card's title, id, board and position, either `column` or `column/sub-column`, and ending with `harness card show <id> --json`; no parent body or Solution)",
 		"mutating `harness` CLI commands are forbidden, while read-only `harness card show <card> [--json]` is allowed to follow the Parent pointer or a dependency",

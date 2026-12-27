@@ -179,7 +179,7 @@ invariant 16); the API does not. Apply-once / hold / replay rules stay Conceptua
 `cards.parent_id` self-reference; a card's children are derived by query over that column rather
 than from `facts.emitted`, a child-id list or client state. The coordinator links emitted
 children to their parent in the same write that creates them and never closes the parent on
-emit; an idea closes only through the `delivering` column's `children-close` gate once every
+emit; an idea closes only through the `delivering` column's `children-closed` gate once every
 child is `closed`. The API exposes the parent pointer and derived children, and the UI follows
 the relation by card id, switching board before opening a linked card tab.
 

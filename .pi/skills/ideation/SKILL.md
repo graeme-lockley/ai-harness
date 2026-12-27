@@ -12,9 +12,9 @@ One skill covers the ideation board. Column prompts are the contract for board a
 
 ## Columns
 
-`draft` → `capture` → `shape` → `release` → `refine` → `closed`.
+`draft` → `capture` → `shape` → `release` → `refine` → `delivering` → `closed`.
 
-`capture` and `release` are human. `shape` answers the questions. `refine` writes the exact child set, a human accepts it, and publish creates those children on the `build` board at `plan`.
+`capture` and `release` are human. `shape` answers the questions. `refine` writes the exact child set, a human accepts it, and publish creates those children on the `build` board at `plan` linked to the idea through the top-level `parent` relation. `delivering` is a normal declared ideation column after `refine`: no action, unlimited WIP and keep publish, with a `children-closed` `card` gate requiring `children_closed: true`. The idea waits in `delivering` until every emitted child is `closed`, then closes.
 
 ## Card
 
@@ -29,7 +29,7 @@ Chat stays the ideation conversation. The idea card is the record. Session agent
 
 ## Emit
 
-The `refine` command publish runs `.ai-harness/gates/emit-children.sh`, which creates each child through the card API with the top-level `parent` field, submits it to `build` `plan`, and writes only a summary. A retry reuses a child that already has this parent and title.
+The server has no native emit publish yet. `refine` publish runs `.ai-harness/gates/emit-children.sh`, which creates each child through the card API with the top-level `parent` member set to the idea, submits the child to `build` `plan`, and records no `facts.emitted` on the parent. Child content carries no `parent:` field and no `Builds on:` line. A retry discovers existing children through the relation endpoint across every column, including `draft` and the holding columns, and reuses a child with this parent and title; a closed child is left untouched and not submitted again.
 
 ## Parent link
 

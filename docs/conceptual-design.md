@@ -30,7 +30,7 @@ flow 1 — ideation / refinement                  flow 2 — delivery
 
 A card that emits creates its children in the target board's `ready` with `cards.parent_id`
 pointing at it, and does not close on emit. On the ideation board the idea waits in the declared
-`delivering` column until its `children-close` gate sees every child `closed`; only then does
+`delivering` column until its `children-closed` gate sees every child `closed`; only then does
 the coordinator close the idea. The content stays in the store and the family relation is store
 state, not a fact.
 
@@ -505,7 +505,7 @@ These are the load-bearing rules. Everything else is negotiable.
     parent relation in that write. If every target has room, one store write creates the children
     in the target `ready` with `cards.parent_id` set to the emitting card; the emit never closes
     the parent. The parent content stays in the store. A `delivering` idea later closes only when
-    its `children-close` gate sees every child `closed`. If a target lacks room and the emit still
+    its `children-closed` gate sees every child `closed`. If a target lacks room and the emit still
     fits in its `wip`, the validated emit is held and the action is not run again. If the emit is
     larger than a target's `wip`, it can never land, and the card is marked `failed`.
 17. **A failed card holds the line.** It keeps its sub-column, its WIP, and its workspace and
@@ -558,7 +558,7 @@ These are the load-bearing rules. Everything else is negotiable.
 | **Fact** | `key → value` evidence recorded on the card. Written only by the coordinator. |
 | **Parent** | The card that emitted this card, stored as nullable `cards.parent_id`, set or cleared only through `PUT /cards/{ref}/parent`, protected from ordinary content edits (a supplied content `parent` is discarded with a note) and shown as a one-line pointer to board agents. |
 | **Child** | A card whose `cards.parent_id` names another card; a card's children are derived by query, never stored as a fact list. |
-| **Delivering** | The declared ideation column after `refine` that holds an idea until its `children-close` `card` gate sees every child `closed`. It is a normal flow column, not a holding column. |
+| **Delivering** | The declared ideation column after `refine` that holds an idea until its `children-closed` `card` gate sees every child `closed`. It is a normal flow column, not a holding column. |
 | **Rank** | Derived from position, never stored: further right first, then nearer the top of its sub-column. |
 | **Column** | A position on a board: one action, zero or more gates, an optional publish, a `next`. |
 | **next** | Exclusive successor list. Default: the next column in the board's declared order; after the last, `closed`. May name a preceding column (rework). |
@@ -572,7 +572,7 @@ These are the load-bearing rules. Everything else is negotiable.
 | **Session workspace** | Persistent full clone for that session. Not a pooled card workspace. |
 | **Session seat** | Dedicated capacity for the session agent; not counted against N. |
 | **Action** | The work performed at a column: `human`, `agent`, or `command`. |
-| **Publish** | Runs after the gates. Default `keep`. May be `command`, `agent`, `human`, or `land`, and may emit children linked by `cards.parent_id`. `land` integrates the card's commits onto `main` in the card workspace for a `branch` project. An emit does not close the parent; a `delivering` idea closes only when its `children-close` gate passes. |
+| **Publish** | Runs after the gates. Default `keep`. May be `command`, `agent`, `human`, or `land`, and may emit children linked by `cards.parent_id`. `land` integrates the card's commits onto `main` in the card workspace for a `branch` project. An emit does not close the parent; a `delivering` idea closes only when its `children-closed` gate passes. |
 | **Integration** | Project choice: `branch` (coordinator `land`) or `main` (the agent may push `main`). |
 | **Gate** | An executable acceptance criterion: `card`, `command`, `human`, or `llm`. |
 | **Attempt** | One action run for a card in a column. Counted per column, reset on pull. A run the model gateway could not serve (`unavailable`: transport failure, HTTP 402/429/502/503/504/529, or provider billing/quota refusal) is not an attempt: the card stays in place with its workspace and agent slot, and the coordinator retries it after the per-project model backoff. |
@@ -752,7 +752,7 @@ Rules:
   the store. When integration is `main`, the agent may push `main` and the column does not use
   `land`. An emit writes the children into the target's `ready` with `cards.parent_id` pointing at
   the emitting card and does not close the parent. A `delivering` idea leaves only through its
-  `children-close` gate once every child is `closed`.
+  `children-closed` gate once every child is `closed`.
 - Boards carry no ordering of their own. Which board is served first is a project decision —
   see **Project config**.
 - Preparing a branch and landing it are different, and only a `branch` project lands through the
@@ -806,7 +806,7 @@ action followed by an `llm` gate still needs an agent, and will not start withou
 The ideation board is the same shape: `capture` (human + `card` gate), `shape`, `release`,
 `refine` (agent whose publish action emits children linked by `cards.parent_id` onto the target
 board), and `delivering` (a normal declared column after `refine`, unlimited WIP and keep
-publish, with a `children-close` `card` gate that waits until every child is `closed`).
+publish, with a `children-closed` `card` gate that waits until every child is `closed`). The `delivering` gate requires `children_closed: true`, and the idea moves through `delivering` to close only once that gate passes.
 
 ## Project config
 
@@ -1183,7 +1183,7 @@ All four count toward `wip`. Six transitions:
 | `published(here) → ready(selected next)` | The first matching `next` must be open (`closed` always is). The pull. No agent. |
 | `ready → doing` | A free agent when the column runs one; allocation is fused with this move. A column made of human and command steps needs no agent: it starts the card at once, binding a free workspace of the project when it runs a command. `doing` then works through the steps in order — the action, then each gate — running each command and waiting on `harness answer` for each human step. A failed step (`--fail`, or a command that exits non-zero) counts an attempt and goes back to the action. |
 | `doing → done` | Every gate passes. Content has been harvested at the end of the action and again at the end of the gates. |
-| `done → published` | The publish action succeeds. Free when `publish` is `keep` (typical after a `main` push). `land` integrates onto `main` in the card workspace on a `branch` project, then the coordinator pulls `repos/<project>/`; the card is `published` in the store (or `closed` if its board became invalid or lost the column after `main` moved). An emit creates its children in the target's `ready` with `cards.parent_id` set, in one store write, once every target has room; it never closes the parent. |
+| `done → published` | The publish action succeeds. Free when `publish` is `keep` (typical after a `main` push). `land` integrates onto `main` in the card workspace on a `branch` project, then the coordinator pulls `repos/<project>/`; the card is `published` in the store (or `closed` if its board became invalid or lost the column after `main` moved). An emit creates its children in the target's `ready` with `cards.parent_id` set, in one store write, once every target has room; it never closes the parent, and an idea then waits in `delivering` until its `children-closed` gate passes. |
 
 Default `next` after the last declared column is `closed`, which is always open, so the board can
 always drain. There is no separate last-column transition.

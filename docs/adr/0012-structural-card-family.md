@@ -30,12 +30,12 @@ not a fourth reserved holding column.
   a read-only parent pointer; linking or clearing the parent goes through the dedicated parent
   operation rather than an edit.
 - **`delivering` is a declared ideation column.** It sits after `refine` on the ideation board
-  with unlimited WIP, keep publish and a `card` gate `children-close` that waits until every
+  with unlimited WIP, keep publish and a `card` gate `children-closed` that waits until every
   child of the idea is `closed`. It is an ordinary declared column, so the three reserved holding
   columns (`draft`, `closed`, `stranded`) stay exactly as they are.
 - **No close-on-emit.** Refine emits the children with their `parent_id` set, and the parent
   stays in the flow; it moves into `delivering` and the coordinator closes it only when the
-  `children-close` gate passes. There is no emit-time move of the parent to `closed`.
+  `children-closed` gate passes. There is no emit-time move of the parent to `closed`.
 - **The family is visible and navigable.** The UI shows a clickable parent chip on the child, the
   idea's clickable child chips with their position, a Family block in the card panel, and switches
   board before opening a linked card tab. Every agent column's appendix carries a one-line Parent
@@ -67,7 +67,7 @@ not a fourth reserved holding column.
 - The store owns the family: parent and child links survive restarts, board reloads and card
   moves, and `facts.emitted` is removed from the spec and the store contract.
 - An idea stays in `delivering` until all of its children are `closed`; a failed, stranded or
-  open child keeps the idea waiting, and the `children-close` gate surfaces which children are
+  open child keeps the idea waiting, and the `children-closed` gate surfaces which children are
   still open.
 - The UI and API expose `parent` and derived `children`; clients navigate between family members
   by card id, switching board first when the linked card lives on another board.
