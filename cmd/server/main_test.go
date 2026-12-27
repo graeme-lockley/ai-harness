@@ -27,6 +27,7 @@ import (
 	"github.com/graeme-lockley/ai-harness/internal/logging"
 	"github.com/graeme-lockley/ai-harness/internal/onboarding"
 	"github.com/graeme-lockley/ai-harness/internal/requirements"
+	"github.com/graeme-lockley/ai-harness/internal/skills"
 	"github.com/graeme-lockley/ai-harness/internal/store"
 	"github.com/graeme-lockley/ai-harness/internal/syshome"
 	"github.com/graeme-lockley/ai-harness/internal/systemrestart"
@@ -82,6 +83,7 @@ func testDeps(remotes map[string]string) (deps, chan string) {
 		},
 		newOnboarding: func(cfg onboarding.Config) httpserver.Onboarder { return onboarding.New(cfg) },
 		runUpdater:    func(string) int { return 1 },
+		syncSkills:    skills.Reconcile,
 	}
 	return d, addrs
 }
@@ -790,6 +792,58 @@ func TestRun_ShutdownFailureWarns(t *testing.T) {
 	}
 }
 
+func TestRun_ReconcilesSkillsOnStart(t *testing.T) {
+	home := t.TempDir()
+	skillsDir := filepath.Join(home, "skills")
+	if err := os.MkdirAll(skillsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	unmanagedPath := filepath.Join(skillsDir, "operator.txt")
+	if err := os.WriteFile(unmanagedPath, []byte("keep me"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	d, addrs := testDeps(map[string]string{})
+	r := start(t, []string{"-home", home, "-log-format", "json"}, d, addrs)
+	r.stop(t)
+
+	recs := jsonRecords(t, r.stderr.String())
+	synced := byMsg(recs, "skills synced")
+	if len(synced) != 1 || synced[0]["level"] != "INFO" || synced[0]["dir"] != skillsDir ||
+		synced[0]["installed"] != float64(6) || synced[0]["updated"] != float64(0) ||
+		synced[0]["unchanged"] != float64(0) || synced[0]["removed"] != float64(0) ||
+		synced[0]["unmanaged"] != float64(1) {
+		t.Errorf("skills synced = %v", synced)
+	}
+	warns := byMsg(recs, "skills unmanaged file")
+	if len(warns) != 1 || warns[0]["level"] != "WARN" || warns[0]["path"] != unmanagedPath {
+		t.Errorf("unmanaged warning = %v", warns)
+	}
+	if data, err := os.ReadFile(unmanagedPath); err != nil || string(data) != "keep me" {
+		t.Errorf("unmanaged file = %q, %v", data, err)
+	}
+	manifestPath := filepath.Join(skillsDir, "manifest.json")
+	data, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatalf("manifest: %v", err)
+	}
+	var m struct {
+		Version int      `json:"version"`
+		Files   []string `json:"files"`
+	}
+	if err := json.Unmarshal(data, &m); err != nil {
+		t.Fatalf("manifest JSON: %v", err)
+	}
+	if m.Version != 1 || len(m.Files) != 6 {
+		t.Errorf("manifest = %+v", m)
+	}
+	for _, name := range skills.Names() {
+		path := filepath.Join(skillsDir, name, "SKILL.md")
+		if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+			t.Errorf("shipped skill %s: %v, %v", path, info, err)
+		}
+	}
+}
+
 func TestRun_StoreUnavailableStillServesHealth(t *testing.T) {
 	d, addrs := testDeps(nil)
 	d.openStore = func(context.Context, string) (*store.Store, error) { return nil, errors.New("disk on fire") }
@@ -849,6 +903,11 @@ func TestRun_Errors(t *testing.T) {
 			return dd
 		}, 1, "no home"},
 		{"layout fails", []string{"-home", filepath.Join(fileIn(t), "sub")}, nil, 1, "create"},
+		{"skills sync fails", []string{"-home", t.TempDir()}, func() deps {
+			dd := d
+			dd.syncSkills = func(context.Context, string, *slog.Logger) error { return errors.New("disk full") }
+			return dd
+		}, 1, `level=ERROR msg="skills sync failed"`},
 		{"bad server config", []string{"-home", homeWith(t, "server.yaml", "agents: -1\n")}, nil, 1, `level=ERROR msg="server config invalid"`},
 		{"bad repos", []string{"-home", t.TempDir(), "-repos", "git@github.com:acme/tools.git"}, nil, 1, `level=ERROR msg="repos failed"`},
 		{"requeue fails", []string{"-home", t.TempDir()}, func() deps {
@@ -981,7 +1040,7 @@ func TestSplitRepos(t *testing.T) {
 func TestDefaultDeps(t *testing.T) {
 	d := defaultDeps()
 	if d.listen == nil || d.getenv == nil || d.resolveHome == nil || d.openStore == nil || d.openLog == nil ||
-		d.probePi == nil || d.shutdown == nil || d.remoteFor != nil || d.newOnboarding == nil {
+		d.probePi == nil || d.shutdown == nil || d.remoteFor != nil || d.newOnboarding == nil || d.syncSkills == nil {
 		t.Fatalf("deps = %+v", d)
 	}
 	log := logging.Discard()

@@ -35,6 +35,7 @@ import (
 	"github.com/graeme-lockley/ai-harness/internal/session"
 	"github.com/graeme-lockley/ai-harness/internal/sessionfiles"
 	"github.com/graeme-lockley/ai-harness/internal/sessionws"
+	"github.com/graeme-lockley/ai-harness/internal/skills"
 	"github.com/graeme-lockley/ai-harness/internal/store"
 	"github.com/graeme-lockley/ai-harness/internal/syshome"
 	"github.com/graeme-lockley/ai-harness/internal/systemrestart"
@@ -68,6 +69,7 @@ type deps struct {
 	newRestart    func(systemrestart.Config, *slog.Logger) httpserver.SystemRestart
 	newOnboarding func(onboarding.Config) httpserver.Onboarder
 	runUpdater    func(string) int
+	syncSkills    func(context.Context, string, *slog.Logger) error
 }
 
 func defaultDeps() deps {
@@ -87,6 +89,7 @@ func defaultDeps() deps {
 		},
 		newOnboarding: func(cfg onboarding.Config) httpserver.Onboarder { return onboarding.New(cfg) },
 		runUpdater:    updaterMode,
+		syncSkills:    skills.Reconcile,
 	}
 }
 
@@ -167,6 +170,11 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 	}
 	defer logFile.Close()
 	log, _ := logging.New(io.MultiWriter(stderr, logFile), *logLevel, *logFormat)
+
+	if err := d.syncSkills(ctx, layout.SkillsDir(), log); err != nil {
+		log.ErrorContext(ctx, "skills sync failed", "dir", layout.SkillsDir(), "err", err)
+		return 1
+	}
 
 	cfgPath := filepath.Join(layout.Root, serverconfig.FileName)
 	cfg, err := serverconfig.Load(cfgPath)
