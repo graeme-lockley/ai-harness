@@ -48,7 +48,7 @@ func newSessionStreamEnv(t *testing.T, snap session.Snapshot, updates chan sessi
 		e.hub.Close()
 		ts.Close()
 	})
-	e.url = "ws" + strings.TrimPrefix(ts.URL, "http") + "/ws/session?project=acme/tools"
+	e.url = "ws" + strings.TrimPrefix(ts.URL, "http") + "/ws/session?project=acme/tools&board=build"
 	return e
 }
 
@@ -241,18 +241,19 @@ func TestSessionStream_Rejected(t *testing.T) {
 			srv := httpserver.New(runtime.New("", 1, "", ""), nil, nil, nil, loggingDiscard())
 			srv.SetSessions(&stubSessions{})
 			return srv
-		}, "/ws/session?project=acme/tools", "503 store_unavailable"},
-		{"no sessions", func() *httpserver.Server { return withSessions(nil) }, "/ws/session?project=acme/tools", "503 store_unavailable"},
-		{"no project", func() *httpserver.Server { return withSessions(&stubSessions{}) }, "/ws/session", "400 invalid_request"},
+		}, "/ws/session?project=acme/tools&board=build", "503 store_unavailable"},
+		{"no sessions", func() *httpserver.Server { return withSessions(nil) }, "/ws/session?project=acme/tools&board=build", "503 store_unavailable"},
+		{"no project", func() *httpserver.Server { return withSessions(&stubSessions{}) }, "/ws/session?board=build", "400 invalid_request"},
+		{"no board", func() *httpserver.Server { return withSessions(&stubSessions{}) }, "/ws/session?project=acme/tools", "400 invalid_request"},
 		{"unknown project", func() *httpserver.Server {
 			return withSessions(&stubSessions{watchErr: fmt.Errorf("%w: acme/web", session.ErrUnknownProject)})
-		}, "/ws/session?project=acme/web", "404 unknown_project"},
+		}, "/ws/session?project=acme/web&board=build", "404 unknown_project"},
 		{"project removed", func() *httpserver.Server {
 			return withSessions(&stubSessions{watchErr: fmt.Errorf("%w: acme/tools", session.ErrProjectRemoved)})
-		}, "/ws/session?project=acme/tools", "409 project_removed"},
+		}, "/ws/session?project=acme/tools&board=build", "409 project_removed"},
 		{"watch fails", func() *httpserver.Server {
 			return withSessions(&stubSessions{watchErr: errors.New("disk gone")})
-		}, "/ws/session?project=acme/tools", "500 internal"},
+		}, "/ws/session?project=acme/tools&board=build", "500 internal"},
 	}
 	for _, tc := range cases {
 		rec := get(t, tc.srv(), tc.path)
@@ -267,7 +268,7 @@ func TestSessionStream_Rejected(t *testing.T) {
 		var unwatched atomic.Bool
 		sessions := &stubSessions{watchUnwatch: func() { unwatched.Store(true) }}
 		srv := withSessions(sessions)
-		rec := get(t, srv, "/ws/session?project=acme/tools")
+		rec := get(t, srv, "/ws/session?project=acme/tools&board=build")
 		if unwatched.Load() == false {
 			t.Errorf("status = %d, unwatch not called", rec.Code)
 		}

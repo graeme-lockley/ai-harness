@@ -24,6 +24,7 @@ type stubSessions struct {
 	err       error
 
 	gotProject string
+	gotBoard   string
 	gotReq     session.MessageRequest
 	gotBranch  string
 	gotModel   string
@@ -35,54 +36,62 @@ type stubSessions struct {
 	watchErr     error
 }
 
-func (s *stubSessions) Status(_ context.Context, project string) (api.ProjectSessionStatus, error) {
+func (s *stubSessions) Status(_ context.Context, project, board string) (api.ProjectSessionStatus, error) {
 	s.calls = append(s.calls, "status")
 	s.gotProject = project
+	s.gotBoard = board
 	return s.status, s.statusErr
 }
 
-func (s *stubSessions) Send(_ context.Context, project string, req session.MessageRequest) error {
+func (s *stubSessions) Send(_ context.Context, project, board string, req session.MessageRequest) error {
 	s.calls = append(s.calls, "send")
 	s.gotProject = project
+	s.gotBoard = board
 	s.gotReq = req
 	return s.err
 }
 
-func (s *stubSessions) Abort(_ context.Context, project string) error {
+func (s *stubSessions) Abort(_ context.Context, project, board string) error {
 	s.calls = append(s.calls, "abort")
 	s.gotProject = project
+	s.gotBoard = board
 	return s.err
 }
 
-func (s *stubSessions) New(_ context.Context, project string) error {
+func (s *stubSessions) New(_ context.Context, project, board string) error {
 	s.calls = append(s.calls, "new")
 	s.gotProject = project
+	s.gotBoard = board
 	return s.err
 }
 
-func (s *stubSessions) Reset(_ context.Context, project, branch string) error {
+func (s *stubSessions) Reset(_ context.Context, project, board, branch string) error {
 	s.calls = append(s.calls, "reset")
 	s.gotProject = project
+	s.gotBoard = board
 	s.gotBranch = branch
 	return s.err
 }
 
-func (s *stubSessions) SetModel(_ context.Context, project, model string) (api.ProjectSessionStatus, error) {
+func (s *stubSessions) SetModel(_ context.Context, project, board, model string) (api.ProjectSessionStatus, error) {
 	s.calls = append(s.calls, "model")
 	s.gotProject = project
+	s.gotBoard = board
 	s.gotModel = model
 	return s.modelSt, s.modelErr
 }
 
-func (s *stubSessions) Compact(_ context.Context, project string) error {
+func (s *stubSessions) Compact(_ context.Context, project, board string) error {
 	s.calls = append(s.calls, "compact")
 	s.gotProject = project
+	s.gotBoard = board
 	return s.err
 }
 
-func (s *stubSessions) Watch(_ context.Context, project string) (session.Snapshot, <-chan session.Update, func(), error) {
+func (s *stubSessions) Watch(_ context.Context, project, board string) (session.Snapshot, <-chan session.Update, func(), error) {
 	s.calls = append(s.calls, "watch")
 	s.gotProject = project
+	s.gotBoard = board
 	if s.watchErr != nil {
 		return session.Snapshot{}, nil, nil, s.watchErr
 	}
@@ -126,13 +135,13 @@ func sessionErrorCode(t *testing.T, rec *httptest.ResponseRecorder) string {
 func TestSessionRoutes(t *testing.T) {
 	type route struct{ method, path, body string }
 	routes := []route{
-		{http.MethodGet, "/session?project=acme/tools", ""},
-		{http.MethodPost, "/session/messages?project=acme/tools", `{"text":"hi"}`},
-		{http.MethodPost, "/session/abort?project=acme/tools", ""},
-		{http.MethodPost, "/session/new?project=acme/tools", ""},
-		{http.MethodPost, "/session/reset?project=acme/tools", ""},
-		{http.MethodPut, "/session/model?project=acme/tools", `{"model":"fast"}`},
-		{http.MethodPost, "/session/compact?project=acme/tools", ""},
+		{http.MethodGet, "/session?project=acme/tools&board=build", ""},
+		{http.MethodPost, "/session/messages?project=acme/tools&board=build", `{"text":"hi"}`},
+		{http.MethodPost, "/session/abort?project=acme/tools&board=build", ""},
+		{http.MethodPost, "/session/new?project=acme/tools&board=build", ""},
+		{http.MethodPost, "/session/reset?project=acme/tools&board=build", ""},
+		{http.MethodPut, "/session/model?project=acme/tools&board=build", `{"model":"fast"}`},
+		{http.MethodPost, "/session/compact?project=acme/tools&board=build", ""},
 	}
 	t.Run("store unavailable", func(t *testing.T) {
 		for _, rt := range routes {
@@ -154,14 +163,27 @@ func TestSessionRoutes(t *testing.T) {
 			}
 		}
 	})
+	t.Run("missing board", func(t *testing.T) {
+		for _, rt := range routes {
+			sessions := &stubSessions{}
+			path := strings.Split(rt.path, "?")[0] + "?project=acme/tools"
+			rec := doSession(t, sessionResourceServer(sessions), rt.method, path, rt.body)
+			if rec.Code != http.StatusBadRequest || sessionErrorCode(t, rec) != "invalid_request" {
+				t.Errorf("%s %s = %d %s", rt.method, path, rec.Code, rec.Body.String())
+			}
+			if len(sessions.calls) != 0 {
+				t.Errorf("%s %s called service: %v", rt.method, path, sessions.calls)
+			}
+		}
+	})
 	t.Run("request validation", func(t *testing.T) {
 		cases := []route{
-			{http.MethodPost, "/session/messages?project=acme/tools", `{`},
-			{http.MethodPost, "/session/messages?project=acme/tools", `{"text":"hi","mode":"queue"}`},
-			{http.MethodPost, "/session/messages?project=acme/tools", `{"text":"hi","context":{}}`},
-			{http.MethodPost, "/session/reset?project=acme/tools", `{`},
-			{http.MethodPut, "/session/model?project=acme/tools", `{`},
-			{http.MethodPut, "/session/model?project=acme/tools", `{"model":"  "}`},
+			{http.MethodPost, "/session/messages?project=acme/tools&board=build", `{`},
+			{http.MethodPost, "/session/messages?project=acme/tools&board=build", `{"text":"hi","mode":"queue"}`},
+			{http.MethodPost, "/session/messages?project=acme/tools&board=build", `{"text":"hi","context":{}}`},
+			{http.MethodPost, "/session/reset?project=acme/tools&board=build", `{`},
+			{http.MethodPut, "/session/model?project=acme/tools&board=build", `{`},
+			{http.MethodPut, "/session/model?project=acme/tools&board=build", `{"model":"  "}`},
 		}
 		for _, rt := range cases {
 			sessions := &stubSessions{}
@@ -182,7 +204,7 @@ func TestSessionRoutes(t *testing.T) {
 		}
 		srv := sessionResourceServer(sessions)
 
-		rec := doSession(t, srv, http.MethodGet, "/session?project=acme/tools", "")
+		rec := doSession(t, srv, http.MethodGet, "/session?project=acme/tools&board=build", "")
 		if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/json" {
 			t.Fatalf("GET session = %d %s", rec.Code, rec.Body.String())
 		}
@@ -190,11 +212,11 @@ func TestSessionRoutes(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 			t.Fatal(err)
 		}
-		if got.Project != "acme/tools" || !got.Live || got.Model != "fast" || sessions.gotProject != "acme/tools" {
-			t.Errorf("GET session = %+v, project lookup %q", got, sessions.gotProject)
+		if got.Project != "acme/tools" || !got.Live || got.Model != "fast" || sessions.gotProject != "acme/tools" || sessions.gotBoard != "build" {
+			t.Errorf("GET session = %+v, lookup %q/%q", got, sessions.gotProject, sessions.gotBoard)
 		}
 
-		rec = doSession(t, srv, http.MethodPost, "/session/messages?project=acme/tools",
+		rec = doSession(t, srv, http.MethodPost, "/session/messages?project=acme/tools&board=build",
 			`{"text":"hi","mode":"steer","context":{"card":"944b0556","file":"main.go"}}`)
 		if rec.Code != http.StatusAccepted {
 			t.Fatalf("POST messages = %d %s", rec.Code, rec.Body.String())
@@ -205,23 +227,23 @@ func TestSessionRoutes(t *testing.T) {
 		}
 
 		for _, rt := range []route{
-			{http.MethodPost, "/session/abort?project=acme/tools", ""},
-			{http.MethodPost, "/session/new?project=acme/tools", ""},
-			{http.MethodPost, "/session/compact?project=acme/tools", ""},
+			{http.MethodPost, "/session/abort?project=acme/tools&board=build", ""},
+			{http.MethodPost, "/session/new?project=acme/tools&board=build", ""},
+			{http.MethodPost, "/session/compact?project=acme/tools&board=build", ""},
 		} {
 			if rec := doSession(t, srv, rt.method, rt.path, rt.body); rec.Code != http.StatusAccepted {
 				t.Errorf("%s %s = %d %s", rt.method, rt.path, rec.Code, rec.Body.String())
 			}
 		}
 
-		if rec := doSession(t, srv, http.MethodPost, "/session/reset?project=acme/tools", `{"branch":"dev"}`); rec.Code != http.StatusAccepted || sessions.gotBranch != "dev" {
+		if rec := doSession(t, srv, http.MethodPost, "/session/reset?project=acme/tools&board=build", `{"branch":"dev"}`); rec.Code != http.StatusAccepted || sessions.gotBranch != "dev" {
 			t.Errorf("reset branch = %d %s branch %q", rec.Code, rec.Body.String(), sessions.gotBranch)
 		}
-		if rec := doSession(t, srv, http.MethodPost, "/session/reset?project=acme/tools", ""); rec.Code != http.StatusAccepted || sessions.gotBranch != "" {
+		if rec := doSession(t, srv, http.MethodPost, "/session/reset?project=acme/tools&board=build", ""); rec.Code != http.StatusAccepted || sessions.gotBranch != "" {
 			t.Errorf("reset default = %d %s branch %q", rec.Code, rec.Body.String(), sessions.gotBranch)
 		}
 
-		rec = doSession(t, srv, http.MethodPut, "/session/model?project=acme/tools", `{"model":"fast"}`)
+		rec = doSession(t, srv, http.MethodPut, "/session/model?project=acme/tools&board=build", `{"model":"fast"}`)
 		if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/json" {
 			t.Fatalf("PUT model = %d %s", rec.Code, rec.Body.String())
 		}
@@ -229,7 +251,7 @@ func TestSessionRoutes(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &modelStatus); err != nil {
 			t.Fatal(err)
 		}
-		if modelStatus.Model != "fast" || sessions.gotModel != "fast" || sessions.gotProject != "acme/tools" {
+		if modelStatus.Model != "fast" || sessions.gotModel != "fast" || sessions.gotProject != "acme/tools" || sessions.gotBoard != "build" {
 			t.Errorf("PUT model = %+v, lookup %q/%q", modelStatus, sessions.gotProject, sessions.gotModel)
 		}
 	})
@@ -252,7 +274,7 @@ func TestSessionResourceErrorMapping(t *testing.T) {
 	for _, tc := range statusCases {
 		t.Run(tc.name, func(t *testing.T) {
 			sessions := &stubSessions{statusErr: tc.err}
-			rec := doSession(t, sessionResourceServer(sessions), http.MethodGet, "/session?project=acme/tools", "")
+			rec := doSession(t, sessionResourceServer(sessions), http.MethodGet, "/session?project=acme/tools&board=build", "")
 			if rec.Code != tc.status || sessionErrorCode(t, rec) != tc.code {
 				t.Errorf("status = %d %s, want %d %s", rec.Code, rec.Body.String(), tc.status, tc.code)
 			}
@@ -261,12 +283,12 @@ func TestSessionResourceErrorMapping(t *testing.T) {
 	t.Run("mutation errors", func(t *testing.T) {
 		err := fmt.Errorf("%w: acme/tools", session.ErrProjectRemoved)
 		routes := []struct{ method, path, body string }{
-			{http.MethodPost, "/session/messages?project=acme/tools", `{"text":"hi"}`},
-			{http.MethodPost, "/session/abort?project=acme/tools", ""},
-			{http.MethodPost, "/session/new?project=acme/tools", ""},
-			{http.MethodPost, "/session/reset?project=acme/tools", ""},
-			{http.MethodPut, "/session/model?project=acme/tools", `{"model":"fast"}`},
-			{http.MethodPost, "/session/compact?project=acme/tools", ""},
+			{http.MethodPost, "/session/messages?project=acme/tools&board=build", `{"text":"hi"}`},
+			{http.MethodPost, "/session/abort?project=acme/tools&board=build", ""},
+			{http.MethodPost, "/session/new?project=acme/tools&board=build", ""},
+			{http.MethodPost, "/session/reset?project=acme/tools&board=build", ""},
+			{http.MethodPut, "/session/model?project=acme/tools&board=build", `{"model":"fast"}`},
+			{http.MethodPost, "/session/compact?project=acme/tools&board=build", ""},
 		}
 		for _, rt := range routes {
 			sessions := &stubSessions{err: err, modelErr: err}

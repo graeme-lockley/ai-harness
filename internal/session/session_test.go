@@ -49,10 +49,12 @@ type fakeProjects struct {
 	calls    []string
 }
 
+const testBoard = "build"
+
 func newFakeProjects(names ...string) *fakeProjects {
 	f := &fakeProjects{projects: map[string]project.Project{}}
 	for _, name := range names {
-		f.projects[name] = project.Project{ID: "id-" + name, Name: name, State: project.StateServing, URL: "https://github.com/" + name}
+		f.projects[name] = project.Project{ID: "id-" + name, Name: name, Boards: []string{testBoard}, State: project.StateServing, URL: "https://github.com/" + name}
 	}
 	return f
 }
@@ -120,11 +122,11 @@ type fakeWorkspaces struct {
 	ensured     []string
 }
 
-func (f *fakeWorkspaces) Ensure(_ context.Context, name string) (Workspace, error) {
+func (f *fakeWorkspaces) Ensure(_ context.Context, name, board string) (Workspace, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.ensureCalls++
-	f.ensured = append(f.ensured, name)
+	f.ensured = append(f.ensured, name+"/"+board)
 	if f.ensureErr != nil {
 		return nil, f.ensureErr
 	}
@@ -408,17 +410,17 @@ func newHarness(t *testing.T, names ...string) *harness {
 	return h
 }
 
-func (h *harness) transcriptPath(projectName string) string {
-	return filepath.Join(h.runsDir, filepath.FromSlash(projectName), "session", "session.transcript.jsonl")
+func (h *harness) transcriptPath(projectName, board string) string {
+	return filepath.Join(h.runsDir, filepath.FromSlash(projectName), "boards", board, "session", "session.transcript.jsonl")
 }
 
-func (h *harness) sessionDir(projectName string) string {
-	return filepath.Join(h.runsDir, filepath.FromSlash(projectName), "session")
+func (h *harness) sessionDir(projectName, board string) string {
+	return filepath.Join(h.runsDir, filepath.FromSlash(projectName), "boards", board, "session")
 }
 
 func (h *harness) start(t *testing.T, projectName string) *fakeSession {
 	t.Helper()
-	if err := h.svc.Send(context.Background(), projectName, MessageRequest{Text: "hello"}); err != nil {
+	if err := h.svc.Send(context.Background(), projectName, testBoard, MessageRequest{Text: "hello"}); err != nil {
 		t.Fatalf("Send: %v", err)
 	}
 	fs := h.runner.last()
@@ -477,7 +479,7 @@ func TestNewDefaults(t *testing.T) {
 	if _, err := svc.models.Model("fast"); err == nil {
 		t.Error("noModels.Model(fast) succeeded")
 	}
-	status, err := svc.Status(context.Background(), "acme/tools")
+	status, err := svc.Status(context.Background(), "acme/tools", testBoard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -489,7 +491,7 @@ func TestNewDefaults(t *testing.T) {
 func TestStatus_NeverUsedAndLookupErrors(t *testing.T) {
 	ctx := context.Background()
 	h := newHarness(t)
-	status, err := h.svc.Status(ctx, "acme/tools")
+	status, err := h.svc.Status(ctx, "acme/tools", testBoard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -502,16 +504,16 @@ func TestStatus_NeverUsedAndLookupErrors(t *testing.T) {
 		t.Errorf("Ensure called %d times, want 0", h.workspaces.ensureCalls)
 	}
 
-	if _, err := h.svc.Status(ctx, "acme/missing"); !errors.Is(err, ErrUnknownProject) {
+	if _, err := h.svc.Status(ctx, "acme/missing", testBoard); !errors.Is(err, ErrUnknownProject) {
 		t.Errorf("unknown = %v, want ErrUnknownProject", err)
 	}
 	h.projects.projects["acme/tools"] = project.Project{ID: "x", Name: "acme/tools", State: project.StateError}
-	if _, err := h.svc.Status(ctx, "acme/tools"); !errors.Is(err, ErrProjectRemoved) {
+	if _, err := h.svc.Status(ctx, "acme/tools", testBoard); !errors.Is(err, ErrProjectRemoved) {
 		t.Errorf("removed = %v, want ErrProjectRemoved", err)
 	}
 	boom := errors.New("registry down")
 	h.projects.err = boom
-	if _, err := h.svc.Status(ctx, "acme/tools"); !errors.Is(err, boom) {
+	if _, err := h.svc.Status(ctx, "acme/tools", testBoard); !errors.Is(err, boom) {
 		t.Errorf("registry error = %v, want %v", err, boom)
 	}
 }
@@ -539,11 +541,11 @@ func TestStatus_LiveGitLifecycleUsageAndHealth(t *testing.T) {
 
 	fs := h.start(t, "acme/tools")
 	spec := fs.spec
-	if spec.Project != "acme/tools" || spec.Dir != h.ws.Dir() || spec.Model != "prov/fast" ||
-		spec.SessionDir != filepath.Join(h.sessionDir("acme/tools"), "pi") ||
+	if spec.Project != "acme/tools" || spec.Board != testBoard || spec.Dir != h.ws.Dir() || spec.Model != "prov/fast" ||
+		spec.SessionDir != filepath.Join(h.sessionDir("acme/tools", testBoard), "pi") ||
 		spec.Resume || spec.AppendPrompt != "" || spec.Log == nil || spec.Transcript == nil ||
-		spec.Events != filepath.Join(h.sessionDir("acme/tools"), "session.events.jsonl") ||
-		!slices.Equal(spec.Env, []string{"HARNESS_PROJECT=acme/tools"}) {
+		spec.Events != filepath.Join(h.sessionDir("acme/tools", testBoard), "session.events.jsonl") ||
+		!slices.Equal(spec.Env, []string{"HARNESS_PROJECT=acme/tools", "HARNESS_BOARD=build"}) {
 		t.Errorf("spec = %+v", spec)
 	}
 	snap := fs.snapshot()
@@ -554,7 +556,7 @@ func TestStatus_LiveGitLifecycleUsageAndHealth(t *testing.T) {
 		t.Errorf("ensure calls = %d, want 1", h.workspaces.ensureCalls)
 	}
 
-	status, err := h.svc.Status(ctx, "acme/tools")
+	status, err := h.svc.Status(ctx, "acme/tools", testBoard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -574,7 +576,7 @@ func TestStatus_LiveGitLifecycleUsageAndHealth(t *testing.T) {
 	}
 
 	// A second live project sorts before the first by project name.
-	if err := h.svc.Send(ctx, "acme/other", MessageRequest{Text: "hi"}); err != nil {
+	if err := h.svc.Send(ctx, "acme/other", testBoard, MessageRequest{Text: "hi"}); err != nil {
 		t.Fatal(err)
 	}
 	health = h.svc.Health()
@@ -591,7 +593,7 @@ func TestStatus_LiveGitLifecycleUsageAndHealth(t *testing.T) {
 		return fs.defaultCommand(name), nil
 	}
 	fs.mu.Unlock()
-	status, err = h.svc.Status(ctx, "acme/tools")
+	status, err = h.svc.Status(ctx, "acme/tools", testBoard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -607,7 +609,7 @@ func TestStatus_LiveGitLifecycleUsageAndHealth(t *testing.T) {
 		return fs.defaultCommand(name), nil
 	}
 	fs.mu.Unlock()
-	status, _ = h.svc.Status(ctx, "acme/tools")
+	status, _ = h.svc.Status(ctx, "acme/tools", testBoard)
 	if status.Context == nil || status.Context.Tokens != 30 || status.Context.Limit != 120 || status.Context.Percent != 40 {
 		t.Errorf("fallback context = %+v", status.Context)
 	}
@@ -637,7 +639,7 @@ func TestStatus_LiveGitLifecycleUsageAndHealth(t *testing.T) {
 			fs.mu.Lock()
 			fs.commandFn = tc.cmd
 			fs.mu.Unlock()
-			st, err := h.svc.Status(ctx, "acme/tools")
+			st, err := h.svc.Status(ctx, "acme/tools", testBoard)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -654,17 +656,17 @@ func TestStatus_WorkspaceErrors(t *testing.T) {
 	h.start(t, "acme/tools")
 	boom := errors.New("git status failed")
 	h.ws.setStatusErr(boom)
-	if _, err := h.svc.Status(ctx, "acme/tools"); !errors.Is(err, boom) {
+	if _, err := h.svc.Status(ctx, "acme/tools", testBoard); !errors.Is(err, boom) {
 		t.Errorf("status error = %v, want %v", err, boom)
 	}
 	// Publishing still works: a fresh-status failure falls back to empty git fields and warns.
 	h.ws.mu.Lock()
 	h.ws.status = sessionws.Status{Branch: "main"}
 	h.ws.mu.Unlock()
-	if _, err := h.svc.SetModel(ctx, "acme/tools", "nope"); !errors.Is(err, ErrUnknownModel) {
+	if _, err := h.svc.SetModel(ctx, "acme/tools", testBoard, "nope"); !errors.Is(err, ErrUnknownModel) {
 		t.Fatalf("set model = %v, want ErrUnknownModel", err)
 	}
-	if _, err := h.svc.SetModel(ctx, "acme/tools", "fast"); err != nil {
+	if _, err := h.svc.SetModel(ctx, "acme/tools", testBoard, "fast"); err != nil {
 		t.Fatalf("SetModel: %v", err)
 	}
 	if !strings.Contains(h.logs.String(), "session workspace status failed") {
@@ -676,7 +678,7 @@ func TestStatus_EntryWithNoWorkspace(t *testing.T) {
 	ctx := context.Background()
 	h := newHarness(t)
 	h.models.values["fast"] = "prov/fast"
-	st, err := h.svc.SetModel(ctx, "acme/tools", "fast")
+	st, err := h.svc.SetModel(ctx, "acme/tools", testBoard, "fast")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -693,7 +695,7 @@ func TestEndAll(t *testing.T) {
 	h := newHarness(t, "acme/a", "acme/b", "acme/c")
 	fsA := h.start(t, "acme/a")
 	h.models.values["fast"] = "prov/fast"
-	if _, err := h.svc.SetModel(ctx, "acme/b", "fast"); err != nil {
+	if _, err := h.svc.SetModel(ctx, "acme/b", testBoard, "fast"); err != nil {
 		t.Fatal(err)
 	}
 	fsC := h.start(t, "acme/c")
@@ -708,7 +710,7 @@ func TestEndAll(t *testing.T) {
 	if health := h.svc.Health(); len(health) != 0 {
 		t.Errorf("health after EndAll = %+v", health)
 	}
-	st, err := h.svc.Status(ctx, "acme/a")
+	st, err := h.svc.Status(ctx, "acme/a", testBoard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -732,7 +734,7 @@ func (unservedProjects) Served(context.Context, string) (sessionws.Spec, bool, e
 func TestSeamAdapters(t *testing.T) {
 	ctx := context.Background()
 	manager := sessionws.New(nil, unservedProjects{}, t.TempDir(), nil)
-	if _, err := ManagerWorkspaces(manager).Ensure(ctx, "acme/tools"); !errors.Is(err, sessionws.ErrNotServed) {
+	if _, err := ManagerWorkspaces(manager).Ensure(ctx, "acme/tools", testBoard); !errors.Is(err, sessionws.ErrNotServed) {
 		t.Errorf("ManagerWorkspaces.Ensure = %v, want ErrNotServed", err)
 	}
 	hub := runner.New("/no/such/harness-runner", nil)

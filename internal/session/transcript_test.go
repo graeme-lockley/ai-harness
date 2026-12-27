@@ -66,7 +66,7 @@ func TestParseTranscriptEntry(t *testing.T) {
 func TestWatch_NeverUsedAndSlowSubscriber(t *testing.T) {
 	ctx := context.Background()
 	h := newHarness(t)
-	snap, updates, unwatch, err := h.svc.Watch(ctx, "acme/tools")
+	snap, updates, unwatch, err := h.svc.Watch(ctx, "acme/tools", testBoard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestWatch_NeverUsedAndSlowSubscriber(t *testing.T) {
 	if h.workspaces.ensureCalls != 0 {
 		t.Error("Watch cloned never-used workspace")
 	}
-	if err := h.svc.Send(ctx, "acme/tools", MessageRequest{Text: "hi"}); err != nil {
+	if err := h.svc.Send(ctx, "acme/tools", testBoard, MessageRequest{Text: "hi"}); err != nil {
 		t.Fatal(err)
 	}
 	st := receiveStatus(t, updates)
@@ -88,18 +88,18 @@ func TestWatch_NeverUsedAndSlowSubscriber(t *testing.T) {
 	unwatch() // second call is a no-op
 
 	// Two subscribers share one project map; the slow one is dropped after 16 queued updates.
-	_, ch1, un1, err := h.svc.Watch(ctx, "acme/tools")
+	_, ch1, un1, err := h.svc.Watch(ctx, "acme/tools", testBoard)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, ch2, un2, err := h.svc.Watch(ctx, "acme/tools")
+	_, ch2, un2, err := h.svc.Watch(ctx, "acme/tools", testBoard)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer un2()
 	stPtr := api.ProjectSessionStatus{Project: "acme/tools"}
 	for i := 0; i < SubscriberQueue+1; i++ {
-		h.svc.publish("acme/tools", Update{Status: &stPtr})
+		h.svc.publish(Key{Project: "acme/tools", Board: testBoard}, Update{Status: &stPtr})
 	}
 	for i := 0; i < SubscriberQueue; i++ {
 		for _, ch := range []<-chan Update{ch1, ch2} {
@@ -123,7 +123,7 @@ func TestWatch_NeverUsedAndSlowSubscriber(t *testing.T) {
 	un1() // already removed by overflow
 	un2() // drop the other; defer no-op
 	// Publishing without subscribers exercises empty-map cleanup.
-	h.svc.publish("acme/tools", Update{Status: &stPtr})
+	h.svc.publish(Key{Project: "acme/tools", Board: testBoard}, Update{Status: &stPtr})
 }
 
 func TestWatch_ExistingTranscriptReplayAndErrors(t *testing.T) {
@@ -131,10 +131,10 @@ func TestWatch_ExistingTranscriptReplayAndErrors(t *testing.T) {
 	t.Run("replay and truncated flag", func(t *testing.T) {
 		h := newHarness(t)
 		h.models.values["fast"] = "prov/fast"
-		if _, err := h.svc.SetModel(ctx, "acme/tools", "fast"); err != nil {
+		if _, err := h.svc.SetModel(ctx, "acme/tools", testBoard, "fast"); err != nil {
 			t.Fatal(err)
 		}
-		path := h.transcriptPath("acme/tools")
+		path := h.transcriptPath("acme/tools", testBoard)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -144,7 +144,7 @@ func TestWatch_ExistingTranscriptReplayAndErrors(t *testing.T) {
 		if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		snap, _, unwatch, err := h.svc.Watch(ctx, "acme/tools")
+		snap, _, unwatch, err := h.svc.Watch(ctx, "acme/tools", testBoard)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -155,7 +155,7 @@ func TestWatch_ExistingTranscriptReplayAndErrors(t *testing.T) {
 		if snap.Status.Model != "fast" || snap.Status.Live {
 			t.Errorf("snapshot status = %+v", snap.Status)
 		}
-		snap2, _, unwatch2, err := h.svc.Watch(ctx, "acme/tools")
+		snap2, _, unwatch2, err := h.svc.Watch(ctx, "acme/tools", testBoard)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -166,10 +166,10 @@ func TestWatch_ExistingTranscriptReplayAndErrors(t *testing.T) {
 	})
 	t.Run("truncated snapshot", func(t *testing.T) {
 		h := newHarness(t)
-		if _, err := h.svc.SetModel(ctx, "acme/tools", "reasoning"); err != nil {
+		if _, err := h.svc.SetModel(ctx, "acme/tools", testBoard, "reasoning"); err != nil {
 			t.Fatal(err)
 		}
-		path := h.transcriptPath("acme/tools")
+		path := h.transcriptPath("acme/tools", testBoard)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -180,7 +180,7 @@ func TestWatch_ExistingTranscriptReplayAndErrors(t *testing.T) {
 		if err := os.WriteFile(path, []byte(b.String()), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		snap, _, unwatch, err := h.svc.Watch(ctx, "acme/tools")
+		snap, _, unwatch, err := h.svc.Watch(ctx, "acme/tools", testBoard)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -191,10 +191,10 @@ func TestWatch_ExistingTranscriptReplayAndErrors(t *testing.T) {
 	})
 	t.Run("missing transcript", func(t *testing.T) {
 		h := newHarness(t)
-		if _, err := h.svc.SetModel(ctx, "acme/tools", "reasoning"); err != nil {
+		if _, err := h.svc.SetModel(ctx, "acme/tools", testBoard, "reasoning"); err != nil {
 			t.Fatal(err)
 		}
-		snap, _, unwatch, err := h.svc.Watch(ctx, "acme/tools")
+		snap, _, unwatch, err := h.svc.Watch(ctx, "acme/tools", testBoard)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -205,36 +205,36 @@ func TestWatch_ExistingTranscriptReplayAndErrors(t *testing.T) {
 	})
 	t.Run("transcript error removes subscriber", func(t *testing.T) {
 		h := newHarness(t)
-		if _, err := h.svc.SetModel(ctx, "acme/tools", "reasoning"); err != nil {
+		if _, err := h.svc.SetModel(ctx, "acme/tools", testBoard, "reasoning"); err != nil {
 			t.Fatal(err)
 		}
-		path := h.transcriptPath("acme/tools")
+		path := h.transcriptPath("acme/tools", testBoard)
 		if err := os.MkdirAll(path, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, _, err := h.svc.Watch(ctx, "acme/tools"); err == nil {
+		if _, _, _, err := h.svc.Watch(ctx, "acme/tools", testBoard); err == nil {
 			t.Error("Watch with unreadable transcript succeeded")
 		}
-		if h.svc.subs["acme/tools"] != nil {
+		if h.svc.subs[Key{Project: "acme/tools", Board: testBoard}] != nil {
 			t.Error("failed Watch leaked a subscriber")
 		}
 	})
 	t.Run("invalid transcript", func(t *testing.T) {
 		h := newHarness(t)
-		if _, err := h.svc.SetModel(ctx, "acme/tools", "reasoning"); err != nil {
+		if _, err := h.svc.SetModel(ctx, "acme/tools", testBoard, "reasoning"); err != nil {
 			t.Fatal(err)
 		}
-		path := h.transcriptPath("acme/tools")
+		path := h.transcriptPath("acme/tools", testBoard)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(path, []byte("{\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, _, err := h.svc.Watch(ctx, "acme/tools"); err == nil {
+		if _, _, _, err := h.svc.Watch(ctx, "acme/tools", testBoard); err == nil {
 			t.Error("Watch with invalid transcript succeeded")
 		}
-		if h.svc.subs["acme/tools"] != nil {
+		if h.svc.subs[Key{Project: "acme/tools", Board: testBoard}] != nil {
 			t.Error("failed Watch leaked a subscriber")
 		}
 	})
@@ -243,10 +243,10 @@ func TestWatch_ExistingTranscriptReplayAndErrors(t *testing.T) {
 		h.start(t, "acme/tools")
 		boom := errors.New("status failed")
 		h.ws.setStatusErr(boom)
-		if _, _, _, err := h.svc.Watch(ctx, "acme/tools"); !errors.Is(err, boom) {
+		if _, _, _, err := h.svc.Watch(ctx, "acme/tools", testBoard); !errors.Is(err, boom) {
 			t.Errorf("Watch status error = %v, want %v", err, boom)
 		}
-		if h.svc.subs["acme/tools"] != nil {
+		if h.svc.subs[Key{Project: "acme/tools", Board: testBoard}] != nil {
 			t.Error("failed Watch leaked a subscriber")
 		}
 	})
@@ -256,12 +256,12 @@ func TestWatch_TailFollowsTranscript(t *testing.T) {
 	ctx := context.Background()
 	h := newHarness(t)
 	fs := h.start(t, "acme/tools")
-	_, updates, unwatch, err := h.svc.Watch(ctx, "acme/tools")
+	_, updates, unwatch, err := h.svc.Watch(ctx, "acme/tools", testBoard)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer unwatch()
-	path := h.transcriptPath("acme/tools")
+	path := h.transcriptPath("acme/tools", testBoard)
 	write := func(s string) {
 		t.Helper()
 		if _, err := fs.spec.Transcript.Write([]byte(s)); err != nil {
@@ -316,12 +316,12 @@ func TestWatch_TailReadErrors(t *testing.T) {
 	t.Run("not exist is silent", func(t *testing.T) {
 		h := newHarness(t)
 		fs := h.start(t, "acme/tools")
-		_, updates, unwatch, err := h.svc.Watch(ctx, "acme/tools")
+		_, updates, unwatch, err := h.svc.Watch(ctx, "acme/tools", testBoard)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer unwatch()
-		if err := os.Remove(h.transcriptPath("acme/tools")); err != nil {
+		if err := os.Remove(h.transcriptPath("acme/tools", testBoard)); err != nil {
 			t.Fatal(err)
 		}
 		fs.emit(runner.SessionEventPiEvent, `{"type":"tool_execution_end"}`)
@@ -357,7 +357,7 @@ func TestWatch_EventStreamEnds(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 		fs.finish()
 		h.svc.wg.Wait()
-		if st, err := h.svc.Status(ctx, "acme/tools"); err != nil || st.Live {
+		if st, err := h.svc.Status(ctx, "acme/tools", testBoard); err != nil || st.Live {
 			t.Errorf("status after channel close = %+v, %v", st, err)
 		}
 	})
@@ -366,7 +366,7 @@ func TestWatch_EventStreamEnds(t *testing.T) {
 		fs := h.start(t, "acme/tools")
 		fs.emit(runner.SessionEventExited, "")
 		waitFor(t, "exited status", func() bool {
-			st, err := h.svc.Status(ctx, "acme/tools")
+			st, err := h.svc.Status(ctx, "acme/tools", testBoard)
 			return err == nil && !st.Live
 		})
 		if !strings.Contains(h.logs.String(), "msg=\"session ended\"") {
@@ -380,7 +380,7 @@ func TestWatch_EventStreamEnds(t *testing.T) {
 		fs := h.start(t, "acme/tools")
 		fs.finish()
 		h.svc.wg.Wait()
-		st, err := h.svc.Status(ctx, "acme/tools")
+		st, err := h.svc.Status(ctx, "acme/tools", testBoard)
 		if err != nil || st.Live || st.Busy {
 			t.Errorf("status after disconnect = %+v, %v", st, err)
 		}

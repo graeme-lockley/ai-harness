@@ -87,7 +87,11 @@ func (s *Server) handleSessionStream(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	snap, updates, unwatch, err := s.sessions.Watch(r.Context(), project)
+	board, ok := sessionBoard(w, r)
+	if !ok {
+		return
+	}
+	snap, updates, unwatch, err := s.sessions.Watch(r.Context(), project, board)
 	if writeSessionError(w, err) {
 		return
 	}
@@ -109,7 +113,7 @@ func (s *Server) handleSessionStream(w http.ResponseWriter, r *http.Request) {
 		forwardSessionUpdates(ctx, out, updates)
 	}()
 	s.hub.ServePush(ctx, wsConn{conn}, boardstream.PushFeed{
-		Attrs:   []any{"stream", "session", "project", project},
+		Attrs:   []any{"stream", "session", "project", project, "board", board},
 		Initial: initial,
 		Updates: out,
 	})

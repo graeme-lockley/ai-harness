@@ -23,37 +23,37 @@ func TestLookupErrorsOnEveryOperation(t *testing.T) {
 	ctx := context.Background()
 	h := newHarness(t)
 	const missing = "acme/missing"
-	if err := h.svc.Send(ctx, missing, MessageRequest{Text: "hi"}); !errors.Is(err, ErrUnknownProject) {
+	if err := h.svc.Send(ctx, missing, testBoard, MessageRequest{Text: "hi"}); !errors.Is(err, ErrUnknownProject) {
 		t.Errorf("Send = %v", err)
 	}
-	if err := h.svc.Abort(ctx, missing); !errors.Is(err, ErrUnknownProject) {
+	if err := h.svc.Abort(ctx, missing, testBoard); !errors.Is(err, ErrUnknownProject) {
 		t.Errorf("Abort = %v", err)
 	}
-	if err := h.svc.New(ctx, missing); !errors.Is(err, ErrUnknownProject) {
+	if err := h.svc.New(ctx, missing, testBoard); !errors.Is(err, ErrUnknownProject) {
 		t.Errorf("New = %v", err)
 	}
-	if err := h.svc.Reset(ctx, missing, ""); !errors.Is(err, ErrUnknownProject) {
+	if err := h.svc.Reset(ctx, missing, testBoard, ""); !errors.Is(err, ErrUnknownProject) {
 		t.Errorf("Reset = %v", err)
 	}
-	if _, err := h.svc.SetModel(ctx, missing, "fast"); !errors.Is(err, ErrUnknownProject) {
+	if _, err := h.svc.SetModel(ctx, missing, testBoard, "fast"); !errors.Is(err, ErrUnknownProject) {
 		t.Errorf("SetModel = %v", err)
 	}
-	if err := h.svc.Compact(ctx, missing); !errors.Is(err, ErrUnknownProject) {
+	if err := h.svc.Compact(ctx, missing, testBoard); !errors.Is(err, ErrUnknownProject) {
 		t.Errorf("Compact = %v", err)
 	}
-	if _, _, _, err := h.svc.Watch(ctx, missing); !errors.Is(err, ErrUnknownProject) {
+	if _, _, _, err := h.svc.Watch(ctx, missing, testBoard); !errors.Is(err, ErrUnknownProject) {
 		t.Errorf("Watch = %v", err)
 	}
 
 	h.projects.projects["acme/tools"] = project.Project{ID: "x", Name: "acme/tools", State: project.StateError}
 	for name, call := range map[string]func() error{
-		"Send":     func() error { return h.svc.Send(ctx, "acme/tools", MessageRequest{Text: "hi"}) },
-		"Abort":    func() error { return h.svc.Abort(ctx, "acme/tools") },
-		"New":      func() error { return h.svc.New(ctx, "acme/tools") },
-		"Reset":    func() error { return h.svc.Reset(ctx, "acme/tools", "") },
-		"SetModel": func() error { _, err := h.svc.SetModel(ctx, "acme/tools", "fast"); return err },
-		"Compact":  func() error { return h.svc.Compact(ctx, "acme/tools") },
-		"Watch":    func() error { _, _, _, err := h.svc.Watch(ctx, "acme/tools"); return err },
+		"Send":     func() error { return h.svc.Send(ctx, "acme/tools", testBoard, MessageRequest{Text: "hi"}) },
+		"Abort":    func() error { return h.svc.Abort(ctx, "acme/tools", testBoard) },
+		"New":      func() error { return h.svc.New(ctx, "acme/tools", testBoard) },
+		"Reset":    func() error { return h.svc.Reset(ctx, "acme/tools", testBoard, "") },
+		"SetModel": func() error { _, err := h.svc.SetModel(ctx, "acme/tools", testBoard, "fast"); return err },
+		"Compact":  func() error { return h.svc.Compact(ctx, "acme/tools", testBoard) },
+		"Watch":    func() error { _, _, _, err := h.svc.Watch(ctx, "acme/tools", testBoard); return err },
 	} {
 		if err := call(); !errors.Is(err, ErrProjectRemoved) {
 			t.Errorf("%s removed = %v, want ErrProjectRemoved", name, err)
@@ -64,10 +64,10 @@ func TestLookupErrorsOnEveryOperation(t *testing.T) {
 func TestSend_Validation(t *testing.T) {
 	ctx := context.Background()
 	h := newHarness(t)
-	if err := h.svc.Send(ctx, "acme/tools", MessageRequest{Text: "   "}); !errors.Is(err, ErrInvalidRequest) {
+	if err := h.svc.Send(ctx, "acme/tools", testBoard, MessageRequest{Text: "   "}); !errors.Is(err, ErrInvalidRequest) {
 		t.Errorf("blank text = %v, want ErrInvalidRequest", err)
 	}
-	if err := h.svc.Send(ctx, "acme/tools", MessageRequest{Text: "hi", Mode: "queue"}); !errors.Is(err, ErrInvalidRequest) {
+	if err := h.svc.Send(ctx, "acme/tools", testBoard, MessageRequest{Text: "hi", Mode: "queue"}); !errors.Is(err, ErrInvalidRequest) {
 		t.Errorf("bad mode = %v, want ErrInvalidRequest", err)
 	}
 	if h.runner.count() != 0 || h.workspaces.ensureCalls != 0 {
@@ -90,7 +90,7 @@ func TestSend_InFlightModesAndEvents(t *testing.T) {
 		{Text: "three", Mode: ModeSteer},
 		{Text: "four", Mode: ModeFollowUp},
 	} {
-		if err := h.svc.Send(ctx, "acme/tools", req); err != nil {
+		if err := h.svc.Send(ctx, "acme/tools", testBoard, req); err != nil {
 			t.Fatalf("Send(%+v): %v", req, err)
 		}
 	}
@@ -111,7 +111,7 @@ func TestSend_InFlightModesAndEvents(t *testing.T) {
 		}
 	}
 
-	_, updates, unwatch, err := h.svc.Watch(ctx, "acme/tools")
+	_, updates, unwatch, err := h.svc.Watch(ctx, "acme/tools", testBoard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func TestSend_InFlightModesAndEvents(t *testing.T) {
 	// While idle, follow_up requested is delivered as a plain prompt.
 	fs.emit(runner.SessionEventPiEvent, `{"type":"agent_settled"}`)
 	receiveStatus(t, updates)
-	if err := h.svc.Send(ctx, "acme/tools", MessageRequest{Text: "idle follow", Mode: ModeFollowUp}); err != nil {
+	if err := h.svc.Send(ctx, "acme/tools", testBoard, MessageRequest{Text: "idle follow", Mode: ModeFollowUp}); err != nil {
 		t.Fatal(err)
 	}
 	st = receiveStatus(t, updates)
@@ -167,19 +167,19 @@ func TestSend_InFlightModesAndEvents(t *testing.T) {
 	fs.mu.Lock()
 	fs.promptErr = errors.New("nope")
 	fs.mu.Unlock()
-	if err := h.svc.Send(ctx, "acme/tools", MessageRequest{Text: "x"}); err == nil {
+	if err := h.svc.Send(ctx, "acme/tools", testBoard, MessageRequest{Text: "x"}); err == nil {
 		t.Error("Send with prompt error succeeded")
 	}
-	st, err = h.svc.Status(ctx, "acme/tools")
+	st, err = h.svc.Status(ctx, "acme/tools", testBoard)
 	if err != nil || !st.Busy {
 		t.Errorf("status after failed steer = %+v, %v; want busy preserved", st, err)
 	}
 	fs.emit(runner.SessionEventPiEvent, `{"type":"agent_settled"}`)
 	receiveStatus(t, updates)
-	if err := h.svc.Send(ctx, "acme/tools", MessageRequest{Text: "y"}); err == nil {
+	if err := h.svc.Send(ctx, "acme/tools", testBoard, MessageRequest{Text: "y"}); err == nil {
 		t.Error("Send with prompt error succeeded")
 	}
-	st, _ = h.svc.Status(ctx, "acme/tools")
+	st, _ = h.svc.Status(ctx, "acme/tools", testBoard)
 	if st.Busy {
 		t.Errorf("status after failed idle send = %+v; want not busy", st)
 	}
@@ -201,7 +201,7 @@ func TestSend_StartErrors(t *testing.T) {
 	t.Run("workspace not served", func(t *testing.T) {
 		h := newHarness(t)
 		h.workspaces.ensureErr = sessionws.ErrNotServed
-		if err := h.svc.Send(ctx, "acme/tools", MessageRequest{Text: "hi"}); !errors.Is(err, ErrProjectRemoved) {
+		if err := h.svc.Send(ctx, "acme/tools", testBoard, MessageRequest{Text: "hi"}); !errors.Is(err, ErrProjectRemoved) {
 			t.Errorf("err = %v, want ErrProjectRemoved", err)
 		}
 	})
@@ -209,14 +209,14 @@ func TestSend_StartErrors(t *testing.T) {
 		h := newHarness(t)
 		boom := errors.New("ensure failed")
 		h.workspaces.ensureErr = boom
-		if err := h.svc.Send(ctx, "acme/tools", MessageRequest{Text: "hi"}); !errors.Is(err, boom) {
+		if err := h.svc.Send(ctx, "acme/tools", testBoard, MessageRequest{Text: "hi"}); !errors.Is(err, boom) {
 			t.Errorf("err = %v, want %v", err, boom)
 		}
 	})
 	t.Run("model resolution error", func(t *testing.T) {
 		h := newHarness(t)
 		h.models.modelErr = map[string]error{"fast": errors.New("boom")}
-		if err := h.svc.Send(ctx, "acme/tools", MessageRequest{Text: "hi"}); !errors.Is(err, ErrUnknownModel) {
+		if err := h.svc.Send(ctx, "acme/tools", testBoard, MessageRequest{Text: "hi"}); !errors.Is(err, ErrUnknownModel) {
 			t.Errorf("err = %v, want ErrUnknownModel", err)
 		}
 	})
@@ -226,17 +226,17 @@ func TestSend_StartErrors(t *testing.T) {
 		restore := mkdirAll
 		mkdirAll = func(string, os.FileMode) error { return boom }
 		t.Cleanup(func() { mkdirAll = restore })
-		if err := h.svc.Send(ctx, "acme/tools", MessageRequest{Text: "hi"}); !errors.Is(err, boom) {
+		if err := h.svc.Send(ctx, "acme/tools", testBoard, MessageRequest{Text: "hi"}); !errors.Is(err, boom) {
 			t.Errorf("err = %v, want %v", err, boom)
 		}
 	})
 	t.Run("transcript read error", func(t *testing.T) {
 		h := newHarness(t)
-		path := h.transcriptPath("acme/tools")
+		path := h.transcriptPath("acme/tools", testBoard)
 		if err := os.MkdirAll(path, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := h.svc.Send(ctx, "acme/tools", MessageRequest{Text: "hi"}); err == nil {
+		if err := h.svc.Send(ctx, "acme/tools", testBoard, MessageRequest{Text: "hi"}); err == nil {
 			t.Error("Send succeeded with unreadable transcript")
 		} else if !strings.Contains(err.Error(), "is a directory") {
 			t.Errorf("err = %v", err)
@@ -251,13 +251,13 @@ func TestSend_StartErrors(t *testing.T) {
 	} {
 		t.Run("transcript "+tc.name, func(t *testing.T) {
 			h := newHarness(t)
-			if err := os.MkdirAll(h.sessionDir("acme/tools"), 0o755); err != nil {
+			if err := os.MkdirAll(h.sessionDir("acme/tools", testBoard), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(h.transcriptPath("acme/tools"), []byte(tc.data), 0o644); err != nil {
+			if err := os.WriteFile(h.transcriptPath("acme/tools", testBoard), []byte(tc.data), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			if err := h.svc.Send(ctx, "acme/tools", MessageRequest{Text: "hi"}); err == nil ||
+			if err := h.svc.Send(ctx, "acme/tools", testBoard, MessageRequest{Text: "hi"}); err == nil ||
 				!strings.Contains(err.Error(), "session transcript") {
 				t.Errorf("err = %v, want session transcript error", err)
 			}
@@ -265,26 +265,26 @@ func TestSend_StartErrors(t *testing.T) {
 	}
 	t.Run("log open error", func(t *testing.T) {
 		h := newHarness(t)
-		if err := os.MkdirAll(filepath.Join(h.sessionDir("acme/tools"), "session.log"), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Join(h.sessionDir("acme/tools", testBoard), "session.log"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := h.svc.Send(ctx, "acme/tools", MessageRequest{Text: "hi"}); err == nil {
+		if err := h.svc.Send(ctx, "acme/tools", testBoard, MessageRequest{Text: "hi"}); err == nil {
 			t.Error("Send succeeded with unopenable log")
 		}
 	})
 	t.Run("transcript open error", func(t *testing.T) {
 		h := newHarness(t)
-		if err := h.svc.New(ctx, "acme/tools"); err != nil {
+		if err := h.svc.New(ctx, "acme/tools", testBoard); err != nil {
 			t.Fatal(err)
 		}
-		path := h.transcriptPath("acme/tools")
+		path := h.transcriptPath("acme/tools", testBoard)
 		if err := os.Remove(path); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.Mkdir(path, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := h.svc.Send(ctx, "acme/tools", MessageRequest{Text: "hi"}); err == nil {
+		if err := h.svc.Send(ctx, "acme/tools", testBoard, MessageRequest{Text: "hi"}); err == nil {
 			t.Error("Send succeeded with unopenable transcript")
 		}
 	})
@@ -292,7 +292,7 @@ func TestSend_StartErrors(t *testing.T) {
 		h := newHarness(t)
 		boom := errors.New("runner failed")
 		h.runner.err = boom
-		if err := h.svc.Send(ctx, "acme/tools", MessageRequest{Text: "hi"}); !errors.Is(err, boom) {
+		if err := h.svc.Send(ctx, "acme/tools", testBoard, MessageRequest{Text: "hi"}); !errors.Is(err, boom) {
 			t.Errorf("err = %v, want %v", err, boom)
 		}
 	})
@@ -301,13 +301,13 @@ func TestSend_StartErrors(t *testing.T) {
 		fs := newFakeSession()
 		fs.promptErr = errors.New("prompt failed")
 		h.runner.next = fs
-		if err := h.svc.Send(ctx, "acme/tools", MessageRequest{Text: "hi"}); err == nil {
+		if err := h.svc.Send(ctx, "acme/tools", testBoard, MessageRequest{Text: "hi"}); err == nil {
 			t.Error("Send succeeded with prompt error")
 		}
 		if fs.snapshot().ends != 1 {
 			t.Errorf("End calls = %d, want 1", fs.snapshot().ends)
 		}
-		st, err := h.svc.Status(ctx, "acme/tools")
+		st, err := h.svc.Status(ctx, "acme/tools", testBoard)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -323,7 +323,7 @@ func TestSend_StartErrors(t *testing.T) {
 func TestSend_PiOutlivesTheStartingRequest(t *testing.T) {
 	h := newHarness(t)
 	ctx, cancel := context.WithCancel(context.Background())
-	if err := h.svc.Send(ctx, "acme/tools", MessageRequest{Text: "hello", Mode: ModePrompt}); err != nil {
+	if err := h.svc.Send(ctx, "acme/tools", testBoard, MessageRequest{Text: "hello", Mode: ModePrompt}); err != nil {
 		t.Fatal(err)
 	}
 	cancel()
@@ -333,7 +333,7 @@ func TestSend_PiOutlivesTheStartingRequest(t *testing.T) {
 	if err := runCtx.Err(); err != nil {
 		t.Fatalf("runner context ended with the request: %v", err)
 	}
-	if st, err := h.svc.Status(context.Background(), "acme/tools"); err != nil || !st.Live {
+	if st, err := h.svc.Status(context.Background(), "acme/tools", testBoard); err != nil || !st.Live {
 		t.Errorf("status = %+v, %v; want live after the request ended", st, err)
 	}
 }
@@ -343,7 +343,7 @@ func TestSend_PiEnvNamesTheProjectAndFindsTheCLI(t *testing.T) {
 	h := newHarness(t)
 	h.svc.cliDir = "/opt/harness/bin"
 	fs := h.start(t, "acme/tools")
-	want := []string{"HARNESS_PROJECT=acme/tools", "PATH=/opt/harness/bin" + string(os.PathListSeparator) + "/usr/bin"}
+	want := []string{"HARNESS_PROJECT=acme/tools", "HARNESS_BOARD=build", "PATH=/opt/harness/bin" + string(os.PathListSeparator) + "/usr/bin"}
 	if !slices.Equal(fs.spec.Env, want) {
 		t.Errorf("env = %q, want %q", fs.spec.Env, want)
 	}
@@ -359,7 +359,7 @@ func TestSend_ResumeAndPromptFile(t *testing.T) {
 	if err := os.WriteFile(promptPath, []byte("prompt"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	piDir := filepath.Join(h.sessionDir("acme/tools"), "pi")
+	piDir := filepath.Join(h.sessionDir("acme/tools", testBoard), "pi")
 	if err := os.MkdirAll(piDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -377,7 +377,7 @@ func TestSend_ResumeAndPromptFile(t *testing.T) {
 
 func TestAppendPromptAndHasConversation(t *testing.T) {
 	dir := t.TempDir()
-	if got := appendPrompt(dir); got != "" {
+	if got := appendPrompt(dir, testBoard); got != "" {
 		t.Errorf("missing prompt = %q", got)
 	}
 	promptDir := filepath.Join(dir, ".ai-harness", "prompts")
@@ -388,7 +388,7 @@ func TestAppendPromptAndHasConversation(t *testing.T) {
 	if err := os.Mkdir(path, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if got := appendPrompt(dir); got != "" {
+	if got := appendPrompt(dir, testBoard); got != "" {
 		t.Errorf("directory prompt = %q, want empty", got)
 	}
 	if err := os.Remove(path); err != nil {
@@ -397,7 +397,7 @@ func TestAppendPromptAndHasConversation(t *testing.T) {
 	if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got := appendPrompt(dir); got != path {
+	if got := appendPrompt(dir, testBoard); got != path {
 		t.Errorf("file prompt = %q, want %q", got, path)
 	}
 
@@ -498,7 +498,7 @@ func TestIdleExitAndResume(t *testing.T) {
 		t.Fatalf("timers = %d, duration = %v, want 1 of %v", timers.count(), timers.duration(0), h.idle)
 	}
 
-	if err := h.svc.Send(ctx, "acme/tools", MessageRequest{Text: "again"}); err != nil {
+	if err := h.svc.Send(ctx, "acme/tools", testBoard, MessageRequest{Text: "again"}); err != nil {
 		t.Fatal(err)
 	}
 	if timers.count() != 2 || !timers.timer(0).isStopped() {
@@ -519,7 +519,7 @@ func TestIdleExitAndResume(t *testing.T) {
 
 	stale := timers.timer(0)
 	timers.timer(2).fire()
-	st, err := h.svc.Status(ctx, "acme/tools")
+	st, err := h.svc.Status(ctx, "acme/tools", testBoard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -541,14 +541,14 @@ func TestIdleExitAndResume(t *testing.T) {
 	stale.fire()
 
 	// The next message reuses the persistent workspace and resumes the saved conversation.
-	piDir := filepath.Join(h.sessionDir("acme/tools"), "pi")
+	piDir := filepath.Join(h.sessionDir("acme/tools", testBoard), "pi")
 	if err := os.MkdirAll(piDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(piDir, "conv.jsonl"), []byte("{}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.svc.Send(ctx, "acme/tools", MessageRequest{Text: "wake"}); err != nil {
+	if err := h.svc.Send(ctx, "acme/tools", testBoard, MessageRequest{Text: "wake"}); err != nil {
 		t.Fatal(err)
 	}
 	if h.workspaces.ensureCalls != 1 {
@@ -568,7 +568,7 @@ func TestIdleExitAndResume(t *testing.T) {
 	now = func() time.Time { return later.Add(time.Minute) }
 	second.emit(runner.SessionEventPiStderr, "")
 	waitFor(t, "event activity", func() bool {
-		st, err := h.svc.Status(ctx, "acme/tools")
+		st, err := h.svc.Status(ctx, "acme/tools", testBoard)
 		return err == nil && st.LastActivity == "2026-12-23T14:01:00Z"
 	})
 	if !timers.timer(3).isStopped() {
@@ -628,7 +628,7 @@ func TestSend_ContextPreambleReachesPrompt(t *testing.T) {
 		Card:     cardfile.Card{Header: cardfile.Header{ID: "abc", Title: "My card"}},
 		Position: cards.Position{Column: "build"},
 	}
-	if err := h.svc.Send(ctx, "acme/tools", MessageRequest{
+	if err := h.svc.Send(ctx, "acme/tools", testBoard, MessageRequest{
 		Text:    "hello",
 		Context: &MessageContext{Card: "abc", File: "a.go"},
 	}); err != nil {
@@ -638,7 +638,7 @@ func TestSend_ContextPreambleReachesPrompt(t *testing.T) {
 	if len(prompts) != 1 || prompts[0].Text != "card: abc \"My card\" (build)\nfile: a.go\n\nhello" || prompts[0].User != "hello" {
 		t.Errorf("prompts = %+v", prompts)
 	}
-	if err := h.svc.Send(ctx, "acme/tools", MessageRequest{
+	if err := h.svc.Send(ctx, "acme/tools", testBoard, MessageRequest{
 		Text:    "again",
 		Context: &MessageContext{Card: "missing"},
 	}); err != nil {
@@ -653,12 +653,12 @@ func TestSend_ContextPreambleReachesPrompt(t *testing.T) {
 func TestSend_UserEntryStreams(t *testing.T) {
 	ctx := context.Background()
 	h := newHarness(t)
-	_, updates, unwatch, err := h.svc.Watch(ctx, "acme/tools")
+	_, updates, unwatch, err := h.svc.Watch(ctx, "acme/tools", testBoard)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer unwatch()
-	if err := h.svc.Send(ctx, "acme/tools", MessageRequest{Text: "hello there"}); err != nil {
+	if err := h.svc.Send(ctx, "acme/tools", testBoard, MessageRequest{Text: "hello there"}); err != nil {
 		t.Fatal(err)
 	}
 	var user *api.TranscriptEntry
@@ -697,7 +697,7 @@ func TestSend_UserEntryStreams(t *testing.T) {
 
 func watchSnapshot(t *testing.T, h *harness) Snapshot {
 	t.Helper()
-	snap, _, unwatch, err := h.svc.Watch(context.Background(), "acme/tools")
+	snap, _, unwatch, err := h.svc.Watch(context.Background(), "acme/tools", testBoard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -708,18 +708,18 @@ func watchSnapshot(t *testing.T, h *harness) Snapshot {
 func TestAbort(t *testing.T) {
 	ctx := context.Background()
 	h := newHarness(t)
-	if err := h.svc.Abort(ctx, "acme/tools"); err != nil {
+	if err := h.svc.Abort(ctx, "acme/tools", testBoard); err != nil {
 		t.Errorf("Abort never-used = %v, want nil", err)
 	}
 	h.models.values["fast"] = "prov/fast"
-	if _, err := h.svc.SetModel(ctx, "acme/tools", "fast"); err != nil {
+	if _, err := h.svc.SetModel(ctx, "acme/tools", testBoard, "fast"); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.svc.Abort(ctx, "acme/tools"); err != nil {
+	if err := h.svc.Abort(ctx, "acme/tools", testBoard); err != nil {
 		t.Errorf("Abort idle entry = %v, want nil", err)
 	}
 	fs := h.start(t, "acme/tools")
-	if err := h.svc.Abort(ctx, "acme/tools"); err != nil {
+	if err := h.svc.Abort(ctx, "acme/tools", testBoard); err != nil {
 		t.Fatal(err)
 	}
 	if fs.snapshot().aborts != 1 {
@@ -728,7 +728,7 @@ func TestAbort(t *testing.T) {
 	fs.mu.Lock()
 	fs.abortErr = errors.New("abort failed")
 	fs.mu.Unlock()
-	if err := h.svc.Abort(ctx, "acme/tools"); err == nil {
+	if err := h.svc.Abort(ctx, "acme/tools", testBoard); err == nil {
 		t.Error("Abort error not returned")
 	}
 }
@@ -737,7 +737,7 @@ func TestNew(t *testing.T) {
 	ctx := context.Background()
 	t.Run("idle clears transcript and saved Pi dir", func(t *testing.T) {
 		h := newHarness(t)
-		dir := h.sessionDir("acme/tools")
+		dir := h.sessionDir("acme/tools", testBoard)
 		piDir := filepath.Join(dir, "pi")
 		if err := os.MkdirAll(piDir, 0o755); err != nil {
 			t.Fatal(err)
@@ -745,23 +745,23 @@ func TestNew(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(piDir, "conv.jsonl"), []byte("{}\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(h.transcriptPath("acme/tools"), []byte("old\n"), 0o644); err != nil {
+		if err := os.WriteFile(h.transcriptPath("acme/tools", testBoard), []byte("old\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if err := h.svc.New(ctx, "acme/tools"); err != nil {
+		if err := h.svc.New(ctx, "acme/tools", testBoard); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := os.Stat(piDir); !os.IsNotExist(err) {
 			t.Errorf("pi dir still exists: %v", err)
 		}
-		info, err := os.Stat(h.transcriptPath("acme/tools"))
+		info, err := os.Stat(h.transcriptPath("acme/tools", testBoard))
 		if err != nil {
 			t.Fatal(err)
 		}
 		if info.Size() != 0 {
 			t.Errorf("transcript size = %d, want 0", info.Size())
 		}
-		snap, _, unwatch, err := h.svc.Watch(ctx, "acme/tools")
+		snap, _, unwatch, err := h.svc.Watch(ctx, "acme/tools", testBoard)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -781,7 +781,7 @@ func TestNew(t *testing.T) {
 			return fs.defaultCommand(name), nil
 		}
 		fs.mu.Unlock()
-		if err := h.svc.New(ctx, "acme/tools"); err == nil {
+		if err := h.svc.New(ctx, "acme/tools", testBoard); err == nil {
 			t.Error("New with command error succeeded")
 		}
 		fs.mu.Lock()
@@ -792,7 +792,7 @@ func TestNew(t *testing.T) {
 			return fs.defaultCommand(name), nil
 		}
 		fs.mu.Unlock()
-		if err := h.svc.New(ctx, "acme/tools"); err == nil || !strings.Contains(err.Error(), "new_session: denied") {
+		if err := h.svc.New(ctx, "acme/tools", testBoard); err == nil || !strings.Contains(err.Error(), "new_session: denied") {
 			t.Errorf("New unsuccessful = %v", err)
 		}
 	})
@@ -803,7 +803,7 @@ func TestNew(t *testing.T) {
 		if _, err := fs.spec.Transcript.Write([]byte(line)); err != nil {
 			t.Fatal(err)
 		}
-		_, updates, unwatch, err := h.svc.Watch(ctx, "acme/tools")
+		_, updates, unwatch, err := h.svc.Watch(ctx, "acme/tools", testBoard)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -818,17 +818,17 @@ func TestNew(t *testing.T) {
 			before.Entries[0].Text != "hello" || before.Entries[1].Kind != api.TranscriptEntryKindText {
 			t.Fatalf("replay before new = %+v", before.Entries)
 		}
-		if err := h.svc.New(ctx, "acme/tools"); err != nil {
+		if err := h.svc.New(ctx, "acme/tools", testBoard); err != nil {
 			t.Fatal(err)
 		}
 		st := receiveStatus(t, updates)
 		if !st.Live {
 			t.Errorf("status after new = %+v, want live", st)
 		}
-		if info, err := os.Stat(h.transcriptPath("acme/tools")); err != nil || info.Size() != 0 {
+		if info, err := os.Stat(h.transcriptPath("acme/tools", testBoard)); err != nil || info.Size() != 0 {
 			t.Errorf("transcript after new size = %v, err = %v", info, err)
 		}
-		snap, _, unwatch2, err := h.svc.Watch(ctx, "acme/tools")
+		snap, _, unwatch2, err := h.svc.Watch(ctx, "acme/tools", testBoard)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -852,7 +852,7 @@ func TestNew(t *testing.T) {
 		restore := removeAll
 		removeAll = func(string) error { return boom }
 		t.Cleanup(func() { removeAll = restore })
-		if err := h.svc.New(ctx, "acme/tools"); !errors.Is(err, boom) {
+		if err := h.svc.New(ctx, "acme/tools", testBoard); !errors.Is(err, boom) {
 			t.Errorf("New = %v, want %v", err, boom)
 		}
 	})
@@ -862,16 +862,16 @@ func TestNew(t *testing.T) {
 		restore := mkdirAll
 		mkdirAll = func(string, os.FileMode) error { return boom }
 		t.Cleanup(func() { mkdirAll = restore })
-		if err := h.svc.New(ctx, "acme/tools"); !errors.Is(err, boom) {
+		if err := h.svc.New(ctx, "acme/tools", testBoard); !errors.Is(err, boom) {
 			t.Errorf("New = %v, want %v", err, boom)
 		}
 	})
 	t.Run("clearTranscript open error", func(t *testing.T) {
 		h := newHarness(t)
-		if err := os.MkdirAll(h.transcriptPath("acme/tools"), 0o755); err != nil {
+		if err := os.MkdirAll(h.transcriptPath("acme/tools", testBoard), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := h.svc.New(ctx, "acme/tools"); err == nil {
+		if err := h.svc.New(ctx, "acme/tools", testBoard); err == nil {
 			t.Error("New succeeded with transcript path directory")
 		}
 	})
@@ -882,7 +882,7 @@ func TestReset(t *testing.T) {
 	t.Run("idle default and explicit branch", func(t *testing.T) {
 		h := newHarness(t)
 		h.ws.reset = sessionws.Status{Branch: "main", Commit: "aaa", Files: []sessionws.File{{Path: "x", XY: " M"}}}
-		if err := h.svc.Reset(ctx, "acme/tools", ""); err != nil {
+		if err := h.svc.Reset(ctx, "acme/tools", testBoard, ""); err != nil {
 			t.Fatal(err)
 		}
 		if h.workspaces.ensureCalls != 1 || len(h.ws.resetBranch) != 1 || h.ws.resetBranch[0] != "" {
@@ -893,10 +893,10 @@ func TestReset(t *testing.T) {
 			t.Errorf("missing reset log:\n%s", h.logs.String())
 		}
 		h.models.values["fast"] = "prov/fast"
-		if _, err := h.svc.SetModel(ctx, "acme/tools", "fast"); err != nil {
+		if _, err := h.svc.SetModel(ctx, "acme/tools", testBoard, "fast"); err != nil {
 			t.Fatal(err)
 		}
-		_, updates, unwatch, err := h.svc.Watch(ctx, "acme/tools")
+		_, updates, unwatch, err := h.svc.Watch(ctx, "acme/tools", testBoard)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -904,7 +904,7 @@ func TestReset(t *testing.T) {
 		h.ws.mu.Lock()
 		h.ws.reset = sessionws.Status{Branch: "develop", Commit: "bbb"}
 		h.ws.mu.Unlock()
-		if err := h.svc.Reset(ctx, "acme/tools", "develop"); err != nil {
+		if err := h.svc.Reset(ctx, "acme/tools", testBoard, "develop"); err != nil {
 			t.Fatal(err)
 		}
 		st := receiveStatus(t, updates)
@@ -921,7 +921,7 @@ func TestReset(t *testing.T) {
 		fs.mu.Lock()
 		fs.abortErr = errors.New("abort failed")
 		fs.mu.Unlock()
-		if err := h.svc.Reset(ctx, "acme/tools", "develop"); err == nil {
+		if err := h.svc.Reset(ctx, "acme/tools", testBoard, "develop"); err == nil {
 			t.Error("Reset with abort error succeeded")
 		}
 		if h.ws.resetCalls != 0 {
@@ -933,7 +933,7 @@ func TestReset(t *testing.T) {
 		h.ws.mu.Lock()
 		h.ws.reset = sessionws.Status{Branch: "develop", Commit: "ccc"}
 		h.ws.mu.Unlock()
-		if err := h.svc.Reset(ctx, "acme/tools", "develop"); err != nil {
+		if err := h.svc.Reset(ctx, "acme/tools", testBoard, "develop"); err != nil {
 			t.Fatal(err)
 		}
 		if fs.snapshot().aborts < 1 || len(h.ws.resetBranch) != 1 || h.ws.resetBranch[0] != "develop" {
@@ -946,24 +946,24 @@ func TestReset(t *testing.T) {
 	t.Run("ensure errors", func(t *testing.T) {
 		h := newHarness(t)
 		h.workspaces.ensureErr = sessionws.ErrNotServed
-		if err := h.svc.Reset(ctx, "acme/tools", ""); !errors.Is(err, ErrProjectRemoved) {
+		if err := h.svc.Reset(ctx, "acme/tools", testBoard, ""); !errors.Is(err, ErrProjectRemoved) {
 			t.Errorf("not served = %v", err)
 		}
 		h.workspaces.ensureErr = errors.New("ensure failed")
-		if err := h.svc.Reset(ctx, "acme/tools", ""); err == nil {
+		if err := h.svc.Reset(ctx, "acme/tools", testBoard, ""); err == nil {
 			t.Error("ensure error not returned")
 		}
 	})
 	t.Run("reset errors", func(t *testing.T) {
 		h := newHarness(t)
 		h.ws.resetErr = errors.New("branch dev is not on origin: nope")
-		err := h.svc.Reset(ctx, "acme/tools", "dev")
+		err := h.svc.Reset(ctx, "acme/tools", testBoard, "dev")
 		if !errors.Is(err, ErrUnknownBranch) || !strings.Contains(err.Error(), "dev") {
 			t.Errorf("unknown branch = %v", err)
 		}
 		boom := errors.New("reset failed")
 		h.ws.resetErr = boom
-		if err := h.svc.Reset(ctx, "acme/tools", ""); !errors.Is(err, boom) {
+		if err := h.svc.Reset(ctx, "acme/tools", testBoard, ""); !errors.Is(err, boom) {
 			t.Errorf("reset error = %v, want %v", err, boom)
 		}
 	})
@@ -973,7 +973,7 @@ func TestSetModel(t *testing.T) {
 	ctx := context.Background()
 	t.Run("unknown model before any Pi call", func(t *testing.T) {
 		h := newHarness(t)
-		if _, err := h.svc.SetModel(ctx, "acme/tools", "nope"); !errors.Is(err, ErrUnknownModel) {
+		if _, err := h.svc.SetModel(ctx, "acme/tools", testBoard, "nope"); !errors.Is(err, ErrUnknownModel) {
 			t.Errorf("err = %v, want ErrUnknownModel", err)
 		}
 		if h.runner.count() != 0 || len(h.svc.entries) != 0 {
@@ -981,14 +981,14 @@ func TestSetModel(t *testing.T) {
 		}
 		h.models.values["fast"] = "prov/fast"
 		h.models.modelErr = map[string]error{"fast": errors.New("config error")}
-		if _, err := h.svc.SetModel(ctx, "acme/tools", "fast"); !errors.Is(err, ErrUnknownModel) {
+		if _, err := h.svc.SetModel(ctx, "acme/tools", testBoard, "fast"); !errors.Is(err, ErrUnknownModel) {
 			t.Errorf("model error = %v, want ErrUnknownModel", err)
 		}
 	})
 	t.Run("idle sets name and publishes", func(t *testing.T) {
 		h := newHarness(t)
 		h.models.values["fast"] = "prov/fast"
-		st, err := h.svc.SetModel(ctx, "acme/tools", "fast")
+		st, err := h.svc.SetModel(ctx, "acme/tools", testBoard, "fast")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1001,12 +1001,12 @@ func TestSetModel(t *testing.T) {
 		fs := h.start(t, "acme/tools")
 		h.models.values["fast"] = "prov/fast"
 		h.models.values["bare"] = "baremodel"
-		_, updates, unwatch, err := h.svc.Watch(ctx, "acme/tools")
+		_, updates, unwatch, err := h.svc.Watch(ctx, "acme/tools", testBoard)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer unwatch()
-		st, err := h.svc.SetModel(ctx, "acme/tools", "fast")
+		st, err := h.svc.SetModel(ctx, "acme/tools", testBoard, "fast")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1017,7 +1017,7 @@ func TestSetModel(t *testing.T) {
 		if got.Model != "fast" {
 			t.Errorf("published model = %q", got.Model)
 		}
-		if _, err := h.svc.SetModel(ctx, "acme/tools", "bare"); err != nil {
+		if _, err := h.svc.SetModel(ctx, "acme/tools", testBoard, "bare"); err != nil {
 			t.Fatal(err)
 		}
 		receiveStatus(t, updates)
@@ -1050,10 +1050,10 @@ func TestSetModel(t *testing.T) {
 			return fs.defaultCommand(name), nil
 		}
 		fs.mu.Unlock()
-		if _, err := h.svc.SetModel(ctx, "acme/tools", "fast"); err == nil {
+		if _, err := h.svc.SetModel(ctx, "acme/tools", testBoard, "fast"); err == nil {
 			t.Error("SetModel with command error succeeded")
 		}
-		st, err := h.svc.Status(ctx, "acme/tools")
+		st, err := h.svc.Status(ctx, "acme/tools", testBoard)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1068,7 +1068,7 @@ func TestSetModel(t *testing.T) {
 			return fs.defaultCommand(name), nil
 		}
 		fs.mu.Unlock()
-		if _, err := h.svc.SetModel(ctx, "acme/tools", "fast"); err == nil ||
+		if _, err := h.svc.SetModel(ctx, "acme/tools", testBoard, "fast"); err == nil ||
 			!strings.Contains(err.Error(), "set_model: denied") {
 			t.Errorf("SetModel unsuccessful = %v", err)
 		}
@@ -1078,18 +1078,18 @@ func TestSetModel(t *testing.T) {
 func TestCompact(t *testing.T) {
 	ctx := context.Background()
 	h := newHarness(t)
-	if err := h.svc.Compact(ctx, "acme/tools"); err != nil {
+	if err := h.svc.Compact(ctx, "acme/tools", testBoard); err != nil {
 		t.Errorf("Compact never-used = %v", err)
 	}
 	h.models.values["fast"] = "prov/fast"
-	if _, err := h.svc.SetModel(ctx, "acme/tools", "fast"); err != nil {
+	if _, err := h.svc.SetModel(ctx, "acme/tools", testBoard, "fast"); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.svc.Compact(ctx, "acme/tools"); err != nil {
+	if err := h.svc.Compact(ctx, "acme/tools", testBoard); err != nil {
 		t.Errorf("Compact idle entry = %v", err)
 	}
 	fs := h.start(t, "acme/tools")
-	if err := h.svc.Compact(ctx, "acme/tools"); err != nil {
+	if err := h.svc.Compact(ctx, "acme/tools", testBoard); err != nil {
 		t.Fatal(err)
 	}
 	fs.mu.Lock()
@@ -1100,7 +1100,7 @@ func TestCompact(t *testing.T) {
 		return fs.defaultCommand(name), nil
 	}
 	fs.mu.Unlock()
-	if err := h.svc.Compact(ctx, "acme/tools"); err == nil {
+	if err := h.svc.Compact(ctx, "acme/tools", testBoard); err == nil {
 		t.Error("Compact command error not returned")
 	}
 	fs.mu.Lock()
@@ -1111,7 +1111,7 @@ func TestCompact(t *testing.T) {
 		return fs.defaultCommand(name), nil
 	}
 	fs.mu.Unlock()
-	if err := h.svc.Compact(ctx, "acme/tools"); err == nil || !strings.Contains(err.Error(), "compact: busy") {
+	if err := h.svc.Compact(ctx, "acme/tools", testBoard); err == nil || !strings.Contains(err.Error(), "compact: busy") {
 		t.Errorf("Compact unsuccessful = %v", err)
 	}
 }

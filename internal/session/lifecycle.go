@@ -44,8 +44,9 @@ func validMode(mode string) bool {
 // Send delivers a message to the project session. With no live Pi it first ensures the
 // workspace, resolves the model and starts Pi (resuming a saved conversation); with a live Pi it
 // delivers the message as prompt, steer or follow_up rather than queueing it silently.
-func (s *Service) Send(ctx context.Context, projectName string, req MessageRequest) error {
-	if _, err := s.lookup(ctx, projectName); err != nil {
+func (s *Service) Send(ctx context.Context, projectName, board string, req MessageRequest) error {
+	p, err := s.lookup(ctx, projectName, board)
+	if err != nil {
 		return err
 	}
 	if strings.TrimSpace(req.Text) == "" {
@@ -57,7 +58,7 @@ func (s *Service) Send(ctx context.Context, projectName string, req MessageReque
 	text := s.promptText(ctx, req.Text, req.Context)
 	user := req.Text
 
-	e := s.entry(projectName)
+	e := s.entry(Key{Project: projectName, Board: board}, p.ID)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.live == nil {
@@ -76,7 +77,7 @@ func (s *Service) startLocked(ctx context.Context, e *entry, text, user string) 
 	if err != nil {
 		return fmt.Errorf("%w: %s", ErrUnknownModel, e.model)
 	}
-	dir := s.sessionDir(e.project)
+	dir := s.sessionDir(e.key)
 	if err := mkdirAll(dir, 0o755); err != nil {
 		return err
 	}
@@ -99,12 +100,13 @@ func (s *Service) startLocked(ctx context.Context, e *entry, text, user string) 
 	}
 	spec := runner.SessionSpec{
 		Project:      e.project,
+		Board:        e.key.Board,
 		Dir:          e.workspace.Dir(),
 		Model:        resolved,
 		SessionDir:   piDir,
-		AppendPrompt: appendPrompt(e.workspace.Dir()),
+		AppendPrompt: appendPrompt(e.workspace.Dir(), e.key.Board),
 		Resume:       hasConversation(piDir),
-		Env:          sessionEnv(e.project, s.cliDir),
+		Env:          sessionEnv(e.project, e.key.Board, s.cliDir),
 		Log:          logFile,
 		Events:       eventsPath,
 		Transcript:   transcriptFile,
@@ -129,7 +131,7 @@ func (s *Service) startLocked(ctx context.Context, e *entry, text, user string) 
 		defer s.wg.Done()
 		s.watch(e, live)
 	}()
-	s.log.Info("session started", "project", e.project, "model", resolved)
+	s.log.Info("session started", "project", e.project, "board", e.key.Board, "model", resolved)
 	s.publishStatusLocked(ctx, e)
 	if err := sess.Prompt(runner.PromptMessage{Text: text, User: user, Mode: ModePrompt}); err != nil {
 		s.stopLiveLocked(e, live, false)
@@ -137,7 +139,7 @@ func (s *Service) startLocked(ctx context.Context, e *entry, text, user string) 
 		return err
 	}
 	s.followTranscriptLocked(e)
-	s.log.Info("session message", "project", e.project, "model", resolved, "mode", ModePrompt)
+	s.log.Info("session message", "project", e.project, "board", e.key.Board, "model", resolved, "mode", ModePrompt)
 	return nil
 }
 
@@ -160,7 +162,7 @@ func (s *Service) promptLocked(ctx context.Context, e *entry, text, user, reqMod
 	s.followTranscriptLocked(e)
 	e.lastActivity = now().UTC()
 	s.resetIdleLocked(e, e.live)
-	s.log.Info("session message", "project", e.project, "model", e.live.resolvedModel, "mode", mode)
+	s.log.Info("session message", "project", e.project, "board", e.key.Board, "model", e.live.resolvedModel, "mode", mode)
 	s.publishStatusLocked(ctx, e)
 	return nil
 }
@@ -169,7 +171,7 @@ func (s *Service) ensureWorkspaceLocked(ctx context.Context, e *entry) error {
 	if e.workspace != nil {
 		return nil
 	}
-	ws, err := s.workspaces.Ensure(ctx, e.project)
+	ws, err := s.workspaces.Ensure(ctx, e.project, e.key.Board)
 	if err != nil {
 		if errors.Is(err, sessionws.ErrNotServed) {
 			return fmt.Errorf("%w: %s", ErrProjectRemoved, e.project)
@@ -194,7 +196,7 @@ func (s *Service) idleFired(e *entry, live *liveSession) {
 		return
 	}
 	s.stopLiveLocked(e, live, false)
-	s.log.Info("session idle", "project", e.project, "model", live.resolvedModel)
+	s.log.Info("session idle", "project", e.project, "board", e.key.Board, "model", live.resolvedModel)
 	live.sess.End()
 }
 
@@ -212,7 +214,7 @@ func (s *Service) stopLiveLocked(e *entry, live *liveSession, logEnded bool) {
 		e.idleTimer = nil
 	}
 	if logEnded {
-		s.log.Info("session ended", "project", e.project, "model", live.resolvedModel)
+		s.log.Info("session ended", "project", e.project, "board", e.key.Board, "model", live.resolvedModel)
 	}
 	s.publishStatusLocked(context.Background(), e)
 }
@@ -285,7 +287,7 @@ func (s *Service) handleEvent(e *entry, live *liveSession, ev runner.SessionEven
 // caller. It requires e.mu held.
 func (s *Service) followTranscriptLocked(e *entry) {
 	if err := s.tailLocked(e); err != nil {
-		s.log.WarnContext(context.Background(), "session transcript follow failed", "project", e.project, "err", err)
+		s.log.WarnContext(context.Background(), "session transcript follow failed", "project", e.project, "board", e.key.Board, "err", err)
 	}
 }
 
@@ -359,11 +361,11 @@ func (s *Service) promptText(ctx context.Context, text string, mc *MessageContex
 }
 
 // Abort asks Pi to stop the turn in flight. It leaves Pi live.
-func (s *Service) Abort(ctx context.Context, projectName string) error {
-	if _, err := s.lookup(ctx, projectName); err != nil {
+func (s *Service) Abort(ctx context.Context, projectName, board string) error {
+	if _, err := s.lookup(ctx, projectName, board); err != nil {
 		return err
 	}
-	e := s.existingEntry(projectName)
+	e := s.existingEntry(Key{Project: projectName, Board: board})
 	if e == nil {
 		return nil
 	}
@@ -377,11 +379,13 @@ func (s *Service) Abort(ctx context.Context, projectName string) error {
 
 // New starts a fresh Pi conversation, clears the transcript file and keeps the workspace
 // untouched. With no live Pi it removes the saved Pi session directory.
-func (s *Service) New(ctx context.Context, projectName string) error {
-	if _, err := s.lookup(ctx, projectName); err != nil {
+func (s *Service) New(ctx context.Context, projectName, board string) error {
+	p, err := s.lookup(ctx, projectName, board)
+	if err != nil {
 		return err
 	}
-	e := s.entry(projectName)
+	key := Key{Project: projectName, Board: board}
+	e := s.entry(key, p.ID)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.live != nil {
@@ -393,11 +397,11 @@ func (s *Service) New(ctx context.Context, projectName string) error {
 			return fmt.Errorf("new_session: %s", res.Error)
 		}
 	} else {
-		if err := removeAll(filepath.Join(s.sessionDir(projectName), "pi")); err != nil {
+		if err := removeAll(filepath.Join(s.sessionDir(key), "pi")); err != nil {
 			return err
 		}
 	}
-	if err := s.clearTranscript(projectName); err != nil {
+	if err := s.clearTranscript(key); err != nil {
 		return err
 	}
 	e.replay = replay{}
@@ -409,11 +413,12 @@ func (s *Service) New(ctx context.Context, projectName string) error {
 
 // Reset aborts any turn in flight, resets the workspace to origin's branch (main by default)
 // and emits status. The tree is untouched when origin does not have the branch.
-func (s *Service) Reset(ctx context.Context, projectName, branch string) error {
-	if _, err := s.lookup(ctx, projectName); err != nil {
+func (s *Service) Reset(ctx context.Context, projectName, board, branch string) error {
+	p, err := s.lookup(ctx, projectName, board)
+	if err != nil {
 		return err
 	}
-	e := s.entry(projectName)
+	e := s.entry(Key{Project: projectName, Board: board}, p.ID)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.live != nil {
@@ -435,23 +440,24 @@ func (s *Service) Reset(ctx context.Context, projectName, branch string) error {
 		}
 		return err
 	}
-	s.log.Info("session reset", "project", e.project, "branch", branchLog)
+	s.log.Info("session reset", "project", e.project, "board", e.key.Board, "branch", branchLog)
 	status := s.statusFromLocked(e, st)
-	s.publish(e.project, Update{Status: &status})
+	s.publish(e.key, Update{Status: &status})
 	return nil
 }
 
 // SetModel validates a server-defined model name, asks live Pi to switch when one is live and
 // emits status. The model is not sent to Pi when the name is unknown.
-func (s *Service) SetModel(ctx context.Context, projectName, name string) (api.ProjectSessionStatus, error) {
-	if _, err := s.lookup(ctx, projectName); err != nil {
+func (s *Service) SetModel(ctx context.Context, projectName, board, name string) (api.ProjectSessionStatus, error) {
+	p, err := s.lookup(ctx, projectName, board)
+	if err != nil {
 		return api.ProjectSessionStatus{}, err
 	}
 	resolved, err := s.models.Model(name)
 	if err != nil {
 		return api.ProjectSessionStatus{}, fmt.Errorf("%w: %s", ErrUnknownModel, name)
 	}
-	e := s.entry(projectName)
+	e := s.entry(Key{Project: projectName, Board: board}, p.ID)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.live != nil {
@@ -470,16 +476,16 @@ func (s *Service) SetModel(ctx context.Context, projectName, name string) (api.P
 	}
 	e.model = name
 	status := s.freshStatusLocked(ctx, e)
-	s.publish(e.project, Update{Status: &status})
+	s.publish(e.key, Update{Status: &status})
 	return status, nil
 }
 
 // Compact asks live Pi to compact its context. With no live Pi it is a no-op.
-func (s *Service) Compact(ctx context.Context, projectName string) error {
-	if _, err := s.lookup(ctx, projectName); err != nil {
+func (s *Service) Compact(ctx context.Context, projectName, board string) error {
+	if _, err := s.lookup(ctx, projectName, board); err != nil {
 		return err
 	}
-	e := s.existingEntry(projectName)
+	e := s.existingEntry(Key{Project: projectName, Board: board})
 	if e == nil {
 		return nil
 	}

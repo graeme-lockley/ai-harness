@@ -216,7 +216,7 @@ func TestSessionSeatIndependentFromAgentsAndWIP(t *testing.T) {
 	}
 
 	// Send a session message starting the session runner seat.
-	msgRec := do(t, srv, http.MethodPost, "/session/messages?project=acme/tools", `{"text":"hello"}`)
+	msgRec := do(t, srv, http.MethodPost, "/session/messages?project=acme/tools&board=build", `{"text":"hello"}`)
 	if msgRec.Code != http.StatusAccepted {
 		t.Fatalf("POST /session/messages = %d %s", msgRec.Code, msgRec.Body.String())
 	}

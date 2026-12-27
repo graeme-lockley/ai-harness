@@ -15,14 +15,14 @@ import (
 // SessionService is the project session resource the HTTP surface drives. Nil when the
 // store or session dependencies are unavailable.
 type SessionService interface {
-	Status(ctx context.Context, project string) (api.ProjectSessionStatus, error)
-	Send(ctx context.Context, project string, req session.MessageRequest) error
-	Abort(ctx context.Context, project string) error
-	New(ctx context.Context, project string) error
-	Reset(ctx context.Context, project string, branch string) error
-	SetModel(ctx context.Context, project string, model string) (api.ProjectSessionStatus, error)
-	Compact(ctx context.Context, project string) error
-	Watch(ctx context.Context, project string) (session.Snapshot, <-chan session.Update, func(), error)
+	Status(ctx context.Context, project, board string) (api.ProjectSessionStatus, error)
+	Send(ctx context.Context, project, board string, req session.MessageRequest) error
+	Abort(ctx context.Context, project, board string) error
+	New(ctx context.Context, project, board string) error
+	Reset(ctx context.Context, project, board string, branch string) error
+	SetModel(ctx context.Context, project, board string, model string) (api.ProjectSessionStatus, error)
+	Compact(ctx context.Context, project, board string) error
+	Watch(ctx context.Context, project, board string) (session.Snapshot, <-chan session.Update, func(), error)
 }
 
 // SetSessions attaches the project session resource.
@@ -36,6 +36,16 @@ func sessionProject(w http.ResponseWriter, r *http.Request) (string, bool) {
 		return "", false
 	}
 	return name, true
+}
+
+// sessionBoard reads the required board query parameter or writes invalid_request.
+func sessionBoard(w http.ResponseWriter, r *http.Request) (string, bool) {
+	board := r.URL.Query().Get("board")
+	if strings.TrimSpace(board) == "" {
+		writeError(w, http.StatusBadRequest, "invalid_request", "query parameter board is required")
+		return "", false
+	}
+	return board, true
 }
 
 // writeSessionError writes the error response for a session operation and reports whether
@@ -69,7 +79,11 @@ func (s *Server) handleGetSession(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	status, err := s.sessions.Status(r.Context(), project)
+	board, ok := sessionBoard(w, r)
+	if !ok {
+		return
+	}
+	status, err := s.sessions.Status(r.Context(), project, board)
 	if writeSessionError(w, err) {
 		return
 	}
@@ -82,6 +96,10 @@ func (s *Server) handleSessionMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	project, ok := sessionProject(w, r)
+	if !ok {
+		return
+	}
+	board, ok := sessionBoard(w, r)
 	if !ok {
 		return
 	}
@@ -102,7 +120,7 @@ func (s *Server) handleSessionMessage(w http.ResponseWriter, r *http.Request) {
 		}
 		msgCtx = &session.MessageContext{Card: req.Context.Card, File: req.Context.File}
 	}
-	err := s.sessions.Send(r.Context(), project, session.MessageRequest{
+	err := s.sessions.Send(r.Context(), project, board, session.MessageRequest{
 		Text: req.Text, Mode: string(req.Mode), Context: msgCtx,
 	})
 	if writeSessionError(w, err) {
@@ -120,7 +138,11 @@ func (s *Server) handleSessionAbort(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if writeSessionError(w, s.sessions.Abort(r.Context(), project)) {
+	board, ok := sessionBoard(w, r)
+	if !ok {
+		return
+	}
+	if writeSessionError(w, s.sessions.Abort(r.Context(), project, board)) {
 		return
 	}
 	w.WriteHeader(http.StatusAccepted)
@@ -135,7 +157,11 @@ func (s *Server) handleSessionNew(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if writeSessionError(w, s.sessions.New(r.Context(), project)) {
+	board, ok := sessionBoard(w, r)
+	if !ok {
+		return
+	}
+	if writeSessionError(w, s.sessions.New(r.Context(), project, board)) {
 		return
 	}
 	w.WriteHeader(http.StatusAccepted)
@@ -150,12 +176,16 @@ func (s *Server) handleSessionReset(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	board, ok := sessionBoard(w, r)
+	if !ok {
+		return
+	}
 	var req api.SessionResetRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
 		writeError(w, http.StatusBadRequest, "invalid_request", "body must be JSON with optional branch")
 		return
 	}
-	if writeSessionError(w, s.sessions.Reset(r.Context(), project, req.Branch)) {
+	if writeSessionError(w, s.sessions.Reset(r.Context(), project, board, req.Branch)) {
 		return
 	}
 	w.WriteHeader(http.StatusAccepted)
@@ -170,12 +200,16 @@ func (s *Server) handleSessionModel(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	board, ok := sessionBoard(w, r)
+	if !ok {
+		return
+	}
 	var req api.SessionModelRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Model) == "" {
 		writeError(w, http.StatusBadRequest, "invalid_request", "body must be JSON with model")
 		return
 	}
-	status, err := s.sessions.SetModel(r.Context(), project, req.Model)
+	status, err := s.sessions.SetModel(r.Context(), project, board, req.Model)
 	if writeSessionError(w, err) {
 		return
 	}
@@ -191,7 +225,11 @@ func (s *Server) handleSessionCompact(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if writeSessionError(w, s.sessions.Compact(r.Context(), project)) {
+	board, ok := sessionBoard(w, r)
+	if !ok {
+		return
+	}
+	if writeSessionError(w, s.sessions.Compact(r.Context(), project, board)) {
 		return
 	}
 	w.WriteHeader(http.StatusAccepted)

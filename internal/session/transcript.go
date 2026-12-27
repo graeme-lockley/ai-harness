@@ -73,26 +73,27 @@ func parseTranscriptEntry(line []byte) (api.TranscriptEntry, error) {
 	return e, nil
 }
 
-// Watch returns the project's status, replay and a channel of live updates. unwatch must be
-// called when the stream closes. The project's workspace is not cloned by Watch.
-func (s *Service) Watch(ctx context.Context, projectName string) (Snapshot, <-chan Update, func(), error) {
-	if _, err := s.lookup(ctx, projectName); err != nil {
+// Watch returns the board's status, replay and a channel of live updates. unwatch must be
+// called when the stream closes. The board's workspace is not cloned by Watch.
+func (s *Service) Watch(ctx context.Context, projectName, board string) (Snapshot, <-chan Update, func(), error) {
+	if _, err := s.lookup(ctx, projectName, board); err != nil {
 		return Snapshot{}, nil, nil, err
 	}
+	key := Key{Project: projectName, Board: board}
 	s.mu.Lock()
-	e := s.entries[projectName]
+	e := s.entries[key]
 	if e == nil {
-		sub := s.addSubLocked(projectName)
+		sub := s.addSubLocked(key)
 		s.mu.Unlock()
 		snap := Snapshot{Status: neverUsedStatus(projectName, s.defaultModel)}
-		return snap, sub.ch, s.unwatch(projectName, sub), nil
+		return snap, sub.ch, s.unwatch(key, sub), nil
 	}
 	s.mu.Unlock()
 
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	sub := s.addSub(projectName)
-	unwatch := s.unwatch(projectName, sub)
+	sub := s.addSub(key)
+	unwatch := s.unwatch(key, sub)
 	if err := s.ensureTranscriptLocked(e); err != nil {
 		unwatch()
 		return Snapshot{}, nil, nil, err
@@ -110,50 +111,50 @@ func (s *Service) Watch(ctx context.Context, projectName string) (Snapshot, <-ch
 	return snap, sub.ch, unwatch, nil
 }
 
-func (s *Service) addSubLocked(projectName string) *subscriber {
+func (s *Service) addSubLocked(key Key) *subscriber {
 	sub := &subscriber{ch: make(chan Update, SubscriberQueue)}
-	if s.subs[projectName] == nil {
-		s.subs[projectName] = map[*subscriber]struct{}{}
+	if s.subs[key] == nil {
+		s.subs[key] = map[*subscriber]struct{}{}
 	}
-	s.subs[projectName][sub] = struct{}{}
+	s.subs[key][sub] = struct{}{}
 	return sub
 }
 
-func (s *Service) addSub(projectName string) *subscriber {
+func (s *Service) addSub(key Key) *subscriber {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.addSubLocked(projectName)
+	return s.addSubLocked(key)
 }
 
-func (s *Service) unwatch(projectName string, sub *subscriber) func() {
+func (s *Service) unwatch(key Key, sub *subscriber) func() {
 	return func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		set := s.subs[projectName]
+		set := s.subs[key]
 		if _, ok := set[sub]; !ok {
 			return
 		}
 		delete(set, sub)
 		close(sub.ch)
 		if len(set) == 0 {
-			delete(s.subs, projectName)
+			delete(s.subs, key)
 		}
 	}
 }
 
-func (s *Service) publish(projectName string, u Update) {
+func (s *Service) publish(key Key, u Update) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for sub := range s.subs[projectName] {
+	for sub := range s.subs[key] {
 		select {
 		case sub.ch <- u:
 		default:
-			delete(s.subs[projectName], sub)
+			delete(s.subs[key], sub)
 			close(sub.ch)
 		}
 	}
-	if len(s.subs[projectName]) == 0 {
-		delete(s.subs, projectName)
+	if len(s.subs[key]) == 0 {
+		delete(s.subs, key)
 	}
 }
 
@@ -163,7 +164,7 @@ func (s *Service) ensureTranscriptLocked(e *entry) error {
 	if e.transcriptLoaded {
 		return nil
 	}
-	b, err := readFile(s.transcriptPath(e.project))
+	b, err := readFile(s.transcriptPath(e.key))
 	if errors.Is(err, fs.ErrNotExist) {
 		e.transcriptLoaded = true
 		return nil
@@ -201,7 +202,7 @@ func (s *Service) ensureTranscriptLocked(e *entry) error {
 // tailLocked publishes transcript entries written since the last follow offset and updates the
 // replay. It requires e.mu held.
 func (s *Service) tailLocked(e *entry) error {
-	b, err := readFile(s.transcriptPath(e.project))
+	b, err := readFile(s.transcriptPath(e.key))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -239,7 +240,7 @@ func (s *Service) tailLocked(e *entry) error {
 		}
 		e.replay.add(entry, n)
 		pub := entry
-		s.publish(e.project, Update{Entry: &pub})
+		s.publish(e.key, Update{Entry: &pub})
 	}
 	e.transcriptOffset += consumed
 	return firstErr
