@@ -389,8 +389,8 @@ red danger, and the issue-page drawer.
 
 The information architecture is honest, and some of the *data* is already
 on the wire: `CardRef` carries `facts`, `depends_on`, `waiting_on`,
-`running`, `awaiting`. The drawer already renders Mermaid from the body
-and follows the log over WebSocket. Sub-column icons are not colour-only.
+`running`, `awaiting`. The drawer renders each view pane's Mermaid when its
+pane is shown and follows the log over WebSocket. Sub-column icons are not colour-only.
 Elapsed time on a running slot is the one number that matters. None of
 that should be thrown away — it is currently labelled (chips, JSON, a
 fourth tab) instead of drawn.
@@ -1477,7 +1477,9 @@ full log stays one tab away.
    `sections(body)` splits on `## `; each view tab renders only its named
    sections in view order through `renderMarkdown`, skips missing headings,
    escapes headings and labels, and shows an empty state when a view yields
-   no sections. Mermaid renders from `#card-views`. The dependency block
+   no sections. Mermaid renders only after its view pane is shown: hidden panes
+   keep their `pre.mermaid` source unparsed until the user switches to that tab,
+   then the pane's diagrams render once. The dependency block
    `#d-deps` sits above `#card-tabs` outside every pane, and a stale saved
    sub-tab resolves through `cardTab(card, wanted)` to the first current tab.
    The **Family** block sits at the top when the card has a parent or children:
