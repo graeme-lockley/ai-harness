@@ -5,7 +5,7 @@ This tree is the **definition clock** for dogfooding the harness against itself.
 | Path | Role |
 |---|---|
 | `harness.yaml` | Project binding: `integration: branch`, boards `ideation` and `build` |
-| `boards/ideation.board.yaml` | Ideation path (capture → shape → release → refine) |
+| `boards/ideation.board.yaml` | Ideation path (capture → shape → release → refine → delivering → closed) |
 | `boards/build.board.yaml` | Delivery path (plan → release → deps → branch → … → land) |
 | `templates/idea.md` | Idea card shape (Intent, Scope, Questions, Decisions, Documents, Children; views Shape, Refine) |
 | `templates/story.md` | Delivery card shape (kind, estimate, plan/build/review sections; views Brief, Plan, Review) |
@@ -28,9 +28,10 @@ Entry is `capture`. An idea card uses template `idea`. Chat stays the conversati
 | `capture` | **human** | Intent, Scope, and named Questions. Answers are not required yet (`prompts/capture.md`) | `captured` gate |
 | `shape` | agent | Answer every question; fill Decisions, Documents, Children | `shaped`, `questions-answered` |
 | `release` | **human** | Accept the shaped idea. Do not reopen whether an answer is sufficient (`prompts/idea-release.md`) | rework `release → shape` |
-| `refine` | agent, then **human** | Exact children; a human accepts the set | `children`, `children-ready`, `accept-children`; publish creates the children on `build` `plan` |
+| `refine` | agent, then **human** | Exact children; a human accepts the set | `children`, `children-ready`, `accept-children`; publish creates the children on `build` `plan` and links them to the idea |
+| `delivering` | coordinator | — | Wait until every emitted child is `closed`; no action, workspace or agent slot | `children-closed` gate |
 
-The questions gate checks that each answer is present. It does not judge sufficiency. When Documents is not `None.`, refine writes one docs child and the other children depend on it. Publish records the child ids in `facts.emitted` and the idea card then closes.
+The questions gate checks that each answer is present. It does not judge sufficiency. When Documents is not `None.`, refine writes one docs child and the other children depend on it. Publish links each child through the card parent relation; the idea waits in `delivering` until its `children-closed` gate sees every child `closed`, then closes.
 
 ## Delivery path
 

@@ -1,4 +1,4 @@
-# Ideation board: capture → shape → release → refine → closed.
+# Ideation board: capture → shape → release → refine → delivering → closed.
 # Refine publishes by creating the accepted children on the build board's plan column.
 id: ideation
 version: 1
@@ -102,6 +102,19 @@ columns:
           not reopened here.
     publish:
       type: command
-      description: "Create each accepted child on the build board, submit it to plan, and record the child ids."
+      description: "Create each accepted child on the build board, submit it to plan, and link it to this idea."
       run: bash .ai-harness/gates/emit-children.sh
       timeout: 2m
+
+  - id: delivering
+    description: "Wait until every child emitted from this idea is closed, then close the idea."
+    wip: unlimited
+    gates:
+      - id: children-closed
+        type: card
+        description: "Every child of this idea card is closed."
+        require:
+          children_closed: true
+    publish:
+      type: keep
+      description: "Keep: the card moves to published and then closed."

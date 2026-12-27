@@ -1155,6 +1155,20 @@ func TestIdeationBoardIsServedAndWorkable(t *testing.T) {
 			t.Errorf("column %s is not workable", col.ID)
 		}
 	}
+	n := len(ideation.Columns)
+	if n < 2 || ideation.Columns[n-1].ID != "delivering" || ideation.Columns[n-2].ID != "refine" {
+		t.Fatalf("ideation columns = %+v, want refine then delivering last", ideation.Columns)
+	}
+	delivering := ideation.Columns[n-1]
+	if delivering.Action != nil || delivering.WIP == nil || !delivering.WIP.Unlimited ||
+		delivering.Publish == nil || delivering.Publish.Type != board.Keep {
+		t.Errorf("delivering column = %+v, want no action, unlimited WIP and keep publish", delivering)
+	}
+	if len(delivering.Gates) != 1 || delivering.Gates[0].ID != "children-closed" ||
+		delivering.Gates[0].Type != board.Card || delivering.Gates[0].Require == nil ||
+		!delivering.Gates[0].Require.ChildrenClosed {
+		t.Errorf("delivering gates = %+v, want one children-closed card gate with ChildrenClosed", delivering.Gates)
+	}
 	assertAbsent(t, ".ai-harness/prompts/shape.md", ".pi/skills", "SKILL.md")
 	assertAbsent(t, ".ai-harness/prompts/refine.md", ".pi/skills", "SKILL.md")
 	assertContains(t, ".ai-harness/prompts/shape.md", "do not spend a tool call reading skill files or AGENTS.md.")
