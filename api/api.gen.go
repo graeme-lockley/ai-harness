@@ -820,7 +820,10 @@ type Card struct {
 	// Running The step of the command or agent run in flight: `action`, a gate id or `publish`; empty otherwise
 	Running  string `json:"running"`
 	Template string `json:"template"`
-	Title    string `json:"title"`
+
+	// TemplateViews Ordered views resolved from the card's template; always an array, empty when the template is unknown, invalid, viewless or no longer served
+	TemplateViews []TemplateView `json:"template_views"`
+	Title         string         `json:"title"`
 
 	// WaitingOn Dependencies not yet `closed`, unresolved, ambiguous or cyclic; empty when none
 	WaitingOn []string `json:"waiting_on"`
@@ -1957,6 +1960,13 @@ type SystemRestart struct {
 // SystemRestartStatus The restart has been accepted and a detached updater is starting
 type SystemRestartStatus string
 
+// TemplateView One ordered template view grouping declared card sections
+type TemplateView struct {
+	Id       string   `json:"id"`
+	Label    string   `json:"label"`
+	Sections []string `json:"sections"`
+}
+
 // TranscriptEntry One finished element of an agent run's transcript (`<run>.transcript.jsonl`): a line
 // of the file and one entry served by `GET /logs?format=transcript` or
 // `GET /ws/logs?format=transcript`. Per-kind fields are absent when they do not apply.
@@ -2341,7 +2351,8 @@ type ClientInterface interface {
 	// `facts` keep the harness's values; discarded changes are listed in `notes`. An `id` in
 	// the content's frontmatter is used if no card has it.
 	// When `submit` is set and the entry column is full, the card is still created, stays in
-	// `draft`, and a `column_full` note says so.
+	// `draft`, and a `column_full` note says so. The response carries `template_views`
+	// resolved from the template.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -2356,7 +2367,8 @@ type ClientInterface interface {
 	// `facts` keep the harness's values; discarded changes are listed in `notes`. An `id` in
 	// the content's frontmatter is used if no card has it.
 	// When `submit` is set and the entry column is full, the card is still created, stays in
-	// `draft`, and a `column_full` note says so.
+	// `draft`, and a `column_full` note says so. The response carries `template_views`
+	// resolved from the template.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -2373,6 +2385,9 @@ type ClientInterface interface {
 	DeleteCard(ctx context.Context, ref CardRefParam, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetCard Read one card
+	//
+	// Returns the card. `template_views` carries the ordered views resolved from its
+	// template, or `[]` when the template is unknown, invalid, viewless or no longer served.
 	//
 	// Corresponds with GET /cards/{ref} (the `GetCard` operationId).
 	GetCard(ctx context.Context, ref CardRefParam, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -2985,7 +3000,8 @@ func (c *Client) GetBoards(ctx context.Context, params *GetBoardsParams, reqEdit
 // `facts` keep the harness's values; discarded changes are listed in `notes`. An `id` in
 // the content's frontmatter is used if no card has it.
 // When `submit` is set and the entry column is full, the card is still created, stays in
-// `draft`, and a `column_full` note says so.
+// `draft`, and a `column_full` note says so. The response carries `template_views`
+// resolved from the template.
 //
 // Takes any type of body and a specified content type.
 //
@@ -3010,7 +3026,8 @@ func (c *Client) NewCardWithBody(ctx context.Context, contentType string, body i
 // `facts` keep the harness's values; discarded changes are listed in `notes`. An `id` in
 // the content's frontmatter is used if no card has it.
 // When `submit` is set and the entry column is full, the card is still created, stays in
-// `draft`, and a `column_full` note says so.
+// `draft`, and a `column_full` note says so. The response carries `template_views`
+// resolved from the template.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -3047,6 +3064,9 @@ func (c *Client) DeleteCard(ctx context.Context, ref CardRefParam, reqEditors ..
 }
 
 // GetCard Read one card
+//
+// Returns the card. `template_views` carries the ordered views resolved from its
+// template, or `[]` when the template is unknown, invalid, viewless or no longer served.
 //
 // Corresponds with GET /cards/{ref} (the `GetCard` operationId).
 func (c *Client) GetCard(ctx context.Context, ref CardRefParam, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -5882,7 +5902,8 @@ type ClientWithResponsesInterface interface {
 	// `facts` keep the harness's values; discarded changes are listed in `notes`. An `id` in
 	// the content's frontmatter is used if no card has it.
 	// When `submit` is set and the entry column is full, the card is still created, stays in
-	// `draft`, and a `column_full` note says so.
+	// `draft`, and a `column_full` note says so. The response carries `template_views`
+	// resolved from the template.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -5897,7 +5918,8 @@ type ClientWithResponsesInterface interface {
 	// `facts` keep the harness's values; discarded changes are listed in `notes`. An `id` in
 	// the content's frontmatter is used if no card has it.
 	// When `submit` is set and the entry column is full, the card is still created, stays in
-	// `draft`, and a `column_full` note says so.
+	// `draft`, and a `column_full` note says so. The response carries `template_views`
+	// resolved from the template.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -5916,6 +5938,9 @@ type ClientWithResponsesInterface interface {
 	DeleteCardWithResponse(ctx context.Context, ref CardRefParam, reqEditors ...RequestEditorFn) (*DeleteCardResponse, error)
 
 	// GetCardWithResponse Read one card
+	//
+	// Returns the card. `template_views` carries the ordered views resolved from its
+	// template, or `[]` when the template is unknown, invalid, viewless or no longer served.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -9487,7 +9512,8 @@ func (c *ClientWithResponses) GetBoardsWithResponse(ctx context.Context, params 
 // `facts` keep the harness's values; discarded changes are listed in `notes`. An `id` in
 // the content's frontmatter is used if no card has it.
 // When `submit` is set and the entry column is full, the card is still created, stays in
-// `draft`, and a `column_full` note says so.
+// `draft`, and a `column_full` note says so. The response carries `template_views`
+// resolved from the template.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -9508,7 +9534,8 @@ func (c *ClientWithResponses) NewCardWithBodyWithResponse(ctx context.Context, c
 // `facts` keep the harness's values; discarded changes are listed in `notes`. An `id` in
 // the content's frontmatter is used if no card has it.
 // When `submit` is set and the entry column is full, the card is still created, stays in
-// `draft`, and a `column_full` note says so.
+// `draft`, and a `column_full` note says so. The response carries `template_views`
+// resolved from the template.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -9539,6 +9566,9 @@ func (c *ClientWithResponses) DeleteCardWithResponse(ctx context.Context, ref Ca
 }
 
 // GetCardWithResponse Read one card
+//
+// Returns the card. `template_views` carries the ordered views resolved from its
+// template, or `[]` when the template is unknown, invalid, viewless or no longer served.
 //
 // Returns a wrapper object for the known response body format(s).
 //

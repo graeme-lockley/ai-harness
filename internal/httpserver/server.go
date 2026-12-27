@@ -688,6 +688,12 @@ func toCard(c cards.Card) api.Card {
 		Fields: map[string]any{}, Facts: map[string]any{}, Body: c.Body, File: c.File,
 		Position: api.CardPosition{Column: c.Position.Column}, Awaiting: c.Awaiting, Revision: c.Revision, Notes: []string{},
 		Failed: c.Failed, Attempts: c.Attempts, Running: c.Running, WaitingOn: []string{},
+		TemplateViews: []api.TemplateView{},
+	}
+	for _, v := range c.TemplateViews {
+		out.TemplateViews = append(out.TemplateViews, api.TemplateView{
+			Id: v.ID, Label: v.Label, Sections: append([]string{}, v.Sections...),
+		})
 	}
 	if c.WaitingOn != nil {
 		out.WaitingOn = c.WaitingOn

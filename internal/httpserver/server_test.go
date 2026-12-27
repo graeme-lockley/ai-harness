@@ -22,6 +22,7 @@ import (
 	"github.com/graeme-lockley/ai-harness/internal/logging"
 	"github.com/graeme-lockley/ai-harness/internal/project"
 	"github.com/graeme-lockley/ai-harness/internal/runtime"
+	"github.com/graeme-lockley/ai-harness/internal/template"
 	"github.com/graeme-lockley/ai-harness/internal/testgit"
 )
 
@@ -1141,7 +1142,7 @@ func TestCardRoutes(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("%s %s = %d: %s", tc.method, tc.path, rec.Code, rec.Body.String())
 		}
-		for _, want := range []string{`"sub_column": null`, `"fields": {}`, `"facts": {}`, `"notes": []`} {
+		for _, want := range []string{`"sub_column": null`, `"fields": {}`, `"facts": {}`, `"notes": []`, `"template_views": []`} {
 			if !strings.Contains(rec.Body.String(), want) {
 				t.Errorf("%s %s: body missing %s", tc.method, tc.path, want)
 			}
@@ -1239,6 +1240,39 @@ func TestMoveCard_Errors(t *testing.T) {
 	var e api.Error
 	if rec.Code != http.StatusServiceUnavailable || json.Unmarshal(rec.Body.Bytes(), &e) != nil || e.Error.Code != "store_unavailable" {
 		t.Errorf("store unavailable: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestCardPayloadTemplateViews(t *testing.T) {
+	withViews := sampleCard
+	withViews.TemplateViews = []template.View{
+		{ID: "plan", Label: "Plan", Sections: []string{"Scope", "Tasks"}},
+		{ID: "shape", Label: "Shape"},
+	}
+	srv := cardServer(&stubCards{card: withViews})
+	want := []api.TemplateView{
+		{Id: "plan", Label: "Plan", Sections: []string{"Scope", "Tasks"}},
+		{Id: "shape", Label: "Shape", Sections: []string{}},
+	}
+	for _, tc := range []struct{ method, path, body string }{
+		{"GET", "/cards/74b3", ""},
+		{"PUT", "/cards/74b3/content", `{"content":"new"}`},
+	} {
+		rec := do(t, srv, tc.method, tc.path, tc.body)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s %s = %d: %s", tc.method, tc.path, rec.Code, rec.Body.String())
+		}
+		var c api.Card
+		if err := json.Unmarshal(rec.Body.Bytes(), &c); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(c.TemplateViews, want) {
+			t.Errorf("%s %s template_views = %+v, want %+v", tc.method, tc.path, c.TemplateViews, want)
+		}
+		body := rec.Body.String()
+		if !strings.Contains(body, `"template_views": [`) || !strings.Contains(body, `"sections": []`) || strings.Contains(body, `"template_views": null`) {
+			t.Errorf("%s %s body = %s", tc.method, tc.path, body)
+		}
 	}
 }
 

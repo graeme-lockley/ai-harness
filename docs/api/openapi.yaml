@@ -696,7 +696,8 @@ paths:
         `facts` keep the harness's values; discarded changes are listed in `notes`. An `id` in
         the content's frontmatter is used if no card has it.
         When `submit` is set and the entry column is full, the card is still created, stays in
-        `draft`, and a `column_full` note says so.
+        `draft`, and a `column_full` note says so. The response carries `template_views`
+        resolved from the template.
       requestBody:
         required: true
         content:
@@ -756,6 +757,9 @@ paths:
       tags: [cards]
       operationId: getCard
       summary: Read one card
+      description: |
+        Returns the card. `template_views` carries the ordered views resolved from its
+        template, or `[]` when the template is unknown, invalid, viewless or no longer served.
       responses:
         "403":
           $ref: "#/components/responses/Forbidden"
@@ -2751,9 +2755,23 @@ components:
           type: string
           description: RFC 3339; empty while the run is in flight
 
+    TemplateView:
+      type: object
+      description: One ordered template view grouping declared card sections
+      required: [id, label, sections]
+      properties:
+        id:
+          type: string
+        label:
+          type: string
+        sections:
+          type: array
+          items:
+            type: string
+
     Card:
       type: object
-      required: [id, project, board, template, title, priority, created_by, created_at, fields, facts, body, file, position, awaiting, failed, attempts, running, revision, notes, waiting_on]
+      required: [id, project, board, template, title, priority, created_by, created_at, fields, facts, body, file, position, awaiting, failed, attempts, running, revision, notes, waiting_on, template_views]
       properties:
         id:
           type: string
@@ -2816,6 +2834,11 @@ components:
           items:
             type: string
           description: "Dependencies not yet `closed`, unresolved, ambiguous or cyclic; empty when none"
+        template_views:
+          type: array
+          items:
+            $ref: "#/components/schemas/TemplateView"
+          description: "Ordered views resolved from the card's template; always an array, empty when the template is unknown, invalid, viewless or no longer served"
 
     CardRun:
       type: object
