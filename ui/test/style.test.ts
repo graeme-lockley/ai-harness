@@ -582,6 +582,33 @@ describe("add-project dialog styles", () => {
   });
 });
 
+describe("setup wizard dialog styles", () => {
+  test("the setup dialog scrolls a wide body and styles previews", () => {
+    expect(decl("dialog.setup", "width")).toBe("min(880px, 92vw)");
+    expect(decl("dialog.setup", "background")).toBe("var(--card)");
+    expect(decl("dialog.setup", "color")).toBe("var(--ink)");
+    expect(decl("dialog.setup", "border")).toBe("1px solid var(--hairline)");
+    expect(decl("dialog.setup", "border-radius")).toBe("var(--r-ctl)");
+    expect(decl("dialog.setup", "box-shadow")).toBe("var(--shadow-overlay)");
+    expect(decl("dialog.setup::backdrop", "background")).toBe("var(--scrim)");
+    expect(decl(".setup-body", "overflow")).toBe("auto");
+    expect(decl(".setup-body", "max-height")).toBe("60vh");
+    expect(decl(".setup-file-preview", "overflow")).toBe("auto");
+    expect(decl(".setup-file-preview", "background")).toBe("var(--canvas)");
+    expect(decl(".setup-file-preview", "white-space")).toBe("pre");
+    expect(decl(".setup-compare-link", "color")).toBe("var(--ink)");
+    expect(decl(".setup-compare-link", "text-decoration")).toBe("underline");
+    expect(decl(".setup-compare-link", "font-style")).toBeUndefined();
+    expect(decl(".setup-error", "color")).toBe("var(--rust)");
+    expect(decl(".setup-error", "font-style")).toBeUndefined();
+    expect(indexHTML).toContain('id="dlg-setup"');
+    expect(indexHTML).toContain('id="setup-error"');
+    expect(indexHTML).toContain('role="alert"');
+    expect(indexHTML.indexOf('id="dlg-setup"')).toBeGreaterThan(indexHTML.indexOf('id="dlg-add-project"'));
+    expect(indexHTML).not.toContain("italic");
+  });
+});
+
 describe("board canvas and zoom control", () => {
   test("main is the scroll container and #board-canvas takes the flex row and CSS zoom", () => {
     expect(decl("main", "position")).toBe("relative");

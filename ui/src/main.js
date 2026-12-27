@@ -16,7 +16,7 @@ import { defaultTemplate } from "./card";
 import { cardIndex, poolStep, seatModel, seatTarget } from "./seats";
 import { elapsedText, timedRun } from "./elapsed";
 import { cardProgressHTML, hoverRange, seatDetailHTML } from "./seathover";
-import { addProject, api, health, inspectProject, isStale, reloadProject, report as reportApi, restartSystem, saveCard, sessionAbort, sessionCompact, sessionModel, sessionNew, sessionReset, sessionSend, sessionStatus, wsURL } from "./api";
+import { addProject, api, applySetup, cancelSetup, finishSetup, health, inspectProject, isStale, reloadProject, report as reportApi, restartSystem, saveCard, sessionAbort, sessionCompact, sessionModel, sessionNew, sessionReset, sessionSend, sessionStatus, setupSession, startSetup, wsURL } from "./api";
 import { editView, guard, setAsk } from "./edits";
 import { confirmHTML, confirmSpec } from "./confirm";
 import { RESTART_POLL_MS, RESTART_TIMEOUT_MS, restartStep, restartView, startRestart } from "./restart";
@@ -25,6 +25,7 @@ import { actionTarget, paletteHTML, paletteItems } from "./palette";
 import { boardOptionsHTML, chooseReloadBoard, replaceProjectBoards } from "./reload";
 import { boardSelectLabels, boardSelectWidth, BOARD_SELECT_MIN_PX, BOARD_SELECT_ARROW_PX } from "./boardselect";
 import { emptyBoardsHTML, inspectErrorText, inspectSummary, normalizeProjectInput, projectErrorText, projectInputError, registeredChoice } from "./addproject";
+import { nextStep, preferenceError, preferencesPayload, setupActionsHTML, setupBodyHTML, setupError, setupStartState, setupTitle } from "./setupwizard";
 import { boardCards, moveColumn, moveFocus } from "./focus";
 import { keyAction, shortcutHTML } from "./keys";
 import { pickRun, runHeaderHTML, runPickerHTML, runState } from "./runs";
@@ -4484,6 +4485,325 @@ function openNewCardDialog() {
 
 let addProjectBusy = false;
 let addProjectSeq = 0;
+let setupState = null;
+let setupReturnFocus = null;
+let setupPollTimer = null;
+const SETUP_POLL_MS = 500;
+
+function clearSetupPoll() {
+  if (setupPollTimer !== null) {
+    clearTimeout(setupPollTimer);
+    setupPollTimer = null;
+  }
+}
+
+function resetSetupDom() {
+  $("setup-title").textContent = "";
+  $("setup-body").innerHTML = "";
+  $("setup-error").innerHTML = "";
+  $("setup-error").hidden = true;
+  $("setup-actions").innerHTML = "";
+}
+
+function restoreSetupFocus() {
+  const fallback = $("board-select");
+  const target = setupReturnFocus && setupReturnFocus !== document.body && setupReturnFocus.isConnected ? setupReturnFocus : fallback;
+  target?.focus?.();
+}
+
+function renderSetup({ focus = "auto" } = {}) {
+  const s = setupState;
+  if (!s || s.closed) return;
+  $("setup-title").textContent = setupTitle(s);
+  $("setup-body").innerHTML = setupBodyHTML(s);
+  const err = $("setup-error");
+  err.innerHTML = setupError(s);
+  err.hidden = !s.error;
+  $("setup-actions").innerHTML = setupActionsHTML(s);
+  if (focus === "none") return;
+  if (focus === "error" || (focus === "auto" && s.error)) {
+    err.focus();
+    return;
+  }
+  if (focus === "board" || (focus === "auto" && s.step === "prompts")) {
+    $("setup-board")?.focus();
+    return;
+  }
+  $("setup-title")?.focus();
+}
+
+function openSetupWizard(inspect) {
+  clearSetupPoll();
+  const active = document.activeElement;
+  const insideDialog = active?.closest?.("dialog");
+  setupReturnFocus = active && active !== document.body && !insideDialog && active.isConnected ? active : $("board-select");
+  setupState = setupStartState(inspect, 0);
+  const dlg = $("dlg-setup");
+  if (!dlg.open) dlg.showModal();
+  renderSetup();
+}
+
+function closeSetupWizard({ skipCancel = false, restoreFocus = true } = {}) {
+  clearSetupPoll();
+  const s = setupState;
+  if (s && !s.closed) setupState = nextStep(s, { type: "close" });
+  const id = s?.sessionId || s?.session?.id || "";
+  const dlg = $("dlg-setup");
+  if (dlg.open) dlg.close();
+  resetSetupDom();
+  if (restoreFocus) restoreSetupFocus();
+  setupReturnFocus = null;
+  if (!skipCancel && s && !s.closed && id) {
+    void cancelSetup(id).catch(() => {});
+  }
+}
+
+function backToAddProject() {
+  const s = setupState;
+  const url = s?.url ?? "";
+  clearSetupPoll();
+  if (s && !s.closed) setupState = nextStep(s, { type: "close" });
+  const dlg = $("dlg-setup");
+  if (dlg.open) dlg.close();
+  resetSetupDom();
+  setupReturnFocus = null;
+  openAddProjectDialog();
+  $("add-project-url").value = url;
+  $("add-project-url").focus();
+}
+
+function backToSetupNeeds() {
+  if (!setupState || setupState.closed) return;
+  clearSetupPoll();
+  setupState = {
+    ...setupState,
+    step: "needs",
+    sessionId: "",
+    session: null,
+    pending: "",
+    error: "",
+    cancelSessionId: "",
+    token: setupState.token + 1,
+  };
+  renderSetup();
+}
+
+function setupPreferencesFromForm() {
+  const board = $("setup-board");
+  const integration = $("setup-integration");
+  const commands = {};
+  for (const key of ["test", "build", "lint", "format"]) {
+    const el = $("setup-body").querySelector(`[data-command="${key}"]`);
+    if (el) commands[key] = el.value;
+  }
+  const base = setupState?.prefs ?? {};
+  return {
+    board: board ? board.value : base.board ?? "",
+    integration: integration ? integration.value : base.integration ?? "",
+    commands: Object.keys(commands).length ? commands : base.commands ?? {},
+  };
+}
+
+function scheduleSetupPoll() {
+  clearSetupPoll();
+  const s = setupState;
+  if (!s || s.closed || s.step !== "inspecting" || !s.sessionId || s.pending || s.error) return;
+  setupPollTimer = setTimeout(() => {
+    setupPollTimer = null;
+    void pollSetup();
+  }, SETUP_POLL_MS);
+}
+
+async function pollSetup() {
+  clearSetupPoll();
+  const active = setupState;
+  if (!active || active.closed || active.step !== "inspecting" || !active.sessionId || active.pending || active.error) return;
+  const token = active.token;
+  try {
+    const session = await setupSession(active.sessionId);
+    if (setupState !== active || active.closed || active.token !== token || active.pending) return;
+    const previousStep = active.step;
+    const polled = nextStep(active, { type: "polled", token, session, sessionId: active.sessionId });
+    setupState = polled;
+    renderSetup({ focus: polled.step === previousStep && !polled.error ? "none" : "auto" });
+    if (polled.step === "inspecting" && !polled.error) scheduleSetupPoll();
+  } catch (err) {
+    if (setupState !== active || active.closed || active.token !== token || active.pending) return;
+    setupState = nextStep(active, { type: "poll_failed", token, error: err, sessionId: active.sessionId });
+    renderSetup({ focus: "error" });
+  }
+}
+
+async function submitSetupPreferences() {
+  const activeBase = setupState;
+  if (!activeBase || activeBase.closed || activeBase.pending || activeBase.step !== "prompts") return;
+  const prefs = setupPreferencesFromForm();
+  const validation = preferenceError(prefs);
+  if (validation) {
+    setupState = { ...activeBase, prefs, error: validation };
+    renderSetup({ focus: "error" });
+    return;
+  }
+  const starting = nextStep({ ...activeBase, prefs }, { type: "starting" });
+  setupState = starting;
+  renderSetup();
+  const token = starting.token;
+  try {
+    const session = await startSetup({ url: starting.url, preferences: preferencesPayload(prefs) });
+    if (setupState !== starting || starting.closed || starting.token !== token) return;
+    const sessionId = String(session?.id ?? "");
+    let next = nextStep(starting, { type: "started", token, session, sessionId });
+    if (next.step === "inspecting") {
+      next = nextStep(next, { type: "polled", token: next.token, session, sessionId });
+    }
+    setupState = next;
+    renderSetup();
+    if (next.step === "inspecting" && !next.error) void pollSetup();
+  } catch (err) {
+    if (setupState !== starting || starting.closed || starting.token !== token) return;
+    setupState = nextStep(starting, { type: "start_failed", token, error: err });
+    renderSetup({ focus: "error" });
+  }
+}
+
+async function cancelSetupFromDialog() {
+  const active = setupState;
+  if (!active || active.closed || active.pending) return;
+  clearSetupPoll();
+  const next = nextStep(active, { type: "cancel_request" });
+  setupState = next;
+  renderSetup();
+  const id = next.sessionId || next.session?.id || next.cancelSessionId || "";
+  try {
+    if (id) await cancelSetup(id);
+  } catch {
+    // Cancel is best-effort; close anyway.
+  }
+  if (setupState !== next) return;
+  closeSetupWizard({ skipCancel: true });
+}
+
+function editSetupPrompts() {
+  const active = setupState;
+  if (!active || active.closed || active.pending) return;
+  if (active.step !== "inspecting" && active.step !== "review") return;
+  clearSetupPoll();
+  const next = nextStep(active, { type: "edit" });
+  setupState = next;
+  renderSetup();
+  const oldId = next.cancelSessionId || active.sessionId || active.session?.id || "";
+  if (oldId) void cancelSetup(oldId).catch(() => {});
+}
+
+async function applySetupProposal() {
+  const active = setupState;
+  if (!active || active.closed || active.pending || active.step !== "review") return;
+  clearSetupPoll();
+  const applying = nextStep(active, { type: "applying" });
+  setupState = applying;
+  renderSetup();
+  const token = applying.token;
+  const id = applying.sessionId || applying.session?.id || "";
+  try {
+    const result = await applySetup(id);
+    if (setupState !== applying || applying.closed || applying.token !== token) return;
+    const session = { ...(applying.session ?? {}), ...result, state: "applied" };
+    const next = nextStep(applying, { type: "applied", token, result, session, sessionId: applying.sessionId });
+    setupState = next;
+    renderSetup();
+  } catch (err) {
+    if (setupState !== applying || applying.closed || applying.token !== token) return;
+    setupState = nextStep(applying, { type: "apply_failed", token, error: err });
+    renderSetup({ focus: "error" });
+  }
+}
+
+async function mergeSetupProject(project) {
+  const name = project?.name;
+  if (!name) return;
+  const boards = Array.isArray(project.boards) ? project.boards : [];
+  const nextBoards = replaceProjectBoards(state.boards, name, boards);
+  state.boards = nextBoards;
+  const sel = $("board-select");
+  renderBoardSelect(sel, nextBoards, nextBoards.length ? "" : `No boards served for ${name}.`);
+  const currentIdx = nextBoards.findIndex((b) => b.project === state.project && b.board === state.board);
+  sel.value = currentIdx >= 0 ? String(currentIdx) : nextBoards.length ? "0" : "";
+  if (name === state.project && boards.includes(state.board)) {
+    closeColumnInfo();
+    closeCardProgress();
+    await snapshotAndStream();
+    return;
+  }
+  const choice = registeredChoice(project, boards);
+  if (!choice) return;
+  if (!(await mayLeave())) return;
+  state.seatNav++;
+  await selectBoard(choice);
+}
+
+async function finishSetupAndRegister() {
+  const active = setupState;
+  if (!active || active.closed || active.pending || active.step !== "applied") return;
+  clearSetupPoll();
+  const checking = nextStep(active, { type: "finish" });
+  setupState = checking;
+  renderSetup();
+  const token = checking.token;
+  const id = checking.sessionId || checking.session?.id || "";
+  try {
+    const project = await finishSetup(id);
+    if (setupState !== checking || checking.closed || checking.token !== token) return;
+    setupState = nextStep(checking, { type: "registered", token });
+    closeSetupWizard({ skipCancel: true });
+    await mergeSetupProject(project);
+  } catch (err) {
+    if (setupState !== checking || checking.closed || checking.token !== token) return;
+    setupState = nextStep(checking, { type: "finish_failed", token, error: err });
+    renderSetup({ focus: "error" });
+  }
+}
+
+async function runSetupAction(action) {
+  const s = setupState;
+  if (!s || s.closed || s.pending) return;
+  switch (action) {
+    case "back":
+      if (s.step === "needs") backToAddProject();
+      else if (s.step === "prompts") backToSetupNeeds();
+      return;
+    case "start":
+      if (s.step !== "needs") return;
+      setupState = nextStep(s, { type: "start" });
+      renderSetup();
+      return;
+    case "submit":
+      await submitSetupPreferences();
+      return;
+    case "cancel":
+      await cancelSetupFromDialog();
+      return;
+    case "edit":
+      editSetupPrompts();
+      return;
+    case "close":
+      closeSetupWizard();
+      return;
+    case "retry":
+      if (s.step !== "inspecting") return;
+      setupState = nextStep(s, { type: "retry_poll" });
+      renderSetup();
+      void pollSetup();
+      return;
+    case "apply":
+      await applySetupProposal();
+      return;
+    case "check":
+      await finishSetupAndRegister();
+      return;
+    default:
+      return;
+  }
+}
 
 function finishAddProjectPending() {
   addProjectBusy = false;
@@ -4576,6 +4896,13 @@ $("add-project-form").addEventListener("submit", async (e) => {
     return;
   }
   if (seq !== addProjectSeq) return;
+  const needsSetup = inspect && inspect.main === true && (inspect.harness === "missing" || inspect.harness === "invalid");
+  if (needsSetup) {
+    finishAddProjectPending();
+    closeAddProjectDialog();
+    openSetupWizard(inspect);
+    return;
+  }
   const blocked = inspectSummary(inspect);
   if (blocked) {
     finishAddProjectPending();
@@ -4618,6 +4945,43 @@ $("dlg-add-project").addEventListener("cancel", (e) => {
 
 $("dlg-add-project").addEventListener("close", () => {
   resetAddProjectState();
+});
+
+$("setup-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  if (setupState?.step === "prompts") void submitSetupPreferences();
+});
+
+$("setup-actions").addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-action]");
+  if (!btn || btn.disabled) return;
+  void runSetupAction(btn.dataset.action);
+});
+
+$("dlg-setup").addEventListener("cancel", (e) => {
+  e.preventDefault();
+  if (setupState?.pending) return;
+  closeSetupWizard();
+});
+
+$("dlg-setup").addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  e.preventDefault();
+  if (setupState?.pending) return;
+  closeSetupWizard();
+});
+
+$("dlg-setup").addEventListener("close", () => {
+  clearSetupPoll();
+  const s = setupState;
+  if (s && !s.closed) {
+    setupState = nextStep(s, { type: "close" });
+    const id = s.sessionId || s.session?.id || "";
+    if (id) void cancelSetup(id).catch(() => {});
+    resetSetupDom();
+    restoreSetupFocus();
+    setupReturnFocus = null;
+  }
 });
 
 $("board-select").addEventListener("change", async (e) => {

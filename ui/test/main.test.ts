@@ -114,6 +114,26 @@ let inspectPayload: ((url: string) => unknown) | null = null;
 let addPayload: ((url: string) => unknown) | null = null;
 const inspectRequests: string[] = [];
 const addRequests: string[] = [];
+let setupStartReply: ((body: any) => unknown) | null = null;
+let setupSessionReply: ((id: string) => unknown) | null = null;
+let setupApplyReply: ((id: string) => unknown) | null = null;
+let setupFinishReply: ((id: string) => unknown) | null = null;
+let setupSessionPlan: unknown[] = [];
+let setupStartFailure: { status: number; code: string; message: string } | null = null;
+let setupSessionFailure: { status: number; code: string; message: string } | null = null;
+let setupCancelFailure: { status: number; code: string; message: string } | null = null;
+let setupApplyFailure: { status: number; code: string; message: string } | null = null;
+let setupFinishFailure: { status: number; code: string; message: string } | null = null;
+let setupStartGate: Promise<void> | null = null;
+let setupSessionGate: Promise<void> | null = null;
+let setupApplyGate: Promise<void> | null = null;
+let setupFinishGate: Promise<void> | null = null;
+const setupRequests: string[] = [];
+const setupStartBodies: any[] = [];
+const setupSessionRequests: string[] = [];
+const setupCancelRequests: string[] = [];
+const setupApplyRequests: string[] = [];
+const setupFinishRequests: string[] = [];
 const healthPlan: string[] = [];
 const healthRequests: string[] = [];
 let reloadCalls = 0;
@@ -388,6 +408,65 @@ beforeAll(async () => {
       const next = healthPlan.length ? healthPlan.shift() : "up";
       if (next === "down") {
         return Response.json({ error: { code: "health_down", message: "harness stopping" } }, { status: 503 });
+      }
+    }
+    if (path === "/api/projects/setup" && init?.method === "POST") {
+      const body = init.body ? JSON.parse(String(init.body)) : {};
+      setupRequests.push(`POST ${path}`);
+      setupStartBodies.push(body);
+      if (setupStartGate) await setupStartGate;
+      if (setupStartFailure) {
+        return Response.json({ error: { code: setupStartFailure.code, message: setupStartFailure.message } }, { status: setupStartFailure.status });
+      }
+      return Response.json(setupStartReply ? setupStartReply(body) : { id: "setup-1", state: "running" }, { status: 202 });
+    }
+    const setupMatch = path.match(/^\/api\/projects\/setup\/([^/]+)(?:\/(apply|finish))?$/);
+    if (setupMatch) {
+      const id = decodeURIComponent(setupMatch[1]);
+      const op = setupMatch[2] || "";
+      if (!op && init?.method === "GET") {
+        setupRequests.push(`GET ${path}`);
+        setupSessionRequests.push(id);
+        if (setupSessionGate) await setupSessionGate;
+        if (setupSessionFailure) {
+          return Response.json({ error: { code: setupSessionFailure.code, message: setupSessionFailure.message } }, { status: setupSessionFailure.status });
+        }
+        if (setupSessionPlan.length) return Response.json(setupSessionPlan.shift());
+        return Response.json(setupSessionReply ? setupSessionReply(id) : { id, state: "running" });
+      }
+      if (!op && init?.method === "DELETE") {
+        setupRequests.push(`DELETE ${path}`);
+        setupCancelRequests.push(id);
+        if (setupCancelFailure) {
+          return Response.json({ error: { code: setupCancelFailure.code, message: setupCancelFailure.message } }, { status: setupCancelFailure.status });
+        }
+        return new Response(null, { status: 204 });
+      }
+      if (op === "apply" && init?.method === "POST") {
+        setupRequests.push(`POST ${path}`);
+        setupApplyRequests.push(id);
+        if (setupApplyGate) await setupApplyGate;
+        if (setupApplyFailure) {
+          return Response.json({ error: { code: setupApplyFailure.code, message: setupApplyFailure.message } }, { status: setupApplyFailure.status });
+        }
+        return Response.json(
+          setupApplyReply
+            ? setupApplyReply(id)
+            : {
+                branch: `harness-setup-${id}`,
+                commit: "abc123",
+                compare_url: `https://github.com/acme/tools/compare/main...harness-setup-${id}?expand=1`,
+              },
+        );
+      }
+      if (op === "finish" && init?.method === "POST") {
+        setupRequests.push(`POST ${path}`);
+        setupFinishRequests.push(id);
+        if (setupFinishGate) await setupFinishGate;
+        if (setupFinishFailure) {
+          return Response.json({ error: { code: setupFinishFailure.code, message: setupFinishFailure.message } }, { status: setupFinishFailure.status });
+        }
+        return Response.json(setupFinishReply ? setupFinishReply(id) : { name: "acme/setup", boards: ["build", "review"] });
       }
     }
     if (path === "/api/projects/inspect" && init?.method === "POST") {
@@ -5756,6 +5835,30 @@ describe("add project from the command palette", () => {
     $("add-project-form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     await settle();
   };
+  const setupDlg = () => $("dlg-setup") as HTMLDialogElement;
+  const setupErrorEl = () => $("setup-error") as HTMLElement;
+  const resetSetup = () => {
+    setupStartReply = null;
+    setupSessionReply = null;
+    setupApplyReply = null;
+    setupFinishReply = null;
+    setupSessionPlan = [];
+    setupStartFailure = null;
+    setupSessionFailure = null;
+    setupCancelFailure = null;
+    setupApplyFailure = null;
+    setupFinishFailure = null;
+    setupStartGate = null;
+    setupSessionGate = null;
+    setupApplyGate = null;
+    setupFinishGate = null;
+    setupRequests.length = 0;
+    setupStartBodies.length = 0;
+    setupSessionRequests.length = 0;
+    setupCancelRequests.length = 0;
+    setupApplyRequests.length = 0;
+    setupFinishRequests.length = 0;
+  };
   const resetAdd = () => {
     inspectFailure = null;
     addFailure = null;
@@ -5763,10 +5866,13 @@ describe("add project from the command palette", () => {
     addGate = null;
     inspectPayload = null;
     addPayload = null;
+    if (setupDlg().open) setupDlg().close();
+    resetSetup();
   };
   const setup = async () => {
     resetAdd();
     if (openDialog().open) openDialog().close();
+    if (setupDlg().open) setupDlg().close();
     await settle();
     const idx = optionTexts().findIndex((t) => t === `${PROJECT} · build`);
     if (idx >= 0 && sel().value !== String(idx)) {
@@ -5779,6 +5885,29 @@ describe("add project from the command palette", () => {
     requests.length = 0;
     inspectRequests.length = 0;
     addRequests.length = 0;
+    resetSetup();
+  };
+  const setupProposal = (overrides: Record<string, unknown> = {}) => ({
+    board: "build",
+    integration: "branch",
+    commands: [{ name: "test", command: "go test ./...", evidence: "go.mod" }],
+    files: [{ path: ".ai-harness/harness.yaml", content: "boards:\n  - id: build\n" }],
+    notes: ["Inferred from go.mod."],
+    ...overrides,
+  });
+  const needsInspect = (url: string, name: string, harness = "missing") => ({
+    url,
+    name,
+    registered: false,
+    main: true,
+    harness,
+    errors: harness === "invalid" ? ["harness.yaml: missing boards"] : [],
+  });
+  const openSetupFromAdd = async (name: string, harness = "missing") => {
+    inspectPayload = (url) => needsInspect(url, name, harness);
+    await clickPaletteAction("add", "add-project");
+    input().value = name;
+    await submitAdd();
   };
   const cleanupEdit = async () => {
     const edit = $("d-edit") as HTMLTextAreaElement | null;
@@ -6015,7 +6144,7 @@ describe("add project from the command palette", () => {
     }
   });
 
-  test("add project blocks missing or invalid harness and missing main before registering", async () => {
+  test("add project blocks a repository with no main before registering", async () => {
     await setup();
     try {
       await clickPaletteAction("add", "add-project");
@@ -6031,23 +6160,10 @@ describe("add project from the command palette", () => {
       expect(document.activeElement).toBe(input());
       expect(addRequests).toHaveLength(0);
 
-      inspectPayload = (url) => ({ ...addable(url, "acme/blocked"), harness: "missing" });
+      inspectPayload = (url) => ({ ...addable(url, "acme/blocked"), main: false, harness: "missing" });
       await submitAdd();
-      expect(errorText()).toBe(
-        "This repository is not an ai-harness project yet: add .ai-harness/harness.yaml on main.",
-      );
-      expect(addRequests).toHaveLength(0);
-
-      inspectPayload = (url) => ({
-        ...addable(url, "acme/blocked"),
-        harness: "invalid",
-        errors: ["harness.yaml: missing boards", "harness.yaml: bad column"],
-      });
-      await submitAdd();
-      expect(errorText()).toBe(
-        "This repository's harness.yaml is invalid: harness.yaml: missing boards; harness.yaml: bad column",
-      );
-      expect(inspectRequests).toHaveLength(3);
+      expect(errorText()).toBe("This repository has no main branch. Push main and try again.");
+      expect(inspectRequests).toHaveLength(2);
       expect(addRequests).toHaveLength(0);
       expect(openDialog().open).toBe(true);
       cancel().click();
@@ -6191,6 +6307,397 @@ describe("add project from the command palette", () => {
       cancel().click();
       await settle();
     } finally {
+      resetAdd();
+    }
+  });
+
+  test("missing harness with main opens the setup wizard", async () => {
+    await setup();
+    try {
+      await openSetupFromAdd("acme/missing");
+      expect(openDialog().open).toBe(false);
+      expect(setupDlg().open).toBe(true);
+      expect($("setup-title").textContent).toBe("Set up ai-harness for acme/missing");
+      expect($("setup-body").textContent).toContain(".ai-harness/harness.yaml");
+      expect($("setup-body").textContent).toContain("setup branch");
+      expect($("setup-body").textContent).toContain("merge");
+      expect($("setup-actions").textContent).toContain("Back");
+      expect($("setup-actions").textContent).toContain("Start setup");
+      expect(addRequests).toHaveLength(0);
+      const cancelEv = new Event("cancel", { cancelable: true });
+      setupDlg().dispatchEvent(cancelEv);
+      expect(cancelEv.defaultPrevented).toBe(true);
+      expect(setupDlg().open).toBe(false);
+      expect(setupCancelRequests).toHaveLength(0);
+      expect((document.activeElement as HTMLElement | null)?.id).toBe("board-select");
+    } finally {
+      resetAdd();
+    }
+  });
+
+  test("invalid harness with main opens the setup wizard", async () => {
+    await setup();
+    try {
+      await openSetupFromAdd("acme/invalid", "invalid");
+      expect(openDialog().open).toBe(false);
+      expect(setupDlg().open).toBe(true);
+      expect($("setup-title").textContent).toBe("Set up ai-harness for acme/invalid");
+      expect($("setup-body").textContent).toContain("invalid");
+      expect($("setup-body").textContent).not.toContain("harness.yaml: missing boards");
+      expect(addRequests).toHaveLength(0);
+      setupDlg().dispatchEvent(new Event("cancel", { cancelable: true }));
+      expect(setupDlg().open).toBe(false);
+    } finally {
+      resetAdd();
+    }
+  });
+
+  test("missing main stays in the add-project dialog", async () => {
+    await setup();
+    try {
+      await clickPaletteAction("add", "add-project");
+      input().value = "acme/nomain";
+      inspectPayload = (url) => ({ ...needsInspect(url, "acme/nomain"), main: false });
+      await submitAdd();
+      expect(openDialog().open).toBe(true);
+      expect(setupDlg().open).toBe(false);
+      expect(errorText()).toBe("This repository has no main branch. Push main and try again.");
+      expect(document.activeElement).toBe(input());
+      cancel().click();
+      await settle();
+      expect(openDialog().open).toBe(false);
+    } finally {
+      resetAdd();
+    }
+  });
+
+  test("setup wizard polls until ready and applies", async () => {
+    await setup();
+    try {
+      setupStartReply = () => ({ id: "setup-1", state: "running" });
+      setupSessionPlan = [
+        { id: "setup-1", state: "running" },
+        { id: "setup-1", state: "ready", proposal: setupProposal() },
+      ];
+      setupApplyReply = () => ({
+        branch: "harness-setup-setup-1",
+        commit: "abc123",
+        compare_url: "https://github.com/acme/poll/compare/main...harness-setup-setup-1?expand=1",
+      });
+      await openSetupFromAdd("acme/poll");
+      ($("setup-start") as HTMLButtonElement).click();
+      await settle();
+      expect($("setup-board")).not.toBeNull();
+      expect(document.activeElement).toBe($("setup-board"));
+      ($("setup-board") as HTMLInputElement).value = "build";
+      $("setup-form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await settle();
+      await new Promise((r) => setTimeout(r, 550));
+      await settle();
+      expect(setupStartRequestsCount()).toBe(1);
+      const started = setupStartBodies[0];
+      expect(started.url).toBe("https://github.com/acme/poll");
+      expect(started.preferences).toEqual({ board: "build", integration: "branch", commands: {} });
+      expect(setupSessionRequests.length).toBeGreaterThanOrEqual(2);
+      expect(setupSessionRequests.every((id) => id === "setup-1")).toBe(true);
+      expect($("setup-title").textContent).toBe("Review setup for acme/poll");
+      expect($("setup-body").textContent).toContain("go test ./...");
+      expect($("setup-body").textContent).toContain(".ai-harness/harness.yaml");
+      expect(setupErrorEl().hidden).toBe(true);
+      ($("setup-apply") as HTMLButtonElement).click();
+      await settle();
+      expect(setupApplyRequests).toEqual(["setup-1"]);
+      expect($("setup-title").textContent).toBe("Setup branch ready for acme/poll");
+      expect($("setup-body").textContent).toContain("harness-setup-setup-1");
+      const link = document.querySelector("#setup-body .setup-compare-link") as HTMLAnchorElement;
+      expect(link).not.toBeNull();
+      expect(link.href).toBe("https://github.com/acme/poll/compare/main...harness-setup-setup-1?expand=1");
+      expect(link.target).toBe("_blank");
+      expect(link.rel).toBe("noopener noreferrer");
+      expect($("notice").hidden).toBe(true);
+    } finally {
+      resetAdd();
+    }
+  });
+  const setupStartRequestsCount = () => setupRequests.filter((r) => r === "POST /api/projects/setup").length;
+
+  test("setup wizard edit cancels the old session and regenerates", async () => {
+    await setup();
+    try {
+      setupStartReply = (body) => ({
+        id: body.preferences.board === "ops" ? "setup-old" : "setup-new",
+        state: "ready",
+        proposal: setupProposal({
+          board: body.preferences.board,
+          integration: body.preferences.integration,
+          commands: [{ name: "test", command: "npm test", evidence: "package.json" }],
+        }),
+      });
+      setupSessionReply = () => ({ id: "setup-old", state: "ready", proposal: setupProposal({ board: "ops", integration: "main" }) });
+      await openSetupFromAdd("acme/edit");
+      ($("setup-start") as HTMLButtonElement).click();
+      await settle();
+      ($("setup-board") as HTMLInputElement).value = "ops";
+      ($("setup-integration") as HTMLSelectElement).value = "main";
+      ($("setup-command-test") as HTMLInputElement).value = "npm test";
+      $("setup-form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await settle();
+      expect($("setup-title").textContent).toBe("Review setup for acme/edit");
+      expect(setupStartBodies.at(-1).preferences).toEqual({
+        board: "ops",
+        integration: "main",
+        commands: { test: "npm test" },
+      });
+      ($("setup-edit") as HTMLButtonElement).click();
+      await settle();
+      expect($("setup-title").textContent).toBe("Choose setup preferences for acme/edit");
+      expect(($("setup-board") as HTMLInputElement).value).toBe("ops");
+      expect(($("setup-integration") as HTMLSelectElement).value).toBe("main");
+      expect(($("setup-command-test") as HTMLInputElement).value).toBe("npm test");
+      expect(setupCancelRequests).toEqual(["setup-old"]);
+      expect(setupStartBodies).toHaveLength(1);
+      ($("setup-board") as HTMLInputElement).value = "build";
+      $("setup-form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await settle();
+      expect(setupCancelRequests).toEqual(["setup-old"]);
+      expect(setupStartBodies).toHaveLength(2);
+      expect(setupStartBodies[1].preferences).toEqual({ board: "build", integration: "main", commands: { test: "npm test" } });
+      expect($("setup-title").textContent).toBe("Review setup for acme/edit");
+      setupDlg().dispatchEvent(new Event("cancel", { cancelable: true }));
+      await settle();
+      expect(setupDlg().open).toBe(false);
+    } finally {
+      resetAdd();
+    }
+  });
+
+  test("setup wizard pending apply ignores Escape and double submit", async () => {
+    await setup();
+    try {
+      setupStartReply = () => ({ id: "setup-apply", state: "ready", proposal: setupProposal() });
+      let releaseApply!: () => void;
+      setupApplyGate = new Promise<void>((resolve) => {
+        releaseApply = resolve;
+      });
+      await openSetupFromAdd("acme/pending");
+      ($("setup-start") as HTMLButtonElement).click();
+      await settle();
+      $("setup-form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await settle();
+      expect($("setup-title").textContent).toBe("Review setup for acme/pending");
+      ($("setup-apply") as HTMLButtonElement).click();
+      await settle();
+      expect(($("setup-apply") as HTMLButtonElement).disabled).toBe(true);
+      expect(($("setup-cancel") as HTMLButtonElement).disabled).toBe(true);
+      expect(($("setup-apply") as HTMLButtonElement).textContent).toBe("Applying...");
+      expect(setupApplyRequests).toEqual(["setup-apply"]);
+      const cancelEv = new Event("cancel", { cancelable: true });
+      setupDlg().dispatchEvent(cancelEv);
+      expect(cancelEv.defaultPrevented).toBe(true);
+      expect(setupDlg().open).toBe(true);
+      ($("setup-apply") as HTMLButtonElement).click();
+      $("setup-form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await settle();
+      expect(setupApplyRequests).toEqual(["setup-apply"]);
+      releaseApply();
+      setupApplyGate = null;
+      await settle();
+      expect($("setup-title").textContent).toBe("Setup branch ready for acme/pending");
+      expect(setupDlg().open).toBe(true);
+    } finally {
+      resetAdd();
+    }
+  });
+
+  test("setup wizard Escape cancels and ignores stale responses", async () => {
+    await setup();
+    try {
+      setupStartReply = () => ({ id: "setup-escape", state: "running" });
+      setupSessionReply = () => ({ id: "setup-escape", state: "ready", proposal: setupProposal() });
+      let releasePoll!: () => void;
+      setupSessionGate = new Promise<void>((resolve) => {
+        releasePoll = resolve;
+      });
+      await openSetupFromAdd("acme/escape");
+      ($("setup-start") as HTMLButtonElement).click();
+      await settle();
+      $("setup-form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await settle();
+      expect($("setup-title").textContent).toBe("Inspecting acme/escape");
+      expect(setupSessionRequests).toEqual(["setup-escape"]);
+      setupDlg().dispatchEvent(new Event("cancel", { cancelable: true }));
+      expect(setupDlg().open).toBe(false);
+      expect(setupCancelRequests).toEqual(["setup-escape"]);
+      releasePoll();
+      setupSessionGate = null;
+      await settle();
+      expect(setupDlg().open).toBe(false);
+      expect(setupCancelRequests).toEqual(["setup-escape"]);
+      expect(setupApplyRequests).toHaveLength(0);
+      expect($("setup-title").textContent).toBe("");
+
+      setupStartReply = () => ({ id: "setup-applied", state: "ready", proposal: setupProposal() });
+      await openSetupFromAdd("acme/applied");
+      ($("setup-start") as HTMLButtonElement).click();
+      await settle();
+      $("setup-form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await settle();
+      ($("setup-apply") as HTMLButtonElement).click();
+      await settle();
+      expect($("setup-title").textContent).toBe("Setup branch ready for acme/applied");
+      setupDlg().dispatchEvent(new Event("cancel", { cancelable: true }));
+      await settle();
+      expect(setupDlg().open).toBe(false);
+      expect(setupCancelRequests).toContain("setup-applied");
+    } finally {
+      resetAdd();
+    }
+  });
+
+  test("setup wizard poll error retries the same session", async () => {
+    await setup();
+    try {
+      setupStartReply = () => ({ id: "setup-retry", state: "running" });
+      setupSessionFailure = { status: 502, code: "git_failed", message: "fatal: network down" };
+      await openSetupFromAdd("acme/pollerr");
+      ($("setup-start") as HTMLButtonElement).click();
+      await settle();
+      $("setup-form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await settle();
+      expect($("setup-title").textContent).toBe("Inspecting acme/pollerr");
+      expect(setupErrorEl().hidden).toBe(false);
+      expect(setupErrorEl().textContent).toContain("Git could not reach");
+      expect(setupErrorEl().textContent).not.toContain("network down");
+      expect(document.activeElement).toBe(setupErrorEl());
+      expect(setupSessionRequests).toEqual(["setup-retry"]);
+      expect($("setup-retry")).not.toBeNull();
+      setupSessionFailure = null;
+      setupSessionReply = () => ({ id: "setup-retry", state: "ready", proposal: setupProposal() });
+      ($("setup-retry") as HTMLButtonElement).click();
+      await settle();
+      expect(setupSessionRequests).toEqual(["setup-retry", "setup-retry"]);
+      expect($("setup-title").textContent).toBe("Review setup for acme/pollerr");
+      expect($("notice").hidden).toBe(true);
+    } finally {
+      resetAdd();
+    }
+  });
+
+  test("setup finish not_merged stays applied and retries", async () => {
+    await setup();
+    try {
+      setupStartReply = () => ({ id: "setup-merge", state: "ready", proposal: setupProposal() });
+      setupFinishFailure = { status: 409, code: "not_merged", message: "main does not contain the setup branch" };
+      await openSetupFromAdd("acme/merge");
+      ($("setup-start") as HTMLButtonElement).click();
+      await settle();
+      $("setup-form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await settle();
+      ($("setup-apply") as HTMLButtonElement).click();
+      await settle();
+      expect($("setup-title").textContent).toBe("Setup branch ready for acme/merge");
+      ($("setup-check") as HTMLButtonElement).click();
+      await settle();
+      expect(setupFinishRequests).toEqual(["setup-merge"]);
+      expect($("setup-title").textContent).toBe("Setup branch ready for acme/merge");
+      expect(setupDlg().open).toBe(true);
+      expect(setupErrorEl().hidden).toBe(false);
+      expect(setupErrorEl().textContent).toBe(
+        "The setup branch is not on main yet. Merge the pull request, then check again.",
+      );
+      expect(document.activeElement).toBe(setupErrorEl());
+      expect($("setup-check")).not.toBeNull();
+      setupFinishFailure = null;
+      setupFinishReply = () => ({ name: "acme/merge", boards: ["build"] });
+      ($("setup-check") as HTMLButtonElement).click();
+      await settle();
+      expect(setupFinishRequests).toEqual(["setup-merge", "setup-merge"]);
+      expect(setupDlg().open).toBe(false);
+      expect(optionTexts()).toContain("acme/merge · build");
+      expect($("notice").hidden).toBe(true);
+    } finally {
+      await cleanupEdit();
+      resetAdd();
+    }
+  });
+
+  test("setup finish registers and switches after mayLeave", async () => {
+    await setup();
+    try {
+      setupStartReply = () => ({ id: "setup-reg", state: "ready", proposal: setupProposal() });
+      setupFinishReply = () => ({ name: "acme/registered", boards: ["build", "review"] });
+      await openSetupFromAdd("acme/registered");
+      ($("setup-start") as HTMLButtonElement).click();
+      await settle();
+      $("setup-form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await settle();
+      ($("setup-apply") as HTMLButtonElement).click();
+      await settle();
+      ($("setup-check") as HTMLButtonElement).click();
+      await settle();
+      expect(setupFinishRequests).toEqual(["setup-reg"]);
+      expect(setupDlg().open).toBe(false);
+      expect(setupErrorEl().hidden).toBe(true);
+      expect($("notice").hidden).toBe(true);
+      expect(optionTexts()).toContain("acme/registered · build");
+      expect(optionTexts()).toContain("acme/registered · review");
+      expect(sel().value).toBe(String(optionTexts().indexOf("acme/registered · build")));
+      expect(requests).toContain(`/api/boards?project=${encodeURIComponent("acme/registered")}&board=build`);
+      expect(openBoardSocket().url).toContain(`project=${encodeURIComponent("acme/registered")}&board=build`);
+      expect(requests.some((r) => r.startsWith("/api/projects/refresh"))).toBe(false);
+    } finally {
+      await cleanupEdit();
+      resetAdd();
+    }
+  });
+
+  test("setup finish guard decline keeps the current board", async () => {
+    await setup();
+    const dlg = $("dlg-confirm") as any;
+    const hadOwn = Object.prototype.hasOwnProperty.call(dlg, "showModal");
+    const original = dlg.showModal;
+    try {
+      (document.querySelector(`#board .card[data-id="${ACTIVE}"]`) as HTMLElement).click();
+      await settle();
+      (document.querySelector('.tabs button[data-tab="edit"]') as HTMLElement).click();
+      await settle();
+      const edit = $("d-edit") as HTMLTextAreaElement;
+      edit.value = "unsaved setup guard draft";
+      edit.dispatchEvent(new Event("input"));
+      await settle();
+      const beforeSelected = selected();
+      const boardWS = openBoardSocket();
+      setupStartReply = () => ({ id: "setup-guard", state: "ready", proposal: setupProposal() });
+      setupFinishReply = () => ({ name: "acme/guarded", boards: ["build"] });
+      let prompts = 0;
+      dlg.showModal = () => {
+        prompts++;
+        dlg.returnValue = "";
+        dlg.onclose?.();
+      };
+      await openSetupFromAdd("acme/guarded");
+      ($("setup-start") as HTMLButtonElement).click();
+      await settle();
+      $("setup-form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await settle();
+      ($("setup-apply") as HTMLButtonElement).click();
+      await settle();
+      ($("setup-check") as HTMLButtonElement).click();
+      await settle();
+      expect(prompts).toBe(1);
+      expect(setupDlg().open).toBe(false);
+      expect(optionTexts()).toContain("acme/guarded · build");
+      expect(sel().value).toBe(String(optionTexts().indexOf(`${PROJECT} · build`)));
+      expect(openBoardSocket()).toBe(boardWS);
+      expect(boardWS.closed).toBe(false);
+      expect(selected()).toEqual(beforeSelected);
+      expect(edit.value).toBe("unsaved setup guard draft");
+      expect(localStorage.getItem("board")).toBe(`${PROJECT}/build`);
+      expect($("notice").hidden).toBe(true);
+    } finally {
+      if (hadOwn) dlg.showModal = original;
+      else delete dlg.showModal;
+      await cleanupEdit();
       resetAdd();
     }
   });
