@@ -84,6 +84,74 @@ func (e Exec) RemoteHasMain(ctx context.Context, remote string) (bool, error) {
 	return true, nil
 }
 
+// FetchOrigin fetches and prunes origin without touching the working tree or local branches.
+func (e Exec) FetchOrigin(ctx context.Context, dir string) error {
+	_, err := runGit(ctx, e.Log, dir, "fetch", "--prune", "origin")
+	return err
+}
+
+// CheckoutNewBranch creates branch at origin/main in the clone at dir. It rejects invalid ref
+// names and never resets an existing branch.
+func (e Exec) CheckoutNewBranch(ctx context.Context, dir, branch string) error {
+	if _, err := runGit(ctx, e.Log, dir, "check-ref-format", "--branch", branch); err != nil {
+		return fmt.Errorf("invalid branch name %q", branch)
+	}
+	_, err := runGit(ctx, e.Log, dir, "checkout", "-b", branch, "origin/main")
+	return err
+}
+
+// CommitPaths stages and commits only the named paths from the working tree and returns the
+// commit. Other staged changes are left untouched.
+func (e Exec) CommitPaths(ctx context.Context, dir, message string, paths ...string) (string, error) {
+	if len(paths) == 0 {
+		return "", errors.New("commit needs at least one path")
+	}
+	addArgs := append([]string{"add", "--"}, paths...)
+	if _, err := runGit(ctx, e.Log, dir, addArgs...); err != nil {
+		return "", err
+	}
+	commitArgs := append([]string{"commit", "-q", "-m", message, "--"}, paths...)
+	if _, err := runGit(ctx, e.Log, dir, commitArgs...); err != nil {
+		return "", err
+	}
+	return runGit(ctx, e.Log, dir, "rev-parse", "HEAD")
+}
+
+// PushBranch pushes branch to origin under the same name without force or deletion, setting
+// its upstream.
+func (e Exec) PushBranch(ctx context.Context, dir, branch string) error {
+	if _, err := runGit(ctx, e.Log, dir, "check-ref-format", "--branch", branch); err != nil {
+		return fmt.Errorf("invalid branch name %q", branch)
+	}
+	_, err := runGit(ctx, e.Log, dir, "push", "-u", "origin", ref(branch)+":"+ref(branch))
+	return err
+}
+
+// RefCommit resolves ref to a commit in the clone at dir. A missing ref is ("", false, nil).
+func (e Exec) RefCommit(ctx context.Context, dir, name string) (string, bool, error) {
+	out, err := runGit(ctx, e.Log, dir, "rev-parse", "--verify", "--quiet", name+"^{commit}")
+	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() == 1 {
+			return "", false, nil
+		}
+		return "", false, err
+	}
+	return out, true, nil
+}
+
+// AddWorktree adds a detached worktree at dest checked out at ref.
+func (e Exec) AddWorktree(ctx context.Context, dir, refName, dest string) error {
+	_, err := runGit(ctx, e.Log, dir, "worktree", "add", "--detach", "--", dest, refName)
+	return err
+}
+
+// RemoveWorktree force-removes the worktree at dest.
+func (e Exec) RemoveWorktree(ctx context.Context, dir, dest string) error {
+	_, err := runGit(ctx, e.Log, dir, "worktree", "remove", "--force", "--", dest)
+	return err
+}
+
 func (e Exec) Pull(ctx context.Context, dir string) (string, string, error) {
 	from, err := runGit(ctx, e.Log, dir, "rev-parse", "HEAD")
 	if err != nil {

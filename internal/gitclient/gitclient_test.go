@@ -1812,3 +1812,302 @@ func TestRemoteMain_MalformedAndError(t *testing.T) {
 		t.Errorf("error not redacted: %v", err)
 	}
 }
+
+func setGitIdentity(t *testing.T) {
+	t.Helper()
+	for k, v := range map[string]string{
+		"GIT_AUTHOR_NAME": "test", "GIT_AUTHOR_EMAIL": "test@example.com",
+		"GIT_COMMITTER_NAME": "test", "GIT_COMMITTER_EMAIL": "test@example.com",
+	} {
+		t.Setenv(k, v)
+	}
+}
+
+func TestGitPublishSetupBranch_Argv(t *testing.T) {
+	ctx := context.Background()
+	var calls [][]string
+	stubGit(t, func(args []string) (bool, string, error) {
+		calls = append(calls, append([]string(nil), args...))
+		switch {
+		case len(args) >= 2 && args[0] == "rev-parse":
+			return true, "abc123", nil
+		case args[0] == "commit" || args[0] == "push" || args[0] == "fetch" || args[0] == "checkout" ||
+			args[0] == "check-ref-format" || args[0] == "worktree" || args[0] == "add":
+			return true, "", nil
+		}
+		return false, "", nil
+	})
+	g := Exec{}
+	if err := g.FetchOrigin(ctx, "dir"); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.CheckoutNewBranch(ctx, "dir", "harness-setup-1"); err != nil {
+		t.Fatal(err)
+	}
+	sha, err := g.CommitPaths(ctx, "dir", "chore: add ai-harness project setup", ".ai-harness/harness.yaml", ".ai-harness/README.md")
+	if err != nil || sha != "abc123" {
+		t.Fatalf("CommitPaths = %q, %v", sha, err)
+	}
+	if err := g.PushBranch(ctx, "dir", "harness-setup-1"); err != nil {
+		t.Fatal(err)
+	}
+	got, ok, err := g.RefCommit(ctx, "dir", "refs/heads/harness-setup-1")
+	if err != nil || !ok || got != "abc123" {
+		t.Fatalf("RefCommit = %q, %v, %v", got, ok, err)
+	}
+	if err := g.AddWorktree(ctx, "dir", "origin/main", "/tmp/wt"); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.RemoveWorktree(ctx, "dir", "/tmp/wt"); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"fetch --prune origin",
+		"check-ref-format --branch harness-setup-1",
+		"checkout -b harness-setup-1 origin/main",
+		"add -- .ai-harness/harness.yaml .ai-harness/README.md",
+		"commit -q -m chore: add ai-harness project setup -- .ai-harness/harness.yaml .ai-harness/README.md",
+		"rev-parse HEAD",
+		"check-ref-format --branch harness-setup-1",
+		"push -u origin refs/heads/harness-setup-1:refs/heads/harness-setup-1",
+		"rev-parse --verify --quiet refs/heads/harness-setup-1^{commit}",
+		"worktree add --detach -- /tmp/wt origin/main",
+		"worktree remove --force -- /tmp/wt",
+	}
+	if len(calls) != len(want) {
+		t.Fatalf("calls = %v", calls)
+	}
+	for i, w := range want {
+		if got := strings.Join(calls[i], " "); got != w {
+			t.Errorf("call %d = %q, want %q", i, got, w)
+		}
+	}
+}
+
+func TestGitPublishSetupBranch_ErrorsAndArgs(t *testing.T) {
+	ctx := context.Background()
+	boom := errors.New("boom")
+	if _, err := (Exec{}).CommitPaths(ctx, "dir", "msg"); err == nil {
+		t.Error("CommitPaths accepted no paths")
+	}
+	if err := (Exec{}).AddWorktree(ctx, "dir", "ref", ""); err == nil {
+		t.Error("AddWorktree accepted empty dest outside a repo")
+	}
+	stubGit(t, func(args []string) (bool, string, error) {
+		return true, "", boom
+	})
+	if err := (Exec{}).FetchOrigin(ctx, "dir"); !errors.Is(err, boom) {
+		t.Errorf("FetchOrigin err = %v", err)
+	}
+	if err := (Exec{}).CheckoutNewBranch(ctx, "dir", "bad..name"); err == nil || err.Error() != `invalid branch name "bad..name"` {
+		t.Errorf("CheckoutNewBranch invalid = %v", err)
+	}
+	stubGit(t, func(args []string) (bool, string, error) {
+		if args[0] == "check-ref-format" {
+			return true, "", nil
+		}
+		return true, "", boom
+	})
+	if err := (Exec{}).CheckoutNewBranch(ctx, "dir", "good"); !errors.Is(err, boom) {
+		t.Errorf("CheckoutNewBranch err = %v", err)
+	}
+	stubGit(t, func(args []string) (bool, string, error) {
+		return true, "", boom
+	})
+	if _, err := (Exec{}).CommitPaths(ctx, "dir", "msg", "a"); !errors.Is(err, boom) {
+		t.Errorf("CommitPaths add err = %v", err)
+	}
+	calls := 0
+	stubGit(t, func(args []string) (bool, string, error) {
+		calls++
+		if calls == 1 {
+			return true, "", nil
+		}
+		if calls == 2 {
+			return true, "", boom
+		}
+		return true, "sha", nil
+	})
+	if _, err := (Exec{}).CommitPaths(ctx, "dir", "msg", "a"); !errors.Is(err, boom) {
+		t.Errorf("CommitPaths commit err = %v", err)
+	}
+	stubGit(t, func(args []string) (bool, string, error) {
+		if args[0] == "check-ref-format" {
+			return true, "", boom
+		}
+		return true, "", nil
+	})
+	if err := (Exec{}).PushBranch(ctx, "dir", "bad"); err == nil || err.Error() != `invalid branch name "bad"` {
+		t.Errorf("PushBranch invalid = %v", err)
+	}
+	stubGit(t, func(args []string) (bool, string, error) {
+		if args[0] == "check-ref-format" {
+			return true, "", nil
+		}
+		return true, "", boom
+	})
+	if err := (Exec{}).PushBranch(ctx, "dir", "good"); !errors.Is(err, boom) {
+		t.Errorf("PushBranch err = %v", err)
+	}
+	stubGit(t, func(args []string) (bool, string, error) {
+		return true, "", boom
+	})
+	if _, ok, err := (Exec{}).RefCommit(ctx, "dir", "x"); ok || !errors.Is(err, boom) {
+		t.Errorf("RefCommit err = %v, ok=%v", err, ok)
+	}
+	if err := (Exec{}).AddWorktree(ctx, "dir", "ref", "dest"); !errors.Is(err, boom) {
+		t.Errorf("AddWorktree err = %v", err)
+	}
+	if err := (Exec{}).RemoveWorktree(ctx, "dir", "dest"); !errors.Is(err, boom) {
+		t.Errorf("RemoveWorktree err = %v", err)
+	}
+	// CommitPaths rev-parse failure.
+	calls = 0
+	stubGit(t, func(args []string) (bool, string, error) {
+		calls++
+		if calls == 3 {
+			return true, "", boom
+		}
+		return true, "", nil
+	})
+	if _, err := (Exec{}).CommitPaths(ctx, "dir", "msg", "a"); !errors.Is(err, boom) {
+		t.Errorf("CommitPaths rev-parse err = %v", err)
+	}
+}
+
+func TestGitPublishSetupBranch(t *testing.T) {
+	setGitIdentity(t)
+	ctx := context.Background()
+	bare := testgit.Bare(t, "main", map[string]string{"README.md": "base\n"})
+	dir := filepath.Join(t.TempDir(), "setup", "repo")
+	if _, err := (Exec{}).Clone(ctx, bare, dir); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("fetch", func(t *testing.T) {
+		testgit.Commit(t, bare, "main", "UPSTREAM.md", "upstream\n")
+		if err := (Exec{}).FetchOrigin(ctx, dir); err != nil {
+			t.Fatal(err)
+		}
+		if rev(t, dir, "origin/main") != rev(t, bare, "main") {
+			t.Error("fetch did not update origin/main")
+		}
+		if _, err := os.Stat(filepath.Join(dir, "UPSTREAM.md")); !os.IsNotExist(err) {
+			t.Errorf("fetch touched the working tree: %v", err)
+		}
+	})
+
+	t.Run("checkout new branch", func(t *testing.T) {
+		if err := (Exec{}).CheckoutNewBranch(ctx, dir, "a..b"); err == nil {
+			t.Error("accepted invalid branch")
+		}
+		if err := (Exec{}).CheckoutNewBranch(ctx, dir, "harness-setup-x"); err != nil {
+			t.Fatal(err)
+		}
+		if got := rev(t, dir, "HEAD"); got != rev(t, dir, "origin/main") {
+			t.Errorf("branch base = %s, want origin/main %s", got, rev(t, dir, "origin/main"))
+		}
+		if err := (Exec{}).CheckoutNewBranch(ctx, dir, "harness-setup-x"); err == nil {
+			t.Error("reused existing branch")
+		}
+	})
+
+	t.Run("commit only named paths", func(t *testing.T) {
+		testgit.Write(t, filepath.Join(dir, ".ai-harness", "harness.yaml"), "harness\n")
+		testgit.Write(t, filepath.Join(dir, "other.txt"), "other\n")
+		testgit.Run(t, dir, "add", "other.txt")
+		sha, err := (Exec{}).CommitPaths(ctx, dir, "chore: add ai-harness project setup", ".ai-harness/harness.yaml")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sha != rev(t, dir, "HEAD") || len(sha) != 40 {
+			t.Errorf("commit = %q", sha)
+		}
+		files := testgit.Run(t, dir, "show", "--name-only", "--format=", "HEAD")
+		if strings.TrimSpace(files) != ".ai-harness/harness.yaml" {
+			t.Errorf("committed files = %q", files)
+		}
+		status := testgit.Run(t, dir, "status", "--porcelain")
+		if !strings.Contains(status, "A  other.txt") {
+			t.Errorf("staged other path changed status: %q", status)
+		}
+		// A no-change commit fails.
+		if _, err := (Exec{}).CommitPaths(ctx, dir, "noop", ".ai-harness/harness.yaml"); err == nil {
+			t.Error("no-change commit succeeded")
+		}
+	})
+
+	t.Run("ref commit", func(t *testing.T) {
+		if _, ok, err := (Exec{}).RefCommit(ctx, dir, "refs/heads/missing"); err != nil || ok {
+			t.Errorf("missing ref = %v, %v", ok, err)
+		}
+		sha, ok, err := (Exec{}).RefCommit(ctx, dir, "refs/heads/harness-setup-x")
+		if err != nil || !ok || sha != rev(t, dir, "HEAD") {
+			t.Errorf("ref commit = %q, %v, %v", sha, ok, err)
+		}
+	})
+
+	t.Run("push branch and reject non-fast-forward", func(t *testing.T) {
+		if err := (Exec{}).PushBranch(ctx, dir, "harness-setup-x"); err != nil {
+			t.Fatal(err)
+		}
+		if rev(t, bare, "refs/heads/harness-setup-x") != rev(t, dir, "harness-setup-x") {
+			t.Error("branch not pushed")
+		}
+		// Move the remote branch independently, then push a divergent local commit.
+		work := filepath.Join(t.TempDir(), "other")
+		testgit.Run(t, "", "clone", "--branch", "harness-setup-x", bare, work)
+		testgit.Write(t, filepath.Join(work, "remote.txt"), "remote\n")
+		testgit.Run(t, work, "add", "-A")
+		testgit.Run(t, work, "-c", "commit.gpgsign=false", "commit", "-m", "remote")
+		testgit.Run(t, work, "push", "origin", "harness-setup-x")
+		remoteTip := rev(t, bare, "refs/heads/harness-setup-x")
+		testgit.Write(t, filepath.Join(dir, ".ai-harness", "harness.yaml"), "changed\n")
+		if _, err := (Exec{}).CommitPaths(ctx, dir, "update", ".ai-harness/harness.yaml"); err != nil {
+			t.Fatal(err)
+		}
+		if err := (Exec{}).PushBranch(ctx, dir, "harness-setup-x"); err == nil {
+			t.Fatal("non-fast-forward push succeeded")
+		}
+		if rev(t, bare, "refs/heads/harness-setup-x") != remoteTip {
+			t.Error("failed push moved the remote branch")
+		}
+	})
+
+	t.Run("hook refusal leaves remote untouched", func(t *testing.T) {
+		testgit.Run(t, dir, "checkout", "-b", "harness-setup-y")
+		testgit.Write(t, filepath.Join(dir, "hook.txt"), "value\n")
+		if _, err := (Exec{}).CommitPaths(ctx, dir, "hook test", "hook.txt"); err != nil {
+			t.Fatal(err)
+		}
+		hook := filepath.Join(bare, "hooks", "pre-receive")
+		if err := os.WriteFile(hook, []byte("#!/bin/sh\necho refused\nexit 1\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := (Exec{}).PushBranch(ctx, dir, "harness-setup-y"); err == nil || !strings.Contains(err.Error(), "refused") {
+			t.Fatalf("hook refusal err = %v", err)
+		}
+		if out := testgit.Run(t, bare, "branch", "--list", "harness-setup-y"); strings.TrimSpace(out) != "" {
+			t.Errorf("hook-refused branch exists: %q", out)
+		}
+	})
+
+	t.Run("worktree add and remove", func(t *testing.T) {
+		dest := filepath.Join(filepath.Dir(dir), "wt")
+		if err := (Exec{}).AddWorktree(ctx, dir, "origin/main", dest); err != nil {
+			t.Fatal(err)
+		}
+		if rev(t, dest, "HEAD") != rev(t, dir, "origin/main") {
+			t.Error("worktree not at origin/main")
+		}
+		if err := (Exec{}).AddWorktree(ctx, dir, "no-such-ref", filepath.Join(filepath.Dir(dir), "badwt")); err == nil {
+			t.Error("worktree accepted missing ref")
+		}
+		if err := (Exec{}).RemoveWorktree(ctx, dir, dest); err != nil {
+			t.Fatal(err)
+		}
+		if err := (Exec{}).RemoveWorktree(ctx, dir, dest); err == nil {
+			t.Error("removing missing worktree succeeded")
+		}
+	})
+}
