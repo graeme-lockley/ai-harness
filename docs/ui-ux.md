@@ -120,12 +120,17 @@ red danger, and the issue-page drawer.
 
 ### Surfaces
 
-- **Header.** 44px, dark, crowded: product name, `<select>` of
-  `owner/repo · board`, a `live`/`offline` pill, agent slots as grey/blue
-  chips (`#0 d69ee884 running 1m 32s`). The board selector sizes itself to its
-  longest `owner/repo · board` option (or the `No boards served for <project>.`
-  placeholder), never truncates the label, stays on one line, and remeasures
-  when the options or the Schibsted Grotesk web font change.
+- **Header.** 44px, dark, crowded: product name, a custom board picker trigger
+  (`#board-select` button with `aria-haspopup="dialog"`, `aria-expanded` and
+  `aria-controls="board-popover"`) showing `owner/repo · board` plus a
+  `● Active` or `⏸ Frozen` status cue, a `live`/`offline` pill, agent slots as
+  grey/blue chips (`#0 d69ee884 running 1m 32s`). The trigger sizes itself to
+  its longest `owner/repo · board` option (or the `No boards served for
+  <project>.` placeholder) plus the status cue, never truncates the label,
+  stays on one line, and remeasures when the options or the Schibsted Grotesk
+  web font change. The popover groups boards by project in serving order and
+  closes on Escape or outside pointerdown, restoring focus to the trigger or
+  the toggled row after a repaint.
 - **Board picker and freeze cues.** The header trigger shows `owner/repo · board` with a
   `● Active` or `⏸ Frozen` status cue and opens a grouped `role="dialog"` popover
   (`boardPopoverHTML`): each project is a labelled group whose rows select the board and
@@ -290,7 +295,8 @@ red danger, and the issue-page drawer.
   Check the server and try again.**) and never echo raw input. While pending, duplicate
   submits, Cancel and Escape are ignored, and stale responses after close or reopen are
   discarded. Success closes the dialog, merges only that project's entries into the board
-  selector through `replaceProjectBoards`/`boardOptionsHTML` without `loadBoards()`, writes
+  selector through `replaceProjectBoards` and re-renders the board picker through
+  `boardPopoverHTML` without `loadBoards()`, writes
   no storage and shows no success notice; when the current project still serves its board
   it re-renders in place through `snapshotAndStream()`, else the unsaved-edit guard runs
   before switching to the project's first board, and declining the guard keeps the current
@@ -352,8 +358,8 @@ red danger, and the issue-page drawer.
     `not_merged` stays on `applied` with the exact copy **The setup branch is not on main
     yet. Merge the pull request, then check again.**, and registration errors stay inline on
     `applied` with mapped actionable copy. Success closes the wizard, merges the returned
-    project's boards with `replaceProjectBoards` and rebuilds `#board-select` with
-    `boardOptionsHTML` (using the no-boards placeholder only when the selector is empty)
+    project's boards with `replaceProjectBoards` and re-renders the board picker through
+    `boardPopoverHTML` (using the no-boards placeholder only when the picker is empty)
     without `loadBoards()` or duplicates for other projects, computes the first board with
     `registeredChoice`, and calls `selectBoard()` only after `mayLeave()` accepts. If the
     guard declines, the new selector entries remain visible while the current project, board
@@ -1819,16 +1825,18 @@ Out of scope for this document to land; constraints for whoever does:
   `restart.test.ts`, `palette.test.ts`, `confirm.test.ts`, `api.test.ts`,
   `main.test.ts`, `handler.test.ts` and `style.test.ts` pin the copy, states,
   handshake and overlay contract.
-- **Reload board definitions shipped.** `ui/src/reload.js` owns the pure selector
-  and fallback model (`replaceProjectBoards`, `chooseReloadBoard`,
-  `boardOptionsHTML`); `ui/src/api.js` owns `reloadProject`; `ui/src/palette.js`
+- **Reload board definitions shipped.** `ui/src/reload.js` owns the pure picker
+  and fallback model (`replaceProjectBoards`, `chooseReloadBoard`);
+  `ui/src/api.js` owns `reloadProject`; `ui/src/boardpicker.js` owns picker
+  markup (`boardPopoverHTML`) with a disabled selector placeholder when no
+  boards remain; `ui/src/palette.js`
   owns the `reload-board` row; `ui/src/main.js` pulls and fetches only the current
   project, preserves workspace state on the still-served path via
   `snapshotAndStream()`, closes transient popovers, runs the unsaved-edit guard
   before fallback or the empty state, and shows the inline notice on failure.
   `reload.test.ts`, `api.test.ts`, `palette.test.ts` and `main.test.ts` pin the
   selector replacement, fallback, empty state, preservation and failure paths.
-- **Header board selector sizes to its longest label.** `ui/src/boardselect.js` owns the pure label and width model (`boardOptionLabel`, `boardSelectLabels`, `boardSelectWidth`); `ui/src/reload.js` builds option HTML from the same `boardOptionLabel`; `ui/src/main.js` routes every `#board-select` write through `renderBoardSelect`, measures each label with a hidden `.board-select-measure` mirror span, sets the inline width from the widest label plus selector chrome, and remeasures on `document.fonts.ready`. `header select` has no `max-width` cap and is `flex: 0 0 auto`, so the selector never shrinks or clips; `#chat-model` keeps its own 120px cap. `boardselect.test.ts`, `reload.test.ts`, `main.test.ts` and `style.test.ts` pin the label/width math, wiring, shrink and font-ready remeasure, and the CSS rules.
+- **Header board picker sizes to its longest label.** `ui/src/boardselect.js` owns the pure label and width model (`boardOptionLabel`, `boardSelectLabels`, `boardSelectWidth`, `BOARD_SELECT_STATUS_PX`); `ui/src/boardpicker.js` renders the trigger and popover HTML from the same `boardOptionLabel`; `ui/src/main.js` routes every board picker update through `renderBoardPicker`, measures each label with a hidden `.board-select-measure` mirror span, sets the inline width from the widest label plus selector chrome including the reserved status cue, and remeasures on `document.fonts.ready`. `header .board-trigger` has no `max-width` cap and is `flex: 0 0 auto`, so the trigger never shrinks or clips; `#chat-model` keeps its own 120px cap. `boardselect.test.ts`, `boardpicker.test.ts`, `main.test.ts` and `style.test.ts` pin the label/width math, wiring, shrink and font-ready remeasure, and the CSS rules.
 - **Board freeze picker, banner and cues shipped.** `ui/src/boardpicker.js` owns the pure
   model and markup (`FROZEN_BANNER_TEXT`, `WAITING_FROZEN_TEXT`, `boardStatus`,
   `boardGroups`, `boardTriggerModel`, `boardTriggerHTML`, `boardPopoverHTML`,

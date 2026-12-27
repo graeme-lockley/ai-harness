@@ -562,6 +562,7 @@ func TestBoardReloadDocs(t *testing.T) {
 		"closing transient column-info and card-progress popovers",
 		"`No boards served for <project>.`",
 		"disabled selector placeholder",
+		"`boardPopoverHTML`",
 		"Other projects are never pulled, fetched or re-rendered.",
 		"reload board definitions",
 	)
@@ -587,15 +588,17 @@ func TestBoardReloadDocs(t *testing.T) {
 func TestUIUXBoardSelectorFullLabel(t *testing.T) {
 	text := strings.Join(strings.Fields(read(t, "docs/ui-ux.md")), " ")
 	for _, needle := range []string{
-		"The board selector sizes itself to its longest `owner/repo · board` option (or the `No boards served for <project>.` placeholder), never truncates the label, stays on one line, and remeasures when the options or the Schibsted Grotesk web font change.",
-		"**Header board selector sizes to its longest label.**",
+		"The trigger sizes itself to its longest `owner/repo · board` option (or the `No boards served for <project>.` placeholder) plus the status cue, never truncates the label, stays on one line, and remeasures when the options or the Schibsted Grotesk web font change.",
+		"**Header board picker sizes to its longest label.**",
 		"`ui/src/boardselect.js`",
 		"`boardOptionLabel`",
 		"`boardSelectLabels`",
 		"`boardSelectWidth`",
-		"`renderBoardSelect`",
+		"`BOARD_SELECT_STATUS_PX`",
+		"`boardPopoverHTML`",
+		"`renderBoardPicker`",
 		"`document.fonts.ready`",
-		"`header select` has no `max-width` cap and is `flex: 0 0 auto`",
+		"`header .board-trigger` has no `max-width` cap and is `flex: 0 0 auto`",
 		"`#chat-model` keeps its own 120px cap",
 	} {
 		if !strings.Contains(text, needle) {
@@ -607,7 +610,7 @@ func TestUIUXBoardSelectorFullLabel(t *testing.T) {
 		"`boardOptionLabel`",
 		"`boardSelectLabels`",
 		"`boardSelectWidth`",
-		"option markup uses `boardOptionLabel` from `boardselect.js`",
+		"`BOARD_SELECT_STATUS_PX` reserving the status cue width",
 	)
 }
 
@@ -697,7 +700,7 @@ func TestUIUXAddProject(t *testing.T) {
 		"never echo raw input",
 		"duplicate submits, Cancel and Escape are ignored",
 		"stale responses after close or reopen are discarded",
-		"`replaceProjectBoards`/`boardOptionsHTML` without `loadBoards()`",
+		"`replaceProjectBoards` and re-renders the board picker through `boardPopoverHTML` without `loadBoards()`",
 		"writes no storage and shows no success notice",
 		"`snapshotAndStream()`",
 		"declining the guard keeps the current board, tabs, editor text, panel, view and zoom untouched",
@@ -781,7 +784,7 @@ func TestTechnicalDesignProjectInspect(t *testing.T) {
 		"`ui/src/addproject.js`",
 		"blocks missing `main`, missing or invalid harness inline",
 		"skips `POST /projects` for a registered valid project",
-		"`replaceProjectBoards`/`boardOptionsHTML` without `loadBoards()`",
+		"`replaceProjectBoards` and re-renders the board picker through `boardPopoverHTML` without `loadBoards()`",
 		"without writing `localStorage`",
 		"runs `mayLeave()` before switching away",
 		"never echoes raw input or credentials",
@@ -1748,7 +1751,7 @@ func TestUIUXSetupWizard(t *testing.T) {
 		"`#setup-board`",
 		"focus returns to it or `#board-select` on close",
 		"`replaceProjectBoards`",
-		"`boardOptionsHTML`",
+		"`boardPopoverHTML`",
 		"`registeredChoice`",
 		"`mayLeave()`",
 		"**No success notice is shown.**",
@@ -1840,7 +1843,7 @@ func TestOnboardingSetupBranchDocs(t *testing.T) {
 		"**Project setup wizard**",
 		"`safeCompareURL`",
 		"`replaceProjectBoards`",
-		"`boardOptionsHTML`",
+		"`boardPopoverHTML`",
 		"`registeredChoice`",
 		"`mayLeave()`",
 		"blocks missing `main` inline; a repository with `main: true` and missing or invalid harness closes `#dlg-add-project` and hands off to `#dlg-setup`",
