@@ -2006,10 +2006,17 @@ func TestBoardSessionDocs(t *testing.T) {
 	assertContains(t, "docs/technical-design.md",
 		"an unserved board is 404 `unknown_board`; a removed project is unserved, so 404 `unknown_project`",
 	)
+	assertContains(t, "docs/technical-design.md",
+		"stays project-only until the board-aware session CLI card (`3107b127`) lands",
+		"rejects an explicit `--board`",
+		"send an empty `board`",
+	)
 	assertAbsent(t, "docs/technical-design.md",
 		"`legacySessionFiles`",
 		"target for that card",
 		"an unserved board is 404 `unknown_board`; a removed project is 409 `project_removed`",
+		"`harness session cat|ls|diff [--project owner/repo] --board <id> [path]` mirrors the reads",
+		"requires a board outside a session",
 	)
 	assertAbsent(t, "docs/codebase-map.md", "`legacySessionFiles`", "newLegacySessionFiles")
 }
