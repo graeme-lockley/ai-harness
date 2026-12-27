@@ -34,8 +34,8 @@ func TestOpen_MigratesAndIsIdempotent(t *testing.T) {
 	if s.Path() != path {
 		t.Errorf("Path = %q", s.Path())
 	}
-	if from, to := s.Migrated(); from != 0 || to != 10 {
-		t.Errorf("first open Migrated = %d, %d; want 0, 10", from, to)
+	if from, to := s.Migrated(); from != 0 || to != 11 {
+		t.Errorf("first open Migrated = %d, %d; want 0, 11", from, to)
 	}
 	if _, err := s.DB().ExecContext(ctx,
 		`INSERT INTO projects (id, name, url, position, state, created_at) VALUES ('u1','a/b','https://github.com/a/b',0,'serving','t')`); err != nil {
@@ -57,8 +57,8 @@ func TestOpen_MigratesAndIsIdempotent(t *testing.T) {
 		t.Fatalf("reopen: %v", err)
 	}
 	defer s2.Close()
-	if from, to := s2.Migrated(); from != 10 || to != 10 {
-		t.Errorf("reopen Migrated = %d, %d; want 10, 10", from, to)
+	if from, to := s2.Migrated(); from != 11 || to != 11 {
+		t.Errorf("reopen Migrated = %d, %d; want 11, 11", from, to)
 	}
 	var n int
 	if err := s2.DB().QueryRowContext(ctx, `SELECT COUNT(*) FROM projects`).Scan(&n); err != nil || n != 1 {
@@ -271,6 +271,92 @@ func TestMigration10_UnavailableOutcome(t *testing.T) {
 	}
 	if v, err := p.GetDBVersion(ctx); err != nil || v != 10 {
 		t.Fatalf("version = %d, %v; want 10 after a refused downgrade", v, err)
+	}
+}
+
+func TestOpenMigratesTo11(t *testing.T) {
+	ctx := context.Background()
+	s := openTemp(t)
+	if from, to := s.Migrated(); from != 0 || to != 11 {
+		t.Fatalf("Migrated = %d, %d; want 0, 11", from, to)
+	}
+	insertProjectAndCard(t, s)
+	var cols int
+	if err := s.DB().QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM pragma_table_info('cards') WHERE name = 'parent_id'`).Scan(&cols); err != nil || cols != 1 {
+		t.Fatalf("parent_id columns = %d, err = %v; want 1", cols, err)
+	}
+	var indexes int
+	if err := s.DB().QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'cards_parent'`).Scan(&indexes); err != nil || indexes != 1 {
+		t.Fatalf("cards_parent indexes = %d, err = %v; want 1", indexes, err)
+	}
+	var fks int
+	if err := s.DB().QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM pragma_foreign_key_list('cards') WHERE "from" = 'parent_id' AND "table" = 'cards' AND on_delete = 'SET NULL'`).Scan(&fks); err != nil || fks != 1 {
+		t.Fatalf("parent_id foreign keys = %d, err = %v; want 1", fks, err)
+	}
+}
+
+func TestMigrationDown_RefusedWithParentLinks(t *testing.T) {
+	ctx := context.Background()
+	s := openTemp(t)
+	insertProjectAndCard(t, s)
+	if _, err := s.DB().ExecContext(ctx,
+		`INSERT INTO cards (id, project_id, board, template, title, priority, created_by, created_at, fields, body, column_id, sub_column, rank, revision, parent_id)
+		 VALUES ('c2','u1','build','story','child','normal','human','t','{}','','plan','ready',1,1,'c1')`); err != nil {
+		t.Fatal(err)
+	}
+	p := downProvider(t, s)
+	_, err := p.DownTo(ctx, 10)
+	if err == nil || !strings.Contains(err.Error(), "goose down from 11 would discard parent links: clear them, then retry") {
+		t.Fatalf("DownTo(10) = %v; want the parent refusal", err)
+	}
+	if v, err := p.GetDBVersion(ctx); err != nil || v != 11 {
+		t.Fatalf("version = %d, %v; want 11 after a refused downgrade", v, err)
+	}
+}
+
+func TestMigrationDown_ParentClean(t *testing.T) {
+	ctx := context.Background()
+	s := openTemp(t)
+	p := downProvider(t, s)
+	if _, err := p.DownTo(ctx, 10); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := p.GetDBVersion(ctx); err != nil || v != 10 {
+		t.Fatalf("version = %d, %v; want 10", v, err)
+	}
+	var cols int
+	if err := s.DB().QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM pragma_table_info('cards') WHERE name = 'parent_id'`).Scan(&cols); err != nil || cols != 0 {
+		t.Fatalf("parent_id columns after down = %d, err = %v; want 0", cols, err)
+	}
+	var indexes int
+	if err := s.DB().QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'cards_parent'`).Scan(&indexes); err != nil || indexes != 0 {
+		t.Fatalf("cards_parent indexes after down = %d, err = %v; want 0", indexes, err)
+	}
+}
+
+func TestParentForeignKeySetsNullOnDelete(t *testing.T) {
+	ctx := context.Background()
+	s := openTemp(t)
+	insertProjectAndCard(t, s)
+	if _, err := s.DB().ExecContext(ctx,
+		`INSERT INTO cards (id, project_id, board, template, title, priority, created_by, created_at, fields, body, column_id, sub_column, rank, revision, parent_id)
+		 VALUES ('c2','u1','build','story','child','normal','human','t','{}','','plan','ready',1,1,'c1')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB().ExecContext(ctx, `DELETE FROM cards WHERE id = 'c1'`); err != nil {
+		t.Fatal(err)
+	}
+	var parent sql.NullString
+	if err := s.DB().QueryRowContext(ctx, `SELECT parent_id FROM cards WHERE id = 'c2'`).Scan(&parent); err != nil {
+		t.Fatal(err)
+	}
+	if parent.Valid {
+		t.Fatalf("parent_id = %q, want NULL after parent delete", parent.String)
 	}
 }
 
