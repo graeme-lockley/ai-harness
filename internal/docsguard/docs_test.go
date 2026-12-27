@@ -3162,3 +3162,26 @@ func TestDesignDocsRefuseMissingTitle(t *testing.T) {
 	}
 	assertAbsent(t, "ui/public/index.html", "empty uses the template")
 }
+
+func TestADR0013RecordsDocsEntry(t *testing.T) {
+	const rel = "docs/adr/0013-documentation-entry-paths-and-shipped-skills.md"
+	text := strings.Join(strings.Fields(read(t, rel)), " ")
+	for _, needle := range []string{
+		"**Status:** accepted",
+		"Root `README.md` is an entry map",
+		"`docs/agents.md` covers the human operator, the session agent and the board agent",
+		"`docs/board-reference.md` documents the configurable board format from `internal/board`",
+		"Board runs pass `--approve` and `--no-skills` with one explicit `--skill .pi/skills/<name>` per workspace skill, denying `harness-session` to board agents",
+		"Projects configure their own boards; the schema is not hard-coded",
+	} {
+		if !strings.Contains(text, needle) {
+			t.Errorf("%s: missing %q", rel, needle)
+		}
+	}
+	assertAbsent(t, rel, "**Status:** proposed", "TBD")
+	assertContains(t, "docs/README.md",
+		"| **[Agent entry guide](agents.md)** |",
+		"| **[Board reference](board-reference.md)** |",
+		"| [0013](adr/0013-documentation-entry-paths-and-shipped-skills.md) | Documentation entry paths and shipped skills |",
+	)
+}

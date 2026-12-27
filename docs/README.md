@@ -13,6 +13,8 @@ package; they do not re-specify every operation in prose. UI/UX does not constra
 | **[API package](api/)** (`docs/api/`) | Client ↔ server wire. Framework first; endpoints by slice ([ADR-0004](adr/0004-incremental-api-package.md)). | Shipped HTTP paths, schemas and WebSocket channels; [api/README.md](api/README.md) is the live catalogue |
 | **[Runner protocol](runner/)** (`docs/runner/`) | Server ↔ spawned Pi runner wire ([ADR-0006](adr/0006-typescript-pi-runner-wire.md)). | Shipped sync and async messages; [runner/README.md](runner/README.md) is the live catalogue |
 | **[Web UI / UX](ui-ux.md)** | How the web client presents the API: visual language, card/column anatomy, colour, icons, keyboard, and the project panel (chat, files, card tabs beside the board). Data-driven, AI-native, visually rich. Not the wire and not the domain model. | Proposed — linen-and-pine chrome; hero cards for live work; project panel to the right of the board |
+| **[Agent entry guide](agents.md)** | Who runs what, how the human operator, session agent and board agent enter the harness, runner skill loading, prompt ownership and the shipped `.pi/skills` inventory. | Accepted — [ADR-0013](adr/0013-documentation-entry-paths-and-shipped-skills.md) |
+| **[Board reference](board-reference.md)** | Project-configurable boards: `.ai-harness/harness.yaml`, `.ai-harness/boards/<id>.board.yaml`, every parsed field, default, validation rule and flow rule from `internal/board`. | Accepted — [ADR-0013](adr/0013-documentation-entry-paths-and-shipped-skills.md) |
 
 A [codebase map](codebase-map.md) lists every package and module, the common recipes and the
 traps. It is a curated working aid for agents and humans exploring the tree, not part of the
@@ -101,6 +103,7 @@ or re-litigate a settled ADR.
 | [0010](adr/0010-unavailable-run-outcome.md) | The `unavailable` run outcome and per-project model backoff |
 | [0011](adr/0011-project-onboarding-setup-branch.md) | Project onboarding setup branch and registration |
 | [0012](adr/0012-structural-card-family.md) | Structural card family and the `delivering` column |
+| [0013](adr/0013-documentation-entry-paths-and-shipped-skills.md) | Documentation entry paths and shipped skills |
 
 ## Conventions
 
