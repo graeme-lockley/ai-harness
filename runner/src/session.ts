@@ -47,6 +47,15 @@ function workspaceSkillArgs(cwd: string): string[] {
   return names.flatMap((name) => ["--skill", `.pi/skills/${name}`]);
 }
 
+// skillArgs lists the explicit --skill arguments for a run: the payload's skills verbatim when
+// present and non-empty, otherwise the board workspace's discovered skills.
+function skillArgs(payload: RunPayload): string[] {
+  if (payload.skills && payload.skills.length > 0) {
+    return payload.skills.flatMap((skill) => ["--skill", skill]);
+  }
+  return workspaceSkillArgs(payload.cwd);
+}
+
 // optionsFromEnv reads the runner's environment, as the server sets it.
 export function optionsFromEnv(env: Record<string, string | undefined>): Options {
   return {
@@ -98,9 +107,9 @@ export function runSession(opts: Options): Promise<number> {
     const start = (p: RunPayload) => {
       // --approve trusts project AGENTS.md/settings in the card workspace (the registered
       // project's clone); RPC cannot prompt for project trust. --no-skills disables Pi's skill
-      // discovery, so the workspace's skill directories except harness-session are passed
-      // explicitly.
-      const args = [...opts.pi, "--mode", "rpc", "--no-session", "--approve", "--no-skills", ...workspaceSkillArgs(p.cwd)];
+      // discovery; explicit payload skills are passed verbatim, otherwise the workspace's skill
+      // directories except harness-session are passed explicitly.
+      const args = [...opts.pi, "--mode", "rpc", "--no-session", "--approve", "--no-skills", ...skillArgs(p)];
       if (p.model) args.push("--model", p.model);
       try {
         pi = spawnPi(args, p.cwd, {

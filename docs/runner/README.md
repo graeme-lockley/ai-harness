@@ -34,6 +34,11 @@ Same split as the client API, on one runner WebSocket:
 | **Sync** | Request/response correlated by id, answered with `ack` | one-shot `run` and `cancel`; session `session`, `prompt`, `abort`, `command`, `end` (server → runner); one-shot `result` (runner → server) |
 | **Async** | Pushed events, no 1:1 reply required | `ready`, `pi_event` (one Pi RPC record), `pi_stderr`, `command_result` (answers a `command` by id) and `exited` (runner → server) |
 
+One-shot `run` carries `prompt`, optional `model`, `cwd` and optional `skills`. Pi always runs with
+`--no-skills`; when `skills` is present and non-empty the runner passes exactly one
+`--skill <entry>` per entry verbatim, otherwise it discovers each `.pi/skills/<name>` directory
+except `harness-session` and passes `--skill .pi/skills/<name>` in name order.
+
 In session mode the server sends `session` with `cwd`, optional `model`, `session_dir`, optional
 `append_prompt` (a file path) and `resume` (a bool). `prompt` carries `text` and `mode` (`prompt`,
 `steer` or `follow_up`); `abort` stops the turn in flight and leaves Pi alive; `command` names one
@@ -81,6 +86,7 @@ Absent message types are not implemented. No empty stubs for future Pi features.
 
 ## Status
 
-Protocol `0.3.0`: one-shot run messages (`run`, `cancel`, `result`) and the interactive session
+Protocol `0.4.0`: one-shot run messages (`run`, `cancel`, `result`) and the interactive session
 set (`session`, `prompt`, `abort`, `command`, `command_result`, `end`, `exited`), with `ready`,
-`pi_event` and `pi_stderr` shared by both modes.
+`pi_event` and `pi_stderr` shared by both modes. `run` has an optional `skills` list; absent or
+empty preserves workspace skill discovery.

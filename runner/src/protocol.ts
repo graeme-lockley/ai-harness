@@ -12,6 +12,7 @@ export interface RunPayload {
   prompt: string;
   model?: string;
   cwd: string;
+  skills?: string[];
 }
 
 export interface SessionPayload {

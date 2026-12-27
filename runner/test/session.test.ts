@@ -172,6 +172,80 @@ describe("runSession", () => {
     expect(resultOf(h)).toEqual({ outcome: "ok", summary: "" });
   });
 
+  test("explicit skills override workspace discovery", async () => {
+    const { dir, exit, run } = setup("ok");
+    mkdirSync(join(dir, ".pi", "skills", "board-skill"), { recursive: true });
+    writeFileSync(join(dir, ".pi", "skills", "board-skill", "SKILL.md"), "---\nname: board-skill\ndescription: x\n---\n");
+    const abs = join(dir, "outside", "harness-onboarding");
+    await run({ prompt: "Do it", cwd: dir, skills: [abs, ".pi/skills/relative"] });
+    expect(await exit).toBe(0);
+    expect(JSON.parse(readFileSync(join(dir, "args.json"), "utf8")).args).toEqual([
+      "--mode",
+      "rpc",
+      "--no-session",
+      "--approve",
+      "--no-skills",
+      "--skill",
+      abs,
+      "--skill",
+      ".pi/skills/relative",
+    ]);
+  });
+
+  test("empty skills keep workspace discovery", async () => {
+    const { dir, exit, run } = setup("ok");
+    mkdirSync(join(dir, ".pi", "skills", "alpha"), { recursive: true });
+    writeFileSync(join(dir, ".pi", "skills", "alpha", "SKILL.md"), "---\nname: alpha\ndescription: x\n---\n");
+    await run({ prompt: "Do it", cwd: dir, skills: [] });
+    expect(await exit).toBe(0);
+    expect(JSON.parse(readFileSync(join(dir, "args.json"), "utf8")).args).toEqual([
+      "--mode",
+      "rpc",
+      "--no-session",
+      "--approve",
+      "--no-skills",
+      "--skill",
+      ".pi/skills/alpha",
+    ]);
+  });
+
+  test("absent skills keep workspace discovery and harness-session exclusion", async () => {
+    const { dir, exit, run } = setup("ok");
+    for (const name of ["beta", "harness-session"]) {
+      mkdirSync(join(dir, ".pi", "skills", name), { recursive: true });
+      writeFileSync(join(dir, ".pi", "skills", name, "SKILL.md"), `---\nname: ${name}\ndescription: x\n---\n`);
+    }
+    await run({ prompt: "Do it", cwd: dir });
+    expect(await exit).toBe(0);
+    expect(JSON.parse(readFileSync(join(dir, "args.json"), "utf8")).args).toEqual([
+      "--mode",
+      "rpc",
+      "--no-session",
+      "--approve",
+      "--no-skills",
+      "--skill",
+      ".pi/skills/beta",
+    ]);
+  });
+
+  test("unreadable workspace skills path still passes explicit skills", async () => {
+    const { dir, exit, run } = setup("ok");
+    mkdirSync(join(dir, ".pi"), { recursive: true });
+    writeFileSync(join(dir, ".pi", "skills"), "not a directory\n");
+    const explicit = join(dir, "skill", "harness-onboarding");
+    await run({ prompt: "Do it", cwd: dir, skills: [explicit] });
+    expect(await exit).toBe(0);
+    expect(JSON.parse(readFileSync(join(dir, "args.json"), "utf8")).args).toEqual([
+      "--mode",
+      "rpc",
+      "--no-session",
+      "--approve",
+      "--no-skills",
+      "--skill",
+      explicit,
+    ]);
+  });
+
   test("board Pi with an unreadable skills path passes no --skill", async () => {
     const { h, dir, exit, run } = setup("ok");
     mkdirSync(join(dir, ".pi"), { recursive: true });

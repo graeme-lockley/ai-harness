@@ -2,7 +2,7 @@
 # Not the client API — see docs/api/.
 # Grown incrementally — docs/runner/README.md, ADR-0006.
 
-version: 0.3.0
+version: 0.4.0
 title: ai-harness runner protocol
 
 description: |
@@ -63,7 +63,16 @@ sync:
             description: Pi model as provider/id; absent or empty for Pi's default
           cwd:
             type: string
-            description: The card workspace
+            description: The workspace Pi runs in
+          skills:
+            type: array
+            items:
+              type: string
+            description: >
+              Optional explicit skill paths passed as --skill verbatim (relative paths resolve
+              from cwd, absolute paths as given). When present and non-empty they replace
+              workspace discovery; absent or empty keeps --skill .pi/skills/<name> discovery
+              except harness-session. --no-skills is always passed.
     session:
       direction: server_to_runner
       description: |
