@@ -1291,6 +1291,9 @@ type ColumnDefinitionRequire struct {
 	// Checklists Checklist sections whose boxes must all be ticked
 	Checklists []string `json:"checklists"`
 
+	// ChildrenClosed Wait until every child of the card is closed; absent when false
+	ChildrenClosed bool `json:"children_closed,omitempty"`
+
 	// Closed List fields whose named cards must be closed
 	Closed []string `json:"closed"`
 

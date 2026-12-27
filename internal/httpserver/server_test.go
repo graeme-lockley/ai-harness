@@ -638,6 +638,68 @@ func TestGetBoards(t *testing.T) {
 	}
 }
 
+func TestBoardSnapshot_ServesChildrenClosed(t *testing.T) {
+	const src = `id: b
+version: 1
+entry: waiting
+columns:
+  - id: waiting
+    gates:
+      - { id: children-closed, type: card, require: { children_closed: true } }
+      - { id: shape, type: card, require: { sections: [Scope] } }
+`
+	b, errs := board.ParseBoard("b", []byte(src))
+	if len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	const id = "6e492a7c-bb12-46a1-bf88-c96427f02a33"
+	rec := getBoards(t, stubBoards{pbs: []project.ProjectBoards{{
+		Project: project.Project{ID: id, Name: "acme/tools"},
+		Boards:  []board.Loaded{{Ref: board.BoardRef{ID: "b", Priority: 1}, Board: b}},
+	}}}, &stubCards{})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var snap api.BoardsSnapshot
+	if err := json.Unmarshal(rec.Body.Bytes(), &snap); err != nil {
+		t.Fatal(err)
+	}
+	gates := snap.Projects[0].Boards[0].Columns[0].Definition.Gates
+	if len(gates) != 2 || gates[0].Require == nil || gates[1].Require == nil {
+		t.Fatalf("gates = %+v", gates)
+	}
+	if !gates[0].Require.ChildrenClosed {
+		t.Errorf("children-closed require = %+v, want ChildrenClosed true", gates[0].Require)
+	}
+	if gates[1].Require.ChildrenClosed {
+		t.Errorf("shape require = %+v, want ChildrenClosed false", gates[1].Require)
+	}
+	var raw struct {
+		Projects []struct {
+			Boards []struct {
+				Columns []struct {
+					Definition struct {
+						Gates []struct {
+							Id      string         `json:"id"`
+							Require map[string]any `json:"require"`
+						} `json:"gates"`
+					} `json:"definition"`
+				} `json:"columns"`
+			} `json:"boards"`
+		} `json:"projects"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+		t.Fatal(err)
+	}
+	rawGates := raw.Projects[0].Boards[0].Columns[0].Definition.Gates
+	if rawGates[0].Require["children_closed"] != true {
+		t.Errorf("children-closed raw require = %v", rawGates[0].Require)
+	}
+	if _, ok := rawGates[1].Require["children_closed"]; ok {
+		t.Errorf("false children_closed serialized: %v", rawGates[1].Require)
+	}
+}
+
 func TestBoardSnapshot_ColumnDefinitionOmissions(t *testing.T) {
 	const src = `id: b
 version: 1

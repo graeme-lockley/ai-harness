@@ -76,11 +76,12 @@ func toGateDefinition(g board.Gate) api.ColumnDefinitionGate {
 
 func toRequireDefinition(r board.Require) api.ColumnDefinitionRequire {
 	return api.ColumnDefinitionRequire{
-		Fields:     strs(r.Fields),
-		Sections:   strs(r.Sections),
-		Checklists: strs(r.Checklists),
-		Closed:     strs(r.Closed),
-		Resolved:   strs(r.Resolved),
+		Fields:         strs(r.Fields),
+		Sections:       strs(r.Sections),
+		Checklists:     strs(r.Checklists),
+		Closed:         strs(r.Closed),
+		Resolved:       strs(r.Resolved),
+		ChildrenClosed: r.ChildrenClosed,
 	}
 }
 

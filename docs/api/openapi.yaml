@@ -2449,6 +2449,9 @@ components:
           items:
             type: string
           description: List fields whose entries must resolve to exactly one existing card
+        children_closed:
+          type: boolean
+          description: Wait until every child of the card is closed; absent when false
 
     ColumnDefinitionPublish:
       type: object
