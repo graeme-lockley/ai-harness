@@ -330,7 +330,7 @@ func TestColumnReworkTarget(t *testing.T) {
 	}
 }
 
-func TestParseBoard_Invalid(t *testing.T) {
+func TestParseBoard_Rejects(t *testing.T) {
 	cases := []struct {
 		name, id, yaml, want string
 	}{
@@ -362,9 +362,11 @@ func TestParseBoard_Invalid(t *testing.T) {
 		{"gate type", "b", "id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    gates:\n      - { id: g, type: vibes }\n",
 			`gate "g" type must be command, human, llm or card, not "vibes"`},
 		{"card gate without require", "b", "id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    gates:\n      - { id: g, type: card }\n",
-			`gate "g": a card gate needs require with at least one field, section, checklist, closed or resolved name`},
+			`gate "g": a card gate needs require with at least one field, section, checklist, closed, resolved or children_closed requirement`},
 		{"card gate with an empty require", "b", "id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    gates:\n      - { id: g, type: card, require: {} }\n",
-			`a card gate needs require`},
+			`a card gate needs require with at least one field, section, checklist, closed, resolved or children_closed requirement`},
+		{"card gate with children_closed false only", "b", "id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    gates:\n      - { id: g, type: card, require: { children_closed: false } }\n",
+			`a card gate needs require with at least one field, section, checklist, closed, resolved or children_closed requirement`},
 		{"require on a command gate", "b", "id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    gates:\n      - { id: g, type: command, run: x, require: { sections: [S] } }\n",
 			`gate "g": require is only for a card gate`},
 		{"require repeats a name", "b", "id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    gates:\n      - { id: g, type: card, require: { checklists: [Tasks, Tasks] } }\n",
@@ -533,6 +535,17 @@ func TestParseBoard_RequireResolved(t *testing.T) {
 	}
 	if got := b.Columns[0].Gates[0].Require.Resolved; len(got) != 1 || got[0] != "depends_on" {
 		t.Errorf("resolved = %v", got)
+	}
+}
+
+func TestParseBoard_RequireChildrenClosed(t *testing.T) {
+	b, errs := ParseBoard("b", []byte("id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    gates:\n      - { id: g, type: card, require: { children_closed: true } }\n"))
+	if len(errs) != 0 {
+		t.Fatalf("errors = %v", errs)
+	}
+	req := b.Columns[0].Gates[0].Require
+	if req == nil || !req.ChildrenClosed {
+		t.Errorf("require = %+v", req)
 	}
 }
 

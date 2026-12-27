@@ -138,14 +138,15 @@ type Gate struct {
 }
 
 // Require names the template fields, sections and checklist sections a `card` gate checks,
-// the list fields whose named cards must be closed, and the list fields whose entries must
-// resolve to exactly one existing card.
+// the list fields whose named cards must be closed, the list fields whose entries must
+// resolve to exactly one existing card, and whether every child of the card must be closed.
 type Require struct {
-	Fields     []string `yaml:"fields" json:"fields"`
-	Sections   []string `yaml:"sections" json:"sections"`
-	Checklists []string `yaml:"checklists" json:"checklists"`
-	Closed     []string `yaml:"closed" json:"closed"`
-	Resolved   []string `yaml:"resolved" json:"resolved"`
+	Fields         []string `yaml:"fields" json:"fields"`
+	Sections       []string `yaml:"sections" json:"sections"`
+	Checklists     []string `yaml:"checklists" json:"checklists"`
+	Closed         []string `yaml:"closed" json:"closed"`
+	Resolved       []string `yaml:"resolved" json:"resolved"`
+	ChildrenClosed bool     `yaml:"children_closed" json:"children_closed"`
 }
 
 // Publish turns done into published.
@@ -387,8 +388,8 @@ func validate(b Board, wantID string) []string {
 	return errs
 }
 
-// require checks a gate's `require`: a `card` gate needs at least one name, no list repeats a
-// name, and no other gate has one.
+// require checks a gate's `require`: a `card` gate needs at least one requirement, no list
+// repeats a name, and no other gate has one.
 func require(add func(string, ...any), label string, g Gate) {
 	switch {
 	case g.Type != Card && g.Require != nil:
@@ -396,8 +397,8 @@ func require(add func(string, ...any), label string, g Gate) {
 		return
 	case g.Type != Card:
 		return
-	case g.Require == nil || len(g.Require.Fields)+len(g.Require.Sections)+len(g.Require.Checklists)+len(g.Require.Closed)+len(g.Require.Resolved) == 0:
-		add("%s: a card gate needs require with at least one field, section, checklist, closed or resolved name", label)
+	case g.Require == nil || (len(g.Require.Fields)+len(g.Require.Sections)+len(g.Require.Checklists)+len(g.Require.Closed)+len(g.Require.Resolved) == 0 && !g.Require.ChildrenClosed):
+		add("%s: a card gate needs require with at least one field, section, checklist, closed, resolved or children_closed requirement", label)
 		return
 	}
 	lists := []struct {

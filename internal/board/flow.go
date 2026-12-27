@@ -74,6 +74,12 @@ func (s Step) WaitsOnDeps() bool {
 	return s.Kind == Card && s.Require != nil && len(s.Require.Closed) > 0
 }
 
+// WaitsOnChildren reports whether the step is a `card` gate that requires every child of the
+// card to be closed.
+func (s Step) WaitsOnChildren() bool {
+	return s.Kind == Card && s.Require != nil && s.Require.ChildrenClosed
+}
+
 // CardGates lists the column's `card` gates in order.
 func (c Column) CardGates() []Gate {
 	var gates []Gate
