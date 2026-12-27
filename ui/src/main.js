@@ -15,12 +15,13 @@ import { overlayRect, threadEdges, threadsSVG } from "./threads";
 import { cardIndex, poolStep, seatModel, seatTarget } from "./seats";
 import { elapsedText, timedRun } from "./elapsed";
 import { cardProgressHTML, hoverRange, seatDetailHTML } from "./seathover";
-import { api, health, isStale, report as reportApi, restartSystem, saveCard, sessionAbort, sessionCompact, sessionModel, sessionNew, sessionReset, sessionSend, sessionStatus, wsURL } from "./api";
+import { api, health, isStale, reloadProject, report as reportApi, restartSystem, saveCard, sessionAbort, sessionCompact, sessionModel, sessionNew, sessionReset, sessionSend, sessionStatus, wsURL } from "./api";
 import { editView, guard, setAsk } from "./edits";
 import { confirmHTML, confirmSpec } from "./confirm";
 import { RESTART_POLL_MS, RESTART_TIMEOUT_MS, restartStep, restartView, startRestart } from "./restart";
 import { showNotice } from "./notice";
 import { actionTarget, paletteHTML, paletteItems } from "./palette";
+import { boardOptionsHTML, chooseReloadBoard, replaceProjectBoards } from "./reload";
 import { boardCards, moveColumn, moveFocus } from "./focus";
 import { keyAction, shortcutHTML } from "./keys";
 import { pickRun, runHeaderHTML, runPickerHTML, runState } from "./runs";
@@ -212,7 +213,7 @@ async function loadBoards() {
   const snap = await api("GET", "/boards");
   state.boards = snap.projects.flatMap((p) => p.boards.map((b) => ({ project: p.name, board: b.id })));
   const sel = $("board-select");
-  sel.innerHTML = state.boards.map((b, i) => `<option value="${i}">${esc(b.project)} · ${esc(b.board)}</option>`).join("");
+  sel.innerHTML = boardOptionsHTML(state.boards);
   const saved = localStorage.getItem("board");
   const idx = Math.max(0, state.boards.findIndex((b) => `${b.project}/${b.board}` === saved));
   sel.value = String(idx);
@@ -4552,6 +4553,58 @@ async function choosePaletteItem(item) {
         showNotice($("notice"), err.message);
       }
       return;
+    case "reload-board": {
+      closePalette();
+      const project = state.project;
+      let snap;
+      try {
+        await reloadProject(project);
+        snap = await api("GET", `/boards?project=${encodeURIComponent(project)}`);
+      } catch (err) {
+        showNotice($("notice"), err.message);
+        return;
+      }
+      const boardIds = (snap.projects || [])
+        .filter((p) => p.name === project)
+        .flatMap((p) => (p.boards || []).map((b) => b.id));
+      const nextBoards = replaceProjectBoards(state.boards, project, boardIds);
+      const choice = chooseReloadBoard(nextBoards, { project, board: state.board, saved: localStorage.getItem("board") });
+      if (choice && choice.project === project && choice.board === state.board) {
+        state.boards = nextBoards;
+        const sel = $("board-select");
+        sel.innerHTML = boardOptionsHTML(nextBoards);
+        const idx = nextBoards.findIndex((b) => b.project === project && b.board === state.board);
+        sel.value = String(Math.max(0, idx));
+        closeColumnInfo();
+        closeCardProgress();
+        await snapshotAndStream();
+        return;
+      }
+      if (!(await mayLeave())) return;
+      state.boards = nextBoards;
+      const sel = $("board-select");
+      if (choice) {
+        sel.innerHTML = boardOptionsHTML(nextBoards);
+        await selectBoard(choice);
+        return;
+      }
+      sel.innerHTML = boardOptionsHTML(nextBoards, `No boards served for ${project}.`);
+      clearTimeout(reconnectTimer);
+      if (state.boardWS) {
+        const ws = state.boardWS;
+        state.boardWS = null;
+        ws.onclose = null;
+        ws.onerror = null;
+        ws.onmessage = null;
+        ws.close();
+      }
+      state.project = project;
+      state.board = "";
+      closeColumnInfo();
+      closeCardProgress();
+      $("board-canvas").innerHTML = `<p class="empty">No boards served for ${esc(project)}.</p>`;
+      return;
+    }
     case "quick-open":
       closePalette();
       await openQuickopen();

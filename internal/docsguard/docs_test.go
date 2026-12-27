@@ -506,6 +506,40 @@ func TestProjectRefreshDocs(t *testing.T) {
 	)
 }
 
+func TestBoardReloadDocs(t *testing.T) {
+	assertContains(t, "docs/ui-ux.md",
+		"**Reload board definitions**",
+		"(hint `pull and reload`) immediately after **Restart and rebuild harness** and before quick open",
+		"searchable by `reload`, `board` or `definitions`",
+		"POST /api/projects/refresh?project=<owner/repo>",
+		"no success notice is shown",
+		"preserving the active card",
+		"tab, edit text, panel width/open state, tab strip, view mode, zoom",
+		"closing transient column-info and card-progress popovers",
+		"`No boards served for <project>.`",
+		"disabled selector placeholder",
+		"Other projects are never pulled, fetched or re-rendered.",
+		"reload board definitions",
+	)
+	assertContains(t, "docs/conceptual-design.md",
+		"**Reload board definitions**",
+		"`POST /projects/refresh?project=<owner/repo>`",
+		"without restarting the harness or losing the active card, panel, edit, view or zoom state",
+		"unsaved-edit guard",
+		"`No boards served for <project>.`",
+		"inline error notice",
+	)
+	assertContains(t, "docs/codebase-map.md",
+		"`reload-board`",
+		"`ui/src/reload.js`",
+		"`reloadProject`",
+		"`snapshotAndStream()`",
+	)
+	assertContains(t, "docs/technical-design.md",
+		"`ui/src/reload.js`",
+	)
+}
+
 func TestDocsReadmeHasNoTBDStatus(t *testing.T) {
 	assertAbsent(t, "docs/README.md", "TBD")
 	assertContains(t, "docs/README.md", "(api/README.md)", "(runner/README.md)")

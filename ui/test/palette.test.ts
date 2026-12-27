@@ -35,6 +35,7 @@ describe("paletteItems", () => {
       "open-report",
       "show-board",
       "restart-harness",
+      "reload-board",
       "quick-open",
       "zoom-in",
       "zoom-out",
@@ -106,7 +107,8 @@ describe("paletteItems", () => {
     expect(ids.indexOf("open-report")).toBeGreaterThan(-1);
     expect(ids.indexOf("show-board")).toBe(ids.indexOf("open-report") + 1);
     expect(ids.indexOf("restart-harness")).toBe(ids.indexOf("show-board") + 1);
-    expect(ids.indexOf("quick-open")).toBe(ids.indexOf("restart-harness") + 1);
+    expect(ids.indexOf("reload-board")).toBe(ids.indexOf("restart-harness") + 1);
+    expect(ids.indexOf("quick-open")).toBe(ids.indexOf("reload-board") + 1);
     for (const query of ["restart", "rebuild", "harness"]) {
       const rows = paletteItems({ cards: new Map(), boards: [] }, query);
       expect(rows.find((i) => i.id === "restart-harness")).toMatchObject({
@@ -114,6 +116,22 @@ describe("paletteItems", () => {
         kind: "action",
         label: "Restart and rebuild harness",
         hint: "pull, build, restart",
+      });
+    }
+  });
+
+  test("the reload board definitions action follows restart and searches by reload, board and definitions", () => {
+    const blank = paletteItems({ cards: new Map(), boards: [] }, "");
+    const ids = blank.map((i) => i.id);
+    expect(ids.indexOf("reload-board")).toBe(ids.indexOf("restart-harness") + 1);
+    expect(ids.indexOf("quick-open")).toBe(ids.indexOf("reload-board") + 1);
+    for (const query of ["reload", "board", "definitions"]) {
+      const rows = paletteItems({ cards: new Map(), boards: [] }, query);
+      expect(rows.find((i) => i.id === "reload-board")).toMatchObject({
+        id: "reload-board",
+        kind: "action",
+        label: "Reload board definitions",
+        hint: "pull and reload",
       });
     }
   });
@@ -152,6 +170,7 @@ describe("paletteItems", () => {
       "open-report",
       "show-board",
       "restart-harness",
+      "reload-board",
       "quick-open",
       "zoom-in",
       "zoom-out",

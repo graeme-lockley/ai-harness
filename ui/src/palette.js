@@ -15,6 +15,7 @@ const ACTIONS = [
   { id: "open-report", label: "Open Report", hint: "report" },
   { id: "show-board", label: "Show board", hint: "board" },
   { id: "restart-harness", label: "Restart and rebuild harness", hint: "pull, build, restart" },
+  { id: "reload-board", label: "Reload board definitions", hint: "pull and reload" },
   { id: "quick-open", label: "Quick open file", hint: "open" },
   { id: "zoom-in", label: "Zoom in", hint: "board" },
   { id: "zoom-out", label: "Zoom out", hint: "board" },

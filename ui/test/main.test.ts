@@ -101,6 +101,9 @@ let reportFailure: string | null = null;
 let reportPayload: ((url: URL) => unknown) | null = null;
 let restartFailure: string | null = null;
 const restartRequests: string[] = [];
+let refreshFailure: string | null = null;
+const refreshRequests: string[] = [];
+let reloadedBoards: { project: string; ids: string[] } | null = null;
 const healthPlan: string[] = [];
 const healthRequests: string[] = [];
 let reloadCalls = 0;
@@ -116,7 +119,21 @@ let abortFailure: string | null = null;
 let savedClipboard: PropertyDescriptor | undefined;
 const route = (path: string): unknown => {
   if (path === "/api/boards") return { projects: [{ name: PROJECT, boards: [{ id: "build" }, { id: "review" }] }] };
-  if (path.startsWith("/api/boards?")) return { seq: 1, projects: [{ name: PROJECT, boards: [BOARD] }] };
+  if (path.startsWith("/api/boards?")) {
+    if (reloadedBoards) {
+      const url = new URL(path, "http://localhost:8742");
+      const project = url.searchParams.get("project") || PROJECT;
+      const wanted = url.searchParams.get("board");
+      const ids = reloadedBoards.project === project ? reloadedBoards.ids : [];
+      const boards = ids.map((id) => ({ ...BOARD, id }));
+      if (wanted) {
+        const hit = boards.find((b) => b.id === wanted);
+        return { seq: 1, projects: [{ name: project, boards: hit ? [hit] : boards.slice(0, 1) }] };
+      }
+      return { seq: 1, projects: [{ name: project, boards }] };
+    }
+    return { seq: 1, projects: [{ name: PROJECT, boards: [BOARD] }] };
+  }
   if (path === "/api/health") return { models: healthModels, agents: { slots: 1, held: 0, running: [] } };
   if (path === `/api/cards/${ID}`) return CARD;
   if (path === `/api/cards/${ID}/runs`) return { runs: closedRuns };
@@ -352,6 +369,14 @@ beforeAll(async () => {
       if (next === "down") {
         return Response.json({ error: { code: "health_down", message: "harness stopping" } }, { status: 503 });
       }
+    }
+    if (path.startsWith("/api/projects/refresh?")) {
+      refreshRequests.push(`${init?.method || "GET"} ${path}`);
+      if (init?.method !== "POST") return Response.json({ error: { code: "bad_method", message: "POST required" } }, { status: 405 });
+      if (refreshFailure) {
+        return Response.json({ error: { code: "git_failed", message: refreshFailure } }, { status: 502 });
+      }
+      return new Response(null, { status: 204 });
     }
     if (path === "/api/system/restart") {
       restartRequests.push(`${init?.method || "GET"} ${path}`);
@@ -5115,6 +5140,7 @@ describe("agent seat selection wiring", () => {
   const agentsWS = () => live.find((s) => s.path === "/ws/agents")!;
   const boardSockets = () => live.filter((s) => s.path === "/ws/board");
   const openBoardSocket = () => boardSockets().filter((s) => !s.closed).at(-1)!;
+  const openSocket = (path: string) => live.filter((s) => s.path === path && !s.closed).at(-1)!;
   const seatFor = (id: string) => document.querySelector(`.seat.held[data-id="${id}"]`) as HTMLElement | null;
   const tabIds = () => [...document.querySelectorAll("#tabstrip .tab-item")].map((t) => (t as HTMLElement).dataset.id);
   const logActive = () => document.querySelector('.tabs button[data-tab="log"]')!.classList.contains("active");
@@ -5363,6 +5389,300 @@ describe("agent seat selection wiring", () => {
     } finally {
       if (hadOwn) dlg.showModal = original;
       else delete dlg.showModal;
+      await cleanup();
+    }
+  });
+});
+
+describe("board reload palette action", () => {
+  const tabIds = () => [...document.querySelectorAll("#tabstrip .tab-item")].map((t) => (t as HTMLElement).dataset.id);
+  const boardSockets = () => live.filter((s) => s.path === "/ws/board");
+  const openBoardSocket = () => boardSockets().filter((s) => !s.closed).at(-1)!;
+  const openSocket = (path: string) => live.filter((s) => s.path === path && !s.closed).at(-1)!;
+  const reloadRow = (query = "reload") => {
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true }));
+    const input = $("palette-input") as HTMLInputElement;
+    input.value = query;
+    input.dispatchEvent(new Event("input"));
+    return document.querySelector(`#palette-list .palette-item[data-id="reload-board"]`) as HTMLElement | null;
+  };
+  const triggerReload = async (query = "reload") => {
+    const row = reloadRow(query);
+    expect(row).not.toBeNull();
+    row!.click();
+    await settle();
+  };
+  const setup = async () => {
+    reloadedBoards = null;
+    refreshFailure = null;
+    localStorage.setItem(`harness:panel:${PROJECT}`, JSON.stringify({ open: true, width: null, tabIds: ["chat"], active: null }));
+    localStorage.setItem(`harness:zoom:${PROJECT}`, JSON.stringify({ zoom: 1.25 }));
+    localStorage.removeItem(`harness:view:${PROJECT}`);
+    const s = $("board-select") as HTMLSelectElement;
+    s.value = "0";
+    s.dispatchEvent(new Event("change"));
+    await settle();
+    $("notice").hidden = true;
+    $("notice").textContent = "";
+    requests.length = 0;
+    refreshRequests.length = 0;
+    reportRequests.length = 0;
+  };
+  const restoreBoards = async () => {
+    refreshFailure = null;
+    reloadedBoards = { project: PROJECT, ids: ["build", "review"] };
+    await triggerReload();
+    const s = $("board-select") as HTMLSelectElement;
+    s.value = "0";
+    s.dispatchEvent(new Event("change"));
+    await settle();
+    reloadedBoards = null;
+    refreshFailure = null;
+    requests.length = 0;
+    refreshRequests.length = 0;
+    reportRequests.length = 0;
+  };
+  const cleanup = async () => {
+    const edit = $("d-edit") as HTMLTextAreaElement | null;
+    if (edit && document.querySelector(`#tabstrip .tab-item[data-id="${ACTIVE}"]`)) {
+      edit.value = activeCard.file;
+      edit.dispatchEvent(new Event("input"));
+      await settle();
+    }
+    for (const id of tabIds()) {
+      if (["chat", "closed", "files"].includes(id)) continue;
+      await closeTabById(id);
+    }
+    await clickTab("chat");
+    await restoreBoards();
+    localStorage.setItem(`harness:panel:${PROJECT}`, JSON.stringify({ open: true, width: null, tabIds: ["chat"], active: null }));
+    localStorage.setItem(`harness:zoom:${PROJECT}`, JSON.stringify({ zoom: 1.25 }));
+    $("notice").hidden = true;
+    $("notice").textContent = "";
+  };
+
+  test("the palette reloads board definitions and preserves the active card tab", async () => {
+    await setup();
+    try {
+      (document.querySelector(`#board .card[data-id="${ACTIVE}"]`) as HTMLElement).click();
+      await settle();
+      (document.querySelector('.tabs button[data-tab="edit"]') as HTMLElement).click();
+      await settle();
+      const edit = $("d-edit") as HTMLTextAreaElement;
+      edit.value = "reload draft";
+      edit.dispatchEvent(new Event("input"));
+      $("panel-resize").dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 900 }));
+      window.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 900 }));
+      window.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 900 }));
+      await settle();
+      const width = $("panel").style.width;
+      const beforeStrip = tabIds();
+      const beforeSelected = selected();
+      const beforeShown = shown();
+      const beforeZoom = $("board").style.getPropertyValue("--board-zoom");
+      const chatWS = openSocket("/ws/session");
+      const agentsWS = openSocket("/ws/agents");
+      const sessionCount = live.filter((s) => s.path === "/ws/session").length;
+      const agentsCount = live.filter((s) => s.path === "/ws/agents").length;
+      const oldBoardWS = openBoardSocket();
+      (document.querySelector('#board [data-act="col-info"][data-col="build"]') as HTMLElement).click();
+      expect($("col-info").hidden).toBe(false);
+
+      reloadedBoards = { project: PROJECT, ids: ["build", "review", "ideas"] };
+      const row = reloadRow("definitions");
+      expect(row).not.toBeNull();
+      row!.click();
+      await settle();
+      expect($("palette").hidden).toBe(true);
+      expect(refreshRequests).toEqual([`POST /api/projects/refresh?project=${encodeURIComponent(PROJECT)}`]);
+      expect(requests).toContain(`/api/boards?project=${encodeURIComponent(PROJECT)}`);
+      expect(requests).toContain(`/api/boards?project=${encodeURIComponent(PROJECT)}&board=build`);
+      const sel = $("board-select") as HTMLSelectElement;
+      expect(sel.options.length).toBe(3);
+      expect(sel.options[2].textContent).toBe(`${PROJECT} · ideas`);
+      expect(sel.value).toBe("0");
+      expect($("col-info").hidden).toBe(true);
+      expect(selected()).toEqual(beforeSelected);
+      expect(shown()).toEqual(beforeShown);
+      expect(edit.value).toBe("reload draft");
+      expect(document.querySelector('.tabs button[data-tab="edit"]')!.classList.contains("active")).toBe(true);
+      expect($("panel").style.width).toBe(width);
+      expect($("panel").hidden).toBe(false);
+      expect(tabIds()).toEqual(beforeStrip);
+      expect($("board").style.getPropertyValue("--board-zoom")).toBe(beforeZoom);
+      expect(chatWS.closed).toBe(false);
+      expect(agentsWS.closed).toBe(false);
+      expect(live.filter((s) => s.path === "/ws/session")).toHaveLength(sessionCount);
+      expect(live.filter((s) => s.path === "/ws/agents")).toHaveLength(agentsCount);
+      expect(oldBoardWS.closed).toBe(true);
+      expect(openBoardSocket()).not.toBe(oldBoardWS);
+      expect($("notice").hidden).toBe(true);
+
+      const progressBtn = document.querySelector('#d-actions button[data-act="progress"]') as HTMLElement;
+      progressBtn.click();
+      await settle();
+      expect($("card-progress").hidden).toBe(false);
+      await triggerReload("board");
+      expect($("card-progress").hidden).toBe(true);
+      expect(selected()).toEqual(beforeSelected);
+      expect(edit.value).toBe("reload draft");
+
+      await clickPaletteAction("report", "open-report");
+      expect($("report-view").hidden).toBe(false);
+      expect($("board").hidden).toBe(true);
+      await triggerReload("reload");
+      expect($("report-view").hidden).toBe(false);
+      expect($("board").hidden).toBe(true);
+      expect(selected()).toEqual(beforeSelected);
+      expect(edit.value).toBe("reload draft");
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("reload only fetches and updates the current project's boards", async () => {
+    await setup();
+    try {
+      reloadedBoards = { project: PROJECT, ids: ["build", "review", "ideas"] };
+      await triggerReload("reload");
+      expect(refreshRequests).toEqual([`POST /api/projects/refresh?project=${encodeURIComponent(PROJECT)}`]);
+      expect(requests.filter((r) => r.startsWith("/api/boards?"))).toEqual([
+        `/api/boards?project=${encodeURIComponent(PROJECT)}`,
+        `/api/boards?project=${encodeURIComponent(PROJECT)}&board=build`,
+      ]);
+      expect(requests.some((r) => r.startsWith("/api/projects?") || r === "/api/projects")).toBe(false);
+      const sel = $("board-select") as HTMLSelectElement;
+      expect(sel.options.length).toBe(3);
+      expect(sel.options[2].textContent).toBe(`${PROJECT} · ideas`);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("reload falls back when the current board is removed from harness.yaml", async () => {
+    await setup();
+    try {
+      reloadedBoards = { project: PROJECT, ids: ["review", "ideas"] };
+      localStorage.setItem("board", `${PROJECT}/ideas`);
+      await triggerReload("reload");
+      const sel = $("board-select") as HTMLSelectElement;
+      expect(sel.options.length).toBe(2);
+      expect(sel.options[0].textContent).toBe(`${PROJECT} · review`);
+      expect(sel.options[1].textContent).toBe(`${PROJECT} · ideas`);
+      expect(sel.value).toBe("1");
+      expect(localStorage.getItem("board")).toBe(`${PROJECT}/ideas`);
+      expect(requests).toContain(`/api/boards?project=${encodeURIComponent(PROJECT)}&board=ideas`);
+      expect(openBoardSocket().url).toContain("board=ideas");
+      expect($("board-canvas").querySelectorAll(".column").length).toBeGreaterThan(0);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("reload fallback respects the unsaved edit guard", async () => {
+    await setup();
+    const dlg = $("dlg-confirm") as any;
+    const hadOwn = Object.prototype.hasOwnProperty.call(dlg, "showModal");
+    const original = dlg.showModal;
+    try {
+      (document.querySelector(`#board .card[data-id="${ACTIVE}"]`) as HTMLElement).click();
+      await settle();
+      (document.querySelector('.tabs button[data-tab="edit"]') as HTMLElement).click();
+      await settle();
+      const edit = $("d-edit") as HTMLTextAreaElement;
+      edit.value = "unsaved reload draft";
+      edit.dispatchEvent(new Event("input"));
+      const selBefore = $("board-select").innerHTML;
+      const boardWS = openBoardSocket();
+      const beforeShown = shown();
+      const beforeSelected = selected();
+      reloadedBoards = { project: PROJECT, ids: ["review"] };
+      let prompts = 0;
+      dlg.showModal = () => {
+        prompts++;
+        dlg.returnValue = "";
+        dlg.onclose?.();
+      };
+      await triggerReload("reload");
+      expect(prompts).toBe(1);
+      expect(refreshRequests).toHaveLength(1);
+      expect(requests).toContain(`/api/boards?project=${encodeURIComponent(PROJECT)}`);
+      expect(requests.some((r) => r.includes("&board="))).toBe(false);
+      expect($("board-select").innerHTML).toBe(selBefore);
+      expect(($("board-select") as HTMLSelectElement).value).toBe("0");
+      expect(openBoardSocket()).toBe(boardWS);
+      expect(boardWS.closed).toBe(false);
+      expect(selected()).toEqual(beforeSelected);
+      expect(shown()).toEqual(beforeShown);
+      expect(edit.value).toBe("unsaved reload draft");
+      expect(localStorage.getItem("board")).toBe(`${PROJECT}/build`);
+    } finally {
+      if (hadOwn) dlg.showModal = original;
+      else delete dlg.showModal;
+      await cleanup();
+    }
+  });
+
+  test("reload shows the empty state when the current project has no boards", async () => {
+    await setup();
+    try {
+      const oldWS = openBoardSocket();
+      const chatWS = openSocket("/ws/session");
+      const agentsWS = openSocket("/ws/agents");
+      const sessionCount = live.filter((s) => s.path === "/ws/session").length;
+      const agentsCount = live.filter((s) => s.path === "/ws/agents").length;
+      reloadedBoards = { project: PROJECT, ids: [] };
+      await triggerReload("reload");
+      const sel = $("board-select") as HTMLSelectElement;
+      expect(sel.options.length).toBe(1);
+      expect(sel.options[0].disabled).toBe(true);
+      expect(sel.options[0].selected).toBe(true);
+      expect(sel.options[0].textContent).toBe(`No boards served for ${PROJECT}.`);
+      expect(sel.value).toBe("");
+      expect($("board-canvas").querySelector(".empty")!.textContent).toBe(`No boards served for ${PROJECT}.`);
+      expect(oldWS.closed).toBe(true);
+      expect(boardSockets().filter((s) => !s.closed)).toHaveLength(0);
+      expect(requests.some((r) => r.includes("&board="))).toBe(false);
+      expect(chatWS.closed).toBe(false);
+      expect(agentsWS.closed).toBe(false);
+      expect(live.filter((s) => s.path === "/ws/session")).toHaveLength(sessionCount);
+      expect(live.filter((s) => s.path === "/ws/agents")).toHaveLength(agentsCount);
+      expect($("notice").hidden).toBe(true);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("reload failure keeps the board and shows the error", async () => {
+    await setup();
+    try {
+      (document.querySelector(`#board .card[data-id="${ACTIVE}"]`) as HTMLElement).click();
+      await settle();
+      (document.querySelector('.tabs button[data-tab="edit"]') as HTMLElement).click();
+      await settle();
+      const edit = $("d-edit") as HTMLTextAreaElement;
+      edit.value = "unsaved failure draft";
+      edit.dispatchEvent(new Event("input"));
+      const selBefore = $("board-select").innerHTML;
+      const boardWS = openBoardSocket();
+      const beforeShown = shown();
+      const beforeSelected = selected();
+      refreshFailure = "fatal: repository not found";
+      await triggerReload("reload");
+      expect(refreshRequests).toEqual([`POST /api/projects/refresh?project=${encodeURIComponent(PROJECT)}`]);
+      expect(requests.filter((r) => r.startsWith("/api/boards?")).length).toBe(0);
+      expect($("notice").hidden).toBe(false);
+      expect($("notice").textContent).toBe("git_failed: fatal: repository not found");
+      expect($("palette").hidden).toBe(true);
+      expect($("board-select").innerHTML).toBe(selBefore);
+      expect(openBoardSocket()).toBe(boardWS);
+      expect(boardWS.closed).toBe(false);
+      expect(selected()).toEqual(beforeSelected);
+      expect(shown()).toEqual(beforeShown);
+      expect(edit.value).toBe("unsaved failure draft");
+      expect(localStorage.getItem("board")).toBe(`${PROJECT}/build`);
+    } finally {
+      refreshFailure = null;
       await cleanup();
     }
   });

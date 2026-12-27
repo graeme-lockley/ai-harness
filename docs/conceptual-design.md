@@ -331,6 +331,14 @@ their agent slot is released, the workspace returns to the pool, and they are mo
 `stranded`. Pushed branches remain on the remote. A human sends each one to a named column with
 `harness move`.
 
+An operator can pull definitions on demand through the command palette's **Reload board definitions** action without restarting the harness or losing the active card, panel, edit, view or zoom state. It calls `POST /projects/refresh?project=<owner/repo>`, which reuses the
+current project's definition-clone pull and reload path; only that project's board selector
+entries are fetched and replaced. When the current board is still served the board re-renders
+in place. If the board disappeared, the unsaved-edit guard runs before selecting the saved or
+first remaining board of the same project, or the empty state `No boards served for <project>.`
+when the project serves none. A failed pull keeps the previous definitions serving and shows
+the inline error notice; other projects are untouched.
+
 ## Recovery
 
 The coordinator writes the store while doing things to git that git will not undo. There is no

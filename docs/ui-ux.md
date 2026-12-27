@@ -216,6 +216,20 @@ red danger, and the issue-page drawer.
   without recovery it shows **Harness did not come back** / **Check the restart log,
   then reload.** with a manual **Reload** button and stops polling. Reloaded assets
   come from the no-store UI responses.
+- **Reload board definitions.** The command palette lists **Reload board definitions**
+  (hint `pull and reload`) immediately after **Restart and rebuild harness** and before quick open,
+  searchable by `reload`, `board` or `definitions`. Choosing it closes the palette and
+  posts `POST /api/projects/refresh?project=<owner/repo>` for the current project, then fetches
+  `/boards?project=<owner/repo>` only. A pull or fetch failure shows the inline error notice
+  and leaves the board, selector and workspace untouched; no success notice is shown. When the
+  current board is still served the selector entries update in place and the board re-renders
+  through the snapshot/stream path without calling `selectBoard`, preserving the active card
+  tab, edit text, panel width/open state, tab strip, view mode, zoom and the chat/session/agent
+  streams, and closing transient column-info and card-progress popovers. If the current board
+  disappears from `harness.yaml`, the unsaved-edit guard runs first; accepting selects the
+  saved or first remaining board of the same project via `selectBoard`, or stops the board
+  stream and shows `No boards served for <project>.` with a disabled selector placeholder
+  when the project serves none. Other projects are never pulled, fetched or re-rendered.
 
 ### What already works
 
@@ -1370,7 +1384,7 @@ Parity with the mouse for the verbs we already have.
 
 | Key | Action |
 |---|---|
-| `⌘K` / `Ctrl-K` | Command palette: jump to a card by title or id, switch board, new card, submit / restart / delete the focused card, change agent slots, open Files tab, view Changes, open Report view, show board, restart and rebuild harness, quick open file, zoom in / out, reset zoom, fit board |
+| `⌘K` / `Ctrl-K` | Command palette: jump to a card by title or id, switch board, new card, submit / restart / delete the focused card, change agent slots, open Files tab, view Changes, open Report view, show board, restart and rebuild harness, reload board definitions, quick open file, zoom in / out, reset zoom, fit board |
 | `⌘P` / `Ctrl-P` | Quick open file |
 | `⌘S` / `Ctrl-S` | Save active file in editor |
 | `j` / `↓` | Next card |
@@ -1608,6 +1622,15 @@ Out of scope for this document to land; constraints for whoever does:
   `restart.test.ts`, `palette.test.ts`, `confirm.test.ts`, `api.test.ts`,
   `main.test.ts`, `handler.test.ts` and `style.test.ts` pin the copy, states,
   handshake and overlay contract.
+- **Reload board definitions shipped.** `ui/src/reload.js` owns the pure selector
+  and fallback model (`replaceProjectBoards`, `chooseReloadBoard`,
+  `boardOptionsHTML`); `ui/src/api.js` owns `reloadProject`; `ui/src/palette.js`
+  owns the `reload-board` row; `ui/src/main.js` pulls and fetches only the current
+  project, preserves workspace state on the still-served path via
+  `snapshotAndStream()`, closes transient popovers, runs the unsaved-edit guard
+  before fallback or the empty state, and shows the inline notice on failure.
+  `reload.test.ts`, `api.test.ts`, `palette.test.ts` and `main.test.ts` pin the
+  selector replacement, fallback, empty state, preservation and failure paths.
 - **Dependency threads shipped as an SVG overlay.** `ui/src/html.js` exposes
   `depMatch` and `blocksOf` alongside `depIndex`, and `ui/src/threads.js`
   holds the pure edge and geometry vocabulary (`threadEdges`, `anchors`,
