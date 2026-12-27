@@ -710,6 +710,8 @@ func cardError(w http.ResponseWriter, err error) bool {
 		writeError(w, http.StatusConflict, "depended_on", err.Error())
 	case errors.Is(err, cards.ErrRunning):
 		writeError(w, http.StatusConflict, "running", err.Error())
+	case errors.Is(err, cards.ErrLanded):
+		writeError(w, http.StatusConflict, "landed", err.Error())
 	case errors.Is(err, cards.ErrStaleRevision):
 		writeError(w, http.StatusConflict, "stale_revision", err.Error())
 	case errors.Is(err, cards.ErrInvalidBoard):

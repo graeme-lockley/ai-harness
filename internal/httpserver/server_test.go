@@ -1548,7 +1548,8 @@ func TestDeleteCard_Errors(t *testing.T) {
 		status int
 		code   string
 	}{
-		{cards.ErrNotDraft, http.StatusConflict, "not_draft"},
+		{cards.ErrRunning, http.StatusConflict, "running"},
+		{cards.ErrLanded, http.StatusConflict, "landed"},
 		{cards.ErrDependedOn, http.StatusConflict, "depended_on"},
 		{cards.ErrCardNotFound, http.StatusNotFound, "card_not_found"},
 		{cards.ErrAmbiguousCard, http.StatusConflict, "ambiguous_card"},
@@ -1592,6 +1593,7 @@ func TestCardErrors(t *testing.T) {
 		{cards.ErrNotDraft, http.StatusConflict, "not_draft"},
 		{cards.ErrDependedOn, http.StatusConflict, "depended_on"},
 		{cards.ErrRunning, http.StatusConflict, "running"},
+		{cards.ErrLanded, http.StatusConflict, "landed"},
 		{cards.ErrStaleRevision, http.StatusConflict, "stale_revision"},
 		{cards.ErrInvalidBoard, http.StatusConflict, "invalid_board"},
 		{cards.ErrColumnFull, http.StatusConflict, "column_full"},
