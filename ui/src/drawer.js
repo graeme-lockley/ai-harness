@@ -173,16 +173,3 @@ export function cardViewsHTML(card) {
     .join("");
 }
 
-const PLAN_HEADINGS = ["Task graph", "Tasks", "Acceptance criteria", "Risks"];
-
-export function planHTML(body) {
-  const byHeading = new Map(sections(body).map((s) => [s.heading, s.markdown]));
-  const parts = [];
-  for (const heading of PLAN_HEADINGS) {
-    const md = byHeading.get(heading);
-    if (!md) continue;
-    parts.push(`<section class="plan-section"><h2>${esc(heading)}</h2>${renderMarkdown(md)}</section>`);
-  }
-  if (!parts.length) return `<div class="empty">This card has no plan sections yet.</div>`;
-  return `<div class="plan">${parts.join("")}</div>`;
-}

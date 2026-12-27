@@ -2,15 +2,14 @@
 //
 // Card markdown rule: card bodies are agent-written and agents read steerable repo content,
 // so any HTML derived from markdown is sanitised with DOMPurify (see src/markdown.js) before it reaches
-// the DOM, and the on-demand Mermaid chunk runs with securityLevel "strict". `#tab-plan`,
-// `#tab-body` and the file tab markdown view are the markdown sinks; the raw edit textarea
-// shows `c.file` untouched.
-import { renderMarkdown } from "./markdown";
+// the DOM, and the on-demand Mermaid chunk runs with securityLevel "strict". `#card-views`
+// and the file tab markdown view are the markdown sinks; the raw edit textarea shows
+// `c.file` untouched.
 import { makeDiagrams } from "./diagrams";
 import { actionsHTML, blocksHTML, boardHTML, coverHTML, dependsHTML, depIndex, esc, seatsHTML, sessionSeatHTML, short, waitingHTML } from "./html";
 import { columnInfoHTML, infoRect } from "./columninfo";
 import { appendTail, lastLogLine, taskGraph, taskProgress } from "./covers";
-import { drawerMeta, drawerTitle, evidenceHTML, nowStrip, planHTML, tailLines } from "./drawer";
+import { cardTab, cardTabsHTML, cardViewsHTML, drawerMeta, drawerTitle, evidenceHTML, nowStrip, tailLines } from "./drawer";
 import { overlayRect, threadEdges, threadsSVG } from "./threads";
 import { defaultTemplate } from "./card";
 import { cardIndex, poolStep, seatModel, seatTarget } from "./seats";
@@ -95,7 +94,7 @@ const state = {
   tabs: new Map(), // card id -> per-tab state
   activeTab: null, // card id
   mru: [], // recently activated tab ids, newest first
-  tab: "plan", // shared Plan / Body / Edit / Log / Raw sub-tab, not persisted
+  tab: null, // shared card view / Edit / Log / Raw sub-tab, not persisted
   positions: new Map(), // card id -> "column/sub" for flash on move
   agents: null, // latest agents snapshot
   index: new Map(), // card id -> { title, column, sub_column, last_run }
@@ -310,7 +309,7 @@ async function selectBoard({ project, board }) {
   state.burnupView = "burnup";
   state.activeTab = null;
   state.mru = [];
-  state.tab = "plan";
+  state.tab = null;
   const savedPanel = loadPanel(localStorage, project);
   const migratedReport = savedPanel.active === "report";
   if (migratedReport) savedPanel.active = "chat";
@@ -1760,6 +1759,7 @@ function renderActiveTab() {
     return;
   }
   if (!t) return;
+  state.tab = cardTab(t.card, state.tab);
   renderRuns();
   renderCard();
   if (state.panel.open) switchTab(state.tab);
@@ -1803,6 +1803,7 @@ function activateTab(toId) {
     renderCard();
     refreshing = refreshCard();
   }
+  state.tab = cardTab(next.card, state.tab);
   if (state.panel.open) switchTab(state.tab);
   persistPanel();
   return refreshing;
@@ -3108,6 +3109,7 @@ async function refreshCard() {
     const runChanged = t.card?.last_run?.id !== card.last_run?.id;
     t.card = card;
     t.title = card.title;
+    state.tab = cardTab(card, state.tab);
     const prevRunId = t.runId;
     t.runs = runs.runs || [];
     renderRuns();
@@ -3135,8 +3137,8 @@ function renderCard() {
     $("d-now").innerHTML = "";
     $("d-evidence").innerHTML = "";
     $("d-actions").innerHTML = "";
-    $("d-plan").innerHTML = "";
-    $("tab-body").innerHTML = "";
+    $("card-tabs").innerHTML = "";
+    $("card-views").innerHTML = "";
     $("d-raw").textContent = "";
     $("d-edit").value = t?.editText ?? "";
     $("run-picker").innerHTML = "";
@@ -3150,10 +3152,10 @@ function renderCard() {
   $("d-deps").innerHTML = waitingHTML(c, index) + dependsHTML(c, index) + blocksHTML(c, index);
   $("d-now").innerHTML = nowStrip(c, Date.now());
   $("d-evidence").innerHTML = evidenceHTML(c);
-  $("d-plan").innerHTML = planHTML(c.body);
-  renderDiagrams($("tab-plan"));
-  $("tab-body").innerHTML = renderMarkdown(c.body);
-  renderDiagrams($("tab-body"));
+  const active = cardTab(c, state.tab);
+  $("card-tabs").innerHTML = cardTabsHTML(c, active);
+  $("card-views").innerHTML = cardViewsHTML(c);
+  renderDiagrams($("card-views"));
   paintLogTail();
 
   const edit = editView(t, c);
@@ -3162,6 +3164,7 @@ function renderCard() {
   const run = c.last_run;
   $("d-raw").textContent = JSON.stringify({ position: c.position, facts: c.facts, last_run: run, notes: c.notes }, null, 2);
   renderActions();
+  switchTab(active);
 }
 
 function renderActions() {
@@ -3358,18 +3361,19 @@ function showMessage(text, err = false) {
   el.className = `message${err ? " err" : ""}`;
 }
 
-document.querySelector(".tabs").addEventListener("click", (e) => {
+$("card-tabs").addEventListener("click", (e) => {
   const t = e.target.closest("button")?.dataset.tab;
   if (t) switchTab(t);
 });
 
 function switchTab(tab) {
-  state.tab = tab;
-  for (const b of document.querySelectorAll(".tabs button")) b.classList.toggle("active", b.dataset.tab === tab);
-  for (const name of ["plan", "body", "edit", "log", "raw"]) $(`tab-${name}`).hidden = name !== tab;
   const t = activeState();
+  const next = t?.card ? cardTab(t.card, tab) : tab;
+  state.tab = next;
+  for (const b of document.querySelectorAll("#card-tabs button")) b.classList.toggle("active", b.dataset.tab === next);
+  for (const pane of document.querySelectorAll("#card-tab .tab")) pane.hidden = pane.dataset.tab !== next;
   if (!t) return;
-  if (tab === "log") startLog();
+  if (next === "log") startLog();
   else if (timedRun(t.card)) { if (!t.logWS) startLog(); }
   else stopLog(t);
 }

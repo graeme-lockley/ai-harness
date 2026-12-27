@@ -48,10 +48,11 @@ describe("card prose", () => {
     expect(withoutRoot(raw).match(/\brgba?\(/g)).toBeNull();
   });
 
-  test("the page links the prose sheet and the plan and body tabs use it", () => {
+  test("the page links the prose sheet and the dynamic card view hosts use it", () => {
     expect(indexHTML).toContain('<link rel="stylesheet" href="/prose.css" />');
-    expect(indexHTML).toContain('id="tab-plan" class="tab prose"');
-    expect(indexHTML).toContain('id="tab-body" class="tab prose" hidden');
+    expect(indexHTML).toContain('id="card-views"');
+    expect(indexHTML).not.toContain('id="tab-plan"');
+    expect(indexHTML).not.toContain('id="tab-body"');
     expect(indexHTML).not.toContain("/markdown.css");
     expect(indexHTML).not.toContain("markdown-body");
   });

@@ -1999,7 +1999,7 @@ describe("project panel wiring", () => {
     saveReply = null;
     activeCard = ACTIVE_CARD;
     saveRequests.length = 0;
-    (document.querySelector('.tabs button[data-tab="plan"]') as HTMLElement)?.click();
+    (document.querySelector("#card-tabs button") as HTMLElement)?.click();
     const strip = [...document.querySelectorAll("#tabstrip .tab-item")].map((t) => (t as HTMLElement).dataset.id);
     if (strip.includes(ACTIVE) && selected().includes(ACTIVE)) {
       $("d-reload").click();
@@ -2096,13 +2096,13 @@ describe("project panel wiring", () => {
     }
   });
 
-  test("switching Edit to Plan shows the fresh card and switching back restores the draft", async () => {
+  test("switching Edit to the first card view shows the fresh card and switching back restores the draft", async () => {
     const boardWS = live.find((s) => s.path === "/ws/board")!;
     try {
       const edit = await openActiveForDraft();
       activeCard = {
         ...ACTIVE_CARD,
-        title: "Fresh plan title",
+        title: "Fresh card title",
         position: { column: "release", sub_column: "doing" },
         awaiting: "review",
         revision: 2,
@@ -2111,15 +2111,170 @@ describe("project panel wiring", () => {
       };
       boardWS.push({ type: "board", seq: 23, data: { board: BOARD } });
       await settle();
-      (document.querySelector('.tabs button[data-tab="plan"]') as HTMLElement).click();
-      expect($("tab-plan").hidden).toBe(false);
+      (document.querySelector("#card-tabs button") as HTMLElement).click();
+      const firstPane = $("card-views").querySelector("#tab-card") as HTMLElement;
+      expect(firstPane.hidden).toBe(false);
       expect($("tab-edit").hidden).toBe(true);
-      expect($("tab-plan").textContent).toContain("Fresh body text.");
-      expect($("d-title").textContent).toContain("Fresh plan title");
+      expect(firstPane.textContent).toContain("Fresh body text.");
+      expect($("d-title").textContent).toContain("Fresh card title");
       (document.querySelector('.tabs button[data-tab="edit"]') as HTMLElement).click();
       expect($("tab-edit").hidden).toBe(false);
       expect(edit.value).toBe("my unsaved draft");
     } finally {
+      await resetCardFixtures(boardWS);
+    }
+  });
+
+  const cardTabButtons = () => [...document.querySelectorAll("#card-tabs button")] as HTMLButtonElement[];
+  const cardPane = (id: string) => document.getElementById(id) as HTMLElement | null;
+
+  test("renders one tab per template view with only its named sections in order", async () => {
+    const boardWS = live.find((s) => s.path === "/ws/board")!;
+    try {
+      activeCard = {
+        ...ACTIVE_CARD,
+        depends_on: [ID],
+        body: "## Tasks\n\nTask text.\n\n## Scope\n\nScope text.\n\n## Checks\n\nCheck text.\n\n## Extra\n\nExtra text.\n",
+        template_views: [
+          { id: "plan", label: "Plan", sections: ["Scope", "Tasks"] },
+          { id: "review", label: "Review", sections: ["Checks"] },
+        ],
+      };
+      (document.querySelector(`#board .card[data-id="${ACTIVE}"]`) as HTMLElement).click();
+      await settle();
+      expect(cardTabButtons().map((b) => b.textContent)).toEqual(["Plan", "Review", "Edit", "Log", "Raw"]);
+      expect(cardTabButtons().map((b) => b.dataset.tab)).toEqual(["view-0", "view-1", "edit", "log", "raw"]);
+      expect(cardTabButtons()[0].classList.contains("active")).toBe(true);
+      expect(cardPane("tab-view-0")!.hidden).toBe(false);
+      expect(cardPane("tab-view-1")!.hidden).toBe(true);
+      const first = cardPane("tab-view-0")!.textContent!;
+      expect(first.indexOf("Scope text.")).toBeLessThan(first.indexOf("Task text."));
+      expect(first).not.toContain("Check text.");
+      expect(first).not.toContain("Extra text.");
+      expect($("d-deps").textContent!.trim().length).toBeGreaterThan(0);
+      cardTabButtons()[1].click();
+      await settle();
+      expect(cardTabButtons()[1].classList.contains("active")).toBe(true);
+      expect(cardPane("tab-view-0")!.hidden).toBe(true);
+      expect(cardPane("tab-view-1")!.hidden).toBe(false);
+      expect(cardPane("tab-view-1")!.textContent).toContain("Check text.");
+      expect(cardPane("tab-view-1")!.textContent).not.toContain("Scope text.");
+    } finally {
+      activeCard = ACTIVE_CARD;
+      await resetCardFixtures(boardWS);
+    }
+  });
+
+  test("falls back to one Card tab with every body section when template_views is absent", async () => {
+    const boardWS = live.find((s) => s.path === "/ws/board")!;
+    try {
+      activeCard = {
+        ...ACTIVE_CARD,
+        body: "## Second\n\nSecond body.\n\n## First\n\nFirst body.\n\n## Third\n\nThird body.\n",
+        template_views: undefined,
+      };
+      (document.querySelector(`#board .card[data-id="${ACTIVE}"]`) as HTMLElement).click();
+      await settle();
+      expect(cardTabButtons().map((b) => b.textContent)).toEqual(["Card", "Edit", "Log", "Raw"]);
+      expect(cardTabButtons().map((b) => b.dataset.tab)).toEqual(["card", "edit", "log", "raw"]);
+      expect(cardTabButtons()[0].classList.contains("active")).toBe(true);
+      const pane = cardPane("tab-card")!;
+      expect(pane.hidden).toBe(false);
+      const text = pane.textContent!;
+      expect(text.indexOf("Second body.")).toBeLessThan(text.indexOf("First body."));
+      expect(text.indexOf("First body.")).toBeLessThan(text.indexOf("Third body."));
+    } finally {
+      activeCard = ACTIVE_CARD;
+      await resetCardFixtures(boardWS);
+    }
+  });
+
+  test("keeps the dependency block above the dynamic card tabs", async () => {
+    const boardWS = live.find((s) => s.path === "/ws/board")!;
+    try {
+      activeCard = {
+        ...ACTIVE_CARD,
+        depends_on: [ID],
+        template_views: [{ label: "Plan", sections: ["Scope"] }],
+      };
+      (document.querySelector(`#board .card[data-id="${ACTIVE}"]`) as HTMLElement).click();
+      await settle();
+      const deps = $("d-deps");
+      const nav = $("card-tabs");
+      const views = $("card-views");
+      expect(deps.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(nav.compareDocumentPosition(views) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(deps.closest(".tab")).toBeNull();
+      expect(deps.hidden).toBe(false);
+      for (const tab of ["view-0", "edit", "log", "raw"]) {
+        (document.querySelector(`#card-tabs button[data-tab="${tab}"]`) as HTMLElement).click();
+        await settle();
+        expect(deps.hidden).toBe(false);
+        expect(deps.textContent!.trim().length).toBeGreaterThan(0);
+      }
+    } finally {
+      activeCard = ACTIVE_CARD;
+      await resetCardFixtures(boardWS);
+    }
+  });
+
+  test("renders diagrams inside the active template view container", async () => {
+    const boardWS = live.find((s) => s.path === "/ws/board")!;
+    try {
+      activeCard = {
+        ...ACTIVE_CARD,
+        body: "## Diagram\n\n```mermaid\nflowchart TD\n  A --> B\n```\n",
+        template_views: [{ label: "Diagram", sections: ["Diagram"] }],
+      };
+      (document.querySelector(`#board .card[data-id="${ACTIVE}"]`) as HTMLElement).click();
+      await settle();
+      await settle();
+      await settle();
+      const pane = cardPane("tab-view-0")!;
+      expect(pane).not.toBeNull();
+      expect($("card-views").contains(pane)).toBe(true);
+      expect(pane.hidden).toBe(false);
+      expect(pane.querySelector("pre.mermaid, .mermaid-error")).not.toBeNull();
+      expect(pane.textContent).toContain("flowchart TD");
+    } finally {
+      activeCard = ACTIVE_CARD;
+      await resetCardFixtures(boardWS);
+    }
+  });
+
+  test("stale saved card tab falls back to the first view on refresh", async () => {
+    const boardWS = live.find((s) => s.path === "/ws/board")!;
+    try {
+      activeCard = {
+        ...ACTIVE_CARD,
+        body: "## First\n\nFirst body.\n\n## Second\n\nSecond body.\n",
+        template_views: [
+          { label: "First", sections: ["First"] },
+          { label: "Second", sections: ["Second"] },
+        ],
+      };
+      (document.querySelector(`#board .card[data-id="${ACTIVE}"]`) as HTMLElement).click();
+      await settle();
+      cardTabButtons()[1].click();
+      await settle();
+      expect(cardTabButtons()[1].classList.contains("active")).toBe(true);
+      expect(cardPane("tab-view-1")!.hidden).toBe(false);
+      activeCard = {
+        ...activeCard,
+        body: "## A\n\nAlpha.\n\n## B\n\nBeta.\n",
+        template_views: [{ label: "Only", sections: ["A"] }],
+      };
+      boardWS.push({ type: "board", seq: 101, data: { board: BOARD } });
+      await settle();
+      expect(cardTabButtons().map((b) => b.textContent)).toEqual(["Only", "Edit", "Log", "Raw"]);
+      expect(cardTabButtons().map((b) => b.dataset.tab)).toEqual(["view-0", "edit", "log", "raw"]);
+      expect(cardTabButtons()[0].classList.contains("active")).toBe(true);
+      expect(cardPane("tab-view-0")!.hidden).toBe(false);
+      expect(cardPane("tab-view-1")).toBeNull();
+      expect(cardPane("tab-view-0")!.textContent).toContain("Alpha.");
+      expect(cardPane("tab-view-0")!.textContent).not.toContain("Beta.");
+    } finally {
+      activeCard = ACTIVE_CARD;
       await resetCardFixtures(boardWS);
     }
   });

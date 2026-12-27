@@ -1,7 +1,7 @@
 // Card markdown rule: card bodies are agent-written and agents read steerable repo content,
 // so any HTML derived from markdown is sanitised with DOMPurify before it reaches the DOM.
-// `#tab-plan`, `#tab-body`, transcript/thought markdown and the file tab markdown view are
-// the sanitised sinks; the raw edit textarea shows `c.file` untouched.
+// `#card-views`, transcript/thought markdown and the file tab markdown view are the
+// sanitised sinks; the raw edit textarea shows `c.file` untouched.
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { dirHref, fileHref } from "./filelinks.js";
@@ -11,7 +11,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 
 // Sanitiser policy for rendered card markdown, in one place. `class` is listed explicitly
 // because the Mermaid renderer override emits `<pre class="mermaid">` and `mermaid.run`
-// selects them via `#tab-plan pre.mermaid` and `#tab-body pre.mermaid`. `data-anchor`
+// selects them inside the dynamic card views and the markdown file tab. `data-anchor`
 // carries the heading slug for file-tab relative links without putting a fragment in the
 // `#file/` href.
 export const PURIFY = {

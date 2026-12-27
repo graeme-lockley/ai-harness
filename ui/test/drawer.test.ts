@@ -11,7 +11,6 @@ import {
   evidenceHTML,
   factList,
   nowStrip,
-  planHTML,
   runOutcome,
   sections,
   tailLines,
@@ -211,7 +210,7 @@ describe("factList", () => {
   });
 });
 
-describe("sections and planHTML", () => {
+describe("sections", () => {
   const body = `Preamble dropped.
 
 ## Task graph
@@ -246,31 +245,7 @@ Not part of the plan.`;
     expect(sections("no headings here")).toEqual([]);
     expect(sections(undefined)).toEqual([]);
   });
-
-  test("planHTML renders exactly the four plan sections with mermaid and checkboxes", () => {
-    const html = planHTML(body);
-    expect(html).toContain(`class="plan"`);
-    expect(html).toContain(`<h2>Task graph</h2>`);
-    expect(html).toContain(`<h2>Tasks</h2>`);
-    expect(html).toContain(`<h2>Acceptance criteria</h2>`);
-    expect(html).toContain(`<h2>Risks</h2>`);
-    expect(html).not.toContain("Context");
-    expect(html).not.toContain("Not part of the plan");
-    expect(html).not.toContain("Preamble");
-    expect(html).toContain(`<pre class="mermaid">`);
-    expect(html).toContain("flowchart TD");
-    expect(html).toContain(`type="checkbox"`);
-    expect(html).toContain("shipped");
-    expect(html).toContain("waiting");
-  });
-
-  test("planHTML emits the empty state when no plan section exists", () => {
-    expect(planHTML("")).toContain(`class="empty"`);
-    expect(planHTML("## Context\n\nOnly context.")).toContain(`class="empty"`);
-    expect(planHTML("## Tasks\n\n")).toContain(`class="empty"`);
-  });
 });
-
 
 describe("card views model and markup", () => {
   const fallback = [{ id: "card", label: "Card", sections: null }];
@@ -434,7 +409,7 @@ Scope text.
 describe("index.html project panel", () => {
   const indexHTML = readFileSync(new URL("../public/index.html", import.meta.url), "utf8");
 
-  test("carries the panel shell and five card tabs, and the sheet is gone", () => {
+  test("index.html carries the dynamic tab hosts and only the fixed capability panes", () => {
     expect(indexHTML).not.toContain(`id="scrim"`);
     expect(indexHTML).not.toContain(`id="drawer"`);
     expect(indexHTML).not.toContain(`id="d-close"`);
@@ -446,10 +421,21 @@ describe("index.html project panel", () => {
     expect(indexHTML).toContain(`id="card-tab"`);
     expect(indexHTML).toContain(`id="d-now"`);
     expect(indexHTML).toContain(`id="d-evidence"`);
-    expect(indexHTML.match(/data-tab=/g)?.length).toBe(5);
-    for (const tab of ["plan", "body", "edit", "log", "raw"]) {
-      expect(indexHTML).toContain(`data-tab="${tab}"`);
-      expect(indexHTML).toContain(`id="tab-${tab}"`);
+    expect(indexHTML).toContain(`id="d-deps"`);
+    expect(indexHTML).toContain(`id="card-tabs"`);
+    expect(indexHTML).toContain(`id="card-views"`);
+    expect(indexHTML.indexOf(`id="d-deps"`)).toBeLessThan(indexHTML.indexOf(`id="card-tabs"`));
+    expect(indexHTML.indexOf(`id="card-tabs"`)).toBeLessThan(indexHTML.indexOf(`id="card-views"`));
+    expect(indexHTML).not.toContain(`id="tab-plan"`);
+    expect(indexHTML).not.toContain(`id="tab-body"`);
+    expect(indexHTML).not.toContain(`id="d-plan"`);
+    expect(indexHTML).not.toContain(`data-tab="plan"`);
+    expect(indexHTML).not.toContain(`data-tab="body"`);
+    expect(indexHTML).not.toContain(`>Plan</button>`);
+    expect(indexHTML).not.toContain(`>Body</button>`);
+    expect(indexHTML.match(/data-tab=/g)?.length).toBe(3);
+    for (const tab of ["edit", "log", "raw"]) {
+      expect(indexHTML).toContain(`id="tab-${tab}" class="tab" data-tab="${tab}" hidden`);
     }
   });
 
