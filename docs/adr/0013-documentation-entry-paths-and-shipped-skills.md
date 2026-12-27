@@ -21,7 +21,7 @@ harness-generic skills embedded under `internal/skills` and reconciles them into
 `$SYSTEM_HOME/skills` on server start (Technical design). Board runs pass `--approve` and
 `--no-skills` with deployed `--skill $SYSTEM_HOME/skills/<name>` entries ahead of workspace
 `--skill .pi/skills/<name>` entries, denying `harness-session` to board agents because it
-teaches the operator's project-session role; workspace copies win name clashes with deployed
+teaches the operator's board-session role; workspace copies win name clashes with deployed
 skills, and an explicit `skills` list replaces both. Session agents discover every workspace
 skill, including `harness-session`. Column prompts are self-contained and do not tell an agent
 to read a skill file as a startup step.

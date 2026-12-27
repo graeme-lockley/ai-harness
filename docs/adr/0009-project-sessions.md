@@ -1,10 +1,11 @@
-# Project sessions: one interactive Pi per project
+# Board sessions: one interactive Pi per board
 
-Each served project has at most **one session**: an interactive Pi in a **persistent
-session workspace**, on a **dedicated seat** that does not count against the board's
-agent pool N. The session is the operator talking to the project — it may do anything
-the operator can, including mutating the board through the API and pushing `main`.
-Closing the UI does not end it.
+Each served board of a project has at most **one session**: an interactive Pi in a **persistent
+board-session workspace**, on a **dedicated seat** that does not count against the board's agent
+pool N. A session is keyed by `(project, board)`: the operator talks to one named served board,
+and its workspace and conversation are independent of every other board of the same project. It
+may do anything the operator can, including mutating the board through the API and pushing
+`main`. Closing the UI does not end it.
 
 **Status:** accepted
 
@@ -16,7 +17,12 @@ board (Conceptual invariant 5). The operator also needs a Cursor-like conversati
 and edit, and the ability to create cards, run maintenance, and change `main` the way
 they would in this chat.
 
-That conversation is not a card. Putting it on the board would consume WIP and an
+A project serves more than one board (for example `build` and `ideation`), and boards have
+independent flows, definitions and cards. One conversation per project would mix those contexts,
+and one session workspace would let work for one board collide with another. The conversation
+must belong to a named `(project, board)` while still not being a card.
+
+That conversation is not a card. Putting it on a board would consume WIP and an
 agent slot, freshen-destroy uncommitted work on every start
 ([ADR-0003](0003-reusable-project-workspaces.md)), and hide the board behind a studio
 view. Pooling it with card workspaces would let a card start wipe the operator's
@@ -24,33 +30,48 @@ tree.
 
 ## Decision
 
-- **One session per project.** There is never a second conversation on the same
-  project. Two UI tabs share the same session and either may send.
-- **Dedicated seat.** The session agent is not a board agent and does not hold a
-  pool slot. Chatting must not starve the board; N and WIP are unchanged.
-- **Persistent session workspace.** One full clone per project, not a pooled card
-  workspace, not freshened on card start. Uncommitted work survives visits, idle Pi
-  exit, and server restart. Directory naming is Technical design.
-- **Unrestricted, through the API.** The session may run a shell, commit and push
-  (including to `main`), and call every harness command the operator can. Board
-  mutations still go through the API (Conceptual invariant 1). This is a deliberate
-  hole in "everything that reaches `main` went through the board's gates"; the
-  operator is choosing that, as they do when they type in this chat.
-- **Pi process is not the session.** The conversation (Pi session file) and the
-  workspace persist. Pi may idle-exit; the next message resumes from the session
-  file. `stop` / `terminate` / process crash kill Pi; they do not discard the
-  conversation or the tree. `pause` does not stop the session.
-- **`/reset` [branch] always pulls.** `/reset` fetches, discards every uncommitted
-  change and untracked file, and checks out `origin/main`. `/reset <branch>` does
-  the same for `origin/<branch>`. The UI confirms when there is something to lose.
-- **`/new` discards the conversation.** Only the current conversation exists; there
-  is no archive. The workspace is untouched. `/compact` shrinks context; `/model`
-  switches the server-defined model (default `fast`).
-- **Files stay inside that clone.** Tree, read, write, status and diff are confined
-  to the session workspace (no path traversal, no symlink escape). Write refuses
-  when the file has changed since the client last read it.
-- **The board stays on screen.** Presentation (the right-hand project panel, tabs,
-  full-size board with zoom controls, closed panel) is [Web UI / UX](../ui-ux.md), not this ADR.
+- **One session per board.** A session is keyed by `(project, board)` and there is never a
+  second conversation on the same board. Two UI tabs on that board share the session and either
+  may send; another board has its own independent conversation and workspace. A project with N
+  served boards may hold N board sessions.
+- **Identity is explicit.** Every session operation and stream names both the served project
+  and the served board. No endpoint guesses a board, and a board that is not served cannot be
+  opened or watched as a session. A board that stops being served closes its session stream
+  with `board_gone`; a removed project refuses session operations with `project_removed`.
+  Technical design owns the paths, API error vocabulary, CLI defaults and log fields.
+- **Dedicated seat per board.** Each served board's session agent is not a board agent and does
+  not hold a pool slot. One Pi may be live for each served board, beside the board's N slots, and
+  chatting on one board must not starve that board or another board. N and WIP are unchanged.
+- **Persistent board-session workspace.** One full clone per served board at
+  `workspaces/<project>/session/<board>/`, with its conversation under
+  `runs/<project>/session/<board>/`; it is not a pooled card workspace and is not freshened on
+  card start. The board id is one path component: `.`, `..` or a path separator is refused and
+  never joined. Uncommitted work survives visits, idle Pi exit, and server restart. Directory
+  naming is Technical design.
+- **Unrestricted, through the API.** A board session may run a shell, commit and push
+  (including to `main`), and call every harness command the operator can. Board mutations still
+  go through the API (Conceptual invariant 1). This is a deliberate hole in "everything that
+  reaches `main` went through the board's gates"; the operator is choosing that, as they do when
+  they type in this chat. The session stays on its board through `$HARNESS_PROJECT` and
+  `$HARNESS_BOARD`, not by guessing.
+- **Pi process is not the session.** For each board, the conversation (Pi session file) and the
+  workspace persist. Pi may idle-exit; the next message on that board resumes from its session
+  file. `stop` / `terminate` / process crash kill Pi; they do not discard any board's
+  conversation or tree. `pause` does not stop board sessions.
+- **`/reset` [branch] always pulls, only that board.** `/reset` fetches, discards every
+  uncommitted change and untracked file, and checks out `origin/main` in that board's session
+  workspace. `/reset <branch>` does the same for `origin/<branch>`. Other boards' workspaces are
+  untouched. The UI confirms when there is something to lose.
+- **`/new` discards only that board's conversation.** Only the current conversation for that
+  board exists; there is no archive. That board's workspace and every other board are untouched.
+  `/compact` shrinks context; `/model` switches the server-defined model (default `fast`).
+- **Files stay inside that board's clone.** Tree, read, write, status and diff are confined to
+  that board's session workspace (no path traversal, no symlink escape, no crossing into another
+  board). Write refuses when the file has changed since the client last read it.
+- **The board stays on screen.** The UI's selected board owns the session seat, Chat tab, Files
+  tree and file operations; switching boards switches the session subscription after the
+  unsaved-edit guard. Presentation (the right-hand project panel, tabs, full-size board with zoom
+  controls, closed panel) is [Web UI / UX](../ui-ux.md), not this ADR.
 
 ## Considered options
 
@@ -58,34 +79,40 @@ tree.
   chatting would block delivery; freshen would destroy the operator's tree;
   invariant 5 would have to die for every agent.
 - **One session per server** — simpler capacity. Rejected: the operator asked for
-  a conversation *in the context of a project*.
+  a conversation *in the context of a project and board*.
+- **One session per project** — simpler identity and one workspace. Rejected: a project serves
+  multiple independent boards; one conversation would mix board contexts and one workspace
+  would collide across boards. The operator works on a named board.
 - **Count the session against N** — honest about CPU. Rejected: a long chat would
-  starve the board; the session is a different kind of seat.
+  starve the board; each board session is a different kind of seat.
 - **Pooled / ephemeral workspace** — cheaper disk. Rejected: the operator's
   uncommitted work must persist; `/reset` is the explicit discard.
 - **Restrict push to `main`** — keep the gate path sacred. Rejected: the operator
   asked for the same freedom they have in this chat. Card branches in flight still
   rebase and pass `conflict-free` before land; contention is ordinary git
   (Conceptual invariant 2).
-- **Archive conversations on `/new`** — nicer history. Rejected: one conversation
+- **Archive conversations on `/new`** — nicer history. Rejected: one conversation per board
   at a time; discard is the rule.
 
 ## Consequences
 
 - Conceptual distinguishes **board agent** and **session agent**. Invariant 5 holds
-  for board agents only. Invariant 14's wrapper grows an interactive mode. A new
-  invariant states one session per project, dedicated seat, persistent workspace.
-- Architecture owns the session workspace as a third clone kind beside
-  `repos/<project>/` and pooled `workspaces/<project>/ws<n>`. Isolation still
-  forbids board agents from mutating the store; the session uses the same client
-  API as the operator (loopback, no extra credentials).
+  for board agents only. Invariant 14's wrapper grows an interactive mode. Invariant 20 states
+  one session per board, a dedicated seat per served board, and a persistent board-session
+  workspace; the Environment contract adds `$HARNESS_BOARD` and makes `$PROJECT_HOME` the
+  board's session workspace for a session agent.
+- Architecture owns one persistent session clone per served board as a third clone kind beside
+  `repos/<project>/` and pooled `workspaces/<project>/ws<n>`. Isolation still forbids board
+  agents from mutating the store; a board session uses the same client API as the operator
+  (loopback, no extra credentials).
 - [ADR-0002](0002-land-in-workspace-repos-pull-only.md) and
-  [ADR-0003](0003-reusable-project-workspaces.md) are unchanged for **cards**. The
-  session workspace is not in that pool and is never a land working tree for a
-  card.
-- The API package grows session and file paths **when that slice is built**
-  ([ADR-0004](0004-incremental-api-package.md)); this ADR does not stub them.
+  [ADR-0003](0003-reusable-project-workspaces.md) are unchanged for **cards**. A board-session
+  workspace is not in that pool and is never a land working tree for a card.
+- The API package grows board-scoped session and file paths **when that slice is built**
+  ([ADR-0004](0004-incremental-api-package.md)); this ADR does not stub them. Technical design
+  owns the paths, API error vocabulary, CLI defaults and log fields.
 - The runner protocol grows interactive messages in the same slice
   ([ADR-0006](0006-typescript-pi-runner-wire.md)).
-- Soft `project remove` stops a new session message once the project is no longer
-  served; the tree and conversation stay until `project purge`.
+- Soft `project remove` stops new session messages on every board once the project is no longer
+  served; a removed board stops serving its session and closes its stream with `board_gone`. The
+  tree and conversation stay until `project purge`.

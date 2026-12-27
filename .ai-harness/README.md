@@ -4,7 +4,7 @@ This tree is the **definition clock** for dogfooding the harness against itself.
 configurable project configuration: the schema and flow rules for `harness.yaml` and board files
 are in the [board reference](../docs/board-reference.md), and the harness hard-codes no board
 layout. The [root README](../README.md) is the checkout entry map; the [agent entry guide](../docs/agents.md)
-covers the human, session and board-agent paths and shipped skills; the [docs index](../docs/README.md)
+covers the human, board-session and board-agent paths and shipped skills; the [docs index](../docs/README.md)
 lists the design spine and [ADR 0013](../docs/adr/0013-documentation-entry-paths-and-shipped-skills.md).
 
 | Path | Role |
@@ -23,9 +23,12 @@ Harness-generic shipped skills are embedded under `internal/skills` and reconcil
 loading rule in the [agent entry guide](../docs/agents.md). Models `reasoning` and `fast` must be
 mapped in `$SYSTEM_HOME/server.yaml` (this host: `litellm/reasoning`, `litellm/fast`).
 
-The project session is the operator's interactive Pi in `workspaces/<project>/session/`,
-and its prompt lives at `.ai-harness/prompts/session.md` with the longer how-to in
-`.pi/skills/harness-session/`.
+Each served board has its own session: the operator's interactive Pi with a persistent
+workspace at `workspaces/<project>/session/<board>/` (board id one path component) and its
+conversation under `runs/<project>/session/<board>/`. Its prompt lives at
+`.ai-harness/prompts/session.md` with the longer how-to in `.pi/skills/harness-session/`. The
+agent works on the named board through `$HARNESS_PROJECT` and `$HARNESS_BOARD` (`--project` and
+`--board` defaults); outside a session a board must be named explicitly.
 
 ## Ideation path
 

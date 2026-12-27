@@ -6,7 +6,7 @@ this document names the sync/async boundary those specs must cover. Language, st
 process internals are [Technical design](technical-design.md).
 
 What each document is for is in [README.md](README.md). The root [README.md](../README.md) is
-the checkout entry map, [agents.md](agents.md) describes the human, session and board-agent paths
+the checkout entry map, [agents.md](agents.md) describes the human, board-session and board-agent paths
 and shipped skills, and [board-reference.md](board-reference.md) documents the configurable board
 format ([ADR-0013](adr/0013-documentation-entry-paths-and-shipped-skills.md)).
 
@@ -22,7 +22,7 @@ One **server process** on the operator's machine. It is the only process that:
 
 - opens the harness store;
 - owns definition clones (`repos/<project>/`), card workspaces (`workspaces/…/ws<n>`), and each
-  project's session workspace (`workspaces/…/session`);
+  served board's session workspace (`workspaces/…/session/<board>`);
 - spawns Pi and command subprocesses (board agents and session agents);
 - serves the client API.
 
@@ -36,7 +36,7 @@ One **server process** on the operator's machine. It is the only process that:
   │                                    ├─ store/harness.db      │
   │                                    ├─ repos/<project>/      │  (main, pull/read)
 │                                    ├─ workspaces/…/ws<n>/   │  (pool; land here)
-│                                    ├─ workspaces/…/session/ │  (persistent session clone)
+│                                    ├─ workspaces/…/session/<board>/ │  (persistent board-session clone)
 │                                    ├─ runs/…/               │
 │                                    └─ child: pi | commands  │
   └─────────────────────────────────────────────────────────────┘
@@ -63,10 +63,10 @@ declares its own columns, actions, gates and flow. The server reads and validate
 agents and session agents, with different skill loading: board runs receive deployed
 `$SYSTEM_HOME/skills` skill directories ahead of workspace `.pi/skills` directory entries,
 both through explicit `--skill` arguments except `harness-session`, because that skill is the
-operator's interactive project-session playbook, and workspace copies win name clashes with
+operator's interactive board-session playbook, and workspace copies win name clashes with
 deployed skills; an explicit `skills` list replaces both, while session agents discover
 `harness-session` and every other workspace skill. Column prompts
-carry their own rules. The human, session and board-agent paths and the exact shipped-skill
+carry their own rules. The human, board-session and board-agent paths and the exact shipped-skill
 inventory are in [agents.md](agents.md), recorded by
 [ADR-0013](adr/0013-documentation-entry-paths-and-shipped-skills.md).
 
@@ -161,8 +161,8 @@ Per-card workspace purge (disk housekeeping) stays separate from project purge.
 | **Freed capacity** | A committed release of a held agent slot wakes **every** waiting project on the coordinator's next pass, not only the card's own project, so a slot freed in one project can start work in another without waiting out its backoff. Raising N offers the new capacity the same way. |
 | **Not this** | `terminate` kills for shutdown; pool resize does not. A **session seat** is not an agent slot and is not capped by N ([ADR-0009](adr/0009-project-sessions.md)). |
 
-Detail and selection interaction stay Conceptual **Agent pool** / **Selection**. Session capacity
-is one live Pi per served project, beside N, not instead of it.
+Detail and selection interaction stay Conceptual **Agent pool** / **Selection**. Board session
+capacity is one live Pi per served board, beside N, not instead of it.
 
 ### Workspace phases
 
@@ -179,14 +179,14 @@ publish phase on that workspace, not a parallel git job beside an agent run.
 | Parent-child family (`cards.parent_id` nullable self-reference, children derived by query) | Server | `store/harness.db`, owned by the store | Coordinator on emit and the parent operation; never a fact, never cached by a client |
 | Board freeze state (`board_state` per project and board, seeded-active marker) | Server | `store/harness.db`, owned by the store | Server board-state resource on freeze/resume; never in board YAML or client state |
 | Card workspace (product clone + gitignored `.harness/` files: card, review diff and commits) | Server | `workspaces/<project>/<ws>/`, bound to one card at a time | Coordinator (materialize, **`land`**); board agent/commands (product + card file); coordinator (harvest) |
-| Session workspace | Server | `workspaces/<project>/session/` | Session agent and the operator (files API); never a card land tree |
-| Session conversation | Server | `runs/<project>/session/` | Server / runner wrapper (Pi session file, transcript) |
+| Board session workspace | Server | `workspaces/<project>/session/<board>/` | That board's session agent and the operator (files API); never a card land tree |
+| Board session conversation | Server | `runs/<project>/session/<board>/` | Server / runner wrapper (Pi session file, transcript) |
 | Onboarding setup workspace (clone, embedded skill, raw events) | Server | `workspaces/<project>/setup/<session-id>/` | Onboarding manager and cardless transient runner; disposable, never `repos/<project>/` or a card/session workspace |
 | Run records, run logs, gate evidence | Server | `runs/<project>/<card>/` | Server / runner wrapper |
 | Runtime config, model names | Server | `$SYSTEM_HOME/server.yaml` | Operator via CLI → API |
 | Server operational log | Server | stderr and `$SYSTEM_HOME/logs/server.log` | Server |
 | Restart updater log | Detached updater | `$SYSTEM_HOME/logs/restart.log` | Detached updater (timestamped, credential-redacted steps; distinct from the server log) |
-| Product commits on `main` / branches | Project git | Hosted remote; workspace clones; `repos/` mirrors `main` after pull | Board agents and/or coordinator `land` **in the card workspace**; the session agent and humans in the session workspace |
+| Product commits on `main` / branches | Project git | Hosted remote; workspace clones; `repos/` mirrors `main` after pull | Board agents and/or coordinator `land` **in the card workspace**; each board's session agent and humans in that board's session workspace |
 
 `repos/<project>/` is a **pull/read mirror** of remote `main`: definitions and on-`main` evidence
 are read there; the harness never merges, commits, pushes, or checks out another branch on that
@@ -304,11 +304,11 @@ One request, one reply. Used for:
 
 - All **commands**: `card new` / `edit` / `submit`, `answer`, `reorder`, `restart`, `park`, `interrupt`,
   `move`, project add/remove/refresh, project inspect, project setup, board freeze / resume,
-  agent count, session send / abort / `/new` / `/reset` / `/model` /
-  `/compact`, session file write, `pause` / `resume` / `stop` / `terminate`.
+  agent count, board session send / abort / `/new` / `/reset` / `/model` /
+  `/compact`, board session file write, `pause` / `resume` / `stop` / `terminate`.
 - **Point-in-time queries**: board snapshot, one card, one history page, agent list at a moment,
-  a bounded log read without follow, session status, session file tree / read / git status and
-  diff.
+  a bounded log read without follow, board session status, board session file tree / read / git
+  status and diff.
 
 A sync command is accepted or rejected with a structured result. Acceptance means the mutation
 (or recorded intent) has been applied **under coordinator authority** as defined for that
@@ -324,8 +324,8 @@ Ongoing channels. Used for:
 - **Agents stream** — which slots are live, which card each holds, liveness from the runner event
   stream (relayed, not invented by a timer alone).
 - **Log follow** — run log and gate evidence as bytes/events append (`logs -f`).
-- **Session stream** — transcript entries as the session agent works; session status (live, model,
-  branch, dirty) as it changes.
+- **Board session stream** — transcript entries as that board's session agent works; board
+  session status (live, model, branch, dirty) as it changes.
 
 Async does not replace sync commands. A UI that “clicks answer” still uses sync `answer`; the
 board stream then shows the effect.
@@ -335,7 +335,7 @@ board stream then shows the effect.
 | Channel | Protocol | Carries |
 |---|---|---|
 | Sync | **HTTP** | All commands and point-in-time queries (request/response) |
-| Async | **WebSocket** | Board stream, agents stream, log follow, session stream |
+| Async | **WebSocket** | Board stream, agents stream, log follow, board session stream |
 
 OpenAPI describes the HTTP surface. AsyncAPI (or an async companion) describes the WebSocket
 streams and message shapes. Framing, multiplexing (one socket vs many), resume/catch-up, and
@@ -348,8 +348,8 @@ auth are API package + Technical design. Decision record: [ADR-0001](adr/0001-ht
 | Sync request, server up | Reply success or structured error. No partial store write visible unless Conceptual recovery allows that window. |
 | Sync request, server down | Client connection error; retry is client policy. |
 | Async stream disconnect | Client resubscribes; must be able to catch up from a sync snapshot + stream, or from stream resume tokens if the API package defines them. |
-| Server `pause` | Allocate/start commands are **rejected**. Other sync commands (`park`, `interrupt`, `answer`, `card edit`, `reorder`, `restart`, `move`, session send / files, …) still apply. In-flight delegated *card* work drains. The session is not paused. Streams still reflect state. |
-| Server `stop` / `terminate` | Streams close; sync fails. After `stop` drain of card work, session Pi is stopped, then the process exits. After `terminate`, children (board agents and session Pi) are killed then process exits. Session file and session workspace remain. |
+| Server `pause` | Allocate/start commands are **rejected**. Other sync commands (`park`, `interrupt`, `answer`, `card edit`, `reorder`, `restart`, `move`, board session send / files, …) still apply. In-flight delegated *card* work drains. Board sessions are not paused. Streams still reflect state. |
+| Server `stop` / `terminate` | Streams close; sync fails. After `stop` drain of card work, each board's session Pi is stopped, then the process exits. After `terminate`, children (board agents and each board's session Pi) are killed then process exits. Each board's session file and session workspace remain. |
 | Restart requested | Preconditions refusing (not a source checkout, ephemeral listener, dead or malformed UI handshake, already in progress, or spawn failure) leave the running harness untouched and answer 409 or 500. Once accepted, the old pair exits and a failure in the updater leaves the harness stopped with the cause in `logs/restart.log`. |
 
 ## Integration and git (boundary, not recipes)
@@ -364,7 +364,7 @@ Technical design. Binding: [ADR-0002](adr/0002-land-in-workspace-repos-pull-only
 |---|---|
 | `repos/<project>/` | Always on `main`. **Pull/read only.** Board definitions and on-`main` evidence. The harness never merges, commits, pushes, or checks out another branch here. |
 | `workspaces/<project>/<ws>/` | Pooled full clone, bound to one card while allocated. Board-agent product work, commands, push/PR prep, and coordinator **`land`** all run here. |
-| `workspaces/<project>/session/` | Persistent session clone, one per project, never pooled. Session-agent work and operator file edits run here. Never a card land tree ([ADR-0009](adr/0009-project-sessions.md)). |
+| `workspaces/<project>/session/<board>/` | Persistent board-session clone, one per served board, never pooled. The board id is one path component. That board's session-agent work and operator file edits run here. Never a card land tree ([ADR-0009](adr/0009-project-sessions.md)). |
 | `workspaces/<project>/setup/<session-id>/` | Disposable onboarding setup clone with the embedded harness-owned skill outside `repo/`. Never freshened, landed or used as a card or session workspace; removed on failure, cancel, shutdown or a new setup for the same project. An operator-approved apply publishes a setup branch from it and a finish after the manual merge removes it. |
 
 Card content is not part of the product path: it is harvested into the store; the workspace card
@@ -375,7 +375,7 @@ file is gitignored. `land` merges **product** code only.
 | Actor | Responsibility |
 |---|---|
 | Board agent (card workspace) | Prepares product work on the card branch, and/or opens a PR, and/or pushes — according to the project’s `integration` mode and the column’s actions. Always in the card workspace. |
-| Session agent (session workspace) | The operator's interactive Pi: any branch, commit, push (including `main`), and every harness API command the operator can. Always in the session workspace. |
+| Session agent (board session workspace) | The operator's interactive Pi for that board: any branch, commit, push (including `main`), and every harness API command the operator can. Always in that board's session workspace. |
 | Coordinator | Runs `land` in the **card workspace** when integration is `branch`; pulls `repos/<project>/` after product arrives on the remote and before each pass that has work to dispatch; decides completion from **on-`main` evidence** read from that mirror (and forge metadata when a fact points there). |
 | Harness | Does **not** serialize agents behind a global lock on `main`. Does **not** use `repos/<project>/` as a land working tree. |
 
@@ -509,7 +509,7 @@ prose open the log stream or a bounded log query.
 |---|---|---|
 | Server process crash | Children may be orphaned; store may have open intent | On restart: reconcile per Conceptual **Recovery**; identify orphans via **run records**; kill orphans; refuse loop if `seq`/git disagree unresolvably |
 | Pi hang / death | Slot stays held (Conceptual) | `reap` → failed attempt or `failed` card; `interrupt` for human stop-now |
-| Session Pi hang / death | Session seat may be held while Pi is dead | Next message respawns from the session file; abort kills a live turn; the tree is untouched |
+| Board session Pi hang / death | That board's session seat may be held while Pi is dead | The next message on that board respawns from that board's session file; abort kills a live turn; the tree is untouched |
 | Command gate crash | Same class as action failure | Retry / escalate per board |
 | Store write tear | Incomplete mutation | `seq` + replay; refuse to start if unrecoverable |
 | Git remote unavailable | Fetch/land/push fail | Card stays; attempt fails with evidence; operator fixes network/credentials |
@@ -523,7 +523,7 @@ Isolation: Pi is not a sandbox (Conceptual). Delegated processes get the Concept
 harness root. Architecture requires: no dedicated store-path variable, and no write path to the
 store except the API. Board agents still get no board-mutation credentials. A **session agent**
 uses the same loopback client API as the operator (no extra credentials); file tree/read/write
-are confined to the session workspace (resolve the path, refuse escape and symlink-out).
+are confined to that board's session workspace (resolve the path, refuse escape and symlink-out).
 Narrowing forge credentials for board agents vs coordinator is Technical design.
 
 ## Consistency with Conceptual clocks
@@ -532,7 +532,7 @@ Narrowing forge credentials for board agents vs coordinator is Technical design.
 |---|---|
 | Definition | Pulled into `repos/<project>/` (read-only mirror); **board shape** read by control plane each pass. Prompt files are resolved in the card workspace. Live edits and `stranded` on a missing column are Conceptual **Fetching**. |
 | Board | Store only; mutated by control plane; observed by sync query + board stream |
-| Product | Card and session workspace clones + remotes; `land`/push in the card workspace (execution plane); session push in the session workspace; evidence confirmed after pull of `repos/` |
+| Product | Card and board session workspace clones + remotes; `land`/push in the card workspace (execution plane); board session push in that board's session workspace; evidence confirmed after pull of `repos/` |
 
 ## Open decisions (Architecture → Technical / API package)
 
@@ -546,7 +546,7 @@ Settled here for the boundary; remaining detail:
 | Store engine and `seq` implementation | Technical design |
 | Store engine, migrations, resource concurrency at the DB | Technical design ([ADR-0007](adr/0007-sqlite-goose-store.md)); Architecture requires resource authority only |
 | OpenAPI / AsyncAPI domain paths/channels (framework exists); framing/multiplex/resume; local listen | API package (incremental) + Technical design |
-| Session and file HTTP paths; session WebSocket channel | API package when the session slice lands ([ADR-0009](adr/0009-project-sessions.md)); Architecture already lists them as sync/async needs |
+| Board session and file HTTP paths; board session WebSocket channel | API package when the board-session slice lands ([ADR-0009](adr/0009-project-sessions.md)); Architecture already lists them as sync/async needs |
 | Predicate language for `next.when` | Technical design |
 | Whether agent forge credentials differ from coordinator | Technical design |
 

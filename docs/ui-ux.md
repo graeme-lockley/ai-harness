@@ -11,7 +11,7 @@ not chrome.
 ## Purpose
 
 The web app is the operator's room: a live board of cards, the agent pool, the
-human commands (submit, answer, restart, reorder), and a **project session**
+human commands (submit, answer, restart, reorder), and a **board session**
 beside the board (chat, files, card tabs). Today the board works. It also
 looks like GitHub's developer chrome was pasted onto a Kanban. The target is
 the opposite of that: a **WOW**, Scandinavian, sophisticated surface — calm
@@ -45,12 +45,12 @@ a field the face needs, the [API package](api/) changes first — see
 **Implementation notes**.
 
 **AI-native.** Agents are the default actors. The human is the releaser, the
-answerer, the exception handler, and the person talking to the **project
-session** — a dedicated Pi for this project, not a board slot. A card in
+answerer, the exception handler, and the person talking to the **board
+session** — a dedicated Pi for the selected board, not a board slot. A card in
 `doing` with a run in flight is a *studio*, not a ticket that happens to be
 blue: live elapsed, model, the step it is on, a ribbon of the log, interrupt
 within reach. The pool is seats of presence, not a count. The session is a
-conversation in the project's own checkout, with the board still visible.
+conversation in the selected board's own checkout, with the board still visible.
 Linear and Jira are human-coordination tools with optional automation; this
 board is the other way around.
 
@@ -240,8 +240,8 @@ red danger, and the issue-page drawer.
   (hint `pull, build, restart`) immediately after **Show board** and before quick
   open, searchable by `restart`, `rebuild` or `harness`. Choosing it closes the palette
   and opens the in-app confirmation with title **Restart and rebuild harness**, message
-  **Stop the harness, pull, rebuild and start it again? Running cards and the project
-  session will be interrupted.**, danger button **Restart and rebuild** and Cancel;
+  **Stop the harness, pull, rebuild and start it again? Running cards and board sessions
+  will be interrupted.**, danger button **Restart and rebuild** and Cancel;
   cancel leaves the app running. Confirming posts `POST /api/system/restart`; a refusal
   shows an inline error notice and leaves the board live. On acceptance the
   `#restart-overlay` (`role="alertdialog"`, `aria-modal="true"`, `hidden` until needed)
@@ -250,7 +250,7 @@ red danger, and the issue-page drawer.
   harness…** and detail **Waiting for the harness to stop.**; after an observed outage
   it shows **Restarting harness…** / **Pulling, rebuilding and starting the harness.**,
   with `Restart log: <path>` from the accepted reply. It closes the board, agents and
-  session sockets and suppresses reconnect notices while restarting, polls `/health`
+  board session sockets and suppresses reconnect notices while restarting, polls `/health`
   every 2s, requires the outage before a healthy reply, then reloads once. After 5m
   without recovery it shows **Harness did not come back** / **Check the restart log,
   then reload.** with a manual **Reload** button and stops polling. Reloaded assets
@@ -263,8 +263,8 @@ red danger, and the issue-page drawer.
   and leaves the board, selector and workspace untouched; no success notice is shown. When the
   current board is still served the selector entries update in place and the board re-renders
   through the snapshot/stream path without calling `selectBoard`, preserving the active card
-  tab, edit text, panel width/open state, tab strip, view mode, zoom and the chat/session/agent
-  streams, and closing transient column-info and card-progress popovers. If the current board
+  tab, edit text, panel width/open state, tab strip, view mode, zoom and the selected board's
+  chat/session/agent streams, and closing transient column-info and card-progress popovers. If the current board
   disappears from `harness.yaml`, the unsaved-edit guard runs first; accepting selects the
   saved or first remaining board of the same project via `selectBoard`, or stops the board
   stream and shows `No boards served for <project>.` with a disabled selector placeholder
@@ -1027,10 +1027,11 @@ The pool is the heartbeat. It is a presence strip, not a GitHub label row.
   board stream to its owning board (after the unsaved-edit guard); a
   same-board seat opens directly, and a failed lookup or ownerless card
   shows the inline pool notice without changing the board or open tabs.
-- The **session seat** (when Pi is live) sits beside the pool, visually
-  distinct (not numbered with N; `sparkles` icon). Clicking it opens the panel on Chat. When
-  the panel is closed, the session mark in the header carries the same
-  idle outline, working breath, and ochre "replied" cue.
+- The **session seat** for the selected board (when that board's Pi is live) sits beside the
+  pool, visually distinct (not numbered with N; `sparkles` icon). Clicking it opens the panel on
+  Chat. When the panel is closed, that board's session mark in the header carries the same idle
+  outline, working breath, and ochre "replied" cue. Another served board has its own seat and
+  mark; one board's seat never stands in for another.
 - The occupied seat and the hero card on the board are the same object
   visually (same breath, same elapsed). Do not repeat the UUID in both.
 - Model is on the card, not on the seat.
@@ -1045,9 +1046,9 @@ The pool is the heartbeat. It is a presence strip, not a GitHub label row.
 
 The board stays on the left at full size, except while the full-width Report view is open. A
 resizable panel on the right holds **everything that is not the board or the Report**: the
-project session, files, and open cards. Closing it gives the board that width back. Binding of the session itself is
-Conceptual invariant 20 and [ADR-0009](adr/0009-project-sessions.md); this
-section is presentation only.
+selected board's session, its files, and open cards. Closing it gives the board that width back.
+Binding of the session itself is Conceptual invariant 20 and
+[ADR-0009](adr/0009-project-sessions.md); this section is presentation only.
 
 **Shipped: the shell, the permanent Chat, Closed and Files tabs, card tabs, card-tab
 progress detail, file tabs and code views.** The docked, resizable, closable panel, per-project persistence (a
@@ -1066,7 +1067,14 @@ are live. The logic lives in `ui/src/panel.js`, `ui/src/tabs.js`, `ui/src/closed
 `ui/src/report.js`, `ui/src/cfd.js`, `ui/src/charts.js` and
 `ui/src/editor.js` while `main.js` stays wiring;
 `ui/test/main.test.ts` drives that wiring against `index.html` so a broken merge fails
-the UI gate.
+the UI gate. The session seat, Chat tab, Files tree and file operations follow the selected
+board: every `/session/*` request and the `/ws/session` subscription carry both
+`project=<owner/repo>` and `board=<id>`, and no endpoint guesses a board. Switching boards runs
+the unsaved-edit guard first; on acceptance the session stream resubscribes to
+`/ws/session?project=<owner/repo>&board=<id>` and the Chat and Files views refetch that board's
+conversation, status and tree. Panel layout and card tabs stay per project, while Chat drafts
+and file edit buffers are scoped to `(project, board)` so no draft leaks from one board to
+another.
 
 ```
   [ board, or full-width report view ] │ [ tabs: Chat · Closed <n> · Files · foo.ts · card title ]
@@ -1128,11 +1136,12 @@ the UI gate.
   navigator reads **Show navigator**.
 - **Tabs, not panes.** Everything in the panel is a tab:
   - **Chat** — permanent, cannot be closed (only the panel can). One
-    conversation per project (`/new` discards it). Streaming replies, Stop,
+    conversation per selected board (`/new` discards only that board's conversation), keyed by
+    `(project, board)`. Streaming replies, Stop,
     steering mid-turn, slash commands (`/new`, `/reset` [`branch`], `/model`,
     `/compact`). The header's model select sits immediately left of the connection
-    pill, lists the configured models, and switches the session model through the same
-    endpoint; the `/model <name>` row stays as the keyboard path. A context chip above
+    pill, lists the configured models, and switches that board's session model through the same
+    endpoint carrying `project` and `board`; the `/model <name>` row stays as the keyboard path. A context chip above
     the composer names the selected card
     and the active file tab; either can be removed. `@file` and `@card`
     mentions autocomplete via `@` dropdown and render as interactive chips in
@@ -1168,9 +1177,10 @@ the UI gate.
     lists the clickable parent and child chips. Closed cards stay in the snapshot
     and `⌘K`, but never occupy a board column.
   - **Files** — permanent and pinned beside Chat and Closed, cannot be closed (only
-    the panel can). Its body renders on demand, and the session tree and status are
-    fetched lazily on first selection, not on board or project switch. It shows the
-    session workspace tree with dirty marks from git status. Opening a file opens
+    the panel can). Its body renders on demand, and the selected board's session tree and status
+    are fetched lazily on first selection and refetched when the selected board changes. It
+    shows that board's session workspace tree with dirty marks from git status; file reads,
+    writes, diffs and quick-open paths stay inside that board's workspace. Opening a file opens
     another tab.
   - **Report view** — not a panel tab: the command palette's **Open Report** action opens
     the report page for the current board as a full-width work-area view replacing the
@@ -1231,9 +1241,13 @@ the UI gate.
 - **Quick open.** `⌘P` / `Ctrl-P` opens a file into a tab (and the panel).
 - **Focus chat.** `⌘L` / `Ctrl-L` or the command palette switches to the Chat
   tab (reopening the panel if closed) and focuses the composer.
-- **State** is remembered per project: open/closed, width, tabs, active tab.
-- **Session seat and header mark.** See **Agent pool**. Two browser tabs on
-  the same project share the session; either may send.
+- **State** is remembered per project for the panel layout: open/closed, width, tab strip and
+  card tabs, active tab. Chat drafts and file edit buffers are scoped to `(project, board)` and
+  never leak across boards; switching boards runs the unsaved-edit guard before resubscribing.
+- **Session seat and header mark.** See **Agent pool**. Each served board has its own seat and
+  mark. Two browser tabs on the same project and board share that board's session; either may
+  send. The session stream is `/ws/session?project=<owner/repo>&board=<id>` and is never opened
+  without a board.
 
 ### Report
 
@@ -1968,17 +1982,18 @@ Out of scope for this document to land; constraints for whoever does:
   `chatmodel.test.ts`, `main.test.ts` and `style.test.ts` covering the select.
   `ui/src/keys.js` binds `⌘L` / `Ctrl-L` to `focus-chat`,
   and `ui/src/palette.js` exposes "Focus chat". `main.js` wires the persistent
-  Chat tab, the `/ws/session` stream, composer events, history, inline slash
-  menu, draft storage in `localStorage`, incremental turn updates that preserve
+  Chat tab, the selected board's `/ws/session?project=&board=` stream, composer events, history,
+  inline slash menu, draft storage in `localStorage` keyed by `(project, board)`, incremental turn updates that preserve
   open folds, the in-place 1 s live elapsed tick, Stop (`/api/session/abort`)
   and Copy/Open card on answers. `chat.test.ts`, `turns.test.ts`,
   `session.test.ts`, `keys.test.ts`, `palette.test.ts` and `tabs.test.ts` pin
   the behaviour at 100% lines and functions. `style.test.ts` pins the pine
   operator bubble's warm-white contract, the specificity win over `.prose`, and
   the AA contrast of its links, code and chips.
-- **Session seat, composer mentions, and card pulses shipped.**
-  `ui/src/session.js` adds `sessionSeatState` and `ui/src/html.js` renders `sessionSeatHTML`
-  with the `sparkles` icon, idle outline, pine working breath, and ochre replied dot.
+- **Board session seat, composer mentions, and card pulses shipped.**
+  `ui/src/session.js` adds `sessionSeatState` for the selected board and `ui/src/html.js` renders
+  `sessionSeatHTML` with the `sparkles` icon, idle outline, pine working breath, and ochre replied
+  dot.
   `ui/src/mentions.js` provides `mentionCandidates`, `mentionToken`, `parseMentions`,
   `contextFromMentions`, and `mentionChipHTML`. `ui/src/links.js` linkifies card IDs
   in assistant text and transcript rows (`linkifyCardIds`), and `ui/src/transcript.js`
@@ -1999,8 +2014,8 @@ Out of scope for this document to land; constraints for whoever does:
 - Light is v1. Dark is a later generation from the same three knobs, not a
   second hand-authored sheet.
 - **Files, file tabs, code views and editor chunk shipped.**
-  `ui/src/session.js` wraps `/session/*` endpoints (`tree`, `file`, `status`, `diff`, `writeFile`)
-  and status stream reducers (`statusReduce`, `recheckPaths`). `ui/src/files.js` owns the lazy tree
+  `ui/src/session.js` wraps `/session/*` endpoints (`tree`, `file`, `status`, `diff`, `writeFile`),
+  all addressed with both `project` and `board`, and status stream reducers (`statusReduce`, `recheckPaths`). `ui/src/files.js` owns the lazy tree
   vocabulary (`treeNodes`, `toggleExpand`, `setChildren`, `setLoading`, `filtered`, `gitMark`,
   `treeHTML`) and Changes view (`changesHTML`). `ui/src/filetab.js` manages tab modes (`modeFor`,
   `languageFor`, `extOf`, `isRasterImage`, `isPDF`) and the stale/dirty state machine
@@ -2014,14 +2029,15 @@ Out of scope for this document to land; constraints for whoever does:
   Keyboard shortcuts `⌘P` / `Ctrl-P` (quick-open) and `⌘S` / `Ctrl-S` (save)
   are wired into `ui/src/keys.js`.
 - **Project panel shell, Chat, card tabs and Files are shipped.** Conceptual
-  and [ADR-0009](adr/0009-project-sessions.md) bind the session; this document
+  and [ADR-0009](adr/0009-project-sessions.md) bind the board session; this document
   binds the chrome (right of the board, tabs, closable, full-size board with
   zoom controls, card tabs retiring the sheet, permanent Chat, Closed and Files tabs).
   `tabs.js`'s `KINDS` registers the chat, closed, card, files and file tab kinds,
   and `panelTabs` builds the strip from the saved ids with Chat, Closed and Files
   pinned ahead of them; the Files tree and status load on first selection. Chat and
-  the Files frame read the one `/ws/session` stream. File highlighting has no
-  CDN. The files API must never serve a path outside the session workspace.
+  the Files frame read the selected board's `/ws/session?project=<owner/repo>&board=<id>` stream. File
+  highlighting has no CDN. The files API must never serve a path outside that board's session
+  workspace.
 - **Thought bubbles, verb tool rows and Chat turns shipped.** `ui/src/transcript.js`
   exposes `thoughtLong` with `THOUGHT_LINES = 3` / `THOUGHT_CHARS = 180`,
   `toolVerb`, `toolExit` and `entryKeys`: thoughts render as sanitised markdown
@@ -2067,8 +2083,8 @@ Out of scope for this document to land; constraints for whoever does:
   (Chat permanent, Files, file tabs, code views, card tabs); closable;
   full-size board beside the panel with zoom controls; remembered per project. Chat is not pinned to
   the bottom and not a third column. Split-pane is later.
-- Session chrome: settled as above; wire and runner messages wait on the
-  session slice (Technical **Open Technical topics**).
+- Board session chrome: settled as above; wire and runner messages wait on the
+  board-session slice (Technical **Open Technical topics**).
 - Hero-card covers are **settled**: only `doing` cards lazy-fetch
   `GET /cards/{id}` once and cache it until they leave doing (`ui/src/covers.js`
   extracts the task-graph thumbnail and `n / m` ticked Tasks); a running card
