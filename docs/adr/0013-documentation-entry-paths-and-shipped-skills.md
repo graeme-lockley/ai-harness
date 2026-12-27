@@ -2,8 +2,9 @@
 
 The checkout has three layer-specific entry documents: a root `README.md` map, a guide to the
 human, session and board-agent paths in `docs/agents.md`, and a structure-neutral reference for
-configurable boards in `docs/board-reference.md`. The shipped-skill inventory is locked to the
-workspace `.pi/skills` directories and the runner's explicit allowlist.
+configurable boards in `docs/board-reference.md`. The skill inventory is locked to the
+workspace `.pi/skills` directories, the shipped `internal/skills` embedding and the runner's
+explicit allowlist.
 
 **Status:** accepted
 
@@ -15,7 +16,9 @@ realisation, but it does not give a single guide to who runs what or how the shi
 The board YAML format is owned by `internal/board` and every project configures its own boards,
 so a reference that copied the shipped delivery or ideation board would misstate the schema.
 
-The shipped skills are the directories under `.pi/skills`. Board runs pass `--approve` and
+The workspace skills are the directories under `.pi/skills`; the harness ships six
+harness-generic skills embedded under `internal/skills` and reconciles them into
+`$SYSTEM_HOME/skills` on server start (Technical design). Board runs pass `--approve` and
 `--no-skills` with one explicit `--skill .pi/skills/<name>` per workspace skill, denying
 `harness-session` to board agents because it teaches the operator's project-session role.
 Session agents discover every workspace skill, including `harness-session`. Column prompts are
@@ -28,11 +31,12 @@ self-contained and do not tell an agent to read a skill file as a startup step.
   operator, the session agent and the board agent, runner invocation, prompt ownership and the
   shipped-skill table. `docs/board-reference.md` documents the configurable board format from
   `internal/board`, with generic YAML examples and no assumed shipped board layout.
-- **The shipped-skill inventory follows the workspace.** `docs/agents.md` lists exactly the
-  directories under `.pi/skills` and explains that board agents receive every workspace skill
-  through explicit `--skill .pi/skills/<name>` arguments except `harness-session`, while session
-  agents discover `harness-session` and the rest. The runner passes `--approve` and `--no-skills`
-  so Pi does not auto-discover global skills.
+- **The skill inventory follows the workspace and the embedded shipped set.** `docs/agents.md`
+  lists the workspace `.pi/skills` directories and the six harness-generic skills embedded under
+  `internal/skills` (deployed to `$SYSTEM_HOME/skills`), and explains that board agents receive
+  every workspace skill through explicit `--skill .pi/skills/<name>` arguments except
+  `harness-session`, while session agents discover `harness-session` and the rest. The runner
+  passes `--approve` and `--no-skills` so Pi does not auto-discover global skills.
 - **Boards are documented from the parser and flow layer.** `docs/board-reference.md` covers
   `.ai-harness/harness.yaml`, `.ai-harness/boards/<id>.board.yaml`, every parsed board, column,
   action, gate, publish, rework, escalation and requirement field, the defaults, validation
@@ -66,8 +70,8 @@ self-contained and do not tell an agent to read a skill file as a startup step.
 
 - A newcomer starts at root `README.md`, reads `docs/agents.md` for the actor and skill paths,
   and reads `docs/board-reference.md` before writing or changing a project's boards.
-- Adding or removing a shipped skill requires updating `docs/agents.md` and the docsguard
-  inventory test in the same change.
+- Adding or removing a workspace or shipped skill requires updating `docs/agents.md` and the
+  docsguard inventory test in the same change.
 - Changing `internal/board`'s parsed fields, defaults, validation or flow rules requires updating
   `docs/board-reference.md` and its schema guard.
 - The design spine and repository guides stay consistent with the entry documents, with

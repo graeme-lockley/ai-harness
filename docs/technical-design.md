@@ -100,15 +100,16 @@ selects `integration` and the ordered `boards`, and each board lives at
 rework. `internal/board` parses and validates both files with unknown YAML keys rejected, and
 the schema, defaults and flow rules are owned by `internal/board/board.go`,
 `internal/board/flow.go` and [board-reference.md](board-reference.md), not by a hard-coded board
-layout. The shipped workspace skills are the directories under `.pi/skills`:
-`conventional-commits`, `deep-modules`, `go-coverage`, `harness-gates`, `harness-planning`,
-`harness-session`, `ideation`, `incremental-commits` and `spec-spine`. Board runs pass
-`--approve`, `--no-skills` and one explicit `--skill .pi/skills/<name>` per directory in name
-order except `harness-session`; session agents discover `harness-session` and every other
-workspace skill. `harness-session` is denied to board runs because it is the operator's
-interactive project-session playbook, and column prompts are self-contained and do not tell an
-agent to read a skill file as a startup step. The exact inventory and entry paths are in
-[agents.md](agents.md), locked by
+layout. The workspace skills are the directories under `.pi/skills`: `harness-gates`,
+`harness-planning`, `harness-session` and `ideation`; the harness ships six harness-generic
+skills embedded under `internal/skills` (`conventional-commits`, `deep-modules`, `go-coverage`,
+`harness`, `incremental-commits` and `spec-spine`) and reconciles them into `$SYSTEM_HOME/skills`
+on start. Board runs pass `--approve`, `--no-skills` and one explicit
+`--skill .pi/skills/<name>` per directory in name order except `harness-session`; session agents
+discover `harness-session` and every other workspace skill. `harness-session` is denied to board
+runs because it is the operator's interactive project-session playbook, and column prompts are
+self-contained and do not tell an agent to read a skill file as a startup step. The exact
+inventory and entry paths are in [agents.md](agents.md), locked by
 [ADR-0013](adr/0013-documentation-entry-paths-and-shipped-skills.md).
 
 ## Frozen infrastructure

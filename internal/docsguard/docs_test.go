@@ -1243,7 +1243,8 @@ func TestTechnicalDesignDescribesBoardSkillsAndAppendix(t *testing.T) {
 		"Boards are configurable project configuration loaded from `.ai-harness/`",
 		"`internal/board` parses and validates both files with unknown YAML keys rejected",
 		"not by a hard-coded board layout",
-		"shipped workspace skills are the directories under `.pi/skills`",
+		"The workspace skills are the directories under `.pi/skills`",
+		"the harness ships six harness-generic skills embedded under `internal/skills`",
 		"`harness-session` is denied to board runs because it is the operator's interactive project-session playbook",
 	} {
 		if !strings.Contains(text, needle) {
@@ -1264,8 +1265,9 @@ func TestConceptualDescribesShippedSkills(t *testing.T) {
 	for _, needle := range []string{
 		"Boards are configurable project configuration loaded from `.ai-harness/`",
 		"the harness hard-codes no board layout",
-		"shipped workspace skills are the directories under `.pi/skills`",
-		"`conventional-commits`, `deep-modules`, `go-coverage`, `harness-gates`, `harness-planning`, `harness-session`, `ideation`, `incremental-commits` and `spec-spine`",
+		"The workspace skills are the directories under `.pi/skills`",
+		"`harness-gates`, `harness-planning`, `harness-session` and `ideation`",
+		"`conventional-commits`, `deep-modules`, `go-coverage`, `harness`, `incremental-commits` and `spec-spine`",
 		"Board runs pass `--approve` and `--no-skills` with one explicit `--skill .pi/skills/<name>` per workspace skill directory in name order",
 		"`harness-session` is denied to board runs because it is the operator's interactive project-session playbook",
 		"Session agents discover `harness-session` and every other workspace skill",
@@ -1332,6 +1334,7 @@ func TestCodebaseMapNamesSkillsOwner(t *testing.T) {
 	assertContains(t, rel,
 		"| `internal/skills` | Embeds the harness-generic skills under `internal/skills/skills`, returns sorted names and reconciles them into a `skills` directory with `manifest.json`",
 		"`Reconcile`, `parseManifest`, `atomicWrite`",
+		"`skillFS`, `globFS`, `readFile`",
 		"| `internal/syshome` | Resolves `$SYSTEM_HOME` and its directory layout, including `skills/` and `logs/restart.log`",
 		"`SkillsDir`",
 		"`Ensure` creates the `skills` directory",

@@ -83,7 +83,7 @@ Column prompts under `.ai-harness/prompts/` are self-contained: each carries the
 column's agent needs, and column prompts carry their own rules and do not tell an agent to read a
 skill file as a startup step. The harness appends card requirements, evidence and the harness
 contract to the prompt and passes the workspace skills explicitly. `.pi/skills/` stays the
-session and human reference: the shipped skills document conventions and reusable procedures,
+session and human reference: the workspace skills document conventions and reusable procedures,
 they are not an extra mandatory startup step for board agents. When changing a prompt or skill,
 keep the matching docsguard pins in step with the text.
 
