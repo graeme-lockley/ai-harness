@@ -265,7 +265,7 @@ func serveSession(ctx context.Context, c *websocket.Conn, mode string, sessionMs
 		c.Close(websocket.StatusNormalClosure, "")
 		return 0
 	case "sess-env":
-		for _, k := range []string{"PROJECT_HOME", "SYSTEM_HOME", "HARNESS_ADDR", "HARNESS_CARD", "HARNESS_FACTS",
+		for _, k := range []string{"PROJECT_HOME", "SYSTEM_HOME", "HARNESS_ADDR", "HARNESS_BOARD", "HARNESS_CARD", "HARNESS_FACTS",
 			"HARNESS_REQUIREMENTS", "HARNESS_OUTPUT", "HARNESS_RUNNER_MODE", "HARNESS_RUN_ID"} {
 			v, ok := os.LookupEnv(k)
 			fmt.Printf("env %s=%s set=%v\n", k, v, ok)

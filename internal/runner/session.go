@@ -41,6 +41,7 @@ var errSessionEnded = errors.New("session ended")
 // SessionSpec describes one long-lived project-session runner.
 type SessionSpec struct {
 	Project      string
+	Board        string
 	Dir          string
 	Model        string
 	SessionDir   string
@@ -130,8 +131,11 @@ func (h *Hub) Session(ctx context.Context, spec SessionSpec) (*Session, error) {
 	cmd.Dir = spec.Dir
 	env := slices.DeleteFunc(execute.ChildEnv(spec.Env), func(kv string) bool {
 		name, _, _ := strings.Cut(kv, "=")
-		return name == "HARNESS_RUN_ID"
+		return name == "HARNESS_RUN_ID" || name == "HARNESS_BOARD"
 	})
+	if spec.Board != "" {
+		env = append(env, "HARNESS_BOARD="+spec.Board)
+	}
 	cmd.Env = append(env, "HARNESS_RUNNER_URL="+url, "HARNESS_RUNNER_TOKEN="+tok, "HARNESS_RUNNER_MODE=session")
 	cmd.Stdout, cmd.Stderr = spec.Log, spec.Log
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -168,7 +172,7 @@ func (h *Hub) Session(ctx context.Context, spec SessionSpec) (*Session, error) {
 		remove()
 		return nil, errors.New("runner exited before it connected")
 	case <-timer.C:
-		h.log.WarnContext(ctx, "session runner failed to connect", "project", spec.Project, "after", h.connect.String())
+		h.log.WarnContext(ctx, "session runner failed to connect", "project", spec.Project, "board", spec.Board, "after", h.connect.String())
 		return fail(fmt.Errorf("runner did not connect within %s", h.connect))
 	case <-ctx.Done():
 		return fail(ctx.Err())
@@ -217,7 +221,7 @@ func (h *Hub) Session(ctx context.Context, spec SessionSpec) (*Session, error) {
 		out: make(chan SessionEvent, 64), done: make(chan struct{}),
 		acks: map[string]chan struct{}{}, cmds: map[string]chan CommandResult{},
 	}
-	h.log.InfoContext(ctx, "session runner started", "project", spec.Project, "pid", pid,
+	h.log.InfoContext(ctx, "session runner started", "project", spec.Project, "board", spec.Board, "pid", pid,
 		"model", spec.Model, "resume", spec.Resume)
 	go r.run(ctx)
 	return &Session{r: r}, nil
@@ -271,7 +275,7 @@ func (r *sessionRun) finish(ctx context.Context, reason string, code int, log bo
 	r.ended = true
 	r.mu.Unlock()
 	if log {
-		r.hub.log.InfoContext(ctx, "session runner exited", "project", r.spec.Project, "code", code, "reason", reason)
+		r.hub.log.InfoContext(ctx, "session runner exited", "project", r.spec.Project, "board", r.spec.Board, "code", code, "reason", reason)
 	}
 	close(r.done)
 	close(r.out)

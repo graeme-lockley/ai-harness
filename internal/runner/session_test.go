@@ -33,7 +33,7 @@ func sessionSpec(t *testing.T, script string) SessionSpec {
 	}
 	t.Cleanup(func() { transcriptf.Close() })
 	return SessionSpec{
-		Project: "acme/tools", Dir: dir, Model: "litellm/deepseek-v4-flash",
+		Project: "acme/tools", Board: "build", Dir: dir, Model: "litellm/deepseek-v4-flash",
 		SessionDir:   filepath.Join(harness, "session", "pi"),
 		AppendPrompt: filepath.Join(harness, "append.md"),
 		Resume:       true,
@@ -140,7 +140,7 @@ func TestSession_Lifecycle(t *testing.T) {
 		t.Errorf("log =\n%s", log)
 	}
 	started := logs.records(t, "session runner started")
-	if len(started) != 1 || started[0]["project"] != "acme/tools" || started[0]["model"] != "litellm/deepseek-v4-flash" ||
+	if len(started) != 1 || started[0]["project"] != "acme/tools" || started[0]["board"] != "build" || started[0]["model"] != "litellm/deepseek-v4-flash" ||
 		started[0]["resume"] != true || started[0]["pid"] == nil {
 		t.Errorf("started records = %v", started)
 	}
@@ -148,7 +148,7 @@ func TestSession_Lifecycle(t *testing.T) {
 		t.Errorf("logs leak secrets or paths: %s", logs.String())
 	}
 	fin := logs.records(t, "session runner exited")
-	if len(fin) != 1 || fin[0]["project"] != "acme/tools" || fin[0]["reason"] != "ended by server" || fin[0]["code"] != float64(0) {
+	if len(fin) != 1 || fin[0]["project"] != "acme/tools" || fin[0]["board"] != "build" || fin[0]["reason"] != "ended by server" || fin[0]["code"] != float64(0) {
 		t.Errorf("finished records = %v", fin)
 	}
 }
@@ -259,7 +259,7 @@ func TestSession_RunnerDisconnected(t *testing.T) {
 	}
 	waitSessionDone(t, s)
 	fin := logs.records(t, "session runner exited")
-	if len(fin) != 1 || fin[0]["reason"] != "runner disconnected" || fin[0]["code"] != float64(1) {
+	if len(fin) != 1 || fin[0]["project"] != "acme/tools" || fin[0]["board"] != "build" || fin[0]["reason"] != "runner disconnected" || fin[0]["code"] != float64(1) {
 		t.Errorf("finished records = %v", fin)
 	}
 }
@@ -267,7 +267,7 @@ func TestSession_RunnerDisconnected(t *testing.T) {
 func TestSession_Env(t *testing.T) {
 	h, _ := newHub(t, fake)
 	spec := sessionSpec(t, "sess-env")
-	for _, k := range []string{"HARNESS_CARD", "HARNESS_FACTS", "HARNESS_REQUIREMENTS", "HARNESS_OUTPUT", "HARNESS_RUN_ID"} {
+	for _, k := range []string{"HARNESS_BOARD", "HARNESS_CARD", "HARNESS_FACTS", "HARNESS_REQUIREMENTS", "HARNESS_OUTPUT", "HARNESS_RUN_ID"} {
 		t.Setenv(k, "leak")
 	}
 	t.Setenv("HARNESS_ADDR", "127.0.0.1:9999")
@@ -282,6 +282,7 @@ func TestSession_Env(t *testing.T) {
 		"env PROJECT_HOME=" + spec.Dir + " set=true",
 		"env SYSTEM_HOME=" + filepath.Join(spec.Dir, "system") + " set=true",
 		"env HARNESS_ADDR=127.0.0.1:9999 set=true",
+		"env HARNESS_BOARD=build set=true",
 		"env HARNESS_CARD= set=false",
 		"env HARNESS_FACTS= set=false",
 		"env HARNESS_REQUIREMENTS= set=false",
@@ -295,6 +296,23 @@ func TestSession_Env(t *testing.T) {
 	}
 }
 
+func TestSession_BoardEnvEmpty(t *testing.T) {
+	h, _ := newHub(t, fake)
+	spec := sessionSpec(t, "sess-env")
+	spec.Board = ""
+	t.Setenv("HARNESS_BOARD", "leak")
+	s, err := h.Session(context.Background(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.End()
+	waitSessionDone(t, s)
+	log := sessionLog(t, spec)
+	if !strings.Contains(log, "env HARNESS_BOARD= set=false\n") {
+		t.Errorf("log =\n%s", log)
+	}
+}
+
 func TestSession_ConnectFailure(t *testing.T) {
 	h, logs := newHub(t, fake)
 	h.connect = 80 * time.Millisecond
@@ -304,7 +322,7 @@ func TestSession_ConnectFailure(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 	warn := logs.records(t, "session runner failed to connect")
-	if len(warn) != 1 || warn[0]["level"] != "WARN" || warn[0]["project"] != "acme/tools" || warn[0]["after"] != "80ms" {
+	if len(warn) != 1 || warn[0]["level"] != "WARN" || warn[0]["project"] != "acme/tools" || warn[0]["board"] != "build" || warn[0]["after"] != "80ms" {
 		t.Errorf("warn records = %v", warn)
 	}
 	if len(logs.records(t, "session runner started")) != 0 || len(logs.records(t, "session runner exited")) != 0 {
