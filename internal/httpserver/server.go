@@ -61,6 +61,7 @@ type CardService interface {
 	Reorder(ctx context.Context, ref, dir string) (cards.Card, error)
 	Move(ctx context.Context, ref, column string) (cards.Card, error)
 	Restart(ctx context.Context, ref string, req cards.RestartRequest) (cards.Card, error)
+	SetParent(ctx context.Context, ref, parent string) (cards.Card, error)
 	Runs(ctx context.Context, ref string) ([]cards.RunItem, error)
 	Positions(ctx context.Context, projectID, boardID string) (cards.Positions, error)
 	Seq(ctx context.Context) (int64, error)
@@ -119,6 +120,7 @@ func New(snap *runtime.Snapshot, projects ProjectRegistrar, boards BoardLister, 
 	s.mux.HandleFunc("GET /cards/{ref}/runs", s.handleGetCardRuns)
 	s.mux.HandleFunc("DELETE /cards/{ref}", s.handleDeleteCard)
 	s.mux.HandleFunc("PUT /cards/{ref}/content", s.handleEditCard)
+	s.mux.HandleFunc("PUT /cards/{ref}/parent", s.handleSetCardParent)
 	s.mux.HandleFunc("POST /cards/{ref}/submit", s.handleSubmitCard)
 	s.mux.HandleFunc("POST /cards/{ref}/answer", s.handleAnswerCard)
 	s.mux.HandleFunc("POST /cards/{ref}/reorder", s.handleReorderCard)
@@ -496,7 +498,8 @@ func (s *Server) handleNewCard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c, err := s.cards.New(r.Context(), cards.NewRequest{
-		Project: req.Project, Board: req.Board, Template: req.Template, Content: req.Content, Submit: req.Submit,
+		Project: req.Project, Board: req.Board, Template: req.Template, Content: req.Content,
+		Parent: req.Parent, Submit: req.Submit,
 	})
 	writeCard(w, http.StatusCreated, c, err)
 }
@@ -533,6 +536,32 @@ func (s *Server) handleEditCard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c, err := s.cards.Edit(r.Context(), r.PathValue("ref"), cards.EditRequest{Content: req.Content, Revision: req.Revision})
+	writeCard(w, http.StatusOK, c, err)
+}
+
+func (s *Server) handleSetCardParent(w http.ResponseWriter, r *http.Request) {
+	if s.cards == nil {
+		writeError(w, http.StatusServiceUnavailable, "store_unavailable", "the store is not open")
+		return
+	}
+	var raw map[string]json.RawMessage
+	if err := json.NewDecoder(r.Body).Decode(&raw); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", "body must be JSON {\"parent\": \"...\"}")
+		return
+	}
+	value, ok := raw["parent"]
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid_request", "body must be JSON {\"parent\": \"...\"}")
+		return
+	}
+	parent := ""
+	if string(value) != "null" {
+		if err := json.Unmarshal(value, &parent); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", "body must be JSON {\"parent\": \"...\"}")
+			return
+		}
+	}
+	c, err := s.cards.SetParent(r.Context(), r.PathValue("ref"), parent)
 	writeCard(w, http.StatusOK, c, err)
 }
 
@@ -644,12 +673,22 @@ func cardError(w http.ResponseWriter, err error) bool {
 		writeError(w, http.StatusNotFound, "unknown_board", err.Error())
 	case errors.Is(err, cards.ErrCardNotFound):
 		writeError(w, http.StatusNotFound, "card_not_found", err.Error())
+	case errors.Is(err, cards.ErrParentNotFound):
+		writeError(w, http.StatusNotFound, "parent_not_found", err.Error())
 	case errors.Is(err, cards.ErrUnknownColumn):
 		writeError(w, http.StatusNotFound, "unknown_column", err.Error())
 	case errors.Is(err, project.ErrAmbiguousBoard):
 		writeError(w, http.StatusConflict, "ambiguous_board", err.Error())
 	case errors.Is(err, cards.ErrAmbiguousCard):
 		writeError(w, http.StatusConflict, "ambiguous_card", err.Error())
+	case errors.Is(err, cards.ErrAmbiguousParent):
+		writeError(w, http.StatusConflict, "ambiguous_parent", err.Error())
+	case errors.Is(err, cards.ErrParentProject):
+		writeError(w, http.StatusConflict, "parent_other_project", err.Error())
+	case errors.Is(err, cards.ErrParentSelf):
+		writeError(w, http.StatusConflict, "parent_self", err.Error())
+	case errors.Is(err, cards.ErrParentCycle):
+		writeError(w, http.StatusConflict, "parent_cycle", err.Error())
 	case errors.Is(err, cards.ErrCardExists):
 		writeError(w, http.StatusConflict, "card_exists", err.Error())
 	case errors.Is(err, cards.ErrNotDraft):
@@ -688,7 +727,7 @@ func toCard(c cards.Card) api.Card {
 		Fields: map[string]any{}, Facts: map[string]any{}, Body: c.Body, File: c.File,
 		Position: api.CardPosition{Column: c.Position.Column}, Awaiting: c.Awaiting, Revision: c.Revision, Notes: []string{},
 		Failed: c.Failed, Attempts: c.Attempts, Running: c.Running, WaitingOn: []string{},
-		TemplateViews: []api.TemplateView{},
+		TemplateViews: []api.TemplateView{}, Children: []api.CardSummary{},
 	}
 	for _, v := range c.TemplateViews {
 		out.TemplateViews = append(out.TemplateViews, api.TemplateView{
@@ -697,6 +736,13 @@ func toCard(c cards.Card) api.Card {
 	}
 	if c.WaitingOn != nil {
 		out.WaitingOn = c.WaitingOn
+	}
+	if c.Parent != nil {
+		p := toCardSummary(*c.Parent)
+		out.Parent = &p
+	}
+	for _, child := range c.Children {
+		out.Children = append(out.Children, toCardSummary(child))
 	}
 	if r := c.LastRun; r != nil {
 		out.LastRun = &api.CardRun{
@@ -715,6 +761,22 @@ func toCard(c cards.Card) api.Card {
 	if c.Position.SubColumn != "" {
 		sub := api.CardPositionSubColumn(c.Position.SubColumn)
 		out.Position.SubColumn = &sub
+	}
+	return out
+}
+
+// toCardSummary maps a card's compact family member to the wire summary, carrying both
+// the flat column/sub_column pair and the nested position.
+func toCardSummary(f cards.Family) api.CardSummary {
+	out := api.CardSummary{
+		Id: f.ID, Title: f.Title, Board: f.Board, Column: f.Column,
+		Position: api.CardPosition{Column: f.Column},
+	}
+	if f.SubColumn != "" {
+		sub := api.CardSummarySubColumn(f.SubColumn)
+		out.SubColumn = &sub
+		pos := api.CardPositionSubColumn(f.SubColumn)
+		out.Position.SubColumn = &pos
 	}
 	return out
 }

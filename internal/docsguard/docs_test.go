@@ -2065,7 +2065,7 @@ func TestTemplateViewsDocumented(t *testing.T) {
 	)
 	assertContains(t, "docs/api/openapi.yaml",
 		"    TemplateView:",
-		"required: [id, project, board, template, title, priority, created_by, created_at, fields, facts, body, file, position, awaiting, failed, attempts, running, revision, notes, waiting_on, template_views]",
+		"required: [id, project, board, template, title, priority, created_by, created_at, fields, facts, body, file, position, awaiting, failed, attempts, running, revision, notes, waiting_on, template_views, parent, children]",
 		`$ref: "#/components/schemas/TemplateView"`,
 	)
 	assertContains(t, "api/api.gen.go",
@@ -2187,36 +2187,40 @@ func TestOpenAPIDocumentsCardFamily(t *testing.T) {
 	assertContains(t, rel,
 		"/cards/{ref}/parent:",
 		"operationId: setCardParent",
-		"    CardParent:",
+		"    CardSummary:",
 		"    CardParentRequest:",
-		"required: [id, title, board, position]",
+		"required: [id, title, board, column, sub_column, position]",
 		`      description: "`+"`invalid_request`"+` (malformed body)"`,
 		`      description: "`+"`card_not_found`"+` or `+"`parent_not_found`"+`"`,
-		`      description: "`+"`ambiguous_card`"+`, `+"`ambiguous_parent`"+`, `+"`parent_self`"+` or `+"`parent_cycle`"+`"`,
+		`      description: "`+"`ambiguous_card`"+`, `+"`ambiguous_parent`"+`, `+"`parent_other_project`"+`, `+"`parent_self`"+` or `+"`parent_cycle`"+`"`,
 		"`parent_protected`",
 		`        parent:
-          $ref: "#/components/schemas/CardParent"
+          nullable: true
           x-go-type-skip-optional-pointer: false
-          description: The parent card that emitted this card; absent when it has none
+          allOf:
+            - $ref: "#/components/schemas/CardSummary"
+          description: The parent card that emitted this card; null when it has none
         last_run:
           $ref: "#/components/schemas/CardRefRun"`,
 		`        parent:
-          $ref: "#/components/schemas/CardParent"
+          nullable: true
           x-go-type-skip-optional-pointer: false
-          description: The parent card that emitted this card; absent when it has none
+          allOf:
+            - $ref: "#/components/schemas/CardSummary"
+          description: The parent card that emitted this card; null when it has none
         children:
           type: array
           items:
-            $ref: "#/components/schemas/CardParent"
-          description: Children derived by query over `+"`cards.parent_id`"+`; absent when the card has none`,
+            $ref: "#/components/schemas/CardSummary"
+          description: Children derived by query over `+"`cards.parent_id`"+`; always an array, empty when it has none`,
 		`        parent:
           type: string
           description: Optional parent card id or unique prefix to link on creation`,
 	)
 	assertContains(t, "api/api.gen.go",
-		"type CardParent struct",
-		"Parent   *CardParent",
-		"Children []CardParent",
+		"type CardSummary struct",
+		"Parent   *CardSummary",
+		"Children []CardSummary",
 		"SetCardParent",
 	)
 }

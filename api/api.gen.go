@@ -223,6 +223,30 @@ func (e CardRunItemKind) Valid() bool {
 	}
 }
 
+// Defines values for CardSummarySubColumn.
+const (
+	CardSummarySubColumnDoing     CardSummarySubColumn = "doing"
+	CardSummarySubColumnDone      CardSummarySubColumn = "done"
+	CardSummarySubColumnPublished CardSummarySubColumn = "published"
+	CardSummarySubColumnReady     CardSummarySubColumn = "ready"
+)
+
+// Valid indicates whether the value is a known member of the CardSummarySubColumn enum.
+func (e CardSummarySubColumn) Valid() bool {
+	switch e {
+	case CardSummarySubColumnDoing:
+		return true
+	case CardSummarySubColumnDone:
+		return true
+	case CardSummarySubColumnPublished:
+		return true
+	case CardSummarySubColumnReady:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ColumnAction.
 const (
 	ColumnActionAgent   ColumnAction = "agent"
@@ -786,8 +810,8 @@ type Card struct {
 	Board    string `json:"board"`
 	Body     string `json:"body"`
 
-	// Children Children derived by query over `cards.parent_id`; absent when the card has none
-	Children []CardParent `json:"children,omitempty"`
+	// Children Children derived by query over `cards.parent_id`; always an array, empty when it has none
+	Children []CardSummary `json:"children"`
 
 	// CreatedAt RFC 3339
 	CreatedAt string `json:"created_at"`
@@ -814,8 +838,8 @@ type Card struct {
 	// Notes Protected changes discarded by this write; empty on reads
 	Notes []string `json:"notes"`
 
-	// Parent One card in a structural family link — a card's parent or one of its derived children.
-	Parent   *CardParent  `json:"parent,omitempty"`
+	// Parent The parent card that emitted this card; null when it has none
+	Parent   *CardSummary `json:"parent"`
 	Position CardPosition `json:"position"`
 	Priority CardPriority `json:"priority"`
 	Project  CardProject  `json:"project"`
@@ -887,17 +911,6 @@ type CardNewRequest struct {
 	Template string `json:"template"`
 }
 
-// CardParent One card in a structural family link — a card's parent or one of its derived children.
-type CardParent struct {
-	// Board Board id the linked card lives on; switch board before opening its tab
-	Board string `json:"board"`
-
-	// Id Card GUID
-	Id       string       `json:"id"`
-	Position CardPosition `json:"position"`
-	Title    string       `json:"title"`
-}
-
 // CardParentRequest defines model for CardParentRequest.
 type CardParentRequest struct {
 	// Parent Parent card id or unique prefix; null or empty clears the parent link
@@ -930,6 +943,9 @@ type CardRef struct {
 	// Awaiting The human step the card waits on in `doing`: `action` or a gate id; empty otherwise
 	Awaiting string `json:"awaiting"`
 
+	// Children Children derived by query over `cards.parent_id`; always an array, empty when it has none
+	Children []CardSummary `json:"children"`
+
 	// DependsOn Card ids or unique prefixes this card builds on, declared in its list field
 	DependsOn []string `json:"depends_on"`
 
@@ -947,8 +963,8 @@ type CardRef struct {
 	// path reaches the board snapshot.
 	LastRun *CardRefRun `json:"last_run,omitempty"`
 
-	// Parent One card in a structural family link — a card's parent or one of its derived children.
-	Parent   *CardParent     `json:"parent,omitempty"`
+	// Parent The parent card that emitted this card; null when it has none
+	Parent   *CardSummary    `json:"parent"`
 	Priority CardRefPriority `json:"priority"`
 
 	// Running The step of the command or agent run in flight: `action`, a gate id or `publish`; empty otherwise
@@ -1090,6 +1106,26 @@ type CardRunItemKind string
 type CardRuns struct {
 	Runs []CardRunItem `json:"runs"`
 }
+
+// CardSummary One card in a structural family link — a card's parent or one of its derived children.
+type CardSummary struct {
+	// Board Board id the linked card lives on; switch board before opening its tab
+	Board string `json:"board"`
+
+	// Column A column id, or the holding column `draft`, `closed` or `stranded`
+	Column string `json:"column"`
+
+	// Id Card GUID
+	Id       string       `json:"id"`
+	Position CardPosition `json:"position"`
+
+	// SubColumn Null in a holding column
+	SubColumn *CardSummarySubColumn `json:"sub_column"`
+	Title     string                `json:"title"`
+}
+
+// CardSummarySubColumn Null in a holding column
+type CardSummarySubColumn string
 
 // Column defines model for Column.
 type Column struct {

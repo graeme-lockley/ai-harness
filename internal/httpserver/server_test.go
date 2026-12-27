@@ -532,7 +532,7 @@ func TestGetBoards(t *testing.T) {
 		t.Errorf("implement cards = %+v", impl)
 	}
 	want := api.CardRef{Id: "c1", Title: "One", Priority: api.CardRefPriorityHigh, Attempts: 1, Awaiting: "action", Running: "unit",
-		Facts: map[string]any{"pr": "7"}, DependsOn: []string{}, WaitingOn: []string{},
+		Facts: map[string]any{"pr": "7"}, DependsOn: []string{}, WaitingOn: []string{}, Children: []api.CardSummary{},
 		LastRun: &api.CardRefRun{Id: "r1", Column: "intake", Step: "action", Kind: api.CardRefRunKindAction, Attempt: 2,
 			StartedAt: "2026-12-20T09:00:00Z", EndedAt: "2026-12-20T09:05:00Z", Outcome: "ok", Model: "litellm/auto"}}
 	if !reflect.DeepEqual(intake.Ready[0], want) || intake.Ready[1].Facts == nil {
@@ -938,6 +938,11 @@ func (s *stubCards) Move(_ context.Context, ref, column string) (cards.Card, err
 
 func (s *stubCards) Restart(_ context.Context, ref string, req cards.RestartRequest) (cards.Card, error) {
 	s.got = append(s.got, fmt.Sprintf("restart %s %v %v", ref, req.ToAction, req.Facts))
+	return s.card, s.err
+}
+
+func (s *stubCards) SetParent(_ context.Context, ref, parent string) (cards.Card, error) {
+	s.got = append(s.got, "parent "+ref+" "+parent)
 	return s.card, s.err
 }
 

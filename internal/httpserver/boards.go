@@ -98,7 +98,14 @@ func refs(in []cards.Ref) []api.CardRef {
 		ref := api.CardRef{
 			Id: r.ID, Title: r.Title, Priority: api.CardRefPriority(r.Priority), Attempts: r.Attempts,
 			Failed: r.Failed, Awaiting: r.Awaiting, Running: r.Running, Facts: facts,
-			DependsOn: dependsOn, WaitingOn: waitingOn,
+			DependsOn: dependsOn, WaitingOn: waitingOn, Children: []api.CardSummary{},
+		}
+		if r.Parent != nil {
+			p := toCardSummary(*r.Parent)
+			ref.Parent = &p
+		}
+		for _, child := range r.Children {
+			ref.Children = append(ref.Children, toCardSummary(child))
 		}
 		if r.LastRun != nil {
 			ref.LastRun = &api.CardRefRun{

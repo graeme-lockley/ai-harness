@@ -872,7 +872,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
         "409":
-          description: "`ambiguous_card`, `ambiguous_parent`, `parent_self` or `parent_cycle`"
+          description: "`ambiguous_card`, `ambiguous_parent`, `parent_other_project`, `parent_self` or `parent_cycle`"
           content:
             application/json:
               schema:
@@ -2498,7 +2498,7 @@ components:
 
     CardRef:
       type: object
-      required: [id, title, priority, attempts, failed, awaiting, running, facts, depends_on, waiting_on]
+      required: [id, title, priority, attempts, failed, awaiting, running, facts, depends_on, waiting_on, parent, children]
       properties:
         id:
           type: string
@@ -2535,12 +2535,19 @@ components:
             type: string
           description: "Dependencies not yet `closed`, unresolved, ambiguous or cyclic; empty when none"
         parent:
-          $ref: "#/components/schemas/CardParent"
+          nullable: true
           x-go-type-skip-optional-pointer: false
-          description: The parent card that emitted this card; absent when it has none
+          allOf:
+            - $ref: "#/components/schemas/CardSummary"
+          description: The parent card that emitted this card; null when it has none
         last_run:
           $ref: "#/components/schemas/CardRefRun"
           x-go-type-skip-optional-pointer: false
+        children:
+          type: array
+          items:
+            $ref: "#/components/schemas/CardSummary"
+          description: Children derived by query over `cards.parent_id`; always an array, empty when it has none
 
     CardRefRun:
       type: object
@@ -2842,7 +2849,7 @@ components:
 
     Card:
       type: object
-      required: [id, project, board, template, title, priority, created_by, created_at, fields, facts, body, file, position, awaiting, failed, attempts, running, revision, notes, waiting_on, template_views]
+      required: [id, project, board, template, title, priority, created_by, created_at, fields, facts, body, file, position, awaiting, failed, attempts, running, revision, notes, waiting_on, template_views, parent, children]
       properties:
         id:
           type: string
@@ -2911,19 +2918,21 @@ components:
             $ref: "#/components/schemas/TemplateView"
           description: "Ordered views resolved from the card's template; always an array, empty when the template is unknown, invalid, viewless or no longer served"
         parent:
-          $ref: "#/components/schemas/CardParent"
+          nullable: true
           x-go-type-skip-optional-pointer: false
-          description: The parent card that emitted this card; absent when it has none
+          allOf:
+            - $ref: "#/components/schemas/CardSummary"
+          description: The parent card that emitted this card; null when it has none
         children:
           type: array
           items:
-            $ref: "#/components/schemas/CardParent"
-          description: Children derived by query over `cards.parent_id`; absent when the card has none
+            $ref: "#/components/schemas/CardSummary"
+          description: Children derived by query over `cards.parent_id`; always an array, empty when it has none
 
-    CardParent:
+    CardSummary:
       type: object
       description: One card in a structural family link — a card's parent or one of its derived children.
-      required: [id, title, board, position]
+      required: [id, title, board, column, sub_column, position]
       properties:
         id:
           type: string
@@ -2933,6 +2942,15 @@ components:
         board:
           type: string
           description: Board id the linked card lives on; switch board before opening its tab
+        column:
+          type: string
+          description: A column id, or the holding column `draft`, `closed` or `stranded`
+        sub_column:
+          type: string
+          enum: [ready, doing, done, published]
+          nullable: true
+          x-go-type-skip-optional-pointer: false
+          description: Null in a holding column
         position:
           $ref: "#/components/schemas/CardPosition"
 
