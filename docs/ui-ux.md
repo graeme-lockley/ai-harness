@@ -182,23 +182,27 @@ red danger, and the issue-page drawer.
   the report as a full-width work-area view replacing the board, not a panel
   body; opening Report creates no panel tab and leaves the panel's open state,
   active tab and drafts untouched, the panel may remain open beside it, and
-  **Show board**, **Back to board** or Escape restores the board's scroll and zoom. Each card tab holds the card face: header (title with `.prio`
+  **Show board**, **Back to board** or Escape restores the board's scroll and zoom. Family
+  chips sit in the child card's header and in the card's Family block; a closed
+  card's family chip opens its card tab, and a chip for a card on another board switches
+  `#board-select` and the board stream first before opening the tab. Each card tab holds the card face: header (title with `.prio`
   ochre dot iff high, a receding `Column · Subcolumn · template` meta line
   with the sub-column state icon and a copyable full id, and icon actions
   with `title`/`aria-label`: submit `send`, delete `trash-2`, restart
   `rotate-ccw`, reorder `chevrons-up`/`arrow-up`/`arrow-down`, refresh
-  `refresh-cw`), a now strip while running (`step · model · elapsed` and a
-  3-line live log tail) or awaiting (hand icon, step name, Pass/Fail that open
-  the answer dialog; failed cards leave it to Evidence), Evidence (fact
-  vocabulary with full values and copy for branch/sha, last-run outcome and
-  `×N` attempts), the dependency/family block `#d-deps` above the sub-tab
-  strip, and content sub-tabs derived from the card's `template_views`:
-  one tab per declared view labelled from `view.label`, each rendering only
-  the `##` body sections that view names, in view order, through the existing
-  markdown/Mermaid path with escaped labels and headings, followed by the
-  fixed Edit (raw file) / Log (full follow of the selected run: structured
-  transcript for agent runs, ANSI terminal text for command/land runs,
-  thinking/tool-result filters, follow / jump-to-live) / Raw
+  `refresh-cw`), a clickable parent chip under the meta line when the card has
+  a parent (`parent · <short id> · <title>`), a now strip while running (`step
+  · model · elapsed` and a 3-line live log tail) or awaiting (hand icon, step
+  name, Pass/Fail that open the answer dialog; failed cards leave it to
+  Evidence), Evidence (fact vocabulary with full values and copy for
+  branch/sha, last-run outcome and `×N` attempts), the dependency/family block
+  `#d-deps` above the sub-tab strip, and content sub-tabs derived from the
+  card's `template_views`: one tab per declared view labelled from `view.label`,
+  each rendering only the `##` body sections that view names, in view order,
+  through the existing markdown/Mermaid path with escaped labels and headings,
+  followed by the fixed Edit (raw file) / Log (full follow of the selected run:
+  structured transcript for agent runs, ANSI terminal text for command/land
+  runs, thinking/tool-result filters, follow / jump-to-live) / Raw
   (`JSON.stringify`) tabs. A card with no usable `template_views` (missing,
   empty or malformed) renders one `Card` tab with every `##` body section in
   card order. This repo's story template renders `Brief`, `Plan` and `Review`
@@ -960,7 +964,9 @@ here is a task graph and a live run. Those belong on the face.
 - Columns are 296px, inside the 280–320px range.
 - Holding columns stay quiet. Draft and stranded use the dashed well; closed
   cards are not a board column and live in the panel's pinned Closed tab with
-  its own scroll and filter.
+  its own scroll and filter. A closed card that has a parent or children carries
+  a quiet family chip (`parent` or `N children`) beside its title; clicking the
+  chip opens that card's tab.
 
 ### Agent pool
 
@@ -1113,8 +1119,11 @@ the UI gate.
   - **Closed** — permanent and pinned beside Chat, cannot be closed (only the panel
     can). Its label carries the live count (`Closed <n>`). Selecting it renders the
     closed cards on demand in their own scrolling list with a filter ranked like the
-    command palette; clicking a row opens a normal card tab. Closed cards stay in
-    the snapshot and `⌘K`, but never occupy a board column.
+    command palette; clicking a row opens a normal card tab. A closed card that has
+    a parent or children carries a quiet family chip (`parent` or `N children`)
+    beside its title; clicking the chip opens that card's tab, whose Family block
+    lists the clickable parent and child chips. Closed cards stay in the snapshot
+    and `⌘K`, but never occupy a board column.
   - **Files** — permanent and pinned beside Chat and Closed, cannot be closed (only
     the panel can). Its body renders on demand, and the session tree and status are
     fetched lazily on first selection, not on board or project switch. It shows the
@@ -1351,7 +1360,8 @@ the gutter and flat rows below.
    each: pine for the operator and success, ochre for attention, rust for
    failure.
 7. **Actionable things look actionable.** Card ids are chips with the card
-   title; paths open a file tab; each answer offers Copy and, when it names a
+   title; family chips are clickable and switch board before opening the linked
+   card tab; paths open a file tab; each answer offers Copy and, when it names a
    card, Open card.
 
 **Log tab — the timeline stays.** A card run is audited, not conversed with:
@@ -1404,9 +1414,11 @@ full log stays one tab away.
    receding `Column · Subcolumn · template` meta line where the sub-column
    carries its state icon (`SUB_ICON`: ready `circle`, doing `circle-dot`,
    done `check`, published `upload`) and the full id is a copyable `copy-id`
-   button. Actions are icon buttons with hover labels (`title`/`aria-label`):
-   submit `send`, delete `trash-2`, restart `rotate-ccw`, reorder
-   `chevrons-up`/`arrow-up`/`arrow-down`, refresh `refresh-cw`.
+   button. When the card has a parent, a clickable parent chip (`parent ·
+   <short id> · <title>`) sits under the meta line. Actions are icon buttons
+   with hover labels (`title`/`aria-label`): submit `send`, delete `trash-2`,
+   restart `rotate-ccw`, reorder `chevrons-up`/`arrow-up`/`arrow-down`, refresh
+   `refresh-cw`.
 3. **Now strip.** Running: `step · model · elapsed` and a live 3-line log tail
    (`pre.now-log`, same WebSocket as the Log tab; model omitted for a command
    run). Awaiting: hand icon + step name + Pass/Fail opening the answer dialog.
@@ -1428,6 +1440,12 @@ full log stays one tab away.
    no sections. Mermaid renders from `#card-views`. The dependency block
    `#d-deps` sits above `#card-tabs` outside every pane, and a stale saved
    sub-tab resolves through `cardTab(card, wanted)` to the first current tab.
+   The **Family** block sits at the top when the card has a parent or children:
+   the clickable parent chip and the derived child chips, each showing
+   `title · short id · position` (column and sub-column, or `closed`). Clicking
+   any family chip switches `#board-select` and the board stream to the linked
+   card's owning board first when it differs (through the unsaved-edit guard,
+   like seat selection), then opens or focuses that card's tab by card id.
 6. **Fixed tabs.** Edit keeps the raw YAML+markdown textarea and
    stale-revision banner; Log keeps the full live follow of the selected run;
    Raw renders `JSON.stringify`. A fixed top bar holds the timed
