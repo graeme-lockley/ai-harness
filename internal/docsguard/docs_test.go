@@ -2007,15 +2007,18 @@ func TestBoardSessionDocs(t *testing.T) {
 		"an unserved board is 404 `unknown_board`; a removed project is unserved, so 404 `unknown_project`",
 	)
 	assertContains(t, "docs/technical-design.md",
+		"`harness session cat|ls|diff [--project owner/repo] --board <id> [path]` mirrors the reads",
+		"resolves `--board` from the flag, then `$HARNESS_BOARD`, then the resolved project's only served board",
+		"an explicit flag or env board skips `/boards`",
+		"zero or several served boards without a flag or env is a usage error (exit 2) naming `--board`",
+	)
+	assertAbsent(t, "docs/technical-design.md",
 		"stays project-only until the board-aware session CLI card (`3107b127`) lands",
 		"rejects an explicit `--board`",
 		"send an empty `board`",
-	)
-	assertAbsent(t, "docs/technical-design.md",
 		"`legacySessionFiles`",
 		"target for that card",
 		"an unserved board is 404 `unknown_board`; a removed project is 409 `project_removed`",
-		"`harness session cat|ls|diff [--project owner/repo] --board <id> [path]` mirrors the reads",
 		"requires a board outside a session",
 	)
 	assertAbsent(t, "docs/codebase-map.md", "`legacySessionFiles`", "newLegacySessionFiles")
