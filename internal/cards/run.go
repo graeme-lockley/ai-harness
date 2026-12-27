@@ -285,18 +285,19 @@ func (s *Service) Dispatch(ctx context.Context, id string) (execute.Job, error) 
 		Timeout: st.Timeout, Remote: d.Remote, Branch: branch(c.Facts), Content: c.File, Facts: c.Facts,
 		Requirements: jobRequirements(col, c, d), Slot: -1,
 	}
+	haveModel := true
 	if st.Kind == board.Agent {
-		name, ok := col.Model(c.Attempts + 1)
-		if !ok {
-			return execute.Job{}, s.exhaust(ctx, c)
-		}
-		job.PromptPath = st.Prompt
-		job.ReviewArtifacts = col.ID == reviewColumn
-		if job.Appendix, err = s.appendix(ctx, col, c, d); err != nil {
-			return execute.Job{}, err
-		}
-		if job.Model, err = s.cfg.Model(name); err != nil {
-			job.ModelError = err.Error()
+		var name string
+		name, haveModel = col.Model(c.Attempts + 1)
+		if haveModel {
+			job.PromptPath = st.Prompt
+			job.ReviewArtifacts = col.ID == reviewColumn
+			if job.Appendix, err = s.appendix(ctx, col, c, d); err != nil {
+				return execute.Job{}, err
+			}
+			if job.Model, err = s.cfg.Model(name); err != nil {
+				job.ModelError = err.Error()
+			}
 		}
 	}
 	job.Log = filepath.Join(s.ws.RunLogs, filepath.FromSlash(c.ProjectName), c.ID, job.RunID+".log")
@@ -307,10 +308,22 @@ func (s *Service) Dispatch(ctx context.Context, id string) (execute.Job, error) 
 	var slot *int
 	at := s.now().UTC()
 	if _, err := s.store.Mutate(ctx, func(tx *sql.Tx, seq int64) error {
-		if st.Kind == board.Agent && c.Slot == nil {
-			var err error
-			if slot, err = s.takeSlot(ctx, tx, c); err != nil {
+		if st.Kind == board.Agent {
+			frozen, err := s.frozen(ctx, tx, c.ProjectID, c.Board)
+			if err != nil {
 				return err
+			}
+			if frozen {
+				return fmt.Errorf("%w: card %s cannot dispatch agent step %q in column %q", ErrFrozen, c.ID, st.Name, col.ID)
+			}
+			if !haveModel {
+				return ErrLadderExhausted
+			}
+			if c.Slot == nil {
+				var err error
+				if slot, err = s.takeSlot(ctx, tx, c); err != nil {
+					return err
+				}
 			}
 		}
 		err := tx.QueryRowContext(ctx, `SELECT name, dir, freshen FROM workspaces WHERE card_id = ?`, c.ID).
@@ -342,6 +355,9 @@ func (s *Service) Dispatch(ctx context.Context, id string) (execute.Job, error) 
 			"run_id": job.RunID, "column": col.ID, "step": st.Name, "kind": kind, "attempt": c.Attempts + 1,
 		}}})
 	}); err != nil {
+		if errors.Is(err, ErrLadderExhausted) {
+			return execute.Job{}, s.exhaust(ctx, c)
+		}
 		return execute.Job{}, err
 	}
 	if st.Kind == board.Agent {
@@ -633,6 +649,11 @@ func (s *Service) Restart(ctx context.Context, ref string, req RestartRequest) (
 	slices.Sort(keys)
 	var ws string
 	if _, err := s.store.Mutate(ctx, func(tx *sql.Tx, seq int64) (err error) {
+		if frozen, err := s.frozen(ctx, tx, c.ProjectID, c.Board); err != nil {
+			return err
+		} else if frozen {
+			return fmt.Errorf("%w: card %s in board %q", ErrFrozen, c.ID, c.Board)
+		}
 		if retryPublish {
 			err = tx.QueryRowContext(ctx,
 				`UPDATE cards SET attempts = 0, failed = 0, facts = ? WHERE id = ? AND column_id = ? AND sub_column = ? AND failed = 1 AND run_id IS NULL

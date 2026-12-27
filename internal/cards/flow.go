@@ -165,6 +165,13 @@ func (s *Service) Start(ctx context.Context, id string) error {
 		c = card
 		col, _, _ := b.Column(c.Position.Column)
 		if col.NeedsSlot() {
+			frozen, err := s.frozen(ctx, tx, c.ProjectID, c.Board)
+			if err != nil {
+				return err
+			}
+			if frozen {
+				return fmt.Errorf("%w: card %s cannot enter agent column %q", ErrFrozen, c.ID, col.ID)
+			}
 			if slot, err = s.takeSlot(ctx, tx, c); err != nil {
 				return err
 			}

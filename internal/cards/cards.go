@@ -51,6 +51,8 @@ var (
 	// ErrLadderExhausted: the card's next attempt fell beyond its column's escalation ladder,
 	// and the card has been failed.
 	ErrLadderExhausted = errors.New("escalation ladder exhausted")
+	// ErrFrozen: the card's board is frozen, so no new agent work may start.
+	ErrFrozen = errors.New("board frozen — resume the board first")
 	// ErrNotFailed: restart is only for failed cards.
 	ErrNotFailed = errors.New("not failed")
 	// ErrNotStranded: move is only for cards in the stranded holding column.
@@ -89,6 +91,12 @@ const Ready = "ready"
 
 // CreatedByHuman marks cards created through a client.
 const CreatedByHuman = "human"
+
+// FreezeState reads a board's server-owned freeze flag through a query reader, so card writes
+// can read it in their active transaction.
+type FreezeState interface {
+	Frozen(ctx context.Context, q store.Queryer, projectID, boardID string) (bool, error)
+}
 
 // Definitions finds the board and templates a card needs; the project registry implements it.
 type Definitions interface {
@@ -233,6 +241,7 @@ type Service struct {
 	notify  func(projectID string)
 	wakeAll func()
 	store   *store.Store
+	freeze  FreezeState
 	defs    Definitions
 	log     *slog.Logger
 	newID   func() string
@@ -247,6 +256,24 @@ type Service struct {
 func New(st *store.Store, defs Definitions, log *slog.Logger) *Service {
 	return &Service{store: st, defs: defs, log: log, newID: uuid.NewString, now: time.Now,
 		notify: func(string) {}, wakeAll: func() {}}
+}
+
+// SetFreezeState sets the freeze-state reader used to guard agent admission and restart; nil
+// means every board is treated as active.
+func (s *Service) SetFreezeState(freeze FreezeState) { s.freeze = freeze }
+
+// Frozen reports whether projectID's boardID is frozen, reading through the store; with no
+// freeze state set it reports not frozen.
+func (s *Service) Frozen(ctx context.Context, projectID, boardID string) (bool, error) {
+	return s.frozen(ctx, s.store.DB(), projectID, boardID)
+}
+
+// frozen reads boardID's freeze flag through q, the store or an active transaction.
+func (s *Service) frozen(ctx context.Context, q store.Queryer, projectID, boardID string) (bool, error) {
+	if s.freeze == nil {
+		return false, nil
+	}
+	return s.freeze.Frozen(ctx, q, projectID, boardID)
 }
 
 // SetNotifier registers fn to be told, after commit, which project a client change touched:

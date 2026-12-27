@@ -24,6 +24,12 @@ var (
 	runMigrations = gooseUp
 )
 
+// Queryer is a read seam satisfied by *sql.DB and *sql.Tx, so a caller can read either from
+// the open store or inside the transaction that will guard its write.
+type Queryer interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
 // Store is an open harness store. Mutations go through Mutate so the global seq advances
 // in the same transaction as the change.
 type Store struct {
