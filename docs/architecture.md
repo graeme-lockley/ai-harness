@@ -92,6 +92,24 @@ writing the store, mirror or cache. It returns canonical `url`/`name`, `register
 `harness` (`valid`, `missing`, `invalid`), `errors` and the registered `project` when present.
 The UI's palette **Add project from GitHub** action uses this preflight before `project add`.
 
+### Project onboarding setup
+
+An unregistered repository without valid harness files can be proposed a setup without writing
+the store: `POST /projects/setup` starts one active cardless onboarding run per project in a
+disposable setup workspace at `workspaces/<project>/setup/<session-id>/`, with a `main` clone in
+`repo/` and the embedded harness-owned skill outside the clone at
+`skill/harness-onboarding/SKILL.md`. The run inspects the repository statically with an explicit
+skill path so target `.pi/skills` are never loaded, and writes proposed `.ai-harness/` files plus
+a structured manifest that the server validates. `GET /projects/setup/{id}` reports `running`,
+`ready` with the validated reviewed proposal, or `failed` with a fixed safe reason;
+`DELETE /projects/setup/{id}` cancels and cleans it. A setup never uses `repos/<project>/`, card
+or session workspaces, never freshens, commits, pushes, registers or writes the store, and a
+server restart discards the in-memory setup sessions. Setup workspaces and their safe logs are
+removed on failure, cancel, shutdown or a new setup for the same project. The setup agent runs in
+an untrusted clone and the workspace is not a sandbox: the prompt and skill forbid executing
+repository code or copying secrets, validation never executes proposed scripts, and the run is
+bounded to 10 minutes.
+
 Per-card workspace purge (disk housekeeping) stays separate from project purge.
 
 ### Agent pool
@@ -125,6 +143,7 @@ publish phase on that workspace, not a parallel git job beside an agent run.
 | Card workspace (product clone + gitignored `.harness/` files: card, review diff and commits) | Server | `workspaces/<project>/<ws>/`, bound to one card at a time | Coordinator (materialize, **`land`**); board agent/commands (product + card file); coordinator (harvest) |
 | Session workspace | Server | `workspaces/<project>/session/` | Session agent and the operator (files API); never a card land tree |
 | Session conversation | Server | `runs/<project>/session/` | Server / runner wrapper (Pi session file, transcript) |
+| Onboarding setup workspace (clone, embedded skill, raw events) | Server | `workspaces/<project>/setup/<session-id>/` | Onboarding manager and cardless transient runner; disposable, never `repos/<project>/` or a card/session workspace |
 | Run records, run logs, gate evidence | Server | `runs/<project>/<card>/` | Server / runner wrapper |
 | Runtime config, model names | Server | `$SYSTEM_HOME/server.yaml` | Operator via CLI → API |
 | Server operational log | Server | stderr and `$SYSTEM_HOME/logs/server.log` | Server |
@@ -222,7 +241,7 @@ All clients use the same operations (Conceptual **API**). Wire form is the API p
 One request, one reply. Used for:
 
 - All **commands**: `card new` / `edit` / `submit`, `answer`, `reorder`, `restart`, `park`, `interrupt`,
-  `move`, project add/remove/refresh, project inspect, agent count, session send / abort / `/new` / `/reset` / `/model` /
+  `move`, project add/remove/refresh, project inspect, project setup, agent count, session send / abort / `/new` / `/reset` / `/model` /
   `/compact`, session file write, `pause` / `resume` / `stop` / `terminate`.
 - **Point-in-time queries**: board snapshot, one card, one history page, agent list at a moment,
   a bounded log read without follow, session status, session file tree / read / git status and
@@ -283,6 +302,7 @@ Technical design. Binding: [ADR-0002](adr/0002-land-in-workspace-repos-pull-only
 | `repos/<project>/` | Always on `main`. **Pull/read only.** Board definitions and on-`main` evidence. The harness never merges, commits, pushes, or checks out another branch here. |
 | `workspaces/<project>/<ws>/` | Pooled full clone, bound to one card while allocated. Board-agent product work, commands, push/PR prep, and coordinator **`land`** all run here. |
 | `workspaces/<project>/session/` | Persistent session clone, one per project, never pooled. Session-agent work and operator file edits run here. Never a card land tree ([ADR-0009](adr/0009-project-sessions.md)). |
+| `workspaces/<project>/setup/<session-id>/` | Disposable onboarding setup clone with the embedded harness-owned skill outside `repo/`. Never freshened, landed or used as a card or session workspace; removed on failure, cancel, shutdown or a new setup for the same project. |
 
 Card content is not part of the product path: it is harvested into the store; the workspace card
 file is gitignored. `land` merges **product** code only.

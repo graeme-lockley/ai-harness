@@ -349,6 +349,14 @@ registration. Only an accepted add merges that project's boards into the selecto
 unsaved-edit guard runs before switching boards. No message echoes the raw input or
 credentials.
 
+For a repository that is not ready to register, the harness can propose a setup through
+`POST /projects/setup`: a transient onboarding run inspects the repository statically in a
+temporary inspection workspace with a harness-owned skill and returns a reviewed proposal of
+`.ai-harness/` files and commands for the operator to confirm. Setup never writes the store,
+commits, pushes or registers anything, and never executes repository code or copies secrets.
+Setup workspaces and in-progress proposals are discarded on failure, cancel, shutdown or the
+next setup, and a server restart discards in-progress proposals.
+
 ## Recovery
 
 The coordinator writes the store while doing things to git that git will not undo. There is no

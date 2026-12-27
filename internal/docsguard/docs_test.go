@@ -1505,3 +1505,231 @@ func TestUIUXDocumentsSystemRestart(t *testing.T) {
 		}
 	}
 }
+
+func TestRunnerProtocolPinsSkills(t *testing.T) {
+	assertContains(t, "docs/runner/protocol.yaml",
+		"version: 0.4.0",
+		"skills:",
+		"Optional explicit skill paths passed as --skill verbatim (relative paths resolve",
+		"workspace discovery; absent or empty keeps --skill .pi/skills/<name> discovery",
+		"except harness-session. --no-skills is always passed.",
+	)
+	assertContains(t, "docs/runner/README.md",
+		"One-shot `run` carries `prompt`, optional `model`, `cwd` and optional `skills`.",
+		"--no-skills",
+		"when `skills` is present and non-empty the runner passes exactly one",
+		"--skill <entry>",
+		"except `harness-session`",
+		"Protocol `0.4.0`",
+	)
+	technical := strings.Join(strings.Fields(read(t, "docs/technical-design.md")), " ")
+	for _, needle := range []string{
+		"`docs/runner/protocol.yaml` (version `0.4.0`)",
+		"sync `run` (`prompt`, `model?`, `cwd`, `skills?`; explicit skills are passed as `--skill` verbatim and replace workspace skill discovery)",
+	} {
+		if !strings.Contains(technical, needle) {
+			t.Errorf("docs/technical-design.md: missing %q", needle)
+		}
+	}
+}
+
+func TestOnboardingOpenAPISchemas(t *testing.T) {
+	assertContains(t, "docs/api/openapi.yaml",
+		"/projects/setup:",
+		"operationId: startSetup",
+		"/projects/setup/{id}:",
+		"operationId: getSetup",
+		"operationId: cancelSetup",
+		"SetupStartRequest:",
+		"SetupPreferences:",
+		"SetupCommands:",
+		"SetupSession:",
+		"SetupProposal:",
+		"SetupFile:",
+		"SetupCommand:",
+		"required: [url]",
+		"required: [board, integration, commands, files, notes]",
+		"enum: [branch, main]",
+		"enum: [running, ready, failed]",
+		"enum: [test, build, lint, format]",
+		"x-go-type-skip-optional-pointer: false",
+		"invalid_request",
+		"invalid_url",
+		"already_registered",
+		"no_main",
+		"setup_in_progress",
+		"git_failed",
+		"store_unavailable",
+		"unknown_setup",
+		"internal",
+	)
+	openapi := strings.Join(strings.Fields(read(t, "docs/api/openapi.yaml")), " ")
+	for _, needle := range []string{
+		"one cardless onboarding agent run in a disposable setup workspace under `workspaces/<owner>/<repo>/setup/<session-id>/` with the embedded harness onboarding skill outside the clone",
+		"repositories without `main` (probed read-only without cloning) and concurrent setup runs for the same project",
+		"The server never commits, pushes, registers a project or writes the store for a setup session.",
+		"The request body is limited to 64 KiB and unknown fields are rejected.",
+		"Request bodies, prompt content, proposed file content, secret candidates and raw credentials are never logged.",
+		"the validated proposal with full sorted `.ai-harness/` files and commands with static evidence",
+		"`failed` carries only a fixed safe reason code in `error` and no proposal. Sessions vanish on restart.",
+		"Cancels the setup run, waits for it to stop, removes its disposable setup and log directories, forgets the session, and returns 204.",
+	} {
+		if !strings.Contains(openapi, needle) {
+			t.Errorf("docs/api/openapi.yaml: missing %q", needle)
+		}
+	}
+	readme := strings.Join(strings.Fields(read(t, "docs/api/README.md")), " ")
+	for _, needle := range []string{
+		"**`POST /projects/setup`**",
+		"**`GET /projects/setup/{id}`**",
+		"**`DELETE /projects/setup/{id}`**",
+		"`SetupStartRequest{url, preferences?}`",
+		"`SetupPreferences{board?, integration?, commands?}`",
+		"`SetupCommands{test?, build?, lint?, format?}`",
+		"limited to 64 KiB and strict-decoded with unknown fields rejected",
+		"202 `SetupSession` in `running` state with no proposal",
+		"400 `invalid_request` or `invalid_url`",
+		"409 `already_registered`, `no_main` or `setup_in_progress`",
+		"502 `git_failed` with URL credentials removed",
+		"503 `store_unavailable`",
+		"500 `internal`",
+		"never commits, pushes, registers or writes the store and never logs request bodies",
+		"sorted full `.ai-harness/` files and commands with static evidence",
+		"fixed safe reason code in `error`",
+		"404 `unknown_setup`",
+		"removing its disposable setup and log directories and returning 204 with no body",
+	} {
+		if !strings.Contains(readme, needle) {
+			t.Errorf("docs/api/README.md: missing %q", needle)
+		}
+	}
+}
+
+func TestOnboardingDocsPinSafetyAndIsolation(t *testing.T) {
+	skill := strings.Join(strings.Fields(read(t, "internal/onboarding/skill/SKILL.md")), " ")
+	for _, needle := range []string{
+		"Static inspection only. Do **not** execute repository scripts, task runners, package installs, builds, tests, formatters, linters or GitHub workflows.",
+		"Never copy secret values, tokens, passwords, API keys or environment dumps from workflow files, configuration or anywhere else into generated files, manifest notes or logs.",
+		"Never commit, push, create branches, register a project or write outside the temporary setup workspace.",
+		"The proposal is reviewed by the operator before anything is committed, pushed or registered.",
+		"`repo/.harness/setup-proposal.json`",
+	} {
+		if !strings.Contains(skill, needle) {
+			t.Errorf("internal/onboarding/skill/SKILL.md: missing %q", needle)
+		}
+	}
+
+	conceptual := strings.Join(strings.Fields(read(t, "docs/conceptual-design.md")), " ")
+	for _, needle := range []string{
+		"For a repository that is not ready to register, the harness can propose a setup through `POST /projects/setup`",
+		"temporary inspection workspace with a harness-owned skill and returns a reviewed proposal of `.ai-harness/` files and commands",
+		"Setup never writes the store, commits, pushes or registers anything, and never executes repository code or copies secrets.",
+		"Setup workspaces and in-progress proposals are discarded on failure, cancel, shutdown or the next setup, and a server restart discards in-progress proposals.",
+	} {
+		if !strings.Contains(conceptual, needle) {
+			t.Errorf("docs/conceptual-design.md: missing %q", needle)
+		}
+	}
+
+	architecture := strings.Join(strings.Fields(read(t, "docs/architecture.md")), " ")
+	for _, needle := range []string{
+		"### Project onboarding setup",
+		"one active cardless onboarding run per project in a disposable setup workspace at `workspaces/<project>/setup/<session-id>/`",
+		"with a `main` clone in `repo/` and the embedded harness-owned skill outside the clone at `skill/harness-onboarding/SKILL.md`",
+		"explicit skill path so target `.pi/skills` are never loaded",
+		"A setup never uses `repos/<project>/`, card or session workspaces, never freshens, commits, pushes, registers or writes the store, and a server restart discards the in-memory setup sessions.",
+		"removed on failure, cancel, shutdown or a new setup for the same project",
+		"the workspace is not a sandbox",
+		"validation never executes proposed scripts",
+		"bounded to 10 minutes",
+		"project inspect, project setup",
+		"Disposable onboarding setup clone with the embedded harness-owned skill outside `repo/`. Never freshened, landed or used as a card or session workspace",
+	} {
+		if !strings.Contains(architecture, needle) {
+			t.Errorf("docs/architecture.md: missing %q", needle)
+		}
+	}
+
+	technical := strings.Join(strings.Fields(read(t, "docs/technical-design.md")), " ")
+	for _, needle := range []string{
+		"**Onboarding setup proposals**",
+		"embedded from `internal/onboarding/skill/SKILL.md` with `//go:embed` and exposed as `Skill()`",
+		"disposable setup workspace at `workspaces/<owner>/<repo>/setup/<session-id>/`, with the target `main` clone in `repo/` and the embedded skill outside the clone at `skill/harness-onboarding/SKILL.md`",
+		"never uses `repos/<project>/`, card or session workspaces, never freshens, commits, pushes, registers or writes the store",
+		"strict-decoded at most 64 KiB with unknown fields and trailing JSON rejected",
+		"400 invalid_request",
+		"400 invalid_url",
+		"409 already_registered",
+		"`RemoteHasMain` probes `git ls-remote --exit-code --heads -- <remote> refs/heads/main` before cloning (exit 2 with empty output is `409 no_main`)",
+		"409 setup_in_progress",
+		"502 git_failed",
+		"503 store_unavailable",
+		"500 internal",
+		"runs `Hub.RunTransient` (`TransientSpec`) with the 10m budget",
+		"the exact `Skills` list containing only the absolute skill directory",
+		"transient runs touch no card row, seat status, card log or transcript",
+		"`INFO onboarding agent started` (`project`, `run_id`, `model`)",
+		"`INFO onboarding agent finished` (`project`, `run_id`, `outcome`)",
+		"manifest at `repo/.harness/setup-proposal.json` is strict JSON at most 64 KiB with no extra fields or trailing value",
+		"fixed safe reasons only",
+		"clone_failed",
+		"agent_failed",
+		"manifest_invalid",
+		"outside_allowlist",
+		"invalid_file",
+		"conflict_undeclared",
+		"invalid_config",
+		"bash_syntax",
+		"secret_detected",
+		"running `bash -n` on every proposed `.sh` file without executing it",
+		"narrow workflow secret candidates in memory without ever logging or returning them",
+		"the setup workspace is not a sandbox",
+		"prompt and skill forbid repository code execution and copying secrets",
+		"run is bounded to 10 minutes",
+		"`INFO onboarding started` (`project`, `session`, `model`)",
+		"`INFO onboarding proposal ready` (`project`, `session`, `board`, `files`)",
+		"`INFO onboarding failed` (`project`, `session`, `reason`)",
+		"`INFO onboarding cancelled` (`project`, `session`)",
+		"`WARN onboarding rejected` (`project`, `session`, `reason`)",
+		"request bodies, prompts, proposed file content, secret candidates and raw credentials are never logged",
+	} {
+		if !strings.Contains(technical, needle) {
+			t.Errorf("docs/technical-design.md: missing %q", needle)
+		}
+	}
+}
+
+func TestOnboardingCodebaseMapRows(t *testing.T) {
+	const rel = "docs/codebase-map.md"
+	for _, needle := range []string{
+		"| `internal/onboarding` |",
+		"internal/onboarding/skill/SKILL.md",
+		"`Skill`, `New` (`Manager`), `Start`, `Get`, `Cancel`, `Shutdown`",
+		"only one active setup per project",
+		"never commits, pushes, registers, writes the store, freshens, uses `repos/<project>/` or card/session workspaces",
+		"clears stale setup/log directories on a new start, on failure, cancel or shutdown",
+		"`bash -n` without execution",
+		"workflow secret candidates without logging them",
+		"failure reasons are fixed safe codes",
+		"`RemoteHasMain`",
+		"ls-remote --exit-code --heads -- <remote> refs/heads/main",
+		"treats exit 2 with empty output as no main",
+		"Runs card agents, cardless transient onboarding agents and project sessions",
+		"`RunTransient` (`TransientSpec`)",
+		"transient runs touch no card status, card log, transcript or workspace",
+		"transient runs log `onboarding agent started` / `finished`",
+		"passes payload `skills` verbatim when non-empty",
+		"except `harness-session`",
+		"`POST /projects/setup`, `GET /projects/setup/{id}`, `DELETE /projects/setup/{id}`",
+		"`Onboarder`, `SetOnboarder`",
+		"`decodeStrictSetup`",
+		"map `Onboarder` failures with redacted detail",
+		"return `503 store_unavailable` when the onboarder is nil",
+		"never log request bodies",
+		"`newOnboarding` seam",
+		"registers `SetOnboarder`",
+		"calls `Shutdown()` before closing the runner hub on every exit",
+	} {
+		assertContains(t, rel, needle)
+	}
+}
