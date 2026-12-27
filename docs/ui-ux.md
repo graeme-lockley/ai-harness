@@ -122,7 +122,10 @@ red danger, and the issue-page drawer.
 
 - **Header.** 44px, dark, crowded: product name, `<select>` of
   `owner/repo · board`, a `live`/`offline` pill, agent slots as grey/blue
-  chips (`#0 d69ee884 running 1m 32s`).
+  chips (`#0 d69ee884 running 1m 32s`). The board selector sizes itself to its
+  longest `owner/repo · board` option (or the `No boards served for <project>.`
+  placeholder), never truncates the label, stays on one line, and remeasures
+  when the options or the Schibsted Grotesk web font change.
 - **Board.** Horizontal row of 296px wells on `--canvas`. Holding columns
   (draft, stranded) are dashed; closed cards are not a board column and live in
   the panel's pinned Closed tab. A pipeline column header is a gauge,
@@ -1661,6 +1664,7 @@ Out of scope for this document to land; constraints for whoever does:
   before fallback or the empty state, and shows the inline notice on failure.
   `reload.test.ts`, `api.test.ts`, `palette.test.ts` and `main.test.ts` pin the
   selector replacement, fallback, empty state, preservation and failure paths.
+- **Header board selector sizes to its longest label.** `ui/src/boardselect.js` owns the pure label and width model (`boardOptionLabel`, `boardSelectLabels`, `boardSelectWidth`); `ui/src/reload.js` builds option HTML from the same `boardOptionLabel`; `ui/src/main.js` routes every `#board-select` write through `renderBoardSelect`, measures each label with a hidden `.board-select-measure` mirror span, sets the inline width from the widest label plus selector chrome, and remeasures on `document.fonts.ready`. `header select` has no `max-width` cap and is `flex: 0 0 auto`, so the selector never shrinks or clips; `#chat-model` keeps its own 120px cap. `boardselect.test.ts`, `reload.test.ts`, `main.test.ts` and `style.test.ts` pin the label/width math, wiring, shrink and font-ready remeasure, and the CSS rules.
 - **Add project shipped.** `ui/src/addproject.js` owns the pure normalisation, validation and
   preflight copy (`normalizeProjectInput`, `projectInputError`, `inspectSummary`,
   `inspectErrorText`, `projectErrorText`, `emptyBoardsHTML`); `ui/src/api.js` owns

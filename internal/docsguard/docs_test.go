@@ -584,6 +584,33 @@ func TestBoardReloadDocs(t *testing.T) {
 	)
 }
 
+func TestUIUXBoardSelectorFullLabel(t *testing.T) {
+	text := strings.Join(strings.Fields(read(t, "docs/ui-ux.md")), " ")
+	for _, needle := range []string{
+		"The board selector sizes itself to its longest `owner/repo · board` option (or the `No boards served for <project>.` placeholder), never truncates the label, stays on one line, and remeasures when the options or the Schibsted Grotesk web font change.",
+		"**Header board selector sizes to its longest label.**",
+		"`ui/src/boardselect.js`",
+		"`boardOptionLabel`",
+		"`boardSelectLabels`",
+		"`boardSelectWidth`",
+		"`renderBoardSelect`",
+		"`document.fonts.ready`",
+		"`header select` has no `max-width` cap and is `flex: 0 0 auto`",
+		"`#chat-model` keeps its own 120px cap",
+	} {
+		if !strings.Contains(text, needle) {
+			t.Errorf("docs/ui-ux.md: missing %q", needle)
+		}
+	}
+	assertContains(t, "docs/codebase-map.md",
+		"`ui/src/boardselect.js`",
+		"`boardOptionLabel`",
+		"`boardSelectLabels`",
+		"`boardSelectWidth`",
+		"option markup uses `boardOptionLabel` from `boardselect.js`",
+	)
+}
+
 func TestUIUXAddProject(t *testing.T) {
 	const rel = "docs/ui-ux.md"
 	text := strings.Join(strings.Fields(read(t, rel)), " ")
