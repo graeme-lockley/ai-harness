@@ -1998,6 +1998,37 @@ func TestUIUXTemplateViewTabs(t *testing.T) {
 	assertAbsent(t, "docs/codebase-map.md", "`planHTML`")
 }
 
+func TestTemplatesDocumentDeclaredViews(t *testing.T) {
+	readme := read(t, ".ai-harness/README.md")
+	for _, row := range []struct {
+		path  string
+		views []string
+	}{
+		{"templates/story.md", []string{"Brief", "Plan", "Review"}},
+		{"templates/idea.md", []string{"Shape", "Refine"}},
+	} {
+		var line string
+		for _, l := range strings.Split(readme, "\n") {
+			if strings.Contains(l, row.path) {
+				line = l
+				break
+			}
+		}
+		if line == "" {
+			t.Fatalf(".ai-harness/README.md: missing template row for %s", row.path)
+		}
+		for _, view := range row.views {
+			if !strings.Contains(line, view) {
+				t.Errorf(".ai-harness/README.md: %s row missing %q", row.path, view)
+			}
+		}
+	}
+	assertAbsent(t, "docs/ui-ux.md",
+		"Plan / Body / Edit / Log / Raw",
+		"Plan (default: Task graph",
+	)
+}
+
 func TestTemplateViewsDocumented(t *testing.T) {
 	assertContains(t, "docs/conceptual-design.md",
 		"ordered `views` of `{id, label, sections}`",

@@ -7,8 +7,8 @@ This tree is the **definition clock** for dogfooding the harness against itself.
 | `harness.yaml` | Project binding: `integration: branch`, boards `ideation` and `build` |
 | `boards/ideation.board.yaml` | Ideation path (capture → shape → release → refine) |
 | `boards/build.board.yaml` | Delivery path (plan → release → deps → branch → … → land) |
-| `templates/idea.md` | Idea card shape (Intent, Scope, Questions, Decisions, Documents, Children) |
-| `templates/story.md` | Delivery card shape (kind, estimate, plan/build/review sections) |
+| `templates/idea.md` | Idea card shape (Intent, Scope, Questions, Decisions, Documents, Children; views Shape, Refine) |
+| `templates/story.md` | Delivery card shape (kind, estimate, plan/build/review sections; views Brief, Plan, Review) |
 | `prompts/` | Agent and human instructions per column |
 | `gates/` | Deterministic command gates (and `create-branch.sh`) |
 

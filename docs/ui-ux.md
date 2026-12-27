@@ -201,7 +201,9 @@ red danger, and the issue-page drawer.
   thinking/tool-result filters, follow / jump-to-live) / Raw
   (`JSON.stringify`) tabs. A card with no usable `template_views` (missing,
   empty or malformed) renders one `Card` tab with every `##` body section in
-  card order. `#d-deps` stays outside every pane and visible on every tab; a
+  card order. This repo's story template renders `Brief`, `Plan` and `Review`
+  view tabs, and its idea template renders `Shape` and `Refine` view tabs.
+  `#d-deps` stays outside every pane and visible on every tab; a
   stale saved sub-tab that is not in the card's current tabs resolves to the
   first current tab. Only the active tab holds a log socket; the studio
   sheet and `#scrim` are retired, and `Escape` closes overlays and dialogs
@@ -1418,6 +1420,8 @@ full log stays one tab away.
    `template_views` (ordered `{ label, sections }`, with index-based ids
    `view-0`, `view-1`, …) and falls back to one `Card` tab with every `##`
    body section in card order when the field is missing, empty or malformed.
+   This repo's story template declares `Brief`, `Plan` and `Review`, and its
+   idea template declares `Shape` and `Refine`.
    `sections(body)` splits on `## `; each view tab renders only its named
    sections in view order through `renderMarkdown`, skips missing headings,
    escapes headings and labels, and shows an empty state when a view yields
