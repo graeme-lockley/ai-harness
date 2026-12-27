@@ -8,8 +8,8 @@ description: >-
 
 # Planning a harness card
 
-You are writing a plan another agent will execute without you. The human releases the card
-only if they would paste this into Cursor as the plan.
+You are writing a plan another agent will execute without you. The `release` column
+auto-approves, so write it as if someone would paste this into Cursor as the plan.
 
 ## Sections
 
@@ -75,7 +75,7 @@ or branch stays in Scope's context and contributes nothing to `depends_on`. Incl
 
 The author's list is an assumption: the planner **may add or drop** entries, and when it does it
 must record one line in **Approach** of the form
-`Dependencies: added X because …; dropped Y because …` so the human sees it at `release`.
+`Dependencies: added X because …; dropped Y because …` so the record is on the card.
 
 Never name a card that is already `closed` (it is already in `main`). Leave `depends_on` empty
 when there are none. The agent prompt appendix carries each dependency's id, title, position,

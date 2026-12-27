@@ -34,15 +34,16 @@ The questions gate checks that each answer is present. It does not judge suffici
 
 ## Delivery path
 
-Entry is `plan`. Keep-publish **releases the workspace and slot**, so anything a later
-column needs from git must already be on `origin/<facts.branch>`. A card in `deps` waits
+Entry is `plan`. The `release` column auto-approves: a planned card passes straight through
+to `deps` with no human action. Keep-publish **releases the workspace and slot**, so anything
+a later column needs from git must already be on `origin/<facts.branch>`. A card in `deps` waits
 until every card named in its `depends_on` list is `closed`; unknown, ambiguous, cyclic or
 failed dependencies keep it waiting with the reason shown on the card.
 
 | Column | Who | Model | What | After |
 |---|---|---|---|---|
 | `plan` | agent | `reasoning` | Cursor-grade Solution, Approach, mermaid Task graph, unticked Tasks | `shape`, `task-graph`, `named-tests`, `pr-title` gates |
-| `release` | **human** | — | Pass only if you would execute the plan as-is (`prompts/release.md`) | `harness answer --pass`; rework `release → plan` |
+| `release` | coordinator | — | Auto-approve: the plan passes straight to `deps` with no human action | — |
 | `deps` | coordinator | — | Wait until every card named in `depends_on` is `closed`; no attempt, workspace or agent slot | `dependencies` gate |
 | `branch` | command | — | Branch `card/<slug>-<idprefix>` from `origin/main`, push, `facts.branch` | `on-branch` gate |
 | `build` | agent | `fast`, then one `reasoning` retry | Walk the Task graph; small conventional commits; do not push | `not-main`, `has-commits`, `fixup`, `clean-tree`, `gofmt`, `govet`, `generated`, `coverage`, `runner-test`, `ui-test`, `card-commits`, `facts-sha`, `push-branch`, `done` gates |

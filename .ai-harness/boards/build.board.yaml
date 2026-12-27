@@ -1,4 +1,4 @@
-# Delivery board: plan → human release → deps → branch → build+QC → rebase → review → pr → land.
+# Delivery board: plan → auto-release → deps → branch → build+QC → rebase → review → pr → land.
 # Models: `reasoning` (plan escalation) and `fast` (build/review). Map them in $SYSTEM_HOME/server.yaml,
 # e.g. reasoning: litellm/reasoning  and  fast: litellm/fast.
 id: build
@@ -45,16 +45,8 @@ columns:
       description: "Keep: the card moves to `published` and nothing is landed."
 
   - id: release
-    description: "A human releases the batch after reading the plan."
-    wip: 10
-    action:
-      type: human
-      description: "A person accepts the plan or sends it back for rework."
-      prompt: >-
-        Read .ai-harness/prompts/release.md in the project (this column has no
-        workspace). Pass only if you would execute the plan as-is. Fail with
-        what is missing or vague.
-    rework: { column: plan }
+    description: "Auto-approve: a planned card passes straight to `deps` with no human action."
+    wip: unlimited
     publish:
       type: keep
       description: "Keep: the card moves to `published` and nothing is landed."

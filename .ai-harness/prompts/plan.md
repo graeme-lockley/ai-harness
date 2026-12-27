@@ -7,10 +7,10 @@ The card is `$HARNESS_CARD`. Edit that file. The harness harvests your edit.
 
 ## What “done” means here
 
-When you finish, a human will read this card and decide whether to **release** it to
-development. Write the plan as if they were about to paste it into Cursor as the plan for an
-agent: complete enough that the builder must not invent the problem, the design, or the commit
-graph.
+When you finish, the card's plan gates run and the `release` column **auto-approves** it:
+a complete plan flows straight to `deps` with no human read. Write the plan as if a builder
+were about to paste it into Cursor as the plan for an agent: complete enough that the builder
+must not invent the problem, the design, or the commit graph.
 
 Fill every section the shape gate requires. Replace `…` (the gate treats that as empty).
 Do **not** tick Tasks or Quality — those gates run later.
@@ -61,8 +61,8 @@ Do **not** tick Tasks or Quality — those gates run later.
    sections this one must build on. Leave it empty when none; never name a card that is already
    `closed` (it is already in `main`). The author's list is an assumption: the planner **may
    add or drop** entries, and when it does it must record one line in **Approach** of the form
-   `Dependencies: added <id> because …; dropped <id> because …` so the human sees it at
-   `release`. The appendix carries each dependency's id, title, position, **Solution** and
+   `Dependencies: added <id> because …; dropped <id> because …` so the record is on the card.
+   The appendix carries each dependency's id, title, position, **Solution** and
    **Task graph**: read those plans before designing, so you build on the declared
    dependency rather than a stale `main`.
 6. **Tasks** is the graph in checklist form, same names, in an order that respects the edges.
@@ -129,8 +129,9 @@ Tests go through the interface. A force-push bug is a test on `Land` with a `+` 
 ## Gates (do not do their job)
 
 A `card` gate will check that the required sections and fields exist and are non-empty. It
-will **not** judge whether the plan is good — a human will. Do not run `go test`, coverage,
-or land. Do not tick Tasks to “look finished”.
+will **not** judge whether the plan is good — the `release` column auto-approves, so no human
+reads it before `deps`. Do not run `go test`, coverage, or land. Do not tick Tasks to “look
+finished”.
 Plan does not run the test suite: no `./scripts/check-coverage.sh`, `go test ./...`, `go test -race` or `bun test`.
 Read the tests you name; the build gates run them after the plan.
 

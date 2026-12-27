@@ -156,10 +156,14 @@ func TestParseBoard_ThisRepo(t *testing.T) {
 			to    string
 			limit int
 			ok    bool
-		}{"release": {"plan", 1, true}, "rebase": {"build", 2, true}, "review": {"build", 2, true}}[c.ID]
+		}{"rebase": {"build", 2, true}, "review": {"build", 2, true}}[c.ID]
 		if to != want.to || limit != want.limit || ok != want.ok {
 			t.Errorf("column %q rework = %q %d %v, want %+v", c.ID, to, limit, ok, want)
 		}
+	}
+	release := b.Columns[1]
+	if release.Action != nil || len(release.Gates) != 0 || release.Rework != nil || release.Publish == nil || release.Publish.Type != "keep" {
+		t.Errorf("release column = %+v, want auto-approve with no action, gates or rework and a keep publish", release)
 	}
 }
 

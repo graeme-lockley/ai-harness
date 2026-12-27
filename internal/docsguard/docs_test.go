@@ -1050,13 +1050,24 @@ func TestPlanningSkillScopesDependsOnToCardIds(t *testing.T) {
 	)
 }
 
-func TestReleasePromptChecksDependencyChanges(t *testing.T) {
-	const rel = ".ai-harness/prompts/release.md"
-	assertContains(t, rel,
-		"`Dependencies:` line",
-		"**Approach**",
-		"commit sha or branch in `depends_on` is a fail",
-	)
+func TestBuildBoardReleaseAutoApproves(t *testing.T) {
+	b := boardDef(t)
+	for _, c := range b.Columns {
+		if c.ID != "release" {
+			continue
+		}
+		if c.Action != nil || len(c.Gates) != 0 || c.Rework != nil || c.Publish == nil || c.Publish.Type != "keep" {
+			t.Errorf("release column = %+v, want no action, gates or rework and a keep publish", c)
+		}
+		if _, err := os.Stat(filepath.Join("..", "..", ".ai-harness", "prompts", "release.md")); !os.IsNotExist(err) {
+			t.Errorf("prompts/release.md should be deleted, stat err = %v", err)
+		}
+		assertContains(t, ".ai-harness/README.md", "The `release` column auto-approves")
+		assertContains(t, ".ai-harness/prompts/plan.md", "the `release` column **auto-approves**")
+		assertContains(t, ".pi/skills/harness-planning/SKILL.md", "The `release` column\nauto-approves")
+		return
+	}
+	t.Fatal("release column missing")
 }
 
 func TestIdeationBoardIsServedAndWorkable(t *testing.T) {
