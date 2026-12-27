@@ -23,6 +23,10 @@ const ACTIONS = [
   { id: "zoom-reset", label: "Reset zoom", hint: "board" },
   { id: "zoom-fit", label: "Fit board", hint: "board" },
   { id: "toggle-navigator", label: "Toggle navigator", hint: "minimap" },
+  { id: "freeze-board", label: "Freeze this board", hint: "board" },
+  { id: "resume-board", label: "Resume this board", hint: "board" },
+  { id: "freeze-all-boards", label: "Freeze all boards", hint: "all boards" },
+  { id: "resume-all-boards", label: "Resume all boards", hint: "all boards" },
 ];
 
 const textRank = (text, q) => {

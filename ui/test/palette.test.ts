@@ -43,6 +43,10 @@ describe("paletteItems", () => {
       "zoom-reset",
       "zoom-fit",
       "toggle-navigator",
+      "freeze-board",
+      "resume-board",
+      "freeze-all-boards",
+      "resume-all-boards",
     ]);
     const blank = paletteItems({ cards, boards, focused: { id: ID } }, "   ");
     expect(blank[0].id).toBe(ID);
@@ -116,6 +120,28 @@ describe("paletteItems", () => {
       label: "Toggle navigator",
       hint: "minimap",
     });
+  });
+
+  test("paletteItems lists the freeze and resume board actions after toggle-navigator", () => {
+    const ids = paletteItems({ cards: new Map(), boards: [] }, "").map((i) => i.id);
+    const at = ids.indexOf("toggle-navigator");
+    expect(ids.slice(at)).toEqual(["toggle-navigator", "freeze-board", "resume-board", "freeze-all-boards", "resume-all-boards"]);
+  });
+
+  test("paletteItems finds freeze and resume actions by label or id", () => {
+    const freeze = paletteItems({ cards: new Map(), boards: [] }, "freeze-board");
+    expect(freeze[0]).toMatchObject({ id: "freeze-board", kind: "action", label: "Freeze this board", hint: "board" });
+    const resume = paletteItems({ cards: new Map(), boards: [] }, "resume");
+    expect(resume.map((i) => i.id)).toContain("resume-board");
+    expect(resume.map((i) => i.id)).toContain("resume-all-boards");
+    for (const query of ["freeze", "board"]) {
+      expect(paletteItems({ cards: new Map(), boards: [] }, query).some((i) => i.id === "freeze-board")).toBe(true);
+    }
+    expect(paletteItems({ cards: new Map(), boards: [] }, "resume").some((i) => i.id === "freeze-board")).toBe(false);
+    expect(paletteItems({ cards: new Map(), boards: [] }, "board").map((i) => i.id)).toEqual(
+      expect.arrayContaining(["freeze-board", "resume-board", "freeze-all-boards", "resume-all-boards"]),
+    );
+    expect(paletteItems({ cards: new Map(), boards: [] }, "all boards").map((i) => i.id)).toContain("freeze-all-boards");
   });
 
   test("the restart harness row is searchable and sits after the report rows", () => {
@@ -195,6 +221,10 @@ describe("paletteItems", () => {
       "zoom-reset",
       "zoom-fit",
       "toggle-navigator",
+      "freeze-board",
+      "resume-board",
+      "freeze-all-boards",
+      "resume-all-boards",
     ]);
     expect(paletteItems({ cards: { [ID]: { title: "Only card" } }, boards: [] }, "only")[0]).toMatchObject({
       id: ID,
