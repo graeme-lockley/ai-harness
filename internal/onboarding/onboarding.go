@@ -24,14 +24,20 @@ import (
 
 // Errors returned by Start preflight and dependency seams.
 var (
-	ErrInvalidRequest    = errors.New("invalid request")
-	ErrInvalidURL        = githubrepo.ErrInvalidURL
-	ErrAlreadyRegistered = errors.New("already registered")
-	ErrNoMain            = errors.New("remote has no main")
-	ErrSetupInProgress   = errors.New("setup in progress")
-	ErrGit               = errors.New("git failed")
-	ErrStoreUnavailable  = errors.New("store unavailable")
-	ErrInternal          = errors.New("internal error")
+	ErrInvalidRequest       = errors.New("invalid request")
+	ErrInvalidURL           = githubrepo.ErrInvalidURL
+	ErrAlreadyRegistered    = errors.New("already registered")
+	ErrNoMain               = errors.New("remote has no main")
+	ErrSetupInProgress      = errors.New("setup in progress")
+	ErrGit                  = errors.New("git failed")
+	ErrStoreUnavailable     = errors.New("store unavailable")
+	ErrInternal             = errors.New("internal error")
+	ErrUnknownSetup         = errors.New("unknown setup session")
+	ErrInvalidState         = errors.New("invalid setup state")
+	ErrMainChanged          = errors.New("main changed")
+	ErrInvalidProposal      = errors.New("invalid setup proposal")
+	ErrNotMerged            = errors.New("setup branch not merged")
+	ErrInvalidHarnessConfig = errors.New("invalid harness config")
 )
 
 // Session states.
@@ -39,6 +45,7 @@ const (
 	StateRunning = "running"
 	StateReady   = "ready"
 	StateFailed  = "failed"
+	StateApplied = "applied"
 )
 
 // Fixed safe failure reason codes stored on a failed setup session.
@@ -102,6 +109,25 @@ type Projects interface {
 	ByName(ctx context.Context, name string) (project.Project, error)
 }
 
+// Registrar registers a repository through the existing project registry. Registry satisfies
+// it alongside Projects.
+type Registrar interface {
+	Register(ctx context.Context, rawURL string) (project.Project, bool, error)
+}
+
+// PublishGit is the narrow publishing surface Apply and Finish use. gitclient.Exec implements
+// it; it is deliberately separate from Git so registry/report fakes do not grow it.
+type PublishGit interface {
+	FetchOrigin(ctx context.Context, dir string) error
+	CheckoutNewBranch(ctx context.Context, dir, branch string) error
+	CommitPaths(ctx context.Context, dir, message string, paths ...string) (string, error)
+	PushBranch(ctx context.Context, dir, branch string) error
+	RefCommit(ctx context.Context, dir, ref string) (string, bool, error)
+	AddWorktree(ctx context.Context, dir, ref, dest string) error
+	RemoveWorktree(ctx context.Context, dir, dest string) error
+	IsAncestor(ctx context.Context, dir, commit, of string) (bool, error)
+}
+
 // Transient runs one cardless setup agent.
 type Transient interface {
 	RunTransient(ctx context.Context, spec runner.TransientSpec) (execute.AgentResult, bool)
@@ -121,7 +147,9 @@ func (noModels) Model(string) (string, error) { return "", nil }
 // Config configures the onboarding manager. Nil seams use safe defaults where possible.
 type Config struct {
 	Git           Git
+	Publish       PublishGit
 	Projects      Projects
+	Register      Registrar
 	Transient     Transient
 	Models        Models
 	RemoteFor     func(githubrepo.Repo) string
@@ -175,30 +203,49 @@ type Proposal struct {
 	Notes       []string       `json:"notes"`
 }
 
+// SetupApplyResult is the applied setup branch and its compare URL.
+type SetupApplyResult struct {
+	Branch     string `json:"branch"`
+	Commit     string `json:"commit"`
+	CompareURL string `json:"compare_url"`
+}
+
+// ApplyResult is returned by Apply and stored on an applied session.
+type ApplyResult = SetupApplyResult
+
 // Session is an immutable snapshot of one onboarding session.
 type Session struct {
-	ID       string    `json:"id"`
-	Project  string    `json:"project"`
-	URL      string    `json:"url"`
-	State    string    `json:"state"`
-	Error    string    `json:"error,omitempty"`
-	Proposal *Proposal `json:"proposal,omitempty"`
+	ID         string    `json:"id"`
+	Project    string    `json:"project"`
+	URL        string    `json:"url"`
+	State      string    `json:"state"`
+	Error      string    `json:"error,omitempty"`
+	Proposal   *Proposal `json:"proposal,omitempty"`
+	Branch     string    `json:"branch,omitempty"`
+	Commit     string    `json:"commit,omitempty"`
+	CompareURL string    `json:"compare_url,omitempty"`
 }
 
 type active struct {
-	id         string
-	owner      string
-	repo       string
-	project    string
-	url        string
-	state      string
-	reason     string
-	proposal   *Proposal
-	cancel     context.CancelFunc
-	cancelling bool
-	done       chan struct{}
-	setupDir   string
-	logDir     string
+	id            string
+	owner         string
+	repo          string
+	project       string
+	url           string
+	state         string
+	reason        string
+	proposal      *Proposal
+	prefs         Preferences
+	pendingCommit string
+	branch        string
+	commit        string
+	compareURL    string
+	cancel        context.CancelFunc
+	cancelling    bool
+	done          chan struct{}
+	setupDir      string
+	logDir        string
+	opMu          sync.Mutex
 }
 
 // Manager owns transient setup workspaces and in-memory setup sessions.
@@ -216,6 +263,16 @@ func New(cfg Config) *Manager {
 	}
 	if cfg.NewID == nil {
 		cfg.NewID = uuid.NewString
+	}
+	if cfg.Publish == nil {
+		if p, ok := cfg.Git.(PublishGit); ok {
+			cfg.Publish = p
+		}
+	}
+	if cfg.Register == nil {
+		if r, ok := cfg.Projects.(Registrar); ok {
+			cfg.Register = r
+		}
 	}
 	if cfg.CheckScript == nil {
 		cfg.CheckScript = bashSyntax
@@ -376,7 +433,7 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (Session, error) 
 	logDir := filepath.Join(logRoot, id)
 	runCtx, cancel := context.WithCancel(context.Background())
 	rec := &active{
-		id: id, owner: repo.Owner, repo: repo.Repo, project: repo.Name(), url: repo.URL(),
+		id: id, owner: repo.Owner, repo: repo.Repo, project: repo.Name(), url: repo.URL(), prefs: prefs,
 		state: StateRunning, cancel: cancel, done: make(chan struct{}), setupDir: setupDir, logDir: logDir,
 	}
 	m.sessions[id] = rec
@@ -580,6 +637,9 @@ func (m *Manager) Get(id string) (Session, bool) {
 
 func snapshot(rec *active) Session {
 	s := Session{ID: rec.id, Project: rec.project, URL: rec.url, State: rec.state, Error: rec.reason}
+	if rec.state == StateApplied {
+		s.Branch, s.Commit, s.CompareURL = rec.branch, rec.commit, rec.compareURL
+	}
 	if rec.proposal != nil {
 		p := *rec.proposal
 		p.Commands = append([]SetupCommand{}, rec.proposal.Commands...)
@@ -605,6 +665,8 @@ func (m *Manager) Cancel(id string) (bool, error) {
 	}
 	m.mu.Unlock()
 	<-rec.done
+	rec.opMu.Lock()
+	defer rec.opMu.Unlock()
 	m.mu.Lock()
 	removed := false
 	if m.sessions[id] == rec {

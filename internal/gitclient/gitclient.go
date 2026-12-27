@@ -290,7 +290,7 @@ type Status struct {
 // Status reads the clone's branch, commit, upstream and dirty set. It only reads: nothing is
 // written and no ref is fetched.
 func (e Exec) Status(ctx context.Context, dir string) (Status, error) {
-	out, err := runGit(ctx, e.Log, dir, "status", "--porcelain=v2", "--branch", "-z")
+	out, err := runGit(ctx, e.Log, dir, "status", "--porcelain=v2", "--branch", "--untracked-files=all", "-z")
 	if err != nil {
 		return Status{}, err
 	}

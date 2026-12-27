@@ -1159,6 +1159,7 @@ func TestStatus_DirtySet(t *testing.T) {
 	testgit.Run(t, dir, "add", "added.txt")
 	testgit.Run(t, dir, "mv", "ren.txt", "renamed file.txt")
 	testgit.Write(t, filepath.Join(dir, "untr.txt"), "u\n")
+	testgit.Write(t, filepath.Join(dir, "newdir", "nested.txt"), "n\n")
 
 	got, err := (Exec{}).Status(ctx, dir)
 	if err != nil {
@@ -1169,6 +1170,7 @@ func TestStatus_DirtySet(t *testing.T) {
 		{Path: "added.txt", XY: "A."},
 		{Path: "mod.txt", XY: ".M"},
 		{Path: "renamed file.txt", XY: "R.", RenamedFrom: "ren.txt"},
+		{Path: "newdir/nested.txt", XY: "??"},
 		{Path: "untr.txt", XY: "??"},
 	}
 	if !reflect.DeepEqual(got.Files, want) {
