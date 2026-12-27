@@ -16,11 +16,10 @@ the caller learn almost as much as the body.
 
 When you add land, git, or publish behaviour:
 
-- Put git steps behind `gitclient.Exec` (or a tighter interface), not in `cards`.
-- Put “is this on main?” behind one function both the workspace and `repos/` call.
-- Do not return `gitclient.Landing` from `execute.Git` — the caller owns its result type.
-- Prefer `Column.PublishStep()` over a `PublishCommand` / `PublishLand` pair duplicated in
-  three packages.
+- Put git steps behind one git adapter rather than the card model.
+- Put “is this on main?” behind one function shared by workspace and repository callers.
+- A lower adapter must not return the caller's result type — the caller owns its result type.
+- Prefer one publish method over duplicated command pairs in several packages.
 
-Tests go through the interface. A force-push bug is a test on `Land` with a `+` branch name,
-not a hope that YAML will not contain `+`.
+Tests go through the interface. A force-push bug is a test through the interface with a `+`
+branch name, not a hope that configuration will not contain `+`.

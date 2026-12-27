@@ -23,4 +23,4 @@ Types: `feat`, `fix`, `docs`, `refactor`, `test`, `perf`, `build`, `ci`, `chore`
 - Do not skip hooks.
 - One graph node, one commit. Split mixed work.
 
-A missing `Card: <id>` footer on a commit this branch carries after `rebase-onto-main.sh` is the build agent's to fix on this branch, not a stuck gate outside the card.
+A missing `Card: <id>` footer on a commit this branch carries after the card branch is rebased onto the project's main branch is the build agent's to fix on this branch, not a stuck gate outside the card.

@@ -12,25 +12,28 @@ spine and ADRs, including [ADR 0013](docs/adr/0013-documentation-entry-paths-and
 for the documentation entry paths and shipped-skill loading contract. This repository's own
 configurable project definitions live under [`.ai-harness/`](.ai-harness/README.md).
 
-Pi skills for this repo live in [`.pi/skills/`](.pi/skills/). Board agents load each
-workspace skill directory in every agent run except `harness-session`, because the runner
-passes `--approve` (which trusts the workspace's `.pi/skills/` and `AGENTS.md`) and
+Pi skills come from two places. The harness embeds the harness-generic shipped skills under
+`internal/skills` and reconciles them into `$SYSTEM_HOME/skills` on server start; this
+repository keeps its repo-only board and session skills in [`.pi/skills/`](.pi/skills/). Board
+agents load each workspace skill directory in every agent run except `harness-session`, because
+the runner passes `--approve` (which trusts the workspace's `.pi/skills/` and `AGENTS.md`) and
 `--no-skills` with one `--skill .pi/skills/<name>` per directory, so Pi no longer
 auto-discovers global ones; column prompts carry their own rules and do not tell an agent to read a skill file as a startup step.
 Session agents discover `harness-session` and every other workspace skill; session agents and
 humans read the matching `SKILL.md`:
 
-| Skill | When |
-|---|---|
-| `spec-spine` | Behaviour, restart, land, evidence, or wire fields change |
-| `harness-planning` | Filling a card in the plan column |
-| `harness-gates` | Columns, keep-publish, facts, what a gate will check |
-| `deep-modules` | A seam or interface is moving |
-| `go-coverage` | Any Go or runner change |
-| `conventional-commits` | Creating a commit |
-| `incremental-commits` | Walking the Task graph in the build column |
-| `harness-session` | Session agent work: board commands, card writing, maintenance, session etiquette |
-| `ideation` | Writing or judging an idea card, and how refine emits children onto the build board |
+| Skill | Location | When |
+|---|---|---|
+| `spec-spine` | shipped (`internal/skills`) | Behaviour, restart, land, evidence, or wire fields change |
+| `harness-planning` | repo-only (`.pi/skills`) | Filling a card in the plan column |
+| `harness-gates` | repo-only (`.pi/skills`) | Columns, keep-publish, facts, what a gate will check |
+| `deep-modules` | shipped (`internal/skills`) | A seam or interface is moving |
+| `go-coverage` | shipped (`internal/skills`) | Any Go or runner change |
+| `conventional-commits` | shipped (`internal/skills`) | Creating a commit |
+| `incremental-commits` | shipped (`internal/skills`) | Walking the Task graph in the build column |
+| `harness` | shipped (`internal/skills`) | Harness environment, roles and read-only inspection |
+| `harness-session` | repo-only (`.pi/skills`) | Session agent work: board commands, card writing, maintenance, session etiquette |
+| `ideation` | repo-only (`.pi/skills`) | Writing or judging an idea card, and how refine emits children onto the build board |
 
 The ideation board is `.ai-harness/boards/ideation.board.yaml`: capture → shape → release → refine.
 The delivery board is `.ai-harness/boards/build.board.yaml`: plan (reasoning) → human

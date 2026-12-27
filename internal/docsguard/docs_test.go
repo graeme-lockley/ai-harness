@@ -14,6 +14,7 @@ import (
 
 	"github.com/graeme-lockley/ai-harness/internal/board"
 	"github.com/graeme-lockley/ai-harness/internal/requirements"
+	"github.com/graeme-lockley/ai-harness/internal/skills"
 	"github.com/graeme-lockley/ai-harness/internal/template"
 )
 
@@ -1339,13 +1340,13 @@ func TestPlanPromptCarriesItsSkillRules(t *testing.T) {
 	)
 	assertAbsent(t, rel, "Read these skills first", ".pi/skills", "SKILL.md")
 	shared := []struct{ skill, sentence string }{
-		{".pi/skills/spec-spine/SKILL.md", "If an invariant must move, it moves here first."},
-		{".pi/skills/spec-spine/SKILL.md", "If restart, land, publish-failure, or on-`main` evidence changes, update Conceptual **and** Architecture in the same slice as the code, or the code is lying."},
-		{".pi/skills/spec-spine/SKILL.md", "If an HTTP path or schema changes, edit `docs/api/openapi.yaml` and run `go generate ./api`. Never hand-edit `api/api.gen.go`."},
-		{".pi/skills/spec-spine/SKILL.md", "`docs/README.md` is the rule that the later document must not fork a second list."},
-		{".pi/skills/deep-modules/SKILL.md", "Put git steps behind `gitclient.Exec` (or a tighter interface), not in `cards`."},
-		{".pi/skills/deep-modules/SKILL.md", "Do not return `gitclient.Landing` from `execute.Git` — the caller owns its result type."},
-		{".pi/skills/deep-modules/SKILL.md", "Tests go through the interface."},
+		{"internal/skills/skills/spec-spine/SKILL.md", "If an invariant must move, it moves here first."},
+		{"internal/skills/skills/spec-spine/SKILL.md", "If restart, land, publish-failure, or on-`main` evidence changes, update Conceptual **and** Architecture in the same slice as the code, or the code is lying."},
+		{"internal/skills/skills/spec-spine/SKILL.md", "If an HTTP path or schema changes, edit the project's API contract and run its generated-code command. Never hand-edit generated code."},
+		{"internal/skills/skills/spec-spine/SKILL.md", "The project's docs index is the rule that the later document must not fork a second list."},
+		{"internal/skills/skills/deep-modules/SKILL.md", "Put git steps behind one git adapter rather than the card model."},
+		{"internal/skills/skills/deep-modules/SKILL.md", "A lower adapter must not return the caller's result type — the caller owns its result type."},
+		{"internal/skills/skills/deep-modules/SKILL.md", "Tests go through the interface."},
 		{".pi/skills/harness-gates/SKILL.md", "**Keep-publish releases the workspace.**"},
 		{".pi/skills/harness-gates/SKILL.md", "`llm` gates are not implemented."},
 	}
@@ -1469,13 +1470,13 @@ func TestAgentSkillsExplainFollowingParentLinksReadOnly(t *testing.T) {
 		"Scope, Decisions, Solution and Children",
 		"do not run `harness status` or `harness card show`",
 	)
-	assertContains(t, ".pi/skills/incremental-commits/SKILL.md",
+	assertContains(t, "internal/skills/skills/incremental-commits/SKILL.md",
 		"## Parent link",
 		"read-only `harness card show <id> --json`",
 		"Do not copy the parent's context into commits or the card",
 		"do not run mutating `harness` commands",
 		"If a node is blocked by a missing fact in the plan, stop with stuck naming the node.",
-		"A `card-commits` or dirty-tree failure caused by a commit this branch carries after `rebase-onto-main.sh` is inside the card's scope",
+		"A `card-commits` or dirty-tree failure caused by a commit this branch carries after the branch is rebased onto the project's main branch is inside the card's scope",
 	)
 }
 
@@ -1715,11 +1716,11 @@ func TestBuildPromptTreatsPostRebaseLeftoversAsInScope(t *testing.T) {
 		"If a gate fails for a reason **outside the Task graph**",
 		"a test in a package the card does not",
 	)
-	assertContains(t, ".pi/skills/incremental-commits/SKILL.md",
-		"A `card-commits` or dirty-tree failure caused by a commit this branch carries after `rebase-onto-main.sh` is inside the card's scope: retitle it, add its missing `Card: <id>` footer, or drop a foreign commit from `facts.branch` rather than writing stuck.",
+	assertContains(t, "internal/skills/skills/incremental-commits/SKILL.md",
+		"A `card-commits` or dirty-tree failure caused by a commit this branch carries after the branch is rebased onto the project's main branch is inside the card's scope: retitle it, add its missing `Card: <id>` footer, or drop a foreign commit from `facts.branch` rather than writing stuck.",
 	)
-	assertContains(t, ".pi/skills/conventional-commits/SKILL.md",
-		"A missing `Card: <id>` footer on a commit this branch carries after `rebase-onto-main.sh` is the build agent's to fix on this branch, not a stuck gate outside the card.",
+	assertContains(t, "internal/skills/skills/conventional-commits/SKILL.md",
+		"A missing `Card: <id>` footer on a commit this branch carries after the card branch is rebased onto the project's main branch is the build agent's to fix on this branch, not a stuck gate outside the card.",
 	)
 }
 
@@ -1735,8 +1736,8 @@ func TestBuildPromptNamesForbiddenGateSuites(t *testing.T) {
 		"`(cd runner && bun test test/<file>.test.ts)`",
 	)
 	assertAbsent(t, build, ".pi/skills", "SKILL.md")
-	assertContains(t, ".pi/skills/go-coverage/SKILL.md",
-		"Humans, session agents and CI run the gate suites. The build agent does **not** run `./scripts/check-coverage.sh`, `go test ./...`, `go test -race`, or the full `bun test` / `bun run test` in `ui/` or `runner/`; it runs only the focused one-package test for the code it changed.",
+	assertContains(t, "internal/skills/skills/go-coverage/SKILL.md",
+		"A column prompt that restricts the build agent to a focused one-package test replaces those full suites; follow the column prompt's focused-test rule and still write the tests for the code you changed.",
 	)
 	assertContains(t, "AGENTS.md",
 		"Gates after build are exhaustive; the build prompt names the gate suites a build agent must not run.",
@@ -1760,13 +1761,13 @@ func TestBuildPromptCarriesItsSkillRules(t *testing.T) {
 	)
 	assertAbsent(t, rel, "Read these skills first", ".pi/skills", "SKILL.md")
 	shared := []struct{ skill, sentence string }{
-		{".pi/skills/go-coverage/SKILL.md", "Every Go change must leave **100% statement coverage** on every package that has statements."},
-		{".pi/skills/go-coverage/SKILL.md", "Tests ship with the implementation."},
-		{".pi/skills/go-coverage/SKILL.md", "Assert `slog` records for every new state change. Never log credentials or card content."},
-		{".pi/skills/conventional-commits/SKILL.md", "Description is why, in the imperative, not a file list."},
-		{".pi/skills/conventional-commits/SKILL.md", "Do not skip hooks."},
-		{".pi/skills/incremental-commits/SKILL.md", "If a node is blocked by a missing fact in the plan, stop with stuck naming the node."},
-		{".pi/skills/deep-modules/SKILL.md", "Put git steps behind `gitclient.Exec` (or a tighter interface), not in `cards`."},
+		{"internal/skills/skills/go-coverage/SKILL.md", "Every Go change must leave **100% statement coverage** on every package that has statements."},
+		{"internal/skills/skills/go-coverage/SKILL.md", "Tests ship with the implementation."},
+		{"internal/skills/skills/go-coverage/SKILL.md", "Assert `slog` records for every new state change. Never log credentials or card content."},
+		{"internal/skills/skills/conventional-commits/SKILL.md", "Description is why, in the imperative, not a file list."},
+		{"internal/skills/skills/conventional-commits/SKILL.md", "Do not skip hooks."},
+		{"internal/skills/skills/incremental-commits/SKILL.md", "If a node is blocked by a missing fact in the plan, stop with stuck naming the node."},
+		{"internal/skills/skills/deep-modules/SKILL.md", "Put git steps behind one git adapter rather than the card model."},
 	}
 	for _, s := range shared {
 		assertContains(t, s.skill, s.sentence)
@@ -1775,7 +1776,7 @@ func TestBuildPromptCarriesItsSkillRules(t *testing.T) {
 
 func TestReviewPromptCarriesSpecSpine(t *testing.T) {
 	const rel = ".ai-harness/prompts/review.md"
-	const skill = ".pi/skills/spec-spine/SKILL.md"
+	const skill = "internal/skills/skills/spec-spine/SKILL.md"
 	assertContains(t, rel,
 		"The rules from this column's skills are already in this prompt: do not spend a tool call reading skill files or AGENTS.md.",
 		"1. `docs/conceptual-design.md` — invariants and operations. If an invariant must move, it moves here first.",
@@ -1789,11 +1790,11 @@ func TestReviewPromptCarriesSpecSpine(t *testing.T) {
 	assertAbsent(t, rel, "Read `.pi/skills", "SKILL.md")
 	shared := []string{
 		"If an invariant must move, it moves here first.",
-		"`docs/README.md` is the rule that the later document must not fork a second list.",
+		"The project's docs index is the rule that the later document must not fork a second list.",
 		"If restart, land, publish-failure, or on-`main` evidence changes, update Conceptual **and** Architecture in the same slice as the code, or the code is lying.",
-		"If an HTTP path or schema changes, edit `docs/api/openapi.yaml` and run `go generate ./api`. Never hand-edit `api/api.gen.go`.",
+		"If an HTTP path or schema changes, edit the project's API contract and run its generated-code command. Never hand-edit generated code.",
 		"Technical design rows that are settled must match the code; open-decision tables must not still list a settled topic.",
-		"`internal/docsguard` pins some doc sentences word for word.",
+		"The project's docs guards may pin some doc sentences word for word.",
 		"“Fix” Conceptual by implementing an interview answer and leaving Conceptual describing the old rule.",
 		"Add a wire field only in Technical prose.",
 	}
@@ -1848,7 +1849,7 @@ func TestReadmeDescribesSessionPrompt(t *testing.T) {
 func TestCoverageGateDocsMatchScripts(t *testing.T) {
 	const gateSentence = "The build board's `coverage` gate sets `SKIP_RUNNER=1` (Go only), and its `runner-test` and `ui-test` gates run `bun install --frozen-lockfile` before testing when their tree changed."
 	const buildSentence = "After you finish, the harness will run, in order: not-main, has-commits, fixup (`gofmt -w` on unformatted Go files except `/vendor/`, `go generate ./api` when `docs/api/openapi.yaml` changed, committing only its own mechanical changes with the `Card: <id>` footer, then stamping `facts.sha`), clean-tree, gofmt, govet, generated-files, the `coverage` gate (`GO_RACE=1 SKIP_RUNNER=1 ./scripts/check-coverage.sh`, Go coverage under the race detector), then `runner-test` (`bun install --frozen-lockfile` then `bun test` when `runner/` changed), then `ui-test` (`bun install --frozen-lockfile` then `bun run test` when `ui/` changed), every commit Conventional with `Card: <id>`, `facts.sha == HEAD`, push-branch, then a card gate that every Task is ticked and Work log is non-empty."
-	const skillSentence = "The **coverage gate** after build runs the script with `SKIP_RUNNER=1` (Go only); `runner-test` and `ui-test` own the Bun suites and run `bun install --frozen-lockfile` before testing when their tree changed."
+	const skillSentence = "The project's column gates own the full coverage and language test suites, including any race detection, install or generated-code checks."
 
 	for _, rel := range []string{
 		"AGENTS.md",
@@ -1860,7 +1861,7 @@ func TestCoverageGateDocsMatchScripts(t *testing.T) {
 	}
 	assertContains(t, ".ai-harness/prompts/build.md", buildSentence)
 	assertContains(t, ".ai-harness/prompts/build.md", "the harness owns `facts.sha`", "do not write `facts.sha` yourself")
-	assertContains(t, ".pi/skills/go-coverage/SKILL.md", skillSentence)
+	assertContains(t, "internal/skills/skills/go-coverage/SKILL.md", skillSentence)
 }
 
 func TestReportMarkerDocs(t *testing.T) {
@@ -3292,15 +3293,15 @@ func TestAgentsGuideListsEntryPathsAndShippedSkills(t *testing.T) {
 	}
 	assertAbsent(t, rel, "TBD")
 
-	shipped, err := filepath.Glob(filepath.Join("..", "..", ".pi", "skills", "*", "SKILL.md"))
+	want := append([]string(nil), skills.Names()...)
+	repoOnly, err := filepath.Glob(filepath.Join("..", "..", ".pi", "skills", "*", "SKILL.md"))
 	if err != nil {
-		t.Fatalf("glob shipped skills: %v", err)
+		t.Fatalf("glob repo-only skills: %v", err)
 	}
-	if len(shipped) == 0 {
-		t.Fatal("no shipped .pi/skills/*/SKILL.md found")
+	if len(repoOnly) != 4 {
+		t.Fatalf("found %d .pi/skills/*/SKILL.md, want 4", len(repoOnly))
 	}
-	var want []string
-	for _, path := range shipped {
+	for _, path := range repoOnly {
 		want = append(want, filepath.Base(filepath.Dir(path)))
 	}
 	sort.Strings(want)
@@ -3323,7 +3324,7 @@ func TestAgentsGuideListsEntryPathsAndShippedSkills(t *testing.T) {
 	}
 	sort.Strings(got)
 	if !reflect.DeepEqual(got, want) {
-		t.Errorf("docs/agents.md shipped skills = %v, want exactly .pi/skills %v", got, want)
+		t.Errorf("docs/agents.md shipped skills = %v, want shipped and repo-only %v", got, want)
 	}
 }
 

@@ -89,19 +89,22 @@ keep the matching docsguard pins in step with the text.
 
 ## Shipped skills
 
-The shipped skills are exactly the directories under `.pi/skills`. Session agents discover
-`harness-session` and every other workspace skill; board agents receive every directory except
-`harness-session` through the explicit `--skill .pi/skills/<name>` allowlist. Humans and session
-agents read the matching `SKILL.md`.
+The harness ships six harness-generic skills embedded under `internal/skills`; the server
+reconciles them into `$SYSTEM_HOME/skills` on start. This repository keeps four repo-only skills
+in `.pi/skills`: `harness-gates`, `harness-planning`, `harness-session` and `ideation`. Session
+agents discover `harness-session` and every other workspace skill; board agents receive every
+directory except `harness-session` through the explicit `--skill .pi/skills/<name>` allowlist.
+Humans and session agents read the matching `SKILL.md`.
 
-| Skill | Purpose | Loaded for |
-|---|---|---|
-| `conventional-commits` | Format git commits as Conventional Commits 1.0.0 with a `Card: <guid>` footer | Board runs and session agents; use when creating commits on a card branch |
-| `deep-modules` | Design deep modules behind a small interface at a clean seam, tested through that interface | Board runs and session agents; use when planning or building a change that adds or moves a seam |
-| `go-coverage` | Enforce 100% Go statement coverage and explain the focused test rules | Board runs and session agents; use for any Go or runner change |
-| `harness-gates` | Explain columns, gates, facts, keep-publish and how not to duplicate a gate | Board runs and session agents; use when planning or building |
-| `harness-planning` | Fill a story card to Cursor-plan quality in the plan column | Board runs and session agents; use in the plan column, not to implement |
-| `harness-session` | Operator guide for the interactive session agent: board commands, card writing, maintenance and workspace etiquette | Session agents only; denied to board runs |
-| `ideation` | Move an idea card through the ideation board and emit children onto the build board | Board runs and session agents; session and human reference for ideas |
-| `incremental-commits` | Walk a mermaid Task graph as small green commits, one node per commit | Board runs and session agents; use when building a released card |
-| `spec-spine` | Keep conceptual, architecture, technical design and the API package consistent with code | Board runs and session agents; use when behaviour, restart, land, evidence or wire fields change |
+| Skill | Location | Purpose | Loaded for |
+|---|---|---|---|
+| `conventional-commits` | shipped (`internal/skills`) | Format git commits as Conventional Commits 1.0.0 with a `Card: <guid>` footer | Deployed to `$SYSTEM_HOME/skills`; use when creating commits on a card branch |
+| `deep-modules` | shipped (`internal/skills`) | Design deep modules behind a small interface at a clean seam, tested through that interface | Deployed to `$SYSTEM_HOME/skills`; use when planning or building a change that adds or moves a seam |
+| `go-coverage` | shipped (`internal/skills`) | Enforce 100% Go statement coverage and explain the focused test rules | Deployed to `$SYSTEM_HOME/skills`; use for any Go or runner change |
+| `harness` | shipped (`internal/skills`) | Work inside a harness-managed project: definitions, environment, roles, read-only inspection and deployed skills | Deployed to `$SYSTEM_HOME/skills`; use when starting a card or session |
+| `harness-gates` | repo-only (`.pi/skills`) | Explain columns, gates, facts, keep-publish and how not to duplicate a gate | Board runs and session agents; use when planning or building |
+| `harness-planning` | repo-only (`.pi/skills`) | Fill a story card to Cursor-plan quality in the plan column | Board runs and session agents; use in the plan column, not to implement |
+| `harness-session` | repo-only (`.pi/skills`) | Operator guide for the interactive session agent: board commands, card writing, maintenance and workspace etiquette | Session agents only; denied to board runs |
+| `ideation` | repo-only (`.pi/skills`) | Move an idea card through the ideation board and emit children onto the build board | Board runs and session agents; session and human reference for ideas |
+| `incremental-commits` | shipped (`internal/skills`) | Walk a mermaid Task graph as small green commits, one node per commit | Deployed to `$SYSTEM_HOME/skills`; use when building a released card |
+| `spec-spine` | shipped (`internal/skills`) | Keep conceptual, architecture, technical design and the API package consistent with code | Deployed to `$SYSTEM_HOME/skills`; use when behaviour, restart, land, evidence or wire fields change |
