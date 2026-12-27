@@ -128,6 +128,7 @@ func newFixture(t *testing.T) fixture {
 		".ai-harness/gates/questions-answered.sh",
 		".ai-harness/gates/children-ready.sh",
 		".ai-harness/gates/emit-children.sh",
+		".ai-harness/gates/create-branch.sh",
 		"scripts/check-coverage.sh",
 	} {
 		src, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(rel)))
@@ -492,6 +493,95 @@ func TestPrTitleGateRejectsMissingLongOrNonConventional(t *testing.T) {
 				t.Errorf("stderr leaked the card value or body:\n%s", stderr)
 			}
 		})
+	}
+}
+
+func TestCreateBranchReportsMissingTitle(t *testing.T) {
+	const id = "12345678-0000-0000-0000-000000000000"
+	cases := []struct {
+		name string
+		card string
+	}{
+		{"missing title line", "---\nid: " + id + "\nboard: build\n---\n"},
+		{"empty double-quoted title", "---\nid: " + id + "\ntitle: \"\"\n---\n"},
+		{"empty single-quoted title", "---\nid: " + id + "\ntitle: ''\n---\n"},
+		{"blank unquoted title", "---\nid: " + id + "\ntitle:\nboard: build\n---\n"},
+		{"null title", "---\nid: " + id + "\ntitle: null\n---\n"},
+		{"missing id line", "---\ntitle: Fix the thing\n---\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			card := filepath.Join(f.root, "card.md")
+			out := filepath.Join(f.root, "output.json")
+			write(t, card, tc.card, 0o644)
+			stdout, stderr, exit := f.run(t, ".ai-harness/gates/create-branch.sh",
+				"HARNESS_CARD="+card, "HARNESS_OUTPUT="+out)
+			if exit != 1 {
+				t.Fatalf("exit = %d, want 1; stdout:\n%s\nstderr:\n%s", exit, stdout, stderr)
+			}
+			if stdout != "" {
+				t.Errorf("failure printed stdout: %q", stdout)
+			}
+			if strings.TrimSpace(stderr) != "card frontmatter needs id and title" {
+				t.Errorf("stderr = %q, want %q", strings.TrimSpace(stderr), "card frontmatter needs id and title")
+			}
+			if lines := strings.Split(strings.TrimSpace(stderr), "\n"); len(lines) != 1 {
+				t.Errorf("stderr should be one line, got %d:\n%s", len(lines), stderr)
+			}
+			if strings.Contains(stderr, "unbound variable") {
+				t.Errorf("stderr carried an unbound variable error:\n%s", stderr)
+			}
+			if got := f.calls(t, "git"); len(got) != 0 {
+				t.Errorf("git calls = %v, want none", got)
+			}
+			if _, err := os.Stat(out); !os.IsNotExist(err) {
+				t.Errorf("HARNESS_OUTPUT exists after failure (err = %v)", err)
+			}
+		})
+	}
+}
+
+func TestCreateBranchNamesTheBranchFromTitle(t *testing.T) {
+	f := newFixture(t)
+	card := filepath.Join(f.root, "card.md")
+	out := filepath.Join(f.root, "output.json")
+	write(t, card, "---\nid: 12345678-0000-0000-0000-000000000000\ntitle: Fix the thing!\n---\n", 0o644)
+	stdout, stderr, exit := f.run(t, ".ai-harness/gates/create-branch.sh",
+		"HARNESS_CARD="+card, "HARNESS_OUTPUT="+out)
+	if exit != 0 {
+		t.Fatalf("exit = %d, want 0; stdout:\n%s\nstderr:\n%s", exit, stdout, stderr)
+	}
+	if stdout != "created card/fix-the-thing-12345678\n" {
+		t.Errorf("stdout = %q, want created card/fix-the-thing-12345678", stdout)
+	}
+	if stderr != "" {
+		t.Errorf("stderr = %q, want empty", stderr)
+	}
+	wantGit := []string{
+		"repo: fetch -q origin main",
+		"repo: checkout -B card/fix-the-thing-12345678 origin/main",
+		"repo: push -u origin HEAD:refs/heads/card/fix-the-thing-12345678",
+	}
+	if got := f.calls(t, "git"); !equal(got, wantGit) {
+		t.Errorf("git calls = %v, want %v", got, wantGit)
+	}
+	raw, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatalf("read output: %v", err)
+	}
+	var got struct {
+		Summary string            `json:"summary"`
+		Facts   map[string]string `json:"facts"`
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("decode output %q: %v", raw, err)
+	}
+	if got.Summary != "created card/fix-the-thing-12345678" {
+		t.Errorf("summary = %q", got.Summary)
+	}
+	if len(got.Facts) != 1 || got.Facts["branch"] != "card/fix-the-thing-12345678" {
+		t.Errorf("facts = %v, want branch card/fix-the-thing-12345678", got.Facts)
 	}
 }
 
