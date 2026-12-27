@@ -215,15 +215,19 @@ type ApplyResult = SetupApplyResult
 
 // Session is an immutable snapshot of one onboarding session.
 type Session struct {
-	ID         string    `json:"id"`
-	Project    string    `json:"project"`
-	URL        string    `json:"url"`
-	State      string    `json:"state"`
-	Error      string    `json:"error,omitempty"`
-	Proposal   *Proposal `json:"proposal,omitempty"`
-	Branch     string    `json:"branch,omitempty"`
-	Commit     string    `json:"commit,omitempty"`
-	CompareURL string    `json:"compare_url,omitempty"`
+	ID             string          `json:"id"`
+	Project        string          `json:"project"`
+	URL            string          `json:"url"`
+	State          string          `json:"state"`
+	Error          string          `json:"error,omitempty"`
+	Proposal       *Proposal       `json:"proposal,omitempty"`
+	Branch         string          `json:"branch,omitempty"`
+	Commit         string          `json:"commit,omitempty"`
+	CompareURL     string          `json:"compare_url,omitempty"`
+	StartedAt      time.Time       `json:"started_at"`
+	LastActivityAt time.Time       `json:"last_activity_at"`
+	Phase          string          `json:"phase,omitempty"`
+	Activity       []ActivityEntry `json:"activity"`
 }
 
 type active struct {
@@ -240,6 +244,8 @@ type active struct {
 	branch        string
 	commit        string
 	compareURL    string
+	phase         string
+	activity      *activityCollector
 	cancel        context.CancelFunc
 	cancelling    bool
 	done          chan struct{}
@@ -434,15 +440,18 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (Session, error) 
 	runCtx, cancel := context.WithCancel(context.Background())
 	rec := &active{
 		id: id, owner: repo.Owner, repo: repo.Repo, project: repo.Name(), url: repo.URL(), prefs: prefs,
-		state: StateRunning, cancel: cancel, done: make(chan struct{}), setupDir: setupDir, logDir: logDir,
+		state: StateRunning, phase: PhasePreparing, activity: &activityCollector{},
+		cancel: cancel, done: make(chan struct{}), setupDir: setupDir, logDir: logDir,
 	}
+	rec.activity.start()
 	m.sessions[id] = rec
 	m.byProject[repo.Name()] = id
+	initial := snapshot(rec)
 	m.mu.Unlock()
 
 	m.cfg.Log.InfoContext(ctx, "onboarding started", "project", rec.project, "session", id, "model", model)
 	go m.run(runCtx, rec, repo, prefs, model, prompt)
-	return Session{ID: id, Project: rec.project, URL: rec.url, State: StateRunning}, nil
+	return initial, nil
 }
 
 func (m *Manager) run(ctx context.Context, rec *active, repo githubrepo.Repo, prefs Preferences, model, prompt string) {
@@ -483,17 +492,19 @@ func (m *Manager) run(ctx context.Context, rec *active, repo githubrepo.Repo, pr
 		return
 	}
 
+	m.phaseNote(rec, PhaseProposing, "Setup agent started")
 	absSkill, _ := filepath.Abs(skillDir)
 	res, ok := m.cfg.Transient.RunTransient(ctx, runner.TransientSpec{
-		Project: rec.project,
-		RunID:   rec.id,
-		Model:   model,
-		Prompt:  prompt,
-		Dir:     repoDir,
-		Skills:  []string{absSkill},
-		Events:  filepath.Join(rec.setupDir, "events.jsonl"),
-		Log:     logf,
-		Budget:  runBudget,
+		Project:  rec.project,
+		RunID:    rec.id,
+		Model:    model,
+		Prompt:   prompt,
+		Dir:      repoDir,
+		Skills:   []string{absSkill},
+		Events:   filepath.Join(rec.setupDir, "events.jsonl"),
+		Log:      logf,
+		Activity: rec.activity,
+		Budget:   runBudget,
 	})
 	_ = logf.Close()
 	if ctx.Err() != nil {
@@ -503,6 +514,7 @@ func (m *Manager) run(ctx context.Context, rec *active, repo githubrepo.Repo, pr
 		m.fail(ctx, rec, ReasonAgentFailed)
 		return
 	}
+	m.phaseNote(rec, PhaseValidating, "Validating setup proposal")
 
 	proposal, reason := m.validate(ctx, repoDir, prefs, existing)
 	if reason != "" {
@@ -521,6 +533,8 @@ func (m *Manager) run(ctx context.Context, rec *active, repo githubrepo.Repo, pr
 		rec.state = StateReady
 		rec.reason = ""
 		rec.proposal = proposal
+		rec.phase = ""
+		rec.activity.note("Setup proposal ready")
 		m.cfg.Log.InfoContext(ctx, "onboarding proposal ready", "project", rec.project, "session", rec.id,
 			"board", proposal.Board, "files", len(proposal.Files))
 	}
@@ -539,6 +553,16 @@ func reasonFor(err error) string {
 	return ReasonInternal
 }
 
+func (m *Manager) phaseNote(rec *active, phase, note string) {
+	if rec.activity == nil {
+		return
+	}
+	m.mu.Lock()
+	rec.phase = phase
+	rec.activity.note(note)
+	m.mu.Unlock()
+}
+
 func (m *Manager) prepareWorkspace(ctx context.Context, rec *active, repo githubrepo.Repo, repoDir, skillDir string) error {
 	if err := mkdirAllFS(skillDir, 0o755); err != nil {
 		return err
@@ -546,6 +570,7 @@ func (m *Manager) prepareWorkspace(ctx context.Context, rec *active, repo github
 	if err := writeFileFS(filepath.Join(skillDir, "SKILL.md"), []byte(Skill()), 0o644); err != nil {
 		return err
 	}
+	m.phaseNote(rec, PhasePreparing, "Cloning repository")
 	if _, err := m.cfg.Git.Clone(ctx, m.cfg.RemoteFor(repo), repoDir); err != nil {
 		return reasonError{ReasonCloneFailed}
 	}
@@ -613,6 +638,8 @@ func (m *Manager) fail(ctx context.Context, rec *active, reason string) {
 	rec.state = StateFailed
 	rec.reason = reason
 	rec.proposal = nil
+	rec.phase = ""
+	rec.activity.note("Setup failed")
 	m.cfg.Log.InfoContext(ctx, "onboarding failed", "project", rec.project, "session", rec.id, "reason", reason)
 	m.mu.Unlock()
 }
@@ -636,7 +663,9 @@ func (m *Manager) Get(id string) (Session, bool) {
 }
 
 func snapshot(rec *active) Session {
-	s := Session{ID: rec.id, Project: rec.project, URL: rec.url, State: rec.state, Error: rec.reason}
+	s := Session{ID: rec.id, Project: rec.project, URL: rec.url, State: rec.state, Error: rec.reason,
+		Phase: rec.phase}
+	s.StartedAt, s.LastActivityAt, s.Activity = rec.activity.snapshot()
 	if rec.state == StateApplied {
 		s.Branch, s.Commit, s.CompareURL = rec.branch, rec.commit, rec.compareURL
 	}

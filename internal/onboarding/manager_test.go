@@ -1208,3 +1208,121 @@ func TestStart_TransitionsRunningToReadyWithSortedProposal(t *testing.T) {
 	}
 	m.Shutdown()
 }
+
+func TestManager_SetupActivityPhasesAndFailureTail(t *testing.T) {
+	base := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	t.Run("success phases and independent snapshots", func(t *testing.T) {
+		clock := &seamClock{t: base}
+		withSeam(t, &activityNow, func() time.Time { return clock.Now() })
+		git := &fakeGit{hasMain: true}
+		var m *Manager
+		var started Session
+		var callbackPhase string
+		var callbackTexts []string
+		var callbackLast, afterLineLast time.Time
+		trans := &fakeTransient{fn: func(ctx context.Context, spec runner.TransientSpec) (execute.AgentResult, bool) {
+			if _, ok := spec.Activity.(*activityCollector); !ok {
+				t.Errorf("TransientSpec.Activity = %T, want *activityCollector", spec.Activity)
+				return execute.AgentResult{Outcome: execute.Stuck}, true
+			}
+			during, ok := m.Get(started.ID)
+			if !ok {
+				t.Error("session disappeared while proposing")
+				return execute.AgentResult{Outcome: execute.Stuck}, true
+			}
+			callbackPhase = during.Phase
+			callbackTexts = entryTexts(during.Activity)
+			callbackLast = during.LastActivityAt
+			clock.Advance(2 * time.Second)
+			if _, err := spec.Activity.Write([]byte("tool read: go.mod\n")); err != nil {
+				t.Errorf("write activity: %v", err)
+			}
+			after, ok := m.Get(started.ID)
+			if !ok {
+				t.Error("session disappeared after activity")
+				return execute.AgentResult{Outcome: execute.Stuck}, true
+			}
+			afterLineLast = after.LastActivityAt
+			if err := validProposalWritesErr(spec.Dir); err != nil {
+				t.Errorf("write proposal: %v", err)
+				return execute.AgentResult{Outcome: execute.Stuck}, true
+			}
+			return execute.AgentResult{Outcome: execute.OK}, true
+		}}
+		m, _, _ = newTestManager(t, git, &fakeProjects{}, trans, &fakeModels{}, nil)
+		var err error
+		started, err = m.Start(context.Background(), StartRequest{URL: "https://github.com/o/r"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if started.State != StateRunning || started.Phase != PhasePreparing {
+			t.Fatalf("started = %+v", started)
+		}
+		if !started.StartedAt.Equal(base) || !started.LastActivityAt.Equal(base) || started.StartedAt.Location() != time.UTC {
+			t.Fatalf("started timestamps = %v / %v, want %v UTC", started.StartedAt, started.LastActivityAt, base)
+		}
+		if len(started.Activity) != 1 || started.Activity[0].Text != "Starting setup" || !started.Activity[0].At.Equal(base) {
+			t.Fatalf("started activity = %+v", started.Activity)
+		}
+		ready := waitState(t, m, started.ID, StateReady)
+		if callbackPhase != PhaseProposing {
+			t.Fatalf("phase during transient = %q, want proposing", callbackPhase)
+		}
+		if strings.Join(callbackTexts, "|") != "Starting setup|Cloning repository|Setup agent started" {
+			t.Fatalf("activity during transient = %v", callbackTexts)
+		}
+		if !callbackLast.Equal(base) || !afterLineLast.Equal(base.Add(2*time.Second)) {
+			t.Fatalf("last activity before/after line = %v / %v", callbackLast, afterLineLast)
+		}
+		if ready.Phase != "" {
+			t.Fatalf("ready phase = %q, want empty", ready.Phase)
+		}
+		want := []string{"Starting setup", "Cloning repository", "Setup agent started", "tool read: go.mod", "Validating setup proposal", "Setup proposal ready"}
+		if got := entryTexts(ready.Activity); strings.Join(got, "|") != strings.Join(want, "|") {
+			t.Fatalf("ready activity = %v, want %v", got, want)
+		}
+		if !ready.StartedAt.Equal(base) || !ready.LastActivityAt.Equal(base.Add(2*time.Second)) {
+			t.Fatalf("ready timestamps = %v / %v", ready.StartedAt, ready.LastActivityAt)
+		}
+		if !ready.Activity[3].At.Equal(base.Add(2 * time.Second)) {
+			t.Fatalf("line timestamp = %v", ready.Activity[3].At)
+		}
+		ready.Activity[0].Text = "mutated"
+		fresh, ok := m.Get(started.ID)
+		if !ok || fresh.Activity[0].Text != "Starting setup" {
+			t.Fatalf("Get shared activity slice: %+v", fresh.Activity)
+		}
+		m.Shutdown()
+	})
+
+	t.Run("failure retains activity tail and clears phase", func(t *testing.T) {
+		clock := &seamClock{t: base}
+		withSeam(t, &activityNow, func() time.Time { return clock.Now() })
+		git := &fakeGit{hasMain: true}
+		trans := &fakeTransient{fn: func(ctx context.Context, spec runner.TransientSpec) (execute.AgentResult, bool) {
+			clock.Advance(3 * time.Second)
+			if _, err := spec.Activity.Write([]byte("tool bash: go test ./...\n")); err != nil {
+				t.Errorf("write activity: %v", err)
+				return execute.AgentResult{Outcome: execute.Stuck}, true
+			}
+			return execute.AgentResult{Outcome: execute.Stuck}, true
+		}}
+		m, _, _ := newTestManager(t, git, &fakeProjects{}, trans, &fakeModels{}, nil)
+		started, err := m.Start(context.Background(), StartRequest{URL: "https://github.com/o/r"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		failed := waitState(t, m, started.ID, StateFailed)
+		if failed.Phase != "" || failed.Error != ReasonAgentFailed {
+			t.Fatalf("failed = %+v", failed)
+		}
+		want := []string{"Starting setup", "Cloning repository", "Setup agent started", "tool bash: go test ./...", "Setup failed"}
+		if got := entryTexts(failed.Activity); strings.Join(got, "|") != strings.Join(want, "|") {
+			t.Fatalf("failed activity = %v, want %v", got, want)
+		}
+		if !failed.LastActivityAt.Equal(base.Add(3*time.Second)) || failed.StartedAt.Equal(failed.LastActivityAt) {
+			t.Fatalf("failed timestamps = %v / %v", failed.StartedAt, failed.LastActivityAt)
+		}
+		m.Shutdown()
+	})
+}
