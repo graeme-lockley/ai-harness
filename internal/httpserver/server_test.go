@@ -200,6 +200,187 @@ func TestAddProject_Errors(t *testing.T) {
 	}
 }
 
+type stubInspector struct {
+	out project.ProjectInspect
+	err error
+	got string
+}
+
+func (s *stubInspector) Inspect(_ context.Context, rawURL string) (project.ProjectInspect, error) {
+	s.got = rawURL
+	return s.out, s.err
+}
+
+func newInspectServer(insp httpserver.ProjectInspector, logs *bytes.Buffer) *httpserver.Server {
+	srv := newServer(runtime.New("", 1, "", ""), nil, logs)
+	srv.SetProjectInspector(insp)
+	return srv
+}
+
+func inspectRecord(t *testing.T, logs *bytes.Buffer, msg string) map[string]any {
+	t.Helper()
+	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("bad record %q: %v", line, err)
+		}
+		if rec["msg"] == msg {
+			return rec
+		}
+	}
+	t.Fatalf("no %q record in:\n%s", msg, logs.String())
+	return nil
+}
+
+func TestInspectProject(t *testing.T) {
+	cases := []struct {
+		name       string
+		out        project.ProjectInspect
+		wantReg    bool
+		wantMain   bool
+		wantHarn   string
+		wantErrors int
+		wantProj   bool
+		wantBoards []string
+	}{
+		{
+			name: "addable valid",
+			out: project.ProjectInspect{URL: "https://github.com/acme/tools", Name: "acme/tools", Main: true,
+				Harness: "valid", Errors: []string{}},
+			wantMain: true, wantHarn: "valid",
+		},
+		{
+			name: "registered invalid harness",
+			out: project.ProjectInspect{URL: "https://github.com/acme/tools", Name: "acme/tools", Registered: true,
+				Main: true, Harness: "invalid", Errors: []string{"harness.yaml: bad"},
+				Project: &project.Project{ID: "6e492a7c-bb12-46a1-bf88-c96427f02a33", Name: "acme/tools",
+					URL: "https://github.com/acme/tools", Position: 2, State: project.StateError, Boards: []string{"build"}}},
+			wantReg: true, wantMain: true, wantHarn: "invalid", wantErrors: 1, wantProj: true, wantBoards: []string{"build"},
+		},
+		{
+			name: "registered empty boards",
+			out: project.ProjectInspect{URL: "https://github.com/acme/tools", Name: "acme/tools", Registered: true,
+				Harness: "missing", Errors: []string{},
+				Project: &project.Project{ID: "6e492a7c-bb12-46a1-bf88-c96427f02a33", Name: "acme/tools",
+					URL: "https://github.com/acme/tools", State: project.StateServing}},
+			wantReg: true, wantHarn: "missing", wantProj: true, wantBoards: []string{},
+		},
+		{
+			name: "missing harness no main",
+			out: project.ProjectInspect{URL: "https://github.com/acme/tools", Name: "acme/tools",
+				Harness: "missing", Errors: nil},
+			wantHarn: "missing",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			insp := &stubInspector{out: tc.out}
+			var logs bytes.Buffer
+			srv := newInspectServer(insp, &logs)
+			rec := post(t, srv, "/projects/inspect", `{"url":"  https://github.com/acme/tools.git/  "}`)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
+			}
+			if insp.got != "https://github.com/acme/tools.git/" {
+				t.Errorf("inspected %q, want trimmed URL", insp.got)
+			}
+			var raw map[string]any
+			if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+				t.Fatal(err)
+			}
+			errs, ok := raw["errors"].([]any)
+			if !ok || len(errs) != tc.wantErrors {
+				t.Errorf("errors = %#v, want non-null %d items", raw["errors"], tc.wantErrors)
+			}
+			if _, present := raw["project"]; present != tc.wantProj {
+				t.Errorf("project present = %v, want %v: %s", present, tc.wantProj, rec.Body.String())
+			}
+			var got api.ProjectInspect
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.Url != tc.out.URL || got.Name != tc.out.Name || got.Registered != tc.wantReg ||
+				got.Main != tc.wantMain || string(got.Harness) != tc.wantHarn {
+				t.Errorf("response = %+v", got)
+			}
+			if tc.wantProj {
+				if got.Project == nil || got.Project.Id.String() != tc.out.Project.ID ||
+					!reflect.DeepEqual(got.Project.Boards, tc.wantBoards) {
+					t.Errorf("project = %+v, want boards %v", got.Project, tc.wantBoards)
+				}
+				if tc.out.Project.Position == 2 && (got.Project.Position != 2 || got.Project.State != api.ProjectStateError) {
+					t.Errorf("project position/state = %+v", got.Project)
+				}
+			}
+			if r := inspectRecord(t, &logs, "project inspected"); r["level"] != "INFO" || r["project"] != "acme/tools" ||
+				r["registered"] != tc.wantReg || r["main"] != tc.wantMain || r["harness"] != tc.wantHarn {
+				t.Errorf("inspect record = %v", r)
+			}
+			if strings.Contains(logs.String(), "acme/tools.git") {
+				t.Errorf("raw request URL logged:\n%s", logs.String())
+			}
+		})
+	}
+}
+
+func TestInspectProject_Errors(t *testing.T) {
+	const credentials = "https://bot:ghp_secret@github.com/acme/tools.git"
+	inspErr := func(err error) *stubInspector { return &stubInspector{err: err} }
+	cases := []struct {
+		name      string
+		insp      httpserver.ProjectInspector
+		body      string
+		status    int
+		code      string
+		message   string
+		warnField string
+	}{
+		{"bad json", &stubInspector{}, `{`, 400, "invalid_request", `body must be JSON {"url": "..."}`, ""},
+		{"unknown shape", &stubInspector{}, `[]`, 400, "invalid_request", `body must be JSON {"url": "..."}`, ""},
+		{"blank url", &stubInspector{}, `{"url":"   "}`, 400, "invalid_request", "url is required", ""},
+		{"store unavailable", nil, `{"url":"https://github.com/acme/tools"}`, 503, "store_unavailable", "the store is not open", ""},
+		{"invalid url", inspErr(fmt.Errorf("%w: bad %s", githubrepo.ErrInvalidURL, credentials)),
+			`{"url":"https://bot:ghp_secret@github.com/acme/tools"}`, 400, "invalid_url", "github.com/acme/tools", "url"},
+		{"git failed", inspErr(fmt.Errorf("%w: acme/tools: fatal: '%s'", project.ErrGit, credentials)),
+			`{"url":"https://github.com/acme/tools"}`, 502, "git_failed", "github.com/acme/tools.git", "project"},
+		{"internal", inspErr(errors.New("boom " + credentials)),
+			`{"url":"https://github.com/acme/tools"}`, 500, "internal", "github.com/acme/tools.git", "project"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			srv := newInspectServer(tc.insp, &logs)
+			rec := post(t, srv, "/projects/inspect", tc.body)
+			if rec.Code != tc.status {
+				t.Fatalf("status = %d, want %d, body %s", rec.Code, tc.status, rec.Body.String())
+			}
+			var e api.Error
+			if err := json.Unmarshal(rec.Body.Bytes(), &e); err != nil || e.Error.Code != tc.code ||
+				!strings.Contains(e.Error.Message, tc.message) {
+				t.Errorf("body = %s, want code %s message %q", rec.Body.String(), tc.code, tc.message)
+			}
+			if strings.Contains(rec.Body.String(), "ghp_secret") || strings.Contains(rec.Body.String(), "bot:") {
+				t.Errorf("credentials echoed: %s", rec.Body.String())
+			}
+			if strings.Contains(logs.String(), "ghp_secret") || strings.Contains(logs.String(), "bot:") {
+				t.Errorf("credentials logged:\n%s", logs.String())
+			}
+			if tc.warnField != "" {
+				r := inspectRecord(t, &logs, "project inspection failed")
+				if r["level"] != "WARN" || r[tc.warnField] == "" || r["err"] == nil {
+					t.Errorf("failure record = %v", r)
+				}
+				if tc.warnField == "project" && r["project"] != "acme/tools" {
+					t.Errorf("project field = %v", r["project"])
+				}
+				if tc.warnField == "url" && r["url"] != "https://github.com/acme/tools" {
+					t.Errorf("url field = %v", r["url"])
+				}
+			}
+		})
+	}
+}
+
 func TestRefreshProject(t *testing.T) {
 	reg := &stubRegistrar{}
 	var logs bytes.Buffer

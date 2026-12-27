@@ -582,6 +582,222 @@ func TestByName(t *testing.T) {
 	}
 }
 
+func TestRegistryInspect(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("addable valid", func(t *testing.T) {
+		f := newFixture(t)
+		f.remote(t, "acme/tools")
+		g := &stubGit{}
+		f.reg.git = g
+		before, err := os.ReadDir(f.reposDir)
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		out, err := f.reg.Inspect(ctx, "https://github.com/acme/tools.git/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		after, err := os.ReadDir(f.reposDir)
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(before, after) {
+			t.Errorf("reposDir changed: before %v after %v", before, after)
+		}
+		if out.URL != "https://github.com/acme/tools" || out.Name != "acme/tools" || out.Registered ||
+			!out.Main || out.Harness != "valid" || out.Errors == nil || len(out.Errors) != 0 || out.Project != nil {
+			t.Errorf("Inspect = %+v", out)
+		}
+		if g.remoteMainGot != f.remotes["acme/tools"] || g.cloneCalls != 1 {
+			t.Errorf("remote=%q clones=%d", g.remoteMainGot, g.cloneCalls)
+		}
+		if _, err := os.Stat(g.cloneDir); !os.IsNotExist(err) {
+			t.Errorf("temp clone %s not removed: %v", g.cloneDir, err)
+		}
+		if _, err := os.Stat(filepath.Join(f.reposDir, "acme", "tools")); !os.IsNotExist(err) {
+			t.Errorf("Inspect wrote definition clone: %v", err)
+		}
+		if ps, err := f.reg.List(ctx); err != nil || len(ps) != 0 {
+			t.Errorf("store changed: %v, %v", ps, err)
+		}
+	})
+
+	t.Run("missing harness", func(t *testing.T) {
+		f := newFixture(t)
+		f.remotes["acme/empty"] = testgit.Bare(t, "main", map[string]string{"README.md": "x"})
+		g := &stubGit{}
+		f.reg.git = g
+		out, err := f.reg.Inspect(ctx, "https://github.com/acme/empty")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !out.Main || out.Harness != "missing" || out.Errors == nil || len(out.Errors) != 0 {
+			t.Errorf("Inspect = %+v", out)
+		}
+		if g.cloneCalls != 1 {
+			t.Errorf("clones = %d", g.cloneCalls)
+		}
+		if _, err := os.Stat(g.cloneDir); !os.IsNotExist(err) {
+			t.Errorf("temp clone not removed: %v", err)
+		}
+	})
+
+	t.Run("invalid harness", func(t *testing.T) {
+		f := newFixture(t)
+		f.remotes["acme/bad"] = testgit.Bare(t, "main", map[string]string{
+			".ai-harness/harness.yaml": "integration: nope\nboards:\n  - { id: build, priority: 1 }\n",
+		})
+		g := &stubGit{}
+		f.reg.git = g
+		out, err := f.reg.Inspect(ctx, "https://github.com/acme/bad")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out.Harness != "invalid" || len(out.Errors) == 0 || !strings.Contains(out.Errors[0], "harness.yaml") {
+			t.Errorf("Inspect = %+v", out)
+		}
+		if _, err := os.Stat(g.cloneDir); !os.IsNotExist(err) {
+			t.Errorf("temp clone not removed: %v", err)
+		}
+	})
+
+	t.Run("no main never clones", func(t *testing.T) {
+		f := newFixture(t)
+		f.remotes["acme/trunk"] = testgit.Bare(t, "trunk", testgit.HarnessFiles)
+		no := false
+		g := &stubGit{main: &no}
+		f.reg.git = g
+		out, err := f.reg.Inspect(ctx, "https://github.com/acme/trunk")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out.Main || out.Harness != "missing" || out.Errors == nil || len(out.Errors) != 0 || out.Registered {
+			t.Errorf("Inspect = %+v", out)
+		}
+		if g.cloneCalls != 0 {
+			t.Errorf("cloned %d times with no main", g.cloneCalls)
+		}
+	})
+
+	t.Run("registered uses existing clone and reads cached state", func(t *testing.T) {
+		f := newFixture(t)
+		f.remote(t, "acme/tools")
+		p, _, err := f.reg.Register(ctx, "https://github.com/acme/tools")
+		if err != nil {
+			t.Fatal(err)
+		}
+		fixed := time.Date(2025, 3, 4, 5, 6, 7, 0, time.UTC)
+		f.reg.mirrors[p.ID] = MirrorStatus{At: fixed, Error: "mirror says"}
+		f.reg.errs[p.ID] = "pull failed"
+		g := &stubGit{}
+		f.reg.git = g
+		out, err := f.reg.Inspect(ctx, "https://github.com/acme/tools")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !out.Registered || !out.Main || out.Harness != "valid" || out.Project == nil {
+			t.Fatalf("Inspect = %+v", out)
+		}
+		got := out.Project
+		if got.ID != p.ID || got.Name != p.Name || !reflect.DeepEqual(got.Boards, []string{"build"}) ||
+			got.State != StateError || got.Error != "pull failed" || !got.Mirror.At.Equal(fixed) || got.Mirror.Error != "mirror says" {
+			t.Errorf("project = %+v", got)
+		}
+		if g.cloneCalls != 0 {
+			t.Errorf("Inspected with existing clone cloned %d times", g.cloneCalls)
+		}
+		if f.reg.mirrors[p.ID].Error != "mirror says" || f.reg.errs[p.ID] != "pull failed" {
+			t.Errorf("Inspect mutated registry state: mirror=%+v errs=%v", f.reg.mirrors[p.ID], f.reg.errs)
+		}
+	})
+
+	t.Run("registered no main reads existing clone", func(t *testing.T) {
+		f := newFixture(t)
+		f.remote(t, "acme/tools")
+		p, _, err := f.reg.Register(ctx, "https://github.com/acme/tools")
+		if err != nil {
+			t.Fatal(err)
+		}
+		no := false
+		g := &stubGit{main: &no}
+		f.reg.git = g
+		out, err := f.reg.Inspect(ctx, "https://github.com/acme/tools")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !out.Registered || out.Main || out.Harness != "valid" || out.Project == nil || out.Project.ID != p.ID {
+			t.Errorf("Inspect = %+v", out)
+		}
+		if g.cloneCalls != 0 {
+			t.Errorf("cloned %d times with existing clone", g.cloneCalls)
+		}
+	})
+}
+
+func TestRegistryInspect_Errors(t *testing.T) {
+	ctx := context.Background()
+
+	f := newFixture(t)
+	if _, err := f.reg.Inspect(ctx, "https://bot:ghp_secret@github.com/acme/tools.git"); !errors.Is(err, githubrepo.ErrInvalidURL) ||
+		strings.Contains(err.Error(), "ghp_secret") {
+		t.Errorf("invalid url err = %v", err)
+	}
+
+	f.remote(t, "acme/tools")
+	f.reg.git = &stubGit{remoteMainErr: errors.New("fatal: cannot reach https://bot:ghp_secret@github.com/acme/tools.git")}
+	if _, err := f.reg.Inspect(ctx, "https://github.com/acme/tools"); !errors.Is(err, ErrGit) ||
+		strings.Contains(err.Error(), "ghp_secret") || !strings.Contains(err.Error(), "github.com/acme/tools.git") {
+		t.Errorf("remote main err = %v", err)
+	}
+
+	g := &stubGit{cloneErr: errors.New("fatal: https://bot:ghp_secret@github.com/acme/tools.git")}
+	f.reg.git = g
+	if _, err := f.reg.Inspect(ctx, "https://github.com/acme/tools"); !errors.Is(err, ErrGit) ||
+		strings.Contains(err.Error(), "ghp_secret") || !strings.Contains(err.Error(), "github.com/acme/tools.git") {
+		t.Errorf("clone err = %v", err)
+	}
+	if g.cloneCalls != 1 {
+		t.Errorf("cloneCalls = %d", g.cloneCalls)
+	}
+	if _, err := os.Stat(g.cloneDir); !os.IsNotExist(err) {
+		t.Errorf("temp clone after clone failure not removed: %v", err)
+	}
+
+	origMkdir := mkdirTemp
+	mkdirTemp = func(string, string) (string, error) {
+		return "", errors.New("temp dir failed for https://bot:ghp_secret@github.com/acme/tools.git")
+	}
+	t.Cleanup(func() { mkdirTemp = origMkdir })
+	f.reg.git = &stubGit{}
+	if _, err := f.reg.Inspect(ctx, "https://github.com/acme/tools"); !errors.Is(err, ErrGit) ||
+		strings.Contains(err.Error(), "ghp_secret") || !strings.Contains(err.Error(), "github.com/acme/tools.git") {
+		t.Errorf("mkdir temp err = %v", err)
+	}
+	mkdirTemp = origMkdir
+
+	// Existing definition directory with an unreadable harness path (symlink loop).
+	loop := filepath.Join(f.reposDir, "acme", "loop")
+	testgit.Write(t, filepath.Join(loop, ".git", "HEAD"), "ref: refs/heads/main\n")
+	if err := os.MkdirAll(filepath.Join(loop, ".ai-harness"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("harness.yaml", filepath.Join(loop, ".ai-harness", "harness.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	f.remotes["acme/loop"] = testgit.Bare(t, "main", testgit.HarnessFiles)
+	f.reg.git = &stubGit{}
+	if _, err := f.reg.Inspect(ctx, "https://github.com/acme/loop"); !errors.Is(err, ErrGit) {
+		t.Errorf("stat err = %v, want ErrGit", err)
+	}
+
+	f2 := newFixture(t)
+	f2.st.Close()
+	if _, err := f2.reg.Inspect(ctx, "https://github.com/acme/tools"); err == nil || errors.Is(err, ErrGit) || errors.Is(err, githubrepo.ErrInvalidURL) {
+		t.Errorf("closed store err = %v", err)
+	}
+}
+
 func TestRegistry_Served(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
@@ -627,13 +843,25 @@ func TestList_Errors(t *testing.T) {
 	}
 }
 
-// stubGit clones with the real git and runs onPull during Pull, or fails with pullErr.
+// stubGit clones with the real git and runs onPull during Pull, or fails with pullErr. It can
+// also stub RemoteMain and Clone for Inspect tests.
 type stubGit struct {
-	pullErr error
-	onPull  func(dir string) (string, string, error)
+	pullErr       error
+	onPull        func(dir string) (string, string, error)
+	main          *bool
+	remoteMainErr error
+	remoteMainGot string
+	cloneErr      error
+	cloneDir      string
+	cloneCalls    int
 }
 
 func (g *stubGit) Clone(ctx context.Context, remote, dir string) (string, error) {
+	g.cloneCalls++
+	g.cloneDir = dir
+	if g.cloneErr != nil {
+		return "", g.cloneErr
+	}
 	return (gitclient.Exec{}).Clone(ctx, remote, dir)
 }
 
@@ -648,6 +876,13 @@ func (g *stubGit) Pull(ctx context.Context, dir string) (string, string, error) 
 }
 
 func (g *stubGit) RemoteMain(ctx context.Context, remote string) (bool, error) {
+	g.remoteMainGot = remote
+	if g.remoteMainErr != nil {
+		return false, g.remoteMainErr
+	}
+	if g.main != nil {
+		return *g.main, nil
+	}
 	return (gitclient.Exec{}).RemoteMain(ctx, remote)
 }
 

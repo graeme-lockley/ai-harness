@@ -27,6 +27,12 @@ type ProjectRegistrar interface {
 	Refresh(ctx context.Context, projectName string) (string, error)
 }
 
+// ProjectInspector runs a read-only preflight of a repository before it is registered. Nil
+// when the store is unavailable.
+type ProjectInspector interface {
+	Inspect(ctx context.Context, rawURL string) (project.ProjectInspect, error)
+}
+
 // BoardLister lists served boards per project. Nil when the store is unavailable.
 type BoardLister interface {
 	Boards(ctx context.Context) ([]project.ProjectBoards, error)
@@ -52,6 +58,7 @@ type CardService interface {
 type Server struct {
 	Snapshot     *runtime.Snapshot
 	projects     ProjectRegistrar
+	inspector    ProjectInspector
 	boards       BoardLister
 	cards        CardService
 	hub          *boardstream.Hub
@@ -72,11 +79,16 @@ type Server struct {
 // SetGuard makes Handler refuse requests the guard does not allow; the zero guard allows all.
 func (s *Server) SetGuard(g Guard) { s.guard = g }
 
+// SetProjectInspector sets the read-only project preflight service; nil means the store is
+// unavailable.
+func (s *Server) SetProjectInspector(p ProjectInspector) { s.inspector = p }
+
 // New builds a server. projects, boards and cards are nil when the store did not open.
 func New(snap *runtime.Snapshot, projects ProjectRegistrar, boards BoardLister, cards CardService, log *slog.Logger) *Server {
 	s := &Server{Snapshot: snap, projects: projects, boards: boards, cards: cards, mux: http.NewServeMux(), log: log, restartRequested: make(chan struct{})}
 	s.mux.HandleFunc("GET /health", s.handleHealth)
 	s.mux.HandleFunc("POST /projects", s.handleAddProject)
+	s.mux.HandleFunc("POST /projects/inspect", s.handleInspectProject)
 	s.mux.HandleFunc("POST /projects/refresh", s.handleRefreshProject)
 	s.mux.HandleFunc("GET /boards", s.handleBoards)
 	s.mux.HandleFunc("GET /report", s.handleReport)
@@ -184,9 +196,67 @@ func (s *Server) handleAddProject(w http.ResponseWriter, r *http.Request) {
 		if created {
 			status = http.StatusCreated
 		}
-		writeJSON(w, status, api.Project{
-			Id: api.ID(p.ID), Name: p.Name, Url: p.URL, Position: p.Position, State: api.ProjectState(p.State), Boards: p.Boards,
-		})
+		writeJSON(w, status, toAPIProject(p))
+	}
+}
+
+func (s *Server) handleInspectProject(w http.ResponseWriter, r *http.Request) {
+	var req api.ProjectInspectRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", "body must be JSON {\"url\": \"...\"}")
+		return
+	}
+	raw := strings.TrimSpace(req.Url)
+	if raw == "" {
+		writeError(w, http.StatusBadRequest, "invalid_request", "url is required")
+		return
+	}
+	if s.inspector == nil {
+		writeError(w, http.StatusServiceUnavailable, "store_unavailable", "the store is not open")
+		return
+	}
+	out, err := s.inspector.Inspect(r.Context(), raw)
+	if err != nil {
+		detail := githubrepo.RedactText(err.Error())
+		if repo, perr := githubrepo.Parse(raw); perr == nil {
+			s.log.WarnContext(r.Context(), "project inspection failed", "project", repo.Name(), "err", detail)
+		} else {
+			s.log.WarnContext(r.Context(), "project inspection failed", "url", githubrepo.Redact(raw), "err", detail)
+		}
+		switch {
+		case errors.Is(err, githubrepo.ErrInvalidURL):
+			writeError(w, http.StatusBadRequest, "invalid_url", detail)
+		case errors.Is(err, project.ErrGit):
+			writeError(w, http.StatusBadGateway, "git_failed", detail)
+		default:
+			writeError(w, http.StatusInternalServerError, "internal", detail)
+		}
+		return
+	}
+	s.log.InfoContext(r.Context(), "project inspected", "project", out.Name, "registered", out.Registered,
+		"main", out.Main, "harness", out.Harness)
+	res := api.ProjectInspect{
+		Url: out.URL, Name: out.Name, Registered: out.Registered, Main: out.Main,
+		Harness: api.ProjectInspectHarness(out.Harness), Errors: out.Errors,
+	}
+	if res.Errors == nil {
+		res.Errors = []string{}
+	}
+	if out.Project != nil {
+		p := toAPIProject(*out.Project)
+		res.Project = &p
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// toAPIProject maps a project row to the wire Project.
+func toAPIProject(p project.Project) api.Project {
+	boards := p.Boards
+	if boards == nil {
+		boards = []string{}
+	}
+	return api.Project{
+		Id: api.ID(p.ID), Name: p.Name, Url: p.URL, Position: p.Position, State: api.ProjectState(p.State), Boards: boards,
 	}
 }
 

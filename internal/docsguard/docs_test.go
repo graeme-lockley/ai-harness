@@ -458,6 +458,50 @@ func TestAPIReadmeMatchesSystemRestartContract(t *testing.T) {
 	)
 }
 
+func TestAPIAddProjectDocs(t *testing.T) {
+	assertContains(t, "docs/api/openapi.yaml",
+		"/projects/inspect:",
+		"operationId: inspectProject",
+		"ProjectInspectRequest:",
+		"ProjectInspect:",
+		"required: [url, name, registered, main, harness, errors]",
+		"enum: [valid, missing, invalid]",
+		"`invalid_request`",
+		"`invalid_url`",
+		"`git_failed`",
+		"`store_unavailable`",
+		"credentials removed",
+	)
+	readme := strings.Join(strings.Fields(read(t, "docs/api/README.md")), " ")
+	for _, needle := range []string{
+		"**`POST /projects/inspect`**",
+		"`registered`",
+		"`main`",
+		"`harness`",
+		"`valid`, `missing` or `invalid`",
+		"`errors`",
+		"`git ls-remote --heads`",
+		"without cloning when `main` is absent",
+		"temporary clone removed on every return",
+		"writes no store row, mirror or cache",
+		"never logs the raw URL",
+		"`invalid_request`",
+		"`invalid_url`",
+		"`git_failed`",
+		"`internal`",
+		"`store_unavailable`",
+	} {
+		if !strings.Contains(readme, needle) {
+			t.Errorf("docs/api/README.md: missing %q", needle)
+		}
+	}
+	assertContains(t, "docs/codebase-map.md",
+		"`POST /projects/inspect`",
+		"`ProjectInspector`",
+		"`Inspect`",
+	)
+}
+
 func TestProjectRefreshDocs(t *testing.T) {
 	assertContains(t, "docs/api/openapi.yaml",
 		"/projects/refresh:",

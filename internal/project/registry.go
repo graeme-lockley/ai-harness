@@ -52,6 +52,19 @@ type MirrorStatus struct {
 	Error string    // empty => the last pull succeeded
 }
 
+// ProjectInspect is the read-only preflight result for a GitHub repository: whether it is
+// registered, whether its remote has main, and whether its harness.yaml is valid, missing or
+// invalid. Project is populated only when Registered.
+type ProjectInspect struct {
+	URL        string
+	Name       string
+	Registered bool
+	Main       bool
+	Harness    string
+	Errors     []string
+	Project    *Project
+}
+
 // Project is a registered project as seen by clients.
 type Project struct {
 	ID       string
@@ -122,6 +135,82 @@ func New(st *store.Store, git gitclient.Git, reposDir string, remoteFor func(git
 		log:       log,
 		notify:    func(string) {},
 	}
+}
+
+// mkdirTemp and removeAll are host seams around the temporary clone Inspect reads config from.
+var (
+	mkdirTemp = os.MkdirTemp
+	removeAll = os.RemoveAll
+)
+
+// Inspect reports a repository's registration, main branch and harness config without writing
+// the store, a mirror or a cache. It reads an existing definition clone when one is present,
+// otherwise clones main into a temporary directory that is removed on every return.
+func (r *Registry) Inspect(ctx context.Context, rawURL string) (ProjectInspect, error) {
+	repo, err := githubrepo.Parse(rawURL)
+	if err != nil {
+		return ProjectInspect{}, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	p, found, err := r.find(ctx, repo.Name())
+	if err != nil {
+		return ProjectInspect{}, err
+	}
+	out := ProjectInspect{URL: repo.URL(), Name: repo.Name(), Registered: found, Errors: []string{}}
+	main, err := r.git.RemoteMain(ctx, r.remoteFor(repo))
+	if err != nil {
+		return ProjectInspect{}, fmt.Errorf("%w: %s: %s", ErrGit, repo.Name(), redactErr(err))
+	}
+	out.Main = main
+	dir := r.dir(repo)
+	_, cloneErr := os.Stat(filepath.Join(dir, ".git"))
+	haveClone := cloneErr == nil
+	if !haveClone && !main {
+		out.Harness = "missing"
+	} else {
+		if !haveClone {
+			tmp, err := mkdirTemp("", "harness-inspect-*")
+			if err != nil {
+				return ProjectInspect{}, fmt.Errorf("%w: %s: %s", ErrGit, repo.Name(), redactErr(err))
+			}
+			defer removeAll(tmp)
+			if _, err := r.git.Clone(ctx, r.remoteFor(repo), tmp); err != nil {
+				return ProjectInspect{}, fmt.Errorf("%w: %s: %s", ErrGit, repo.Name(), redactErr(err))
+			}
+			dir = tmp
+		}
+		harness, errs, err := readInspectHarness(dir)
+		if err != nil {
+			return ProjectInspect{}, fmt.Errorf("%w: %s: %s", ErrGit, repo.Name(), redactErr(err))
+		}
+		out.Harness, out.Errors = harness, errs
+	}
+	if found {
+		p.Boards = r.boardIDs(p.ID)
+		p.Mirror = r.mirrors[p.ID]
+		if msg, ok := r.errs[p.ID]; ok {
+			p.State = StateError
+			p.Error = msg
+		}
+		out.Project = &p
+	}
+	return out, nil
+}
+
+// readInspectHarness reports whether dir has a harness config and whether it loads.
+func readInspectHarness(dir string) (string, []string, error) {
+	path := filepath.Join(dir, ".ai-harness", "harness.yaml")
+	if _, err := os.Stat(path); err != nil {
+		if os.IsNotExist(err) {
+			return "missing", []string{}, nil
+		}
+		return "", nil, err
+	}
+	if _, _, err := board.LoadProject(dir); err != nil {
+		return "invalid", []string{err.Error()}, nil
+	}
+	return "valid", []string{}, nil
 }
 
 // Register registers one project from a GitHub URL. created reports whether it is new.

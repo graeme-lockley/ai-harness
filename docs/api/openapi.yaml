@@ -125,6 +125,65 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /projects/inspect:
+    post:
+      tags: [projects]
+      operationId: inspectProject
+      summary: Preflight a GitHub repository before registering it
+      description: |
+        Read-only preflight of a GitHub repository: validates the URL with the same strict
+        parser as `POST /projects`, checks whether it is already registered, probes whether
+        its remote has `main` with `git ls-remote --heads` (without cloning when `main` is
+        absent), and reports whether `.ai-harness/harness.yaml` is `valid`, `missing` or
+        `invalid`. It reads an existing definition clone or a temporary clone removed on every
+        return, and makes no store, mirror or cache writes. The response carries the canonical
+        URL and name, arrays are never null, and `project` is present only when registered.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProjectInspectRequest"
+      responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "200":
+          description: Preflight result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectInspect"
+        "400":
+          description: "`invalid_request` (malformed body or blank url) or `invalid_url` (not https://github.com/<owner>/<repo>)"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          description: "`internal`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "502":
+          description: "`git_failed` — remote probe or temporary clone failed, with URL credentials removed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          description: "`store_unavailable`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
   /projects/refresh:
     post:
       tags: [projects]
@@ -2582,6 +2641,44 @@ components:
         url:
           type: string
           description: https://github.com/<owner>/<repo>, with or without .git
+
+    ProjectInspectRequest:
+      type: object
+      required: [url]
+      properties:
+        url:
+          type: string
+          description: https://github.com/<owner>/<repo>, with or without .git or a trailing slash
+
+    ProjectInspect:
+      type: object
+      required: [url, name, registered, main, harness, errors]
+      properties:
+        url:
+          type: string
+          description: Canonical https://github.com/<owner>/<repo>
+        name:
+          type: string
+          description: GitHub owner/repo
+        registered:
+          type: boolean
+          description: Whether a project row already exists in the store
+        main:
+          type: boolean
+          description: Whether the remote has a refs/heads/main branch
+        harness:
+          type: string
+          enum: [valid, missing, invalid]
+          description: Whether .ai-harness/harness.yaml is valid, missing or invalid on main
+        errors:
+          type: array
+          items:
+            type: string
+          description: Config validation messages when invalid; empty otherwise
+        project:
+          $ref: "#/components/schemas/Project"
+          x-go-type-skip-optional-pointer: false
+          description: The registered project, present only when registered
 
     Project:
       type: object

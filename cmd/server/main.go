@@ -205,6 +205,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 	log.InfoContext(ctx, "runner probed", "found", err == nil && info.Mode().IsRegular(), "path", *runnerPath)
 
 	var registrar httpserver.ProjectRegistrar
+	var inspector httpserver.ProjectInspector
 	var boards httpserver.BoardLister
 	var cardSvc httpserver.CardService
 	var runLogs httpserver.RunLogs
@@ -231,6 +232,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 		}
 		snap.SetStore(layout.StoreDB(), nil, reg)
 		registrar = reg
+		inspector = reg
 		boards = reg
 		svc := cards.New(st, reg, log)
 		reportSvc = report.New(st, reg, reg, g, log)
@@ -295,6 +297,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 
 	srv := httpserver.New(snap, registrar, boards, cardSvc, log)
 	srv.SetGuard(httpserver.NewGuard(ln.Addr().String(), splitOrigins(*uiOrigin)))
+	srv.SetProjectInspector(inspector)
 	exe, _ := d.executable()
 	srv.SetSystemRestart(d.newRestart(systemrestart.Config{
 		Executable: exe,

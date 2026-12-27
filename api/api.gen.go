@@ -433,6 +433,27 @@ func (e ProjectState) Valid() bool {
 	}
 }
 
+// Defines values for ProjectInspectHarness.
+const (
+	ProjectInspectHarnessInvalid ProjectInspectHarness = "invalid"
+	ProjectInspectHarnessMissing ProjectInspectHarness = "missing"
+	ProjectInspectHarnessValid   ProjectInspectHarness = "valid"
+)
+
+// Valid indicates whether the value is a known member of the ProjectInspectHarness enum.
+func (e ProjectInspectHarness) Valid() bool {
+	switch e {
+	case ProjectInspectHarnessInvalid:
+		return true
+	case ProjectInspectHarnessMissing:
+		return true
+	case ProjectInspectHarnessValid:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ReportEventKind.
 const (
 	ReportEventKindAnswer     ReportEventKind = "answer"
@@ -1365,6 +1386,37 @@ type ProjectBoards struct {
 	Name string `json:"name"`
 }
 
+// ProjectInspect defines model for ProjectInspect.
+type ProjectInspect struct {
+	// Errors Config validation messages when invalid; empty otherwise
+	Errors []string `json:"errors"`
+
+	// Harness Whether .ai-harness/harness.yaml is valid, missing or invalid on main
+	Harness ProjectInspectHarness `json:"harness"`
+
+	// Main Whether the remote has a refs/heads/main branch
+	Main bool `json:"main"`
+
+	// Name GitHub owner/repo
+	Name    string   `json:"name"`
+	Project *Project `json:"project,omitempty"`
+
+	// Registered Whether a project row already exists in the store
+	Registered bool `json:"registered"`
+
+	// Url Canonical https://github.com/<owner>/<repo>
+	Url string `json:"url"`
+}
+
+// ProjectInspectHarness Whether .ai-harness/harness.yaml is valid, missing or invalid on main
+type ProjectInspectHarness string
+
+// ProjectInspectRequest defines model for ProjectInspectRequest.
+type ProjectInspectRequest struct {
+	// Url https://github.com/<owner>/<repo>, with or without .git or a trailing slash
+	Url string `json:"url"`
+}
+
 // ProjectSessionFile defines model for ProjectSessionFile.
 type ProjectSessionFile struct {
 	Path string `json:"path"`
@@ -1954,6 +2006,9 @@ type RestartCardJSONRequestBody = CardRestartRequest
 // AddProjectJSONRequestBody defines body for AddProject for application/json ContentType.
 type AddProjectJSONRequestBody = ProjectAddRequest
 
+// InspectProjectJSONRequestBody defines body for InspectProject for application/json ContentType.
+type InspectProjectJSONRequestBody = ProjectInspectRequest
+
 // PutSessionFileJSONRequestBody defines body for PutSessionFile for application/json ContentType.
 type PutSessionFileJSONRequestBody = SessionFileWriteRequest
 
@@ -2323,6 +2378,36 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /projects (the `AddProject` operationId).
 	AddProject(ctx context.Context, body AddProjectJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// InspectProjectWithBody Preflight a GitHub repository before registering it
+	//
+	// Read-only preflight of a GitHub repository: validates the URL with the same strict
+	// parser as `POST /projects`, checks whether it is already registered, probes whether
+	// its remote has `main` with `git ls-remote --heads` (without cloning when `main` is
+	// absent), and reports whether `.ai-harness/harness.yaml` is `valid`, `missing` or
+	// `invalid`. It reads an existing definition clone or a temporary clone removed on every
+	// return, and makes no store, mirror or cache writes. The response carries the canonical
+	// URL and name, arrays are never null, and `project` is present only when registered.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /projects/inspect (the `InspectProject` operationId).
+	InspectProjectWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// InspectProject Preflight a GitHub repository before registering it
+	//
+	// Read-only preflight of a GitHub repository: validates the URL with the same strict
+	// parser as `POST /projects`, checks whether it is already registered, probes whether
+	// its remote has `main` with `git ls-remote --heads` (without cloning when `main` is
+	// absent), and reports whether `.ai-harness/harness.yaml` is `valid`, `missing` or
+	// `invalid`. It reads an existing definition clone or a temporary clone removed on every
+	// return, and makes no store, mirror or cache writes. The response carries the canonical
+	// URL and name, arrays are never null, and `project` is present only when registered.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /projects/inspect (the `InspectProject` operationId).
+	InspectProject(ctx context.Context, body InspectProjectJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// RefreshProject Pull and reload a project's board definitions
 	//
@@ -3049,6 +3134,56 @@ func (c *Client) AddProjectWithBody(ctx context.Context, contentType string, bod
 // Corresponds with POST /projects (the `AddProject` operationId).
 func (c *Client) AddProject(ctx context.Context, body AddProjectJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewAddProjectRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// InspectProjectWithBody Preflight a GitHub repository before registering it
+//
+// Read-only preflight of a GitHub repository: validates the URL with the same strict
+// parser as `POST /projects`, checks whether it is already registered, probes whether
+// its remote has `main` with `git ls-remote --heads` (without cloning when `main` is
+// absent), and reports whether `.ai-harness/harness.yaml` is `valid`, `missing` or
+// `invalid`. It reads an existing definition clone or a temporary clone removed on every
+// return, and makes no store, mirror or cache writes. The response carries the canonical
+// URL and name, arrays are never null, and `project` is present only when registered.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /projects/inspect (the `InspectProject` operationId).
+func (c *Client) InspectProjectWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewInspectProjectRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// InspectProject Preflight a GitHub repository before registering it
+//
+// Read-only preflight of a GitHub repository: validates the URL with the same strict
+// parser as `POST /projects`, checks whether it is already registered, probes whether
+// its remote has `main` with `git ls-remote --heads` (without cloning when `main` is
+// absent), and reports whether `.ai-harness/harness.yaml` is `valid`, `missing` or
+// `invalid`. It reads an existing definition clone or a temporary clone removed on every
+// return, and makes no store, mirror or cache writes. The response carries the canonical
+// URL and name, arrays are never null, and `project` is present only when registered.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /projects/inspect (the `InspectProject` operationId).
+func (c *Client) InspectProject(ctx context.Context, body InspectProjectJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewInspectProjectRequest(c.Server, body)
 	if err != nil {
 		return nil, err
 	}
@@ -4145,6 +4280,46 @@ func NewAddProjectRequestWithBody(server string, contentType string, body io.Rea
 	}
 
 	operationPath := "/projects"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewInspectProjectRequest calls the generic InspectProject builder with application/json body
+func NewInspectProjectRequest(server string, body InspectProjectJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewInspectProjectRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewInspectProjectRequestWithBody constructs an http.Request for the InspectProject method, with any body, and a specified content type
+func NewInspectProjectRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/projects/inspect"
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -5362,6 +5537,36 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /projects (the `AddProject` operationId).
 	AddProjectWithResponse(ctx context.Context, body AddProjectJSONRequestBody, reqEditors ...RequestEditorFn) (*AddProjectResponse, error)
+
+	// InspectProjectWithBodyWithResponse Preflight a GitHub repository before registering it
+	//
+	// Read-only preflight of a GitHub repository: validates the URL with the same strict
+	// parser as `POST /projects`, checks whether it is already registered, probes whether
+	// its remote has `main` with `git ls-remote --heads` (without cloning when `main` is
+	// absent), and reports whether `.ai-harness/harness.yaml` is `valid`, `missing` or
+	// `invalid`. It reads an existing definition clone or a temporary clone removed on every
+	// return, and makes no store, mirror or cache writes. The response carries the canonical
+	// URL and name, arrays are never null, and `project` is present only when registered.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /projects/inspect (the `InspectProject` operationId).
+	InspectProjectWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*InspectProjectResponse, error)
+
+	// InspectProjectWithResponse Preflight a GitHub repository before registering it
+	//
+	// Read-only preflight of a GitHub repository: validates the URL with the same strict
+	// parser as `POST /projects`, checks whether it is already registered, probes whether
+	// its remote has `main` with `git ls-remote --heads` (without cloning when `main` is
+	// absent), and reports whether `.ai-harness/harness.yaml` is `valid`, `missing` or
+	// `invalid`. It reads an existing definition clone or a temporary clone removed on every
+	// return, and makes no store, mirror or cache writes. The response carries the canonical
+	// URL and name, arrays are never null, and `project` is present only when registered.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /projects/inspect (the `InspectProject` operationId).
+	InspectProjectWithResponse(ctx context.Context, body InspectProjectJSONRequestBody, reqEditors ...RequestEditorFn) (*InspectProjectResponse, error)
 
 	// RefreshProjectWithResponse Pull and reload a project's board definitions
 	//
@@ -6841,6 +7046,89 @@ func (r AddProjectResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r AddProjectResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type InspectProjectResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ProjectInspect
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *Error
+	// JSON502 the response for an HTTP 502 `application/json` response
+	JSON502 *Error
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r InspectProjectResponse) GetJSON200() *ProjectInspect {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r InspectProjectResponse) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r InspectProjectResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r InspectProjectResponse) GetJSON500() *Error {
+	return r.JSON500
+}
+
+// GetJSON502 returns the response for an HTTP 502 `application/json` response
+func (r InspectProjectResponse) GetJSON502() *Error {
+	return r.JSON502
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r InspectProjectResponse) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r InspectProjectResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r InspectProjectResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r InspectProjectResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r InspectProjectResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r InspectProjectResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -8459,6 +8747,48 @@ func (c *ClientWithResponses) AddProjectWithResponse(ctx context.Context, body A
 	return ParseAddProjectResponse(rsp)
 }
 
+// InspectProjectWithBodyWithResponse Preflight a GitHub repository before registering it
+//
+// Read-only preflight of a GitHub repository: validates the URL with the same strict
+// parser as `POST /projects`, checks whether it is already registered, probes whether
+// its remote has `main` with `git ls-remote --heads` (without cloning when `main` is
+// absent), and reports whether `.ai-harness/harness.yaml` is `valid`, `missing` or
+// `invalid`. It reads an existing definition clone or a temporary clone removed on every
+// return, and makes no store, mirror or cache writes. The response carries the canonical
+// URL and name, arrays are never null, and `project` is present only when registered.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /projects/inspect (the `InspectProject` operationId).
+func (c *ClientWithResponses) InspectProjectWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*InspectProjectResponse, error) {
+	rsp, err := c.InspectProjectWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseInspectProjectResponse(rsp)
+}
+
+// InspectProjectWithResponse Preflight a GitHub repository before registering it
+//
+// Read-only preflight of a GitHub repository: validates the URL with the same strict
+// parser as `POST /projects`, checks whether it is already registered, probes whether
+// its remote has `main` with `git ls-remote --heads` (without cloning when `main` is
+// absent), and reports whether `.ai-harness/harness.yaml` is `valid`, `missing` or
+// `invalid`. It reads an existing definition clone or a temporary clone removed on every
+// return, and makes no store, mirror or cache writes. The response carries the canonical
+// URL and name, arrays are never null, and `project` is present only when registered.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /projects/inspect (the `InspectProject` operationId).
+func (c *ClientWithResponses) InspectProjectWithResponse(ctx context.Context, body InspectProjectJSONRequestBody, reqEditors ...RequestEditorFn) (*InspectProjectResponse, error) {
+	rsp, err := c.InspectProject(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseInspectProjectResponse(rsp)
+}
+
 // RefreshProjectWithResponse Pull and reload a project's board definitions
 //
 // Pulls the project's definition clone with `git pull --ff-only origin main` and reloads
@@ -9792,6 +10122,74 @@ func ParseAddProjectResponse(rsp *http.Response) (*AddProjectResponse, error) {
 			return nil, err
 		}
 		response.JSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 502:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON502 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseInspectProjectResponse parses an HTTP response from a InspectProjectWithResponse call
+func ParseInspectProjectResponse(rsp *http.Response) (*InspectProjectResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &InspectProjectResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ProjectInspect
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 502:
 		var dest Error

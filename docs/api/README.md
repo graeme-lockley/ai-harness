@@ -57,7 +57,15 @@ Same-host only (Architecture). No cluster auth in this package.
 
 Shipped paths: **`GET /health`** (liveness and runtime detail — agent slots, Pi, logs,
 store, registered projects and live session list `sessions`; 503 when the store is unavailable), **`POST /projects`**
-(register a project from its GitHub URL), **`POST /projects/refresh?project=<owner/repo>`**
+(register a project from its GitHub URL), **`POST /projects/inspect`** (read-only preflight of a
+GitHub URL before registration: canonical `url`, `name`, `registered`, `main`, `harness`
+(`valid`, `missing` or `invalid`) and non-null `errors`, with `project` present only when
+registered; it probes `main` with `git ls-remote --heads` without cloning when `main` is
+absent, reads `.ai-harness/harness.yaml` from an existing definition clone or a temporary clone
+removed on every return, writes no store row, mirror or cache and never logs the raw URL;
+400 `invalid_request` for malformed JSON or a blank url, 400 `invalid_url`, 502 `git_failed`,
+500 `internal`, 503 `store_unavailable`, all error messages with URL credentials removed),
+**`POST /projects/refresh?project=<owner/repo>`**
 (pull and reload only that project's board definitions with `git pull --ff-only origin main`,
 returning 204 with no body on success; 400 `invalid_request` when `project` is missing or
 blank, 404 `unknown_project`, 502 `git_failed` with URL credentials removed from the message
