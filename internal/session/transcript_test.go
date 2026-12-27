@@ -70,7 +70,7 @@ func TestWatch_NeverUsedAndSlowSubscriber(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snap.Status.Project != "acme/tools" || snap.Status.Live || snap.Status.Model != "fast" ||
+	if snap.Status.Project != "acme/tools" || snap.Status.Board != testBoard || snap.Status.Live || snap.Status.Model != "fast" ||
 		len(snap.Entries) != 0 || snap.Truncated {
 		t.Errorf("never-used snapshot = %+v", snap)
 	}
@@ -97,7 +97,7 @@ func TestWatch_NeverUsedAndSlowSubscriber(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer un2()
-	stPtr := api.ProjectSessionStatus{Project: "acme/tools"}
+	stPtr := api.ProjectSessionStatus{Project: "acme/tools", Board: testBoard}
 	for i := 0; i < SubscriberQueue+1; i++ {
 		h.svc.publish(Key{Project: "acme/tools", Board: testBoard}, Update{Status: &stPtr})
 	}
@@ -152,7 +152,7 @@ func TestWatch_ExistingTranscriptReplayAndErrors(t *testing.T) {
 		if len(snap.Entries) != 2 || snap.Entries[0].Text != "one" || snap.Entries[1].Text != "two" || snap.Truncated {
 			t.Errorf("snapshot = %+v", snap)
 		}
-		if snap.Status.Model != "fast" || snap.Status.Live {
+		if snap.Status.Model != "fast" || snap.Status.Board != testBoard || snap.Status.Live {
 			t.Errorf("snapshot status = %+v", snap.Status)
 		}
 		snap2, _, unwatch2, err := h.svc.Watch(ctx, "acme/tools", testBoard)

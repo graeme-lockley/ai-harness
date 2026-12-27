@@ -483,7 +483,7 @@ func TestNewDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if status.Model != "" || status.Live {
+	if status.Model != "" || status.Project != "acme/tools" || status.Board != testBoard || status.Live {
 		t.Errorf("status = %+v, want idle with empty model", status)
 	}
 }
@@ -495,7 +495,7 @@ func TestStatus_NeverUsedAndLookupErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if status.Project != "acme/tools" || status.Model != "fast" || status.Live || status.Busy ||
+	if status.Project != "acme/tools" || status.Board != testBoard || status.Model != "fast" || status.Live || status.Busy ||
 		status.Branch != "" || status.Commit != "" || status.Files == nil || len(status.Files) != 0 ||
 		status.Context != nil || status.StartedAt != "" || status.LastActivity != "" {
 		t.Errorf("never-used status = %+v", status)
@@ -560,7 +560,7 @@ func TestStatus_LiveGitLifecycleUsageAndHealth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !status.Live || !status.Busy || status.Model != "fast" || status.Project != "acme/tools" ||
+	if !status.Live || !status.Busy || status.Model != "fast" || status.Project != "acme/tools" || status.Board != testBoard ||
 		status.Branch != "main" || status.Commit != "abc123" || status.Ahead != 1 || status.Behind != 2 ||
 		status.Dirty != 2 || len(status.Files) != 2 ||
 		status.Files[1].Path != "b.go" || status.Files[1].Xy != "R " || status.Files[1].RenamedFrom != "old.go" ||
@@ -682,7 +682,7 @@ func TestStatus_EntryWithNoWorkspace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.Live || st.Model != "fast" || st.Branch != "" || st.StartedAt != "" || st.LastActivity != "" || st.Files == nil {
+	if st.Live || st.Model != "fast" || st.Project != "acme/tools" || st.Board != testBoard || st.Branch != "" || st.StartedAt != "" || st.LastActivity != "" || st.Files == nil {
 		t.Errorf("idle status = %+v", st)
 	}
 	if h.workspaces.ensureCalls != 0 {

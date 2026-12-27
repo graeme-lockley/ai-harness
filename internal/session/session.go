@@ -282,9 +282,10 @@ func (e *entry) checkRemoved() error {
 	return nil
 }
 
-func neverUsedStatus(projectName, model string) api.ProjectSessionStatus {
+func neverUsedStatus(projectName, board, model string) api.ProjectSessionStatus {
 	return api.ProjectSessionStatus{
 		Project: projectName,
+		Board:   board,
 		Model:   model,
 		Files:   []api.ProjectSessionFile{},
 	}
@@ -298,7 +299,7 @@ func (s *Service) Status(ctx context.Context, projectName, board string) (api.Pr
 	}
 	e := s.existingEntry(Key{Project: projectName, Board: board})
 	if e == nil {
-		return neverUsedStatus(projectName, s.defaultModel), nil
+		return neverUsedStatus(projectName, board, s.defaultModel), nil
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -334,6 +335,7 @@ func (s *Service) freshStatusLocked(ctx context.Context, e *entry) api.ProjectSe
 func (s *Service) statusFromLocked(e *entry, st sessionws.Status) api.ProjectSessionStatus {
 	status := api.ProjectSessionStatus{
 		Project: e.project,
+		Board:   e.key.Board,
 		Model:   e.model,
 		Branch:  st.Branch,
 		Commit:  st.Commit,

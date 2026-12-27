@@ -85,7 +85,7 @@ func (s *Service) Watch(ctx context.Context, projectName, board string) (Snapsho
 	if e == nil {
 		sub := s.addSubLocked(key)
 		s.mu.Unlock()
-		snap := Snapshot{Status: neverUsedStatus(projectName, s.defaultModel)}
+		snap := Snapshot{Status: neverUsedStatus(projectName, board, s.defaultModel)}
 		return snap, sub.ch, s.unwatch(key, sub), nil
 	}
 	s.mu.Unlock()
