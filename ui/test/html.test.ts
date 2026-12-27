@@ -770,13 +770,29 @@ describe("actionsHTML", () => {
     expect(draft).not.toContain(`data-act="restart"`);
   });
 
-  test("closed cards get refresh only and no reorder glyphs", () => {
+  test("closed cards get refresh and progress only and no reorder glyphs", () => {
     const closed = actionsHTML(card({ position: { column: "closed" } }));
-    expect(closed.match(/<button /g)?.length).toBe(1);
+    expect(closed.match(/<button /g)?.length).toBe(2);
     expect(closed).toContain(`data-act="refresh"`);
     expect(closed).toContain("lucide-refresh-cw");
     expect(closed).not.toContain(`data-act="delete"`);
     expect(closed).not.toContain(`data-act="top"`);
+  });
+
+  test("actionsHTML includes the card progress info control with dialog attributes", () => {
+    for (const c of [
+      card({ position: { column: "draft" } }),
+      card({ awaiting: "review" }),
+      card({ failed: true }),
+      card({ position: { column: "build", sub_column: "doing" } }),
+      card({ position: { column: "closed" } }),
+    ]) {
+      const html = actionsHTML(c);
+      expect(html).toContain(
+        `<button class="cinfo" data-act="progress" aria-haspopup="dialog" aria-expanded="false" aria-label="Card progress" title="Card progress">`,
+      );
+      expect(html).toContain("lucide-info");
+    }
   });
 
   test("Pass and Fail leave the toolbar for the now strip", () => {

@@ -619,6 +619,37 @@ kbd { padding: 1px 6px; font: 12px ui-monospace, SFMono-Regular, Menlo, monospac
 .seat-detail-rework { padding: 0 var(--space-1); border-radius: var(--r-ctl); background: var(--ochre-soft); color: var(--ochre); font-size: 11px; }
 .seat-detail-note, .seat-detail-loading, .seat-detail-unavailable { color: var(--muted); }
 
+/* ---------- card progress popover ---------- */
+#card-progress {
+  position: fixed;
+  z-index: 20;
+  width: min(360px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: var(--space-3);
+  gap: var(--space-2);
+  background: var(--card);
+  border: 1px solid var(--hairline);
+  border-radius: var(--r-ctl);
+  box-shadow: var(--shadow-overlay);
+  color: var(--ink);
+  font-size: 12px;
+  pointer-events: auto;
+}
+#card-progress .card-progress-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: var(--muted) transparent;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
 /* ---------- column definition popover ---------- */
 #col-info {
   position: fixed;
@@ -717,6 +748,7 @@ kbd { padding: 1px 6px; font: 12px ui-monospace, SFMono-Regular, Menlo, monospac
 .ci-file-link:focus-visible { outline: 2px solid var(--pine); outline-offset: 2px; }
 .cinfo { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0; border: 0; background: transparent; color: var(--faint); cursor: pointer; }
 .cinfo:hover, .cinfo:focus { color: var(--ink); background: transparent; }
+.cinfo[aria-expanded="true"] { color: var(--ink); }
 
 /* Chart primitives: report charts sit on --card paper with no frame or shadow. */
 .chart { background: var(--card); margin: 0 0 48px; border: 0; box-shadow: none; }

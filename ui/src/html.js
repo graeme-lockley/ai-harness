@@ -259,6 +259,9 @@ export function actionsHTML(c) {
     html.push(btn("top", "chevrons-up", "Top"), btn("up", "arrow-up", "Up"), btn("down", "arrow-down", "Down"));
   }
   html.push(btn("refresh", "refresh-cw", "Refresh", "ghost"));
+  html.push(
+    `<button class="cinfo" data-act="progress" aria-haspopup="dialog" aria-expanded="false" aria-label="Card progress" title="Card progress">${icon("info")}</button>`,
+  );
   return html.join("");
 }
 

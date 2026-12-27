@@ -1268,3 +1268,49 @@ describe("restart overlay", () => {
     expect(indexHTML).toContain(`id="restart-reload"`);
   });
 });
+
+describe("card progress popover", () => {
+  test("card progress overlay is fixed, clickable and scrollable in linen-and-pine tokens", () => {
+    expect(decl("#card-progress", "position")).toBe("fixed");
+    expect(decl("#card-progress", "z-index")).toBe("20");
+    expect(decl("#card-progress", "width")).toBe("min(360px, calc(100vw - 32px))");
+    expect(decl("#card-progress", "max-height")).toBe("calc(100vh - 32px)");
+    expect(decl("#card-progress", "display")).toBe("flex");
+    expect(decl("#card-progress", "flex-direction")).toBe("column");
+    expect(decl("#card-progress", "overflow")).toBe("hidden");
+    expect(decl("#card-progress", "gap")).toBe("var(--space-2)");
+    expect(decl("#card-progress", "background")).toBe("var(--card)");
+    expect(decl("#card-progress", "border")).toBe("1px solid var(--hairline)");
+    expect(decl("#card-progress", "border-radius")).toBe("var(--r-ctl)");
+    expect(decl("#card-progress", "box-shadow")).toBe("var(--shadow-overlay)");
+    expect(decl("#card-progress", "color")).toBe("var(--ink)");
+    expect(decl("#card-progress", "font-size")).toBe("12px");
+    expect(decl("#card-progress", "padding")).toBe("var(--space-3)");
+    expect(decl("#card-progress", "pointer-events")).toBe("auto");
+    expect(decl("#card-progress", "animation")).toBeUndefined();
+    expect(decl("#card-progress", "transition")).toBeUndefined();
+    expect(decl("#card-progress .card-progress-body", "flex")).toBe("1 1 auto");
+    expect(decl("#card-progress .card-progress-body", "min-height")).toBe("0");
+    expect(decl("#card-progress .card-progress-body", "overflow-y")).toBe("auto");
+    expect(decl("#card-progress .card-progress-body", "scrollbar-gutter")).toBe("stable");
+    expect(decl("#card-progress .card-progress-body", "scrollbar-width")).toBe("thin");
+    expect(decl("#card-progress .card-progress-body", "scrollbar-color")).toBe("var(--muted) transparent");
+    expect(decl("#card-progress .card-progress-body", "display")).toBe("flex");
+    expect(decl("#card-progress .card-progress-body", "flex-direction")).toBe("column");
+    expect(decl("#card-progress .card-progress-body", "gap")).toBe("var(--space-2)");
+    expect(css).not.toContain("#card-progress a");
+  });
+
+  test("info buttons show an open state and the card progress dialog sits after the seat detail", () => {
+    expect(decl(`.cinfo[aria-expanded="true"]`, "color")).toBe("var(--ink)");
+    expect(indexHTML).toContain(
+      `<div id="card-progress" class="card-progress" role="dialog" aria-label="Card progress" hidden></div>`,
+    );
+    expect(indexHTML.indexOf('id="card-progress"')).toBeGreaterThan(indexHTML.indexOf('id="seat-detail"'));
+    expect(indexHTML.indexOf('id="card-progress"')).toBeLessThan(indexHTML.indexOf('id="restart-overlay"'));
+    expect(indexHTML.indexOf('id="card-progress"')).toBeGreaterThan(
+      indexHTML.indexOf("</div>", indexHTML.indexOf('id="board-shell"')),
+    );
+    expect(indexHTML.indexOf('id="card-progress"')).toBeGreaterThan(indexHTML.indexOf("</aside>"));
+  });
+});
