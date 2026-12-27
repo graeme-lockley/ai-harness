@@ -199,7 +199,11 @@ func TestNew_RefusesMissingTitle(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
-			_, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: tc.content})
+			seqBefore, err := f.svc.Seq(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: tc.content})
 			if !errors.Is(err, ErrMissingTitle) || !strings.Contains(err.Error(), "title is required") {
 				t.Fatalf("New = %v, want ErrMissingTitle", err)
 			}
@@ -208,6 +212,9 @@ func TestNew_RefusesMissingTitle(t *testing.T) {
 			}
 			if n := f.count(t, `SELECT COUNT(*) FROM card_events`); n != 0 {
 				t.Errorf("events after refusal = %d", n)
+			}
+			if seqAfter, err := f.svc.Seq(ctx); err != nil || seqAfter != seqBefore {
+				t.Errorf("seq after refusal = %d, %v; want %d", seqAfter, err, seqBefore)
 			}
 			if f.logs.Len() != 0 {
 				t.Errorf("refusal logged: %s", f.logs.String())
@@ -595,6 +602,47 @@ func TestEdit_RefusesMissingTitle(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("legacy titleless card is repaired only by adding a title", func(t *testing.T) {
+		f := newFixture(t)
+		f.exec(t, `INSERT INTO cards (id, project_id, board, template, title, priority, created_by, created_at,
+			fields, facts, body, column_id, rank, revision)
+			VALUES (?, ?, 'build', 'story', '', 'normal', 'human', 't', '{}', '{}', ?, 'draft', 0, 1)`,
+			seedID, projectID, "legacy body\n")
+		seqBefore, err := f.svc.Seq(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		eventsBefore := f.events(t, seedID)
+		_, err = f.svc.Edit(ctx, seedID, EditRequest{Content: "---\nestimate: m\n---\nstill titleless\n"})
+		if !errors.Is(err, ErrMissingTitle) || !strings.Contains(err.Error(), "title is required") {
+			t.Fatalf("Edit without title = %v, want ErrMissingTitle", err)
+		}
+		got, err := f.svc.Get(ctx, seedID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Title != "" || got.Body != "legacy body\n" || got.Revision != 1 || len(got.Fields) != 0 {
+			t.Errorf("legacy card changed after refusal: %+v", got)
+		}
+		if events := f.events(t, seedID); !reflect.DeepEqual(events, eventsBefore) {
+			t.Errorf("events changed: %v -> %v", eventsBefore, events)
+		}
+		if seqAfter, err := f.svc.Seq(ctx); err != nil || seqAfter != seqBefore {
+			t.Errorf("seq after refusal = %d, %v; want %d", seqAfter, err, seqBefore)
+		}
+
+		repaired, err := f.svc.Edit(ctx, seedID, EditRequest{Content: "---\ntitle: Repaired\n---\nrepaired body\n"})
+		if err != nil {
+			t.Fatalf("Edit adding title = %v", err)
+		}
+		if repaired.Title != "Repaired" || repaired.Body != "repaired body\n" || repaired.Revision != 2 {
+			t.Errorf("repaired card = %+v", repaired)
+		}
+		if events := f.events(t, seedID); !reflect.DeepEqual(events, []string{`content@1 {"revision":2}`}) {
+			t.Errorf("events after repair = %v", events)
+		}
+	})
 }
 
 func TestEdit_Errors(t *testing.T) {

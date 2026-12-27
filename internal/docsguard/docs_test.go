@@ -2889,6 +2889,7 @@ func TestDesignDocsRefuseMissingTitle(t *testing.T) {
 	assertContains(t, "docs/conceptual-design.md",
 		"Two things are refused. The first is frontmatter that is not valid YAML, apart from one recovery.",
 		"The second is a missing `title`: a card must have a non-empty `title` after trimming whitespace,",
+		"a titleless card already in the store is repaired only by an edit that adds a non-empty `title:`",
 		"`missing_title`, 422",
 		"never a default body for a new card.",
 		"Only addressing errors, an existing id, a missing `title`, and frontmatter that is not valid YAML",

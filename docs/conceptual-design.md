@@ -933,8 +933,8 @@ the card is unchanged. That is a syntax error, not a judgement about content.
 The second is a missing `title`: a card must have a non-empty `title` after trimming whitespace,
 so `card new` with no `title:` line (or an empty, whitespace-only or null one) and `card edit`
 that clears the title are refused (`missing_title`, 422) and leave the card unchanged. An edit
-that omits `title` keeps the stored title. That is a required header, not a judgement about
-content.
+that omits `title` keeps the stored title; a titleless card already in the store is repaired only by an edit that adds a non-empty `title:`.
+That is a required header, not a judgement about content.
 
 Fields and facts are kept apart on purpose. A field is a claim — an estimate, a design link, a
 risk — and whoever works the card may change it. A fact is evidence — the branch, the PR, the
