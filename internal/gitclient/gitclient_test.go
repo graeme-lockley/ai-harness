@@ -1652,3 +1652,69 @@ func TestParsePathCommits(t *testing.T) {
 		}
 	})
 }
+
+func TestRemoteMain(t *testing.T) {
+	ctx := context.Background()
+	present := testgit.Bare(t, "main", testgit.HarnessFiles)
+	absent := testgit.Bare(t, "trunk", testgit.HarnessFiles)
+	empty := filepath.Join(t.TempDir(), "empty.git")
+	testgit.Run(t, filepath.Dir(empty), "init", "--bare", empty)
+
+	if ok, err := (Exec{}).RemoteMain(ctx, present); err != nil || !ok {
+		t.Errorf("present main = %v, %v; want true, nil", ok, err)
+	}
+	if ok, err := (Exec{}).RemoteMain(ctx, absent); err != nil || ok {
+		t.Errorf("absent main = %v, %v; want false, nil", ok, err)
+	}
+	if ok, err := (Exec{}).RemoteMain(ctx, empty); err != nil || ok {
+		t.Errorf("empty repo = %v, %v; want false, nil", ok, err)
+	}
+}
+
+func TestRemoteMain_Argv(t *testing.T) {
+	var got []string
+	orig := runGit
+	t.Cleanup(func() { runGit = orig })
+	runGit = func(ctx context.Context, log *slog.Logger, dir string, args ...string) (string, error) {
+		got = append([]string{}, args...)
+		if dir != "" {
+			t.Errorf("dir = %q, want empty", dir)
+		}
+		return "abc123\trefs/heads/main\n", nil
+	}
+	ok, err := (Exec{}).RemoteMain(context.Background(), "https://github.com/acme/tools")
+	if err != nil || !ok {
+		t.Fatalf("RemoteMain = %v, %v", ok, err)
+	}
+	want := []string{"ls-remote", "--heads", "--", "https://github.com/acme/tools", "refs/heads/main"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("args = %v, want %v", got, want)
+	}
+}
+
+func TestRemoteMain_MalformedAndError(t *testing.T) {
+	ctx := context.Background()
+	stubGit(t, func(args []string) (bool, string, error) {
+		if args[0] == "ls-remote" {
+			return true, "junk\nabc123\trefs/heads/other\n", nil
+		}
+		return false, "", nil
+	})
+	if ok, err := (Exec{}).RemoteMain(ctx, "unused"); err != nil || ok {
+		t.Errorf("malformed output = %v, %v; want false, nil", ok, err)
+	}
+
+	stubGit(t, func(args []string) (bool, string, error) {
+		if args[0] == "ls-remote" {
+			return true, "", errors.New("git ls-remote: exit status 128: fatal: unable to access 'https://bot:ghp_secret@github.com/acme/a.git/': Could not resolve host")
+		}
+		return false, "", nil
+	})
+	ok, err := (Exec{}).RemoteMain(ctx, "https://bot:ghp_secret@github.com/acme/a")
+	if ok || err == nil {
+		t.Fatalf("error = %v, %v; want false, error", ok, err)
+	}
+	if strings.Contains(err.Error(), "ghp_secret") || !strings.Contains(err.Error(), "github.com/acme/a.git/") {
+		t.Errorf("error not redacted: %v", err)
+	}
+}

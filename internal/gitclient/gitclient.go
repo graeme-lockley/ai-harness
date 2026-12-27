@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/graeme-lockley/ai-harness/internal/githubrepo"
 )
 
 // Git is the subset of git the project registry and report service use.
@@ -23,6 +25,8 @@ type Git interface {
 	Clone(ctx context.Context, remote, dir string) (commit string, err error)
 	// Pull fast-forwards dir's main from origin and returns HEAD before and after.
 	Pull(ctx context.Context, dir string) (from, to string, err error)
+	// RemoteMain reports whether remote has a refs/heads/main branch. It only reads.
+	RemoteMain(ctx context.Context, remote string) (bool, error)
 	// CommitsTouching lists commits on refs/heads/main in [from, to) touching paths.
 	CommitsTouching(ctx context.Context, dir string, from, to time.Time, paths ...string) ([]PathCommit, error)
 }
@@ -48,6 +52,22 @@ func (e Exec) Clone(ctx context.Context, remote, dir string) (string, error) {
 		return "", err
 	}
 	return runGit(ctx, e.Log, dir, "rev-parse", "HEAD")
+}
+
+// RemoteMain reports whether remote has a refs/heads/main branch, using git ls-remote so the
+// repository is never cloned. An empty repository or missing ref is false with no error.
+func (e Exec) RemoteMain(ctx context.Context, remote string) (bool, error) {
+	out, err := runGit(ctx, e.Log, "", "ls-remote", "--heads", "--", remote, "refs/heads/main")
+	if err != nil {
+		return false, errors.New(githubrepo.RedactText(err.Error()))
+	}
+	for _, line := range strings.Split(out, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && fields[1] == "refs/heads/main" {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (e Exec) Pull(ctx context.Context, dir string) (string, string, error) {

@@ -46,6 +46,7 @@ var osExit = os.Exit
 type git interface {
 	execute.Git
 	Pull(ctx context.Context, dir string) (from, to string, err error)
+	RemoteMain(ctx context.Context, remote string) (bool, error)
 	CommitsTouching(ctx context.Context, dir string, from, to time.Time, paths ...string) ([]gitclient.PathCommit, error)
 }
 

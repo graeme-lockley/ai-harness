@@ -647,6 +647,10 @@ func (g *stubGit) Pull(ctx context.Context, dir string) (string, string, error) 
 	return (gitclient.Exec{}).Pull(ctx, dir)
 }
 
+func (g *stubGit) RemoteMain(ctx context.Context, remote string) (bool, error) {
+	return (gitclient.Exec{}).RemoteMain(ctx, remote)
+}
+
 func (g *stubGit) CommitsTouching(ctx context.Context, dir string, from, to time.Time, paths ...string) ([]gitclient.PathCommit, error) {
 	return (gitclient.Exec{}).CommitsTouching(ctx, dir, from, to, paths...)
 }
