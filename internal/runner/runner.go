@@ -156,15 +156,16 @@ func token() string {
 // TransientSpec describes one cardless onboarding agent run: no card, slot, status or card
 // log, and no transcript. Its events go only to Events; Log receives fixed harness notes only.
 type TransientSpec struct {
-	Project string
-	RunID   string
-	Model   string
-	Prompt  string
-	Dir     string
-	Skills  []string
-	Events  string
-	Log     io.Writer
-	Budget  time.Duration
+	Project  string
+	RunID    string
+	Model    string
+	Prompt   string
+	Dir      string
+	Skills   []string
+	Events   string
+	Log      io.Writer
+	Activity io.Writer
+	Budget   time.Duration
 }
 
 // runCall is one runner process and its connection, shared by card runs and transient runs.
@@ -205,9 +206,11 @@ func (h *Hub) RunTransient(ctx context.Context, spec TransientSpec) (execute.Age
 	if log == nil {
 		log = io.Discard
 	}
+	render := newRenderer(io.Discard)
+	render.activity = spec.Activity
 	c := &runCall{hub: h, project: spec.Project, runID: spec.RunID, model: spec.Model, prompt: spec.Prompt,
 		dir: spec.Dir, skills: spec.Skills, budget: spec.Budget, eventsPath: spec.Events, log: log,
-		transcript: newTranscript(io.Discard, h.now), render: newRenderer(io.Discard)}
+		transcript: newTranscript(io.Discard, h.now), render: render}
 	return c.run(ctx)
 }
 

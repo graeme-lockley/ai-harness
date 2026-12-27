@@ -14,8 +14,9 @@ const ArgWidth = 120
 // renderer writes Pi's events into the run log as readable text: assistant text a message at
 // a time, tool calls with a short argument, tool errors, retries and how Pi settled.
 type renderer struct {
-	w    io.Writer
-	text strings.Builder
+	w        io.Writer
+	activity io.Writer
+	text     strings.Builder
 }
 
 func newRenderer(w io.Writer) *renderer { return &renderer{w: w} }
@@ -75,8 +76,11 @@ func (r *renderer) event(raw json.RawMessage) {
 			}
 		}
 	case "tool_execution_start":
-		r.flush()
-		r.line(fmt.Sprintf("tool %s: %s", e.ToolName, argument(e.Args)))
+		line := fmt.Sprintf("tool %s: %s", e.ToolName, argument(e.Args))
+		r.line(line)
+		if r.activity != nil {
+			fmt.Fprintln(r.activity, line)
+		}
 	case "tool_execution_end":
 		if e.IsError {
 			var text string

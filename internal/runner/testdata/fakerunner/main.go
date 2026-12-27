@@ -16,6 +16,7 @@
 //	hang        acks the run (and a cancel) but never reports
 //	slow        like ok, after FAKE_RUNNER_DELAY
 //	env         prints PROJECT_HOME, HARNESS_CARD and whether HARNESS_REQUIREMENTS is set, then ok
+//	activity    emits assistant text, a long tool-call start, failed tool output with a secret, a retry and raw noise, then ok
 //	disconnect  closes the connection after the run is acked
 //	exit        exits 3 without connecting
 //	silent      never connects
@@ -157,6 +158,7 @@ func run() int {
 	os.WriteFile(filepath.Join(harness, "prompt.md"), []byte(p.Prompt), 0o644)
 	os.WriteFile(filepath.Join(harness, "run-payload.json"), m.Payload, 0o644)
 
+	event := func(e any) { send("pi_event", "", e) }
 	switch mode {
 	case "hang":
 		for {
@@ -181,9 +183,16 @@ func run() int {
 			fmt.Printf("env %s=%s set=%v\n", k, v, ok)
 		}
 		mode = "ok"
+	case "activity":
+		event(map[string]any{"type": "message_update", "assistantMessageEvent": map[string]any{"type": "text_delta", "delta": "SECRET-PROSE"}})
+		event(map[string]any{"type": "message_end", "message": map[string]any{"role": "assistant", "stopReason": "stop"}})
+		event(map[string]any{"type": "tool_execution_start", "toolName": "read", "toolCallId": "call-2", "args": map[string]any{"path": strings.Repeat("long-path-", 20)}})
+		event(map[string]any{"type": "tool_execution_end", "toolName": "bash", "toolCallId": "call-1", "isError": true,
+			"result": map[string]any{"content": []map[string]any{{"type": "text", "text": "SECRET-TOOL-RESULT"}}}})
+		event(map[string]any{"type": "auto_retry_start", "attempt": 1, "maxAttempts": 2, "errorMessage": "SECRET-RETRY"})
+		c.Write(ctx, websocket.MessageText, []byte("RAW-NOISE"))
 	}
 
-	event := func(e any) { send("pi_event", "", e) }
 	c.Write(ctx, websocket.MessageText, []byte("not json"))
 	event(map[string]any{"type": "agent_start"})
 	event(map[string]any{"type": "message_update", "assistantMessageEvent": map[string]any{"type": "text_delta", "delta": "Working on "}})

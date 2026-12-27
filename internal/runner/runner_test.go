@@ -614,3 +614,40 @@ func TestRunTransient_NoCardState(t *testing.T) {
 		t.Fatalf("fixed log note missing: %q", log.String())
 	}
 }
+
+func TestRunTransient_ActivityShowsOnlyToolCalls(t *testing.T) {
+	h, logs := newHub(t, fake)
+	s, log := transientSpec(t, "activity")
+	var activity syncBuffer
+	s.Activity = &activity
+	res, ok := h.RunTransient(context.Background(), s)
+	if !ok || res != (execute.AgentResult{Outcome: execute.OK}) {
+		t.Fatalf("result = %+v %v\n%s", res, ok, log.String())
+	}
+	longArg := strings.Repeat("long-path-", 20)
+	want := "tool read: " + string([]rune(longArg)[:ArgWidth]) + "…\ntool bash: go test ./...\n"
+	if got := activity.String(); got != want {
+		t.Errorf("activity = %q, want %q", got, want)
+	}
+	for _, leak := range []string{"SECRET-PROSE", "SECRET-TOOL-RESULT", "SECRET-RETRY", "RAW-NOISE", "Working on it", "retrying", "settled"} {
+		if strings.Contains(activity.String(), leak) {
+			t.Errorf("activity leaked %q: %q", leak, activity.String())
+		}
+	}
+	if got := log.String(); got != "harness: agent finished: ok\n" {
+		t.Errorf("transient log = %q, want only fixed harness notes", got)
+	}
+	if strings.Contains(logs.String(), "SECRET-PROSE") || strings.Contains(logs.String(), "SECRET-TOOL-RESULT") ||
+		strings.Contains(logs.String(), "SECRET-RETRY") {
+		t.Errorf("server log leaked activity content: %s", logs.String())
+	}
+	// A nil Activity writer is safe and still leaves only fixed notes in Log.
+	sNil, logNil := transientSpec(t, "activity")
+	sNil.Activity = nil
+	if res, ok := h.RunTransient(context.Background(), sNil); !ok || res.Outcome != execute.OK {
+		t.Fatalf("nil activity result = %+v %v", res, ok)
+	}
+	if got := logNil.String(); got != "harness: agent finished: ok\n" {
+		t.Errorf("nil activity transient log = %q", got)
+	}
+}
