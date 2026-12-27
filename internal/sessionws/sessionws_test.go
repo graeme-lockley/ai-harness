@@ -51,14 +51,14 @@ type resetCall struct {
 
 func (f *fakeGit) Clone(_ context.Context, remote, dir string) (string, error) {
 	f.clones = append(f.clones, remote+" "+dir)
-	if f.cloneErr != nil {
-		return "", f.cloneErr
-	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
 	if f.setup != nil {
 		f.setup(dir)
+	}
+	if f.cloneErr != nil {
+		return "", f.cloneErr
 	}
 	return "c0", nil
 }
@@ -231,6 +231,232 @@ func TestEnsure_ClearsLeftoverClone(t *testing.T) {
 	}
 	if !cleared {
 		t.Error("clone was never called")
+	}
+}
+
+func TestEnsureBoard_ClonesAtBoardPathAndLeavesLegacyState(t *testing.T) {
+	ctx := context.Background()
+	log, buf := logger()
+	ws := filepath.Join(t.TempDir(), "workspaces")
+	legacy := filepath.Join(ws, "acme", "tools", "session")
+	testgit.Write(t, filepath.Join(legacy, "keep.txt"), "legacy\n")
+	bare := testgit.Bare(t, "main", testgit.HarnessFiles)
+	projects := &fakeProjects{spec: Spec{Name: "acme/tools", Remote: bare}, ok: true}
+	m := New(Exec{}, projects, ws, log)
+
+	s, err := m.EnsureBoard(ctx, "acme/tools", "build")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantDir := filepath.Join(ws, "acme", "tools", "session", "build")
+	if s.Dir() != wantDir {
+		t.Errorf("dir = %q, want %q", s.Dir(), wantDir)
+	}
+	if len(projects.seen) != 1 || projects.seen[0] != "acme/tools" {
+		t.Errorf("lookups = %v", projects.seen)
+	}
+	if _, err := os.Stat(filepath.Join(wantDir, ".ai-harness", "harness.yaml")); err != nil {
+		t.Fatalf("clone missing files: %v", err)
+	}
+	if _, err := os.Stat(wantDir + ".clone"); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("clone leftover: %v", err)
+	}
+	if body, err := os.ReadFile(filepath.Join(legacy, "keep.txt")); err != nil || string(body) != "legacy\n" {
+		t.Errorf("legacy state changed: %q, %v", body, err)
+	}
+	if _, err := os.Stat(filepath.Join(legacy, ".ai-harness", "harness.yaml")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("board clone touched legacy session: %v", err)
+	}
+	b, _ := os.ReadFile(filepath.Join(wantDir, ".git", "info", "exclude"))
+	if strings.Count(string(b), ".harness/") != 1 {
+		t.Errorf("exclude = %q", b)
+	}
+	logs := buf.String()
+	for _, want := range []string{
+		`"msg":"session workspace created"`, `"project":"acme/tools"`,
+		`"board":"build"`, `"dir":"` + wantDir + `"`,
+	} {
+		if !strings.Contains(logs, want) {
+			t.Errorf("log missing %q:\n%s", want, logs)
+		}
+	}
+}
+
+func TestEnsureBoard_ReusesWithoutFreshening(t *testing.T) {
+	ctx := context.Background()
+	log, buf := logger()
+	ws := filepath.Join(t.TempDir(), "workspaces")
+	g := &fakeGit{}
+	m := New(g, &fakeProjects{spec: Spec{Name: "acme/tools", Remote: "remote"}, ok: true}, ws, log)
+
+	first, err := m.EnsureBoard(ctx, "acme/tools", "build")
+	if err != nil {
+		t.Fatal(err)
+	}
+	testgit.Write(t, filepath.Join(first.Dir(), "dirty.txt"), "keep\n")
+	buf.Reset()
+
+	second, err := m.EnsureBoard(ctx, "acme/tools", "build")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Dir() != first.Dir() {
+		t.Errorf("dir = %q, want %q", second.Dir(), first.Dir())
+	}
+	if len(g.clones) != 1 {
+		t.Errorf("clones = %v, want one", g.clones)
+	}
+	if buf.Len() != 0 {
+		t.Errorf("reuse logged %s", buf.String())
+	}
+	if body, _ := os.ReadFile(filepath.Join(second.Dir(), "dirty.txt")); string(body) != "keep\n" {
+		t.Errorf("dirty.txt = %q, want the uncommitted work kept", body)
+	}
+}
+
+func TestEnsureBoard_RejectsInvalidBoard(t *testing.T) {
+	ctx := context.Background()
+	for _, board := range []string{"", ".", "..", "../x", "a/b", "a\\b", "a\x00b"} {
+		t.Run(board, func(t *testing.T) {
+			log, buf := logger()
+			ws := filepath.Join(t.TempDir(), "workspaces")
+			g := &fakeGit{}
+			projects := &fakeProjects{spec: Spec{Name: "acme/tools", Remote: "remote"}, ok: true}
+			m := New(g, projects, ws, log)
+			if _, err := m.EnsureBoard(ctx, "acme/tools", board); !errors.Is(err, ErrInvalidBoard) {
+				t.Fatalf("err = %v, want ErrInvalidBoard", err)
+			}
+			if len(projects.seen) != 0 {
+				t.Errorf("invalid board looked up a project: %v", projects.seen)
+			}
+			if len(g.clones) != 0 {
+				t.Errorf("invalid board cloned: %v", g.clones)
+			}
+			if _, err := os.Stat(filepath.Join(ws, "acme")); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("invalid board created a path: %v", err)
+			}
+			if buf.Len() != 0 {
+				t.Errorf("invalid board logged %s", buf.String())
+			}
+		})
+	}
+}
+
+func TestEnsureBoard_NotServed(t *testing.T) {
+	log, buf := logger()
+	ws := filepath.Join(t.TempDir(), "workspaces")
+	g := &fakeGit{}
+	m := New(g, &fakeProjects{ok: false}, ws, log)
+
+	_, err := m.EnsureBoard(context.Background(), "acme/gone", "build")
+	if !errors.Is(err, ErrNotServed) {
+		t.Fatalf("err = %v, want ErrNotServed", err)
+	}
+	if len(g.clones) != 0 {
+		t.Errorf("cloned a not-served project: %v", g.clones)
+	}
+	if _, err := os.Stat(filepath.Join(ws, "acme", "gone", "session", "build")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("not-served project left a board session: %v", err)
+	}
+	if buf.Len() != 0 {
+		t.Errorf("log = %s", buf.String())
+	}
+}
+
+func TestEnsureBoard_FailuresLeaveNoBoard(t *testing.T) {
+	ctx := context.Background()
+	t.Run("lookup error", func(t *testing.T) {
+		log, buf := logger()
+		m := New(&fakeGit{}, &fakeProjects{err: errors.New("store down")}, t.TempDir(), log)
+		if _, err := m.EnsureBoard(ctx, "acme/tools", "build"); err == nil || err.Error() != "store down" {
+			t.Fatalf("err = %v, want store down", err)
+		}
+		if buf.Len() != 0 {
+			t.Errorf("lookup failure logged %s", buf.String())
+		}
+	})
+	t.Run("clone failure", func(t *testing.T) {
+		log, buf := logger()
+		ws := filepath.Join(t.TempDir(), "workspaces")
+		g := &fakeGit{cloneErr: errors.New("clone refused"), setup: func(tmp string) {
+			testgit.Write(t, filepath.Join(tmp, "partial"), "x")
+		}}
+		m := New(g, &fakeProjects{spec: Spec{Name: "acme/tools", Remote: "remote"}, ok: true}, ws, log)
+		if _, err := m.EnsureBoard(ctx, "acme/tools", "build"); err == nil || err.Error() != "clone refused" {
+			t.Fatalf("err = %v, want clone refused", err)
+		}
+		dir := filepath.Join(ws, "acme", "tools", "session", "build")
+		if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("failed clone left a board: %v", err)
+		}
+		if _, err := os.Stat(dir + ".clone"); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("failed clone left a temp clone: %v", err)
+		}
+		if buf.Len() != 0 {
+			t.Errorf("failed clone logged %s", buf.String())
+		}
+	})
+	t.Run("rename failure", func(t *testing.T) {
+		log, buf := logger()
+		ws := filepath.Join(t.TempDir(), "workspaces")
+		g := &fakeGit{}
+		m := New(g, &fakeProjects{spec: Spec{Name: "acme/tools", Remote: "remote"}, ok: true}, ws, log)
+		old := renameDir
+		renameDir = func(string, string) error { return errors.New("rename refused") }
+		t.Cleanup(func() { renameDir = old })
+		if _, err := m.EnsureBoard(ctx, "acme/tools", "build"); err == nil || err.Error() != "rename refused" {
+			t.Fatalf("err = %v, want rename refused", err)
+		}
+		dir := filepath.Join(ws, "acme", "tools", "session", "build")
+		if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("failed rename left a board: %v", err)
+		}
+		if _, err := os.Stat(dir + ".clone"); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("failed rename left a temp clone: %v", err)
+		}
+		if buf.Len() != 0 {
+			t.Errorf("failed rename logged %s", buf.String())
+		}
+	})
+	t.Run("exclude failure", func(t *testing.T) {
+		log, buf := logger()
+		ws := filepath.Join(t.TempDir(), "workspaces")
+		g := &fakeGit{setup: func(tmp string) {
+			testgit.Write(t, filepath.Join(tmp, ".git"), "not a directory")
+		}}
+		m := New(g, &fakeProjects{spec: Spec{Name: "acme/tools", Remote: "remote"}, ok: true}, ws, log)
+		if _, err := m.EnsureBoard(ctx, "acme/tools", "build"); err == nil {
+			t.Fatal("expected exclude to fail when .git is a file")
+		}
+		dir := filepath.Join(ws, "acme", "tools", "session", "build")
+		if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("failed exclude left a board: %v", err)
+		}
+		if _, err := os.Stat(dir + ".clone"); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("failed exclude left a temp clone: %v", err)
+		}
+		if buf.Len() != 0 {
+			t.Errorf("failed exclude logged %s", buf.String())
+		}
+	})
+}
+
+func TestSession_ResetLogsBoard(t *testing.T) {
+	ctx := context.Background()
+	log, buf := logger()
+	g := &fakeGit{resetCommit: "c2", status: Status{Branch: "main", Commit: "c2"}}
+	s := &Session{dir: "/ws/session/build", spec: Spec{Name: "acme/tools"}, git: g, log: log, board: "build"}
+	if _, err := s.Reset(ctx, ""); err != nil {
+		t.Fatal(err)
+	}
+	logs := buf.String()
+	for _, want := range []string{
+		`"msg":"session workspace reset"`, `"project":"acme/tools"`, `"board":"build"`,
+		`"branch":"main"`, `"commit":"c2"`,
+	} {
+		if !strings.Contains(logs, want) {
+			t.Errorf("log missing %q:\n%s", want, logs)
+		}
 	}
 }
 

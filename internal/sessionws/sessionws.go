@@ -15,8 +15,14 @@ import (
 	"strings"
 )
 
-// ErrNotServed is returned by Ensure for a project that is no longer served.
+// ErrNotServed is returned by Ensure and EnsureBoard for a project that is no longer served.
 var ErrNotServed = errors.New("project is not served")
+
+// ErrInvalidBoard is returned by EnsureBoard when the board id is not one safe path component.
+var ErrInvalidBoard = errors.New("board id is invalid")
+
+// renameDir is a test seam over os.Rename for workspace creation failures.
+var renameDir = os.Rename
 
 // Spec is what a session workspace needs to know about a served project.
 type Spec struct {
@@ -51,12 +57,14 @@ func New(git Git, projects Projects, workspacesDir string, log *slog.Logger) *Ma
 	return &Manager{git: git, projects: projects, workspacesDir: workspacesDir, log: log}
 }
 
-// Session is one project's persistent session workspace.
+// Session is one board's persistent session workspace (or the legacy project one when board is
+// empty).
 type Session struct {
-	dir  string
-	spec Spec
-	git  Git
-	log  *slog.Logger
+	dir   string
+	spec  Spec
+	git   Git
+	log   *slog.Logger
+	board string
 }
 
 // File is one dirty path of the session clone, in git's porcelain v2 order.
@@ -102,7 +110,11 @@ func (s *Session) Reset(ctx context.Context, branch string) (Status, error) {
 		return Status{}, err
 	}
 	if s.log != nil {
-		s.log.InfoContext(ctx, "session workspace reset", "project", s.spec.Name, "branch", branch, "commit", commit)
+		if s.board != "" {
+			s.log.InfoContext(ctx, "session workspace reset", "project", s.spec.Name, "board", s.board, "branch", branch, "commit", commit)
+		} else {
+			s.log.InfoContext(ctx, "session workspace reset", "project", s.spec.Name, "branch", branch, "commit", commit)
+		}
 	}
 	return st, nil
 }
@@ -154,8 +166,9 @@ func (s *Session) Resolve(rel string) (string, error) {
 	return full, nil
 }
 
-// Ensure returns the served project's session workspace, cloning it on first use. Later calls
-// reuse the clone exactly as it is: nothing is fetched, reset or logged.
+// Ensure returns the served project's legacy session workspace at
+// <owner>/<repo>/session, cloning it on first use. Later calls reuse the clone exactly as it is:
+// nothing is fetched, reset or logged.
 func (m *Manager) Ensure(ctx context.Context, name string) (*Session, error) {
 	spec, ok, err := m.projects.Served(ctx, name)
 	if err != nil {
@@ -165,7 +178,40 @@ func (m *Manager) Ensure(ctx context.Context, name string) (*Session, error) {
 		return nil, fmt.Errorf("%w: %s", ErrNotServed, name)
 	}
 	dir := filepath.Join(m.workspacesDir, filepath.FromSlash(spec.Name), "session")
-	s := &Session{dir: dir, spec: spec, git: m.git, log: m.log}
+	return m.ensure(ctx, spec, dir, "")
+}
+
+// EnsureBoard returns the served board's session workspace at
+// <owner>/<repo>/session/<board>, cloning it on first use. Invalid board ids fail with
+// ErrInvalidBoard before any project lookup or filesystem change; a board that is not served
+// fails with ErrNotServed. Later calls reuse the clone exactly as it is: nothing is fetched,
+// reset or logged.
+func (m *Manager) EnsureBoard(ctx context.Context, name, board string) (*Session, error) {
+	if !validBoard(board) {
+		return nil, fmt.Errorf("%w: %q", ErrInvalidBoard, board)
+	}
+	spec, ok, err := m.projects.Served(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, fmt.Errorf("%w: %s", ErrNotServed, name)
+	}
+	dir := filepath.Join(m.workspacesDir, filepath.FromSlash(spec.Name), "session", board)
+	return m.ensure(ctx, spec, dir, board)
+}
+
+// validBoard accepts one safe path component: non-empty and never ".", ".." or a string with a
+// separator or NUL.
+func validBoard(board string) bool {
+	if board == "" || board == "." || board == ".." {
+		return false
+	}
+	return !strings.ContainsAny(board, "/\\\x00")
+}
+
+func (m *Manager) ensure(ctx context.Context, spec Spec, dir, board string) (*Session, error) {
+	s := &Session{dir: dir, spec: spec, git: m.git, log: m.log, board: board}
 	if _, err := os.Stat(dir); err == nil {
 		return s, nil
 	}
@@ -173,9 +219,11 @@ func (m *Manager) Ensure(ctx context.Context, name string) (*Session, error) {
 	tmp := dir + ".clone"
 	os.RemoveAll(tmp)
 	if _, err := m.git.Clone(ctx, spec.Remote, tmp); err != nil {
+		os.RemoveAll(tmp)
 		return nil, err
 	}
-	if err := os.Rename(tmp, dir); err != nil {
+	if err := renameDir(tmp, dir); err != nil {
+		os.RemoveAll(tmp)
 		return nil, err
 	}
 	if err := exclude(dir); err != nil {
@@ -184,7 +232,11 @@ func (m *Manager) Ensure(ctx context.Context, name string) (*Session, error) {
 		return nil, err
 	}
 	if m.log != nil {
-		m.log.InfoContext(ctx, "session workspace created", "project", spec.Name, "dir", dir)
+		if board != "" {
+			m.log.InfoContext(ctx, "session workspace created", "project", spec.Name, "board", board, "dir", dir)
+		} else {
+			m.log.InfoContext(ctx, "session workspace created", "project", spec.Name, "dir", dir)
+		}
 	}
 	return s, nil
 }
