@@ -44,6 +44,10 @@ export async function restartSystem(opts) {
   return api("POST", "/system/restart", undefined, opts);
 }
 
+export async function reloadProject(project, opts) {
+  return api("POST", `/projects/refresh?project=${encodeURIComponent(project)}`, undefined, opts);
+}
+
 export async function sessionStatus(project, opts) {
   return api("GET", `/session?project=${encodeURIComponent(project)}`, undefined, opts);
 }

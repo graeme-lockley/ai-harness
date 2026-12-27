@@ -3,6 +3,7 @@ import {
   api,
   health,
   isStale,
+  reloadProject,
   report,
   restartSystem,
   saveCard,
@@ -42,6 +43,11 @@ beforeAll(() => {
       }
       if (url.pathname === "/api/boards") {
         return new Response(JSON.stringify({ boards: [] }), { headers: { "content-type": "application/json" } });
+      }
+      if (url.pathname === "/api/projects/refresh" && req.method === "POST") {
+        return new Response(JSON.stringify({ project: url.searchParams.get("project"), method: req.method }), {
+          headers: { "content-type": "application/json" },
+        });
       }
       if (url.pathname === "/api/system/restart" && req.method === "POST") {
         return new Response(JSON.stringify({ status: "restarting", log: "/tmp/restart.log", method: req.method }), {
@@ -197,6 +203,11 @@ describe("session api wrappers", () => {
   test("restartSystem() posts /system/restart", async () => {
     const res = await restartSystem({ origin });
     expect(res).toEqual({ status: "restarting", log: "/tmp/restart.log", method: "POST" });
+  });
+
+  test("reloadProject posts to the project refresh endpoint with an encoded project", async () => {
+    const res = await reloadProject("acme/tools & more", { origin });
+    expect(res).toEqual({ project: "acme/tools & more", method: "POST" });
   });
 
   test("report() fetches /report with project, board and RFC 3339 window", async () => {
