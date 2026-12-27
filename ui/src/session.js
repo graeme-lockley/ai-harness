@@ -1,15 +1,15 @@
 import { api } from "./api.js";
 
-// tree returns the SessionTree for a project and relative directory path.
-export async function tree(project, path = "", opts) {
-  const q = new URLSearchParams({ project, path });
+// tree returns the SessionTree for a project, board and relative directory path.
+export async function tree(project, board, path = "", opts) {
+  const q = new URLSearchParams({ project, board, path });
   return api("GET", `/session/tree?${q.toString()}`, null, opts);
 }
 
-// file returns the SessionFile for a project and relative file path,
+// file returns the SessionFile for a project, board and relative file path,
 // or the raw URL when raw: true is requested.
-export async function file(project, path, { raw = false, ...opts } = {}) {
-  const q = new URLSearchParams({ project, path });
+export async function file(project, board, path, { raw = false, ...opts } = {}) {
+  const q = new URLSearchParams({ project, board, path });
   if (raw) {
     q.set("raw", "1");
   }
@@ -17,26 +17,26 @@ export async function file(project, path, { raw = false, ...opts } = {}) {
 }
 
 // rawFileURL returns the URL string for raw file retrieval.
-export function rawFileURL(project, path, origin = "") {
-  const q = new URLSearchParams({ project, path, raw: "1" });
+export function rawFileURL(project, board, path, origin = "") {
+  const q = new URLSearchParams({ project, board, path, raw: "1" });
   return `${origin}/api/session/file?${q.toString()}`;
 }
 
-// status returns the SessionStatus for a project.
-export async function status(project, opts) {
-  const q = new URLSearchParams({ project });
+// status returns the SessionStatus for a project and board.
+export async function status(project, board, opts) {
+  const q = new URLSearchParams({ project, board });
   return api("GET", `/session/status?${q.toString()}`, null, opts);
 }
 
-// diff returns the SessionDiff for a project and optional relative path.
-export async function diff(project, path = "", opts) {
-  const q = new URLSearchParams({ project, path });
+// diff returns the SessionDiff for a project, board and optional relative path.
+export async function diff(project, board, path = "", opts) {
+  const q = new URLSearchParams({ project, board, path });
   return api("GET", `/session/diff?${q.toString()}`, null, opts);
 }
 
 // writeFile sends PUT /session/file { content, base_version }.
-export async function writeFile(project, path, content, baseVersion = "", opts) {
-  const q = new URLSearchParams({ project, path });
+export async function writeFile(project, board, path, content, baseVersion = "", opts) {
+  const q = new URLSearchParams({ project, board, path });
   return api("PUT", `/session/file?${q.toString()}`, {
     content,
     base_version: baseVersion,

@@ -11,7 +11,7 @@ import {
 } from "../src/session.js";
 
 describe("session files client", () => {
-  test("tree calls GET /session/tree with project and path", async () => {
+  test("tree calls GET /session/tree with project, board and path", async () => {
     let calledUrl = "";
     let calledMethod = "";
     const fakeFetch = async (url, init) => {
@@ -23,17 +23,17 @@ describe("session files client", () => {
       });
     };
 
-    const res = await tree("owner/repo", "src", { fetch: fakeFetch, origin: "http://test" });
+    const res = await tree("owner/repo", "build", "src", { fetch: fakeFetch, origin: "http://test" });
     expect(calledMethod).toBe("GET");
-    expect(calledUrl).toBe("http://test/api/session/tree?project=owner%2Frepo&path=src");
+    expect(calledUrl).toBe("http://test/api/session/tree?project=owner%2Frepo&board=build&path=src");
     expect(res).toEqual({ entries: [] });
 
     // test default path = ""
-    await tree("owner/repo", undefined, { fetch: fakeFetch, origin: "http://test" });
-    expect(calledUrl).toBe("http://test/api/session/tree?project=owner%2Frepo&path=");
+    await tree("owner/repo", "build", undefined, { fetch: fakeFetch, origin: "http://test" });
+    expect(calledUrl).toBe("http://test/api/session/tree?project=owner%2Frepo&board=build&path=");
   });
 
-  test("file calls GET /session/file with project, path, and optional raw", async () => {
+  test("file calls GET /session/file with project, board, path, and optional raw", async () => {
     let calledUrl = "";
     const fakeFetch = async (url) => {
       calledUrl = String(url);
@@ -43,22 +43,22 @@ describe("session files client", () => {
       });
     };
 
-    const res = await file("owner/repo", "a.txt", { fetch: fakeFetch, origin: "http://test" });
-    expect(calledUrl).toBe("http://test/api/session/file?project=owner%2Frepo&path=a.txt");
+    const res = await file("owner/repo", "build", "a.txt", { fetch: fakeFetch, origin: "http://test" });
+    expect(calledUrl).toBe("http://test/api/session/file?project=owner%2Frepo&board=build&path=a.txt");
     expect(res.content).toBe("hello");
 
-    await file("owner/repo", "a.png", { raw: true, fetch: fakeFetch, origin: "http://test" });
-    expect(calledUrl).toBe("http://test/api/session/file?project=owner%2Frepo&path=a.png&raw=1");
+    await file("owner/repo", "build", "a.png", { raw: true, fetch: fakeFetch, origin: "http://test" });
+    expect(calledUrl).toBe("http://test/api/session/file?project=owner%2Frepo&board=build&path=a.png&raw=1");
 
-    expect(rawFileURL("owner/repo", "a.png", "http://test")).toBe(
-      "http://test/api/session/file?project=owner%2Frepo&path=a.png&raw=1"
+    expect(rawFileURL("owner/repo", "build", "a.png", "http://test")).toBe(
+      "http://test/api/session/file?project=owner%2Frepo&board=build&path=a.png&raw=1"
     );
-    expect(rawFileURL("owner/repo", "a.png")).toBe(
-      "/api/session/file?project=owner%2Frepo&path=a.png&raw=1"
+    expect(rawFileURL("owner/repo", "build", "a.png")).toBe(
+      "/api/session/file?project=owner%2Frepo&board=build&path=a.png&raw=1"
     );
   });
 
-  test("status calls GET /session/status with project", async () => {
+  test("status calls GET /session/status with project and board", async () => {
     let calledUrl = "";
     const fakeFetch = async (url) => {
       calledUrl = String(url);
@@ -68,12 +68,12 @@ describe("session files client", () => {
       });
     };
 
-    const res = await status("owner/repo", { fetch: fakeFetch, origin: "http://test" });
-    expect(calledUrl).toBe("http://test/api/session/status?project=owner%2Frepo");
+    const res = await status("owner/repo", "build", { fetch: fakeFetch, origin: "http://test" });
+    expect(calledUrl).toBe("http://test/api/session/status?project=owner%2Frepo&board=build");
     expect(res.entries.length).toBe(1);
   });
 
-  test("diff calls GET /session/diff with project and optional path", async () => {
+  test("diff calls GET /session/diff with project, board and optional path", async () => {
     let calledUrl = "";
     const fakeFetch = async (url) => {
       calledUrl = String(url);
@@ -83,15 +83,15 @@ describe("session files client", () => {
       });
     };
 
-    const res = await diff("owner/repo", "sub/file.js", { fetch: fakeFetch, origin: "http://test" });
-    expect(calledUrl).toBe("http://test/api/session/diff?project=owner%2Frepo&path=sub%2Ffile.js");
+    const res = await diff("owner/repo", "build", "sub/file.js", { fetch: fakeFetch, origin: "http://test" });
+    expect(calledUrl).toBe("http://test/api/session/diff?project=owner%2Frepo&board=build&path=sub%2Ffile.js");
     expect(res.content).toContain("--- a");
 
-    await diff("owner/repo", "", { fetch: fakeFetch, origin: "http://test" });
-    expect(calledUrl).toBe("http://test/api/session/diff?project=owner%2Frepo&path=");
+    await diff("owner/repo", "build", "", { fetch: fakeFetch, origin: "http://test" });
+    expect(calledUrl).toBe("http://test/api/session/diff?project=owner%2Frepo&board=build&path=");
   });
 
-  test("writeFile sends PUT /session/file with content and base_version", async () => {
+  test("writeFile sends PUT /session/file with project, board, content and base_version", async () => {
     let calledUrl = "";
     let calledMethod = "";
     let calledBody = null;
@@ -105,12 +105,12 @@ describe("session files client", () => {
       });
     };
 
-    const res = await writeFile("owner/repo", "foo.txt", "new-text", "old-sha", {
+    const res = await writeFile("owner/repo", "build", "foo.txt", "new-text", "old-sha", {
       fetch: fakeFetch,
       origin: "http://test",
     });
     expect(calledMethod).toBe("PUT");
-    expect(calledUrl).toBe("http://test/api/session/file?project=owner%2Frepo&path=foo.txt");
+    expect(calledUrl).toBe("http://test/api/session/file?project=owner%2Frepo&board=build&path=foo.txt");
     expect(calledBody).toEqual({
       content: "new-text",
       base_version: "old-sha",
@@ -118,7 +118,7 @@ describe("session files client", () => {
     expect(res.version).toBe("new-sha");
 
     // test default baseVersion = ""
-    await writeFile("owner/repo", "foo.txt", "new-text", undefined, {
+    await writeFile("owner/repo", "build", "foo.txt", "new-text", undefined, {
       fetch: fakeFetch,
       origin: "http://test",
     });

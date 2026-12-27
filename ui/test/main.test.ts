@@ -1686,6 +1686,45 @@ describe("project panel wiring", () => {
     expect($("files-tab").querySelector('.tree-node[data-path="go.mod"] .git-mark.git-modified')).not.toBeNull();
   });
 
+  test("board switch keeps session file requests on the new board", async () => {
+    await closeLeftoverTabs();
+    await clickTab("chat");
+    await chooseBoard(PROJECT, "review");
+    try {
+      requests.length = 0;
+      await clickTab("files");
+      const params = (r: string) => new URLSearchParams(r.split("?")[1] || "");
+      const has = (prefix: string) => requests.some((r) => r.startsWith(prefix) && params(r).get("board") === "review");
+      expect(has("/api/session/tree?")).toBe(true);
+      expect(has("/api/session/status?")).toBe(true);
+
+      requests.length = 0;
+      (document.querySelector('#files-tab .tree-node[data-path="go.mod"]') as HTMLElement).click();
+      await settle();
+      expect(has("/api/session/file?")).toBe(true);
+      expect(params(requests.find((r) => r.startsWith("/api/session/file?"))!).get("path")).toBe("go.mod");
+
+      requests.length = 0;
+      (document.querySelector('#files-tab .files-toggle-btn[data-view="changes"]') as HTMLElement).click();
+      await settle();
+      expect(has("/api/session/diff?")).toBe(true);
+
+      requests.length = 0;
+      await clickTab("go.mod");
+      ($("file-tab").querySelector('.filetab-mode-btn[data-mode="edit"]') as HTMLElement).click();
+      await settle();
+      createdEditors.at(-1)!.opts.onUpdate("module y");
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "s", metaKey: true, bubbles: true, cancelable: true }));
+      await settle();
+      expect(has("/api/session/file?")).toBe(true);
+      expect(requests.some((r) => r.startsWith("/api/session/file?") && params(r).get("board") === "review")).toBe(true);
+    } finally {
+      await closeLeftoverTabs();
+      await chooseBoard(PROJECT, "build");
+      await clickTab("files");
+    }
+  });
+
   test("closing and reopening the panel keeps the active tab", async () => {
     $("panel-toggle").click();
     expect($("panel").hidden).toBe(true);
@@ -2628,7 +2667,7 @@ describe("chat model select wiring", () => {
     const calls = modelCalls();
     expect(calls).toHaveLength(before + 1);
     expect(calls.at(-1)!.method).toBe("PUT");
-    expect(calls.at(-1)!.path).toBe(`/api/session/model?project=${encodeURIComponent(PROJECT)}`);
+    expect(calls.at(-1)!.path).toBe(`/api/session/model?project=${encodeURIComponent(PROJECT)}&board=build`);
     expect(calls.at(-1)!.body).toEqual({ model: "fast" });
     expect(el.value).toBe("fast");
   });

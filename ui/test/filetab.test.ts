@@ -227,9 +227,9 @@ describe("fileTabHTML", () => {
       ...defaultTabState("logo.png"),
       file: { path: "logo.png", size: 100, binary: true },
     };
-    const html = fileTabHTML(s, "owner/repo");
+    const html = fileTabHTML(s, "owner/repo", "build");
     expect(html).toContain('class="filetab-image-view"');
-    expect(html).toContain('src="/api/session/file?project=owner%2Frepo&amp;path=logo.png&amp;raw=1"');
+    expect(html).toContain('src="/api/session/file?project=owner%2Frepo&amp;board=build&amp;path=logo.png&amp;raw=1"');
   });
 
   test("renders PDF document view for binary PDF", () => {
@@ -237,10 +237,10 @@ describe("fileTabHTML", () => {
       ...defaultTabState("scan.pdf"),
       file: { path: "scan.pdf", size: 4096, binary: true },
     };
-    const html = fileTabHTML(s, "owner/repo");
+    const html = fileTabHTML(s, "owner/repo", "build");
     expect(html).toContain('class="filetab-pdf-view"');
     expect(html).toContain('class="filetab-pdf-frame"');
-    expect(html).toContain('src="/api/session/file?project=owner%2Frepo&amp;path=scan.pdf&amp;raw=1"');
+    expect(html).toContain('src="/api/session/file?project=owner%2Frepo&amp;board=build&amp;path=scan.pdf&amp;raw=1"');
     expect(html).toContain('title="scan.pdf"');
     expect(html).not.toContain("filetab-mode-btn");
   });
@@ -250,14 +250,14 @@ describe("fileTabHTML", () => {
       ...defaultTabState("empty.pdf"),
       file: { path: "empty.pdf", size: 0, binary: false, content: "" },
     };
-    const emptyHtml = fileTabHTML(empty, "owner/repo");
+    const emptyHtml = fileTabHTML(empty, "owner/repo", "build");
     expect(emptyHtml).toContain('class="filetab-code-view"');
 
     const truncated = {
       ...defaultTabState("big.pdf"),
       file: { path: "big.pdf", size: 2097152, binary: true, truncated: true },
     };
-    const truncatedHtml = fileTabHTML(truncated, "owner/repo");
+    const truncatedHtml = fileTabHTML(truncated, "owner/repo", "build");
     expect(truncatedHtml).toContain('class="filetab-pdf-frame"');
     expect(truncatedHtml).toContain("File is larger than 1 MiB and truncated. Read-only.");
   });
@@ -267,7 +267,7 @@ describe("fileTabHTML", () => {
       ...defaultTabState("blob.bin"),
       file: { path: "blob.bin", size: 2048, binary: true },
     };
-    const html = fileTabHTML(s, "owner/repo");
+    const html = fileTabHTML(s, "owner/repo", "build");
     expect(html).toContain('class="filetab-binary-view"');
     expect(html).toContain("2048 bytes");
     expect(html).toContain("Download raw file");
@@ -278,7 +278,7 @@ describe("fileTabHTML", () => {
       ...defaultTabState("doc.md"),
       file: { path: "doc.md", size: 10, binary: false, content: "# Title" },
     };
-    const html = fileTabHTML(s, "owner/repo");
+    const html = fileTabHTML(s, "owner/repo", "build");
     expect(html).toContain('data-markdown="true"');
     expect(html).toContain('<div class="filetab-markdown-view prose markdown-body" data-markdown="true"><h1 id="title">Title</h1>');
     expect(html).not.toContain("# Title");
@@ -294,7 +294,7 @@ describe("fileTabHTML", () => {
         content: "# Docs\n\n[adr](adr/0009-project-sessions.md) [ux](../ui-ux.md) [api](api/) [web](https://example.com/a.md)\n",
       },
     };
-    const html = fileTabHTML(s, "owner/repo");
+    const html = fileTabHTML(s, "owner/repo", "build");
     expect(html).toContain('<h1 id="docs">Docs</h1>');
     expect(html).toContain('href="#file/docs/adr/0009-project-sessions.md"');
     expect(html).toContain('href="#file/ui-ux.md"');
@@ -312,7 +312,7 @@ describe("fileTabHTML", () => {
         content: "| a | b |\n|---|---|\n| 1 | 2 |\n\n```js\nconst x = 1;\n```\n",
       },
     };
-    const html = fileTabHTML(s, "owner/repo");
+    const html = fileTabHTML(s, "owner/repo", "build");
     expect(html).toContain("<table>");
     expect(html).toContain("<th>a</th>");
     expect(html).toContain('<pre><code class="language-js">');
@@ -329,7 +329,7 @@ describe("fileTabHTML", () => {
         content: "```mermaid\ngraph TD\n  A-->B\n```\n",
       },
     };
-    const html = fileTabHTML(s, "owner/repo");
+    const html = fileTabHTML(s, "owner/repo", "build");
     expect(html).toContain('class="filetab-markdown-view prose markdown-body"');
     expect(html).toContain('<pre class="mermaid">');
     expect(html).toContain("graph TD");
@@ -345,7 +345,7 @@ describe("fileTabHTML", () => {
         content: '<script>alert(1)</script>\n\n<iframe srcdoc="x"></iframe>\n\n<img src=x onerror="alert(1)">\n\n<p style="color:red">safe text</p>\n\n[x](javascript:alert(1))',
       },
     };
-    const html = fileTabHTML(s, "owner/repo");
+    const html = fileTabHTML(s, "owner/repo", "build");
     for (const bad of ["<script", "<iframe", "onerror", "style=", "javascript:"]) {
       expect(html).not.toContain(bad);
     }
@@ -357,7 +357,7 @@ describe("fileTabHTML", () => {
     const file = { path: "doc.md", size: content.length, binary: false, content };
 
     const rawState = { ...defaultTabState("doc.md"), file, userMode: "raw" };
-    const rawHtml = fileTabHTML(rawState, "owner/repo");
+    const rawHtml = fileTabHTML(rawState, "owner/repo", "build");
     expect(rawHtml).toContain('class="filetab-raw-view"');
     expect(rawHtml).toContain("# Title");
     expect(rawHtml).toContain("```mermaid");
@@ -369,7 +369,7 @@ describe("fileTabHTML", () => {
       userMode: "edit",
       editText: content,
     };
-    const editHtml = fileTabHTML(editState, "owner/repo");
+    const editHtml = fileTabHTML(editState, "owner/repo", "build");
     expect(editHtml).toContain('class="filetab-fallback-editor"');
     expect(editHtml).toContain("# Title");
     expect(editHtml).toContain("```mermaid");
@@ -380,7 +380,7 @@ describe("fileTabHTML", () => {
       ...defaultTabState("app.go"),
       file: { path: "app.go", size: 20, binary: false, content: "package main" },
     };
-    const html = fileTabHTML(s, "owner/repo");
+    const html = fileTabHTML(s, "owner/repo", "build");
     expect(html).toContain('class="filetab-code-view"');
     expect(html).toContain('data-lang="go"');
     expect(html).toContain("package main");
@@ -396,7 +396,7 @@ describe("fileTabHTML", () => {
       userMode: "edit",
       editText: 'console.log("edited");',
     };
-    const editHtml = fileTabHTML(editState, "owner/repo");
+    const editHtml = fileTabHTML(editState, "owner/repo", "build");
     expect(editHtml).toContain('class="filetab-fallback-editor"');
     expect(editHtml).toContain('console.log(&quot;edited&quot;);');
 
@@ -408,7 +408,7 @@ describe("fileTabHTML", () => {
       dirty: true,
       diffText: "--- a\n+++ b",
     };
-    const diffHtml = fileTabHTML(diffState, "owner/repo");
+    const diffHtml = fileTabHTML(diffState, "owner/repo", "build");
     expect(diffHtml).toContain('class="diff-content"');
     expect(diffHtml).toContain("--- a");
 
@@ -418,7 +418,7 @@ describe("fileTabHTML", () => {
       file: f,
       userMode: "raw",
     };
-    const rawHtml = fileTabHTML(rawState, "owner/repo");
+    const rawHtml = fileTabHTML(rawState, "owner/repo", "build");
     expect(rawHtml).toContain('class="filetab-raw-view"');
   });
 
@@ -428,7 +428,7 @@ describe("fileTabHTML", () => {
       file: { path: "large.txt", size: 2000000, binary: false, truncated: true, content: "start..." },
       stale: true,
     };
-    const html = fileTabHTML(s, "owner/repo");
+    const html = fileTabHTML(s, "owner/repo", "build");
     expect(html).toContain("This file changed on disk.");
     expect(html).toContain("Reload");
     expect(html).toContain("Compare");

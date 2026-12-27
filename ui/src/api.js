@@ -84,33 +84,35 @@ export async function finishSetup(id, opts) {
   return api("POST", `/projects/setup/${encodeURIComponent(id)}/finish`, undefined, opts);
 }
 
-export async function sessionStatus(project, opts) {
-  return api("GET", `/session?project=${encodeURIComponent(project)}`, undefined, opts);
+const sessionQuery = (project, board) => new URLSearchParams({ project, board }).toString();
+
+export async function sessionStatus(project, board, opts) {
+  return api("GET", `/session?${sessionQuery(project, board)}`, undefined, opts);
 }
 
-export async function sessionSend(project, body, opts) {
-  return api("POST", `/session/messages?project=${encodeURIComponent(project)}`, body, opts);
+export async function sessionSend(project, board, body, opts) {
+  return api("POST", `/session/messages?${sessionQuery(project, board)}`, body, opts);
 }
 
-export async function sessionAbort(project, opts) {
-  return api("POST", `/session/abort?project=${encodeURIComponent(project)}`, undefined, opts);
+export async function sessionAbort(project, board, opts) {
+  return api("POST", `/session/abort?${sessionQuery(project, board)}`, undefined, opts);
 }
 
-export async function sessionNew(project, opts) {
-  return api("POST", `/session/new?project=${encodeURIComponent(project)}`, undefined, opts);
+export async function sessionNew(project, board, opts) {
+  return api("POST", `/session/new?${sessionQuery(project, board)}`, undefined, opts);
 }
 
-export async function sessionCompact(project, opts) {
-  return api("POST", `/session/compact?project=${encodeURIComponent(project)}`, undefined, opts);
+export async function sessionCompact(project, board, opts) {
+  return api("POST", `/session/compact?${sessionQuery(project, board)}`, undefined, opts);
 }
 
-export async function sessionReset(project, branch, opts) {
+export async function sessionReset(project, board, branch, opts) {
   const body = branch !== undefined && branch !== null ? { branch } : undefined;
-  return api("POST", `/session/reset?project=${encodeURIComponent(project)}`, body, opts);
+  return api("POST", `/session/reset?${sessionQuery(project, board)}`, body, opts);
 }
 
-export async function sessionModel(project, model, opts) {
-  return api("PUT", `/session/model?project=${encodeURIComponent(project)}`, { model }, opts);
+export async function sessionModel(project, board, model, opts) {
+  return api("PUT", `/session/model?${sessionQuery(project, board)}`, { model }, opts);
 }
 
 export function isStale(err) {

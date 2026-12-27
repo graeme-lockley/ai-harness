@@ -1936,7 +1936,7 @@ async function applySessionFiles(msg) {
     const tab = state.fileTabs.get(p);
     if (!tab) continue;
     try {
-      const disk = await apiFile(state.project, p);
+      const disk = await apiFile(state.project, state.board, p);
       state.fileTabs.set(p, tabReduce(tab, { type: "version-fetched", file: disk }));
       if (state.activeTab === p) renderFileTab(p);
       renderStrip();
@@ -1948,8 +1948,8 @@ async function loadInitialTree() {
   if (!state.project) return;
   try {
     const [treeRes, statRes] = await Promise.all([
-      apiTree(state.project, ""),
-      apiStatus(state.project).catch(() => ({ entries: [] })),
+      apiTree(state.project, state.board, ""),
+      apiStatus(state.project, state.board).catch(() => ({ entries: [] })),
     ]);
     state.treeState = setChildren(state.treeState, "", treeRes?.entries || []);
     setChanges(statRes?.entries);
@@ -1978,7 +1978,7 @@ async function loadDiffs() {
   if (state.activeTab === "files") renderFilesTab();
   await Promise.all(missing.map(async (p) => {
     try {
-      const d = await apiDiff(state.project, p);
+      const d = await apiDiff(state.project, state.board, p);
       state.changesState.diffs[p] = { content: d?.content || "", truncated: Boolean(d?.truncated) };
     } catch (err) {
       state.changesState.diffs[p] = { content: err.message, truncated: false };
@@ -2740,7 +2740,7 @@ async function openDirTab(dirPath) {
       state.treeState = setLoading(state.treeState, dir, true);
       renderFilesTab();
       try {
-        const res = await apiTree(state.project, dir);
+        const res = await apiTree(state.project, state.board, dir);
         state.treeState = setChildren(state.treeState, dir, res?.entries || []);
       } catch (err) {
         state.treeState = { ...state.treeState, error: err.message };
@@ -2769,7 +2769,7 @@ async function openFileTab(filePath) {
     const s = defaultTabState(filePath);
     state.fileTabs.set(filePath, s);
     try {
-      const f = await apiFile(state.project, filePath);
+      const f = await apiFile(state.project, state.board, filePath);
       state.fileTabs.set(filePath, tabReduce(s, { type: "open", file: f }));
     } catch (err) {
       state.fileTabs.set(filePath, { ...s, error: err.message });
@@ -2821,7 +2821,7 @@ async function saveActiveFile() {
   const content = ed ? ed.getValue() : (tab.editText ?? tab.file?.content ?? "");
 
   try {
-    const res = await apiWriteFile(state.project, p, content, tab.baseVersion);
+    const res = await apiWriteFile(state.project, state.board, p, content, tab.baseVersion);
     state.fileTabs.set(p, tabReduce(tab, { type: "saved", version: res.version }));
     renderFileTab(p);
     renderStrip();
@@ -2877,7 +2877,7 @@ async function renderFileTab(filePath) {
     el.innerHTML = `<div class="filetab-empty">No file loaded</div>`;
     return;
   }
-  el.innerHTML = fileTabHTML(tab, state.project);
+  el.innerHTML = fileTabHTML(tab, state.project, state.board);
   renderDiagrams(el);
 
   const mode = modeFor(tab.file || {}, { userMode: tab.userMode, dirty: tab.dirty });
@@ -2918,7 +2918,7 @@ async function openQuickopen() {
 
   if (!state.quickopenPaths.length && state.project) {
     try {
-      state.quickopenPaths = await walk((dir) => apiTree(state.project, dir).then((r) => r.entries || []));
+      state.quickopenPaths = await walk((dir) => apiTree(state.project, state.board, dir).then((r) => r.entries || []));
     } catch {}
   }
   renderQuickopen();
@@ -2976,7 +2976,7 @@ $("files-tab").addEventListener("click", async (e) => {
         state.treeState = setLoading(state.treeState, p, true);
         renderFilesTab();
         try {
-          const res = await apiTree(state.project, p);
+          const res = await apiTree(state.project, state.board, p);
           state.treeState = setChildren(state.treeState, p, res?.entries || []);
           state.treeState = toggleExpand(state.treeState, p);
         } catch (err) {
@@ -3038,7 +3038,7 @@ $("file-tab").addEventListener("click", async (e) => {
   const reloadBtn = e.target.closest(".filetab-reload-btn");
   if (reloadBtn) {
     try {
-      const disk = await apiFile(state.project, p);
+      const disk = await apiFile(state.project, state.board, p);
       state.fileTabs.set(p, tabReduce(tab, { type: "reload", file: disk }));
       renderFileTab(p);
       renderStrip();
@@ -3051,7 +3051,7 @@ $("file-tab").addEventListener("click", async (e) => {
   const compareBtn = e.target.closest(".filetab-compare-btn");
   if (compareBtn) {
     try {
-      const res = await apiDiff(state.project, p);
+      const res = await apiDiff(state.project, state.board, p);
       state.fileTabs.set(p, tabReduce(tab, { type: "compare", diff: res?.diff || "" }));
       renderFileTab(p);
     } catch (err) {
@@ -3369,7 +3369,7 @@ $("panel-body").addEventListener("click", async (e) => {
   if (stop) {
     e.preventDefault();
     try {
-      await sessionAbort(state.project);
+      await sessionAbort(state.project, state.board);
     } catch (err) {
       showChatError(err.message);
     }
@@ -4293,7 +4293,7 @@ async function sendChatMessage() {
   // If in stop mode and user clicked stop button (or text is empty while busy)
   if (state.chat.status?.busy && !text) {
     try {
-      await sessionAbort(state.project);
+      await sessionAbort(state.project, state.board);
     } catch (e) {
       showChatError(e.message);
     }
@@ -4313,7 +4313,7 @@ async function sendChatMessage() {
     try {
       showChatError("");
       if (slash.command === "new") {
-        await sessionNew(state.project);
+        await sessionNew(state.project, state.board);
         state.chat.entries = [];
         state.chat.turnEls = [];
         state.chat.toolEls.clear();
@@ -4321,18 +4321,18 @@ async function sendChatMessage() {
         const el = $("chat-transcript");
         if (el) el.innerHTML = "";
       } else if (slash.command === "compact") {
-        await sessionCompact(state.project);
+        await sessionCompact(state.project, state.board);
       } else if (slash.command === "reset") {
         const dirty = state.chat.status?.dirty || 0;
         const msg = dirty > 0 ? `Reset session workspace? You have ${dirty} uncommitted change(s).` : "Reset session workspace?";
         if (!window.confirm(msg)) return;
-        await sessionReset(state.project, slash.arg || undefined);
+        await sessionReset(state.project, state.board, slash.arg || undefined);
       } else if (slash.command === "model") {
         if (!slash.arg) {
           showChatError("Usage: /model <name>");
           return;
         }
-        await sessionModel(state.project, slash.arg);
+        await sessionModel(state.project, state.board, slash.arg);
       }
       input.value = "";
       saveDraft(state.project, "", localStorage);
@@ -4356,7 +4356,7 @@ async function sendChatMessage() {
 
   try {
     showChatError("");
-    await sessionSend(state.project, body);
+    await sessionSend(state.project, state.board, body);
     // Update history
     state.chat.history = historyPush(state.chat.history, text);
     state.chat.historyCursor = state.chat.history.length;
@@ -4385,7 +4385,7 @@ function wireChat() {
     modelEl.addEventListener("change", async () => {
       try {
         showChatError("");
-        const status = await sessionModel(state.project, modelEl.value);
+        const status = await sessionModel(state.project, state.board, modelEl.value);
         renderChatStatus(status);
       } catch (e) {
         showChatError(e.message);

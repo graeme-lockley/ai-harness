@@ -221,7 +221,7 @@ export function tabReduce(state = defaultTabState(), action = {}) {
 }
 
 // fileTabHTML renders the body of a file tab based on its state and calculated mode.
-export function fileTabHTML(state = defaultTabState(), project = "") {
+export function fileTabHTML(state = defaultTabState(), project = "", board = "") {
   const f = state.file;
   if (!f) {
     return `<div class="filetab-empty">No file loaded</div>`;
@@ -274,13 +274,13 @@ export function fileTabHTML(state = defaultTabState(), project = "") {
   let bodyHTML = "";
   switch (mode) {
     case "image": {
-      const src = rawFileURL(project, f.path);
+      const src = rawFileURL(project, board, f.path);
       bodyHTML = `<div class="filetab-image-view"><img src="${esc(src)}" alt="${esc(f.path)}" /></div>`;
       break;
     }
 
     case "pdf": {
-      const src = rawFileURL(project, f.path);
+      const src = rawFileURL(project, board, f.path);
       bodyHTML = `<div class="filetab-pdf-view">` +
         `<iframe class="filetab-pdf-frame" src="${esc(src)}" title="${esc(f.path)}"></iframe>` +
       `</div>`;
@@ -288,7 +288,7 @@ export function fileTabHTML(state = defaultTabState(), project = "") {
     }
 
     case "binary": {
-      const src = rawFileURL(project, f.path);
+      const src = rawFileURL(project, board, f.path);
       bodyHTML = `<div class="filetab-binary-view">` +
         `<p>Binary file (${f.size} bytes)</p>` +
         `<a href="${esc(src)}" download class="btn btn-sm">Download raw file</a>` +

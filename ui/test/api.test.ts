@@ -92,30 +92,30 @@ beforeAll(() => {
         });
       }
       if (url.pathname === "/api/session" && req.method === "GET") {
-        return new Response(JSON.stringify({ project: url.searchParams.get("project"), live: false }), {
+        return new Response(JSON.stringify({ project: url.searchParams.get("project"), board: url.searchParams.get("board"), live: false }), {
           headers: { "content-type": "application/json" },
         });
       }
       if (url.pathname === "/api/session/messages" && req.method === "POST") {
-        return new Response(JSON.stringify({ project: url.searchParams.get("project"), body: await req.json() }), {
+        return new Response(JSON.stringify({ project: url.searchParams.get("project"), board: url.searchParams.get("board"), body: await req.json() }), {
           status: 202,
           headers: { "content-type": "application/json" },
         });
       }
       if (url.pathname === "/api/session/abort" && req.method === "POST") {
-        return new Response(JSON.stringify({ aborted: true, project: url.searchParams.get("project") }), {
+        return new Response(JSON.stringify({ aborted: true, project: url.searchParams.get("project"), board: url.searchParams.get("board") }), {
           status: 202,
           headers: { "content-type": "application/json" },
         });
       }
       if (url.pathname === "/api/session/new" && req.method === "POST") {
-        return new Response(JSON.stringify({ newSession: true, project: url.searchParams.get("project") }), {
+        return new Response(JSON.stringify({ newSession: true, project: url.searchParams.get("project"), board: url.searchParams.get("board") }), {
           status: 202,
           headers: { "content-type": "application/json" },
         });
       }
       if (url.pathname === "/api/session/compact" && req.method === "POST") {
-        return new Response(JSON.stringify({ compacted: true, project: url.searchParams.get("project") }), {
+        return new Response(JSON.stringify({ compacted: true, project: url.searchParams.get("project"), board: url.searchParams.get("board") }), {
           status: 202,
           headers: { "content-type": "application/json" },
         });
@@ -123,13 +123,13 @@ beforeAll(() => {
       if (url.pathname === "/api/session/reset" && req.method === "POST") {
         const text = await req.text();
         const body = text ? JSON.parse(text) : null;
-        return new Response(JSON.stringify({ reset: true, project: url.searchParams.get("project"), body }), {
+        return new Response(JSON.stringify({ reset: true, project: url.searchParams.get("project"), board: url.searchParams.get("board"), body }), {
           status: 202,
           headers: { "content-type": "application/json" },
         });
       }
       if (url.pathname === "/api/session/model" && req.method === "PUT") {
-        return new Response(JSON.stringify({ model: (await req.json()).model, project: url.searchParams.get("project") }), {
+        return new Response(JSON.stringify({ model: (await req.json()).model, project: url.searchParams.get("project"), board: url.searchParams.get("board") }), {
           status: 200,
           headers: { "content-type": "application/json" },
         });
@@ -311,42 +311,56 @@ describe("session api wrappers", () => {
     });
   });
 
-  test("sessionStatus() fetches /session?project=", async () => {
-    const res = await sessionStatus("acme/tools", { origin });
-    expect(res).toEqual({ project: "acme/tools", live: false });
+  test("sessionStatus() fetches /session?project=&board=", async () => {
+    const res = await sessionStatus("acme/tools", "build", { origin });
+    expect(res).toEqual({ project: "acme/tools", board: "build", live: false });
   });
 
-  test("sessionSend() posts /session/messages?project=", async () => {
-    const res = await sessionSend("acme/tools", { text: "hello" }, { origin });
-    expect(res).toEqual({ project: "acme/tools", body: { text: "hello" } });
+  test("sessionSend() posts /session/messages?project=&board=", async () => {
+    const res = await sessionSend("acme/tools", "build", { text: "hello" }, { origin });
+    expect(res).toEqual({ project: "acme/tools", board: "build", body: { text: "hello" } });
   });
 
-  test("sessionAbort() posts /session/abort?project=", async () => {
-    const res = await sessionAbort("acme/tools", { origin });
-    expect(res).toEqual({ aborted: true, project: "acme/tools" });
+  test("sessionAbort() posts /session/abort?project=&board=", async () => {
+    const res = await sessionAbort("acme/tools", "build", { origin });
+    expect(res).toEqual({ aborted: true, project: "acme/tools", board: "build" });
   });
 
-  test("sessionNew() posts /session/new?project=", async () => {
-    const res = await sessionNew("acme/tools", { origin });
-    expect(res).toEqual({ newSession: true, project: "acme/tools" });
+  test("sessionNew() posts /session/new?project=&board=", async () => {
+    const res = await sessionNew("acme/tools", "build", { origin });
+    expect(res).toEqual({ newSession: true, project: "acme/tools", board: "build" });
   });
 
-  test("sessionCompact() posts /session/compact?project=", async () => {
-    const res = await sessionCompact("acme/tools", { origin });
-    expect(res).toEqual({ compacted: true, project: "acme/tools" });
+  test("sessionCompact() posts /session/compact?project=&board=", async () => {
+    const res = await sessionCompact("acme/tools", "build", { origin });
+    expect(res).toEqual({ compacted: true, project: "acme/tools", board: "build" });
   });
 
-  test("sessionReset() posts /session/reset?project= with or without branch", async () => {
-    let res = await sessionReset("acme/tools", undefined, { origin });
-    expect(res).toEqual({ reset: true, project: "acme/tools", body: null });
+  test("sessionReset() posts /session/reset?project=&board= with or without branch", async () => {
+    let res = await sessionReset("acme/tools", "build", undefined, { origin });
+    expect(res).toEqual({ reset: true, project: "acme/tools", board: "build", body: null });
 
-    res = await sessionReset("acme/tools", "main", { origin });
-    expect(res).toEqual({ reset: true, project: "acme/tools", body: { branch: "main" } });
+    res = await sessionReset("acme/tools", "build", "main", { origin });
+    expect(res).toEqual({ reset: true, project: "acme/tools", board: "build", body: { branch: "main" } });
   });
 
-  test("sessionModel() puts /session/model?project=", async () => {
-    const res = await sessionModel("acme/tools", "reasoning", { origin });
-    expect(res).toEqual({ model: "reasoning", project: "acme/tools" });
+  test("sessionModel() puts /session/model?project=&board=", async () => {
+    const res = await sessionModel("acme/tools", "build", "reasoning", { origin });
+    expect(res).toEqual({ model: "reasoning", project: "acme/tools", board: "build" });
+  });
+
+  test("session helpers encode board ids with path separators", async () => {
+    const seen: string[] = [];
+    const fakeFetch = async (url: string) => {
+      seen.push(url);
+      return Response.json({ project: "acme/tools", board: "team/review" });
+    };
+    await sessionStatus("acme/tools", "team/review", { fetch: fakeFetch as any, origin: "http://test" });
+    await sessionReset("acme/tools", "team/review", undefined, { fetch: fakeFetch as any, origin: "http://test" });
+    expect(seen).toEqual([
+      "http://test/api/session?project=acme%2Ftools&board=team%2Freview",
+      "http://test/api/session/reset?project=acme%2Ftools&board=team%2Freview",
+    ]);
   });
 });
 
