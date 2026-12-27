@@ -8,6 +8,7 @@ import (
 
 	"github.com/graeme-lockley/ai-harness/api"
 	"github.com/graeme-lockley/ai-harness/internal/board"
+	"github.com/graeme-lockley/ai-harness/internal/boardstate"
 	"github.com/graeme-lockley/ai-harness/internal/cards"
 	"github.com/graeme-lockley/ai-harness/internal/project"
 )
@@ -50,6 +51,13 @@ func (s *Server) snapshot(ctx context.Context, projectName, boardID string) (api
 	if err != nil {
 		return api.BoardsSnapshot{}, err
 	}
+	states := map[boardstate.Key]bool{}
+	if s.freezer != nil {
+		states, err = s.freezer.States(ctx)
+		if err != nil {
+			return api.BoardsSnapshot{}, err
+		}
+	}
 	out := api.BoardsSnapshot{Seq: seq, Projects: []api.ProjectBoards{}}
 	projectFound, boardFound := false, false
 	for _, pb := range pbs {
@@ -67,7 +75,11 @@ func (s *Server) snapshot(ctx context.Context, projectName, boardID string) (api
 			if err != nil {
 				return api.BoardsSnapshot{}, err
 			}
-			p.Boards = append(p.Boards, toBoard(l, pos))
+			frozen := true
+			if stored, ok := states[boardstate.Key{ProjectID: pb.Project.ID, Board: l.Ref.ID}]; ok {
+				frozen = stored
+			}
+			p.Boards = append(p.Boards, toBoard(l, pos, frozen))
 		}
 		out.Projects = append(out.Projects, p)
 	}
@@ -122,9 +134,9 @@ func refs(in []cards.Ref) []api.CardRef {
 
 // toBoard maps a loaded board and its cards. Cards are listed in holding columns even when the
 // board is invalid, so they stay visible.
-func toBoard(l board.Loaded, pos cards.Positions) api.Board {
+func toBoard(l board.Loaded, pos cards.Positions, frozen bool) api.Board {
 	b := api.Board{
-		Id: l.Ref.ID, Priority: l.Ref.Priority, State: api.BoardStateValid, Errors: []string{},
+		Id: l.Ref.ID, Priority: l.Ref.Priority, State: api.BoardStateValid, Errors: []string{}, Frozen: frozen,
 		Columns:  []api.Column{},
 		Draft:    refs(pos[cards.Position{Column: cards.Draft}]),
 		Closed:   refs(pos[cards.Position{Column: cards.Closed}]),

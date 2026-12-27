@@ -17,6 +17,7 @@ import (
 
 	"github.com/graeme-lockley/ai-harness/api"
 	agentpool "github.com/graeme-lockley/ai-harness/internal/agents"
+	"github.com/graeme-lockley/ai-harness/internal/boardstate"
 	"github.com/graeme-lockley/ai-harness/internal/boardstream"
 	"github.com/graeme-lockley/ai-harness/internal/cards"
 	"github.com/graeme-lockley/ai-harness/internal/coordinator"
@@ -210,6 +211,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 	var registrar httpserver.ProjectRegistrar
 	var inspector httpserver.ProjectInspector
 	var boards httpserver.BoardLister
+	var freezer httpserver.BoardFreezer
 	var cardSvc httpserver.CardService
 	var runLogs httpserver.RunLogs
 	var reportSvc httpserver.Reporter
@@ -235,6 +237,8 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 		g := d.newGit(log)
 		reg := project.New(st, g, layout.ReposDir(), d.remoteFor, log)
 		reg.SetModels(cfg.Defines)
+		boardState := boardstate.New(st)
+		reg.SetBoardLifecycle(boardState)
 		if err := reg.Start(ctx, splitRepos(*repos)); err != nil {
 			log.ErrorContext(ctx, "repos failed", "err", err)
 			return 1
@@ -243,6 +247,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 		registrar = reg
 		inspector = reg
 		boards = reg
+		freezer = boardState
 		svc := cards.New(st, reg, log)
 		reportSvc = report.New(st, reg, reg, g, log)
 		svc.SetWorkspaces(cards.Workspaces{Agents: *agents, Dir: layout.WorkspacesDir(), RunLogs: layout.RunsDir()})
@@ -322,6 +327,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 	srv := httpserver.New(snap, registrar, boards, cardSvc, log)
 	srv.SetGuard(httpserver.NewGuard(ln.Addr().String(), splitOrigins(*uiOrigin)))
 	srv.SetProjectInspector(inspector)
+	srv.SetBoardFreezer(freezer)
 	if onboarder != nil {
 		srv.SetOnboarder(onboarder)
 	}

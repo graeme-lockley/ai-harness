@@ -74,6 +74,7 @@ type Server struct {
 	inspector    ProjectInspector
 	onboarder    Onboarder
 	boards       BoardLister
+	freezer      BoardFreezer
 	cards        CardService
 	hub          *boardstream.Hub
 	agents       AgentPool
@@ -113,6 +114,8 @@ func New(snap *runtime.Snapshot, projects ProjectRegistrar, boards BoardLister, 
 	s.mux.HandleFunc("DELETE /projects/setup/{id}", s.handleCancelSetup)
 	s.mux.HandleFunc("POST /projects/refresh", s.handleRefreshProject)
 	s.mux.HandleFunc("GET /boards", s.handleBoards)
+	s.mux.HandleFunc("POST /boards/freeze", s.handleFreezeBoards)
+	s.mux.HandleFunc("POST /boards/resume", s.handleResumeBoards)
 	s.mux.HandleFunc("GET /report", s.handleReport)
 	s.mux.HandleFunc("GET /ws/board", s.handleBoardStream)
 	s.mux.HandleFunc("POST /cards", s.handleNewCard)
