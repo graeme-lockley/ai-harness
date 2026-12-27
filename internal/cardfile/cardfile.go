@@ -25,12 +25,15 @@ const (
 	KeyPriority  = "priority"
 	KeyCreatedBy = "created_by"
 	KeyCreatedAt = "created_at"
+	// KeyParent is the structural parent link; the store owns it and only the parent operation
+	// changes it.
+	KeyParent = "parent"
 	// KeyFacts holds the coordinator's facts; it is never taken from a write.
 	KeyFacts = "facts"
 )
 
 // HeaderKeys lists every header key in display order.
-var HeaderKeys = []string{KeyID, KeyTitle, KeyBoard, KeyTemplate, KeyPriority, KeyCreatedBy, KeyCreatedAt}
+var HeaderKeys = []string{KeyID, KeyTitle, KeyBoard, KeyTemplate, KeyPriority, KeyCreatedBy, KeyCreatedAt, KeyParent}
 
 // Reserved reports whether key belongs to the header or the facts, so a template may not
 // declare it as a field.
@@ -67,6 +70,7 @@ type Header struct {
 	Priority  string
 	CreatedBy string
 	CreatedAt string
+	ParentID  string
 }
 
 // Card is a whole card: header, fields, facts and body.
@@ -252,7 +256,7 @@ func Apply(base Header, front map[string]any) (Header, map[string]any, []string)
 	var notes []string
 	fixed := map[string]string{
 		KeyID: base.ID, KeyBoard: base.Board, KeyTemplate: base.Template,
-		KeyCreatedBy: base.CreatedBy, KeyCreatedAt: base.CreatedAt,
+		KeyCreatedBy: base.CreatedBy, KeyCreatedAt: base.CreatedAt, KeyParent: base.ParentID,
 	}
 	keys := make([]string, 0, len(front))
 	for k := range front {
@@ -298,8 +302,12 @@ func Render(c Card, fieldOrder []string) []byte {
 	header := map[string]string{
 		KeyID: c.ID, KeyTitle: c.Title, KeyBoard: c.Board, KeyTemplate: c.Template,
 		KeyPriority: c.Priority, KeyCreatedBy: c.CreatedBy, KeyCreatedAt: c.CreatedAt,
+		KeyParent: c.ParentID,
 	}
 	for _, k := range HeaderKeys {
+		if k == KeyParent && header[k] == "" {
+			continue
+		}
 		add(k, header[k])
 	}
 	done := map[string]bool{}

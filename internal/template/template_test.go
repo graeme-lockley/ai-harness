@@ -40,6 +40,13 @@ func TestParse_Valid(t *testing.T) {
 	}
 }
 
+func TestParseRejectsReservedParentField(t *testing.T) {
+	_, errs := Parse("story", []byte("---\nid: story\nversion: 1\nfields:\n  - { name: parent, type: string }\n---\n"))
+	if len(errs) != 1 || !strings.Contains(errs[0], "parent is a header key or facts, not a field") {
+		t.Errorf("errors = %v; want reserved parent refusal", errs)
+	}
+}
+
 func TestParse_ThisRepo(t *testing.T) {
 	data, err := os.ReadFile("../../.ai-harness/templates/story.md")
 	if err != nil {
@@ -59,7 +66,7 @@ func TestParse_ThisRepo(t *testing.T) {
 		t.Error("this repo's story template must declare depends_on as an optional list")
 	}
 	text := tp.TextFields()
-	wantText := map[string]bool{"kind": true, "estimate": true, "pr_title": true, "depends_on": true, "parent": true}
+	wantText := map[string]bool{"kind": true, "estimate": true, "pr_title": true, "depends_on": true}
 	if !reflect.DeepEqual(text, wantText) {
 		t.Errorf("TextFields = %v, want %v", text, wantText)
 	}

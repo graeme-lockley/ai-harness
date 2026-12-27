@@ -201,7 +201,7 @@ func TestFieldsAs(t *testing.T) {
 }
 
 func TestReserved(t *testing.T) {
-	for _, k := range []string{"id", "title", "created_at", "facts"} {
+	for _, k := range []string{"id", "title", "created_at", "parent", "facts"} {
 		if !Reserved(k) {
 			t.Errorf("%s should be reserved", k)
 		}
@@ -232,6 +232,63 @@ func TestApply(t *testing.T) {
 	h, _, notes = Apply(base, map[string]any{"priority": "urgent"})
 	if h.Priority != PriorityNormal || len(notes) != 1 || !strings.Contains(notes[0], `not "urgent"; kept "normal"`) {
 		t.Errorf("bad priority: %+v %q", h, notes)
+	}
+}
+
+func TestParentHeaderRoundTrip(t *testing.T) {
+	base := Header{ID: "c1", Title: "T", Board: "build", Template: "story", Priority: PriorityNormal, CreatedBy: "human", CreatedAt: "2026-12-20T00:00:00Z", ParentID: "0123abcd"}
+	got := string(Render(Card{Header: base}, nil))
+	wantPrefix := "created_at: \"2026-12-20T00:00:00Z\"\nparent: 0123abcd\n"
+	if !strings.Contains(got, wantPrefix) {
+		t.Errorf("Render missing parent after created_at:\n%s", got)
+	}
+	front, _, err := Parse([]byte(got))
+	if err != nil || front.Fields()["parent"] != "0123abcd" {
+		t.Fatalf("Parse parent = %#v, err = %v", front.Fields()["parent"], err)
+	}
+	if again := string(Render(Card{Header: base}, nil)); again != got {
+		t.Errorf("parent round trip changed:\n%s\nwant:\n%s", again, got)
+	}
+	base.ParentID = ""
+	if strings.Contains(string(Render(Card{Header: base}, nil)), "\nparent:") {
+		t.Error("empty parent should not be rendered")
+	}
+}
+
+func TestRenderOmitsEmptyParent(t *testing.T) {
+	c := Card{Header: Header{ID: "c1", Title: "T", Board: "build", Template: "story", Priority: PriorityNormal, CreatedBy: "human", CreatedAt: "2026-12-20T00:00:00Z"}}
+	got := string(Render(c, nil))
+	if strings.Contains(got, "parent:") {
+		t.Errorf("Render included empty parent:\n%s", got)
+	}
+	for _, line := range strings.Split(got, "\n") {
+		if strings.HasPrefix(line, "created_at:") && !strings.HasPrefix(got[strings.Index(got, line)+len(line):], "\n---") {
+			t.Errorf("header continued after created_at unexpectedly:\n%s", got)
+		}
+	}
+}
+
+func TestApplyDiscardsParentWithNote(t *testing.T) {
+	base := Header{ID: "c1", Title: "T", Board: "build", Template: "story", Priority: PriorityNormal, CreatedBy: "human", CreatedAt: "2026-12-20T00:00:00Z", ParentID: "p1"}
+	h, fields, notes := Apply(base, map[string]any{"parent": "p2", "estimate": "m"})
+	if h.ParentID != "p1" {
+		t.Errorf("parent = %q, want p1", h.ParentID)
+	}
+	if _, ok := fields["parent"]; ok {
+		t.Errorf("parent leaked into fields: %v", fields)
+	}
+	want := []string{"`parent` is set by the harness; kept \"p1\""}
+	if !reflect.DeepEqual(notes, want) {
+		t.Errorf("notes = %q, want %q", notes, want)
+	}
+	h, _, notes = Apply(base, map[string]any{"parent": ""})
+	if h.ParentID != "p1" || len(notes) != 1 || !strings.Contains(notes[0], `kept "p1"`) {
+		t.Errorf("clearing parent: %+v %q", h, notes)
+	}
+	base.ParentID = ""
+	h, _, notes = Apply(base, map[string]any{"parent": "p2"})
+	if h.ParentID != "" || len(notes) != 1 || !strings.Contains(notes[0], `kept ""`) {
+		t.Errorf("setting parent on a parentless card: %+v %q", h, notes)
 	}
 }
 

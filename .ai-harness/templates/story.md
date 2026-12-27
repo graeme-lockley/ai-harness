@@ -16,9 +16,6 @@ fields:
   - name: depends_on
     type: list
     guidance: "Card ids only, never commits or branches: card ids or unique prefixes this card builds on; leave empty when none."
-  - name: parent
-    type: string
-    guidance: "The idea card id this story was emitted from. Leave empty when the card was not emitted."
 
 sections:
   - heading: Scope
