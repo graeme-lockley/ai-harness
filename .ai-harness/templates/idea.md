@@ -23,6 +23,13 @@ sections:
     guidance: "Write `None.` when no document or ADR changes. Otherwise name each path and the change. A real document change becomes one docs child."
   - heading: Children
     guidance: "Proposed delivery cards. Shape may describe them in prose. Refine rewrites this section as exact children the emit step can create."
+views:
+  - id: shape
+    label: Shape
+    sections: [Intent, Scope, Questions]
+  - id: refine
+    label: Refine
+    sections: [Decisions, Documents, Children]
 ---
 
 ## Intent

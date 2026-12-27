@@ -85,6 +85,43 @@ func TestParse_ThisRepoIdea(t *testing.T) {
 	}
 }
 
+func TestParse_ThisRepoStoryViews(t *testing.T) {
+	data, err := os.ReadFile("../../.ai-harness/templates/story.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tp, errs := Parse("story", data)
+	if len(errs) != 0 {
+		t.Fatalf("this repo's story template: %v", errs)
+	}
+	want := []View{
+		{ID: "brief", Label: "Brief", Sections: []string{"Scope", "Context", "Solution", "Approach"}},
+		{ID: "plan", Label: "Plan", Sections: []string{"Task graph", "Tasks", "Acceptance criteria", "Risks"}},
+		{ID: "review", Label: "Review", Sections: []string{"Work log", "Review", "Quality"}},
+	}
+	if got := (Loaded{Template: tp}).Views(); !reflect.DeepEqual(got, want) {
+		t.Errorf("story views = %+v, want %+v", got, want)
+	}
+}
+
+func TestParse_ThisRepoIdeaViews(t *testing.T) {
+	data, err := os.ReadFile("../../.ai-harness/templates/idea.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tp, errs := Parse("idea", data)
+	if len(errs) != 0 {
+		t.Fatalf("this repo's idea template: %v", errs)
+	}
+	want := []View{
+		{ID: "shape", Label: "Shape", Sections: []string{"Intent", "Scope", "Questions"}},
+		{ID: "refine", Label: "Refine", Sections: []string{"Decisions", "Documents", "Children"}},
+	}
+	if got := (Loaded{Template: tp}).Views(); !reflect.DeepEqual(got, want) {
+		t.Errorf("idea views = %+v, want %+v", got, want)
+	}
+}
+
 func TestTextFields(t *testing.T) {
 	tp, errs := Parse("story", []byte(`---
 id: story

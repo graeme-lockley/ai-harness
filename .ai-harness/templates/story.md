@@ -45,6 +45,16 @@ sections:
   - heading: Quality
     kind: checklist
     guidance: "Ticked only by the review column, honestly."
+views:
+  - id: brief
+    label: Brief
+    sections: [Scope, Context, Solution, Approach]
+  - id: plan
+    label: Plan
+    sections: [Task graph, Tasks, Acceptance criteria, Risks]
+  - id: review
+    label: Review
+    sections: [Work log, Review, Quality]
 ---
 
 ## Scope
