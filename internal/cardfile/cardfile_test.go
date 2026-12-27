@@ -332,3 +332,19 @@ facts:
 		t.Errorf("round trip: %v %q %v", front.Fields(), body, err)
 	}
 }
+
+func TestApplyNullTitle(t *testing.T) {
+	base := Header{Title: "Base title"}
+	noTitle, _, notes := Apply(base, map[string]any{"estimate": "m"})
+	if noTitle.Title != "Base title" || len(notes) != 0 {
+		t.Errorf("absent title = %+v, notes %q", noTitle, notes)
+	}
+	kept, _, _ := Apply(base, map[string]any{"title": "Supplied"})
+	if kept.Title != "Supplied" {
+		t.Errorf("supplied title = %q", kept.Title)
+	}
+	cleared, _, _ := Apply(base, map[string]any{"title": nil})
+	if cleared.Title != "" {
+		t.Errorf("null title = %q, want empty", cleared.Title)
+	}
+}

@@ -54,8 +54,8 @@ func (f *fixture) cardCount(t *testing.T) int {
 
 func TestNewCardWithParent(t *testing.T) {
 	f := newFixture(t)
-	parent := f.mustNew(t, NewRequest{})
-	child := f.mustNew(t, NewRequest{Parent: parent.ID[:8], Content: "---\nparent: \"99999999-0000-4000-8000-000000000000\"\n---\nbody\n"})
+	parent := f.mustNew(t, NewRequest{Content: withTitle(defaultTitleContent)})
+	child := f.mustNew(t, NewRequest{Parent: parent.ID[:8], Content: withTitle("---\nparent: \"99999999-0000-4000-8000-000000000000\"\n---\nbody\n")})
 	if child.ParentID != parent.ID {
 		t.Errorf("ParentID = %q, want %q", child.ParentID, parent.ID)
 	}
@@ -73,7 +73,7 @@ func TestNewCardWithParent(t *testing.T) {
 		t.Errorf("card created records = %v", recs)
 	}
 
-	plain := f.mustNew(t, NewRequest{Content: "---\nparent: " + parent.ID + "\n---\nbody\n"})
+	plain := f.mustNew(t, NewRequest{Content: withTitle("---\nparent: " + parent.ID + "\n---\nbody\n")})
 	if plain.ParentID != "" {
 		t.Errorf("content supplied parent was stored: %q", plain.ParentID)
 	}
@@ -96,28 +96,28 @@ func TestNewCardRejectsInvalidParent(t *testing.T) {
 		setup func(t *testing.T, f *fixture) (NewRequest, error)
 	}{
 		{"unknown", func(t *testing.T, f *fixture) (NewRequest, error) {
-			return NewRequest{Parent: "deadbeef"}, ErrParentNotFound
+			return NewRequest{Parent: "deadbeef", Content: withTitle(defaultTitleContent)}, ErrParentNotFound
 		}},
 		{"bad syntax", func(t *testing.T, f *fixture) (NewRequest, error) {
-			return NewRequest{Parent: "not-a-ref!"}, ErrParentNotFound
+			return NewRequest{Parent: "not-a-ref!", Content: withTitle(defaultTitleContent)}, ErrParentNotFound
 		}},
 		{"ambiguous", func(t *testing.T, f *fixture) (NewRequest, error) {
-			f.mustNew(t, NewRequest{})
-			f.mustNew(t, NewRequest{})
-			return NewRequest{Parent: "0000000"}, ErrAmbiguousParent
+			f.mustNew(t, NewRequest{Content: withTitle(defaultTitleContent)})
+			f.mustNew(t, NewRequest{Content: withTitle(defaultTitleContent)})
+			return NewRequest{Parent: "0000000", Content: withTitle(defaultTitleContent)}, ErrAmbiguousParent
 		}},
 		{"other project", func(t *testing.T, f *fixture) (NewRequest, error) {
 			f.otherProjectCard(t, "22222222-0000-4000-8000-000000000001")
-			return NewRequest{Parent: "22222222"}, ErrParentProject
+			return NewRequest{Parent: "22222222", Content: withTitle(defaultTitleContent)}, ErrParentProject
 		}},
 		{"self", func(t *testing.T, f *fixture) (NewRequest, error) {
-			f.mustNew(t, NewRequest{Content: "---\nid: " + seedID + "\n---\nbody\n"})
-			return NewRequest{Parent: seedID[:8], Content: "---\nid: " + seedID + "\n---\nbody\n"}, ErrParentSelf
+			f.mustNew(t, NewRequest{Content: withTitle("---\nid: " + seedID + "\n---\nbody\n")})
+			return NewRequest{Parent: seedID[:8], Content: withTitle("---\nid: " + seedID + "\n---\nbody\n")}, ErrParentSelf
 		}},
 		{"cycle", func(t *testing.T, f *fixture) (NewRequest, error) {
-			a := f.mustNew(t, NewRequest{})
-			b := f.mustNew(t, NewRequest{Parent: a.ID})
-			return NewRequest{Parent: b.ID[:8], Content: "---\nid: " + a.ID + "\n---\nbody\n"}, ErrParentCycle
+			a := f.mustNew(t, NewRequest{Content: withTitle(defaultTitleContent)})
+			b := f.mustNew(t, NewRequest{Parent: a.ID, Content: withTitle(defaultTitleContent)})
+			return NewRequest{Parent: b.ID[:8], Content: withTitle("---\nid: " + a.ID + "\n---\nbody\n")}, ErrParentCycle
 		}},
 	}
 	for _, tc := range cases {
@@ -152,9 +152,9 @@ func TestNewCardRejectsInvalidParent(t *testing.T) {
 func TestSetParentChangesAndClears(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
-	p1 := f.mustNew(t, NewRequest{})
-	p2 := f.mustNew(t, NewRequest{})
-	child := f.mustNew(t, NewRequest{})
+	p1 := f.mustNew(t, NewRequest{Content: withTitle(defaultTitleContent)})
+	p2 := f.mustNew(t, NewRequest{Content: withTitle(defaultTitleContent)})
+	child := f.mustNew(t, NewRequest{Content: withTitle(defaultTitleContent)})
 	beforeEvents := f.events(t, child.ID)
 
 	got, err := f.svc.SetParent(ctx, child.ID[:8], p1.ID[:8])
@@ -218,8 +218,8 @@ func TestSetParentRejectsInvalidParent(t *testing.T) {
 			return "not-a-ref!", ErrParentNotFound
 		}},
 		{"ambiguous", func(t *testing.T, f *fixture, child Card) (string, error) {
-			f.mustNew(t, NewRequest{})
-			f.mustNew(t, NewRequest{})
+			f.mustNew(t, NewRequest{Content: withTitle(defaultTitleContent)})
+			f.mustNew(t, NewRequest{Content: withTitle(defaultTitleContent)})
 			return "0000000", ErrAmbiguousParent
 		}},
 		{"other project", func(t *testing.T, f *fixture, child Card) (string, error) {
@@ -233,7 +233,7 @@ func TestSetParentRejectsInvalidParent(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
-			child := f.mustNew(t, NewRequest{})
+			child := f.mustNew(t, NewRequest{Content: withTitle(defaultTitleContent)})
 			parent, want := tc.setup(t, f, child)
 			beforeEvents := f.events(t, child.ID)
 			if _, err := f.svc.SetParent(ctx, child.ID, parent); !errors.Is(err, want) {
@@ -255,9 +255,9 @@ func TestSetParentRejectsInvalidParent(t *testing.T) {
 func TestSetParentDetectsIndirectCycle(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
-	a := f.mustNew(t, NewRequest{})
-	b := f.mustNew(t, NewRequest{Parent: a.ID})
-	c := f.mustNew(t, NewRequest{Parent: b.ID})
+	a := f.mustNew(t, NewRequest{Content: withTitle(defaultTitleContent)})
+	b := f.mustNew(t, NewRequest{Parent: a.ID, Content: withTitle(defaultTitleContent)})
+	c := f.mustNew(t, NewRequest{Parent: b.ID, Content: withTitle(defaultTitleContent)})
 	if _, err := f.svc.SetParent(ctx, a.ID, c.ID); !errors.Is(err, ErrParentCycle) {
 		t.Fatalf("SetParent(a, c) = %v, want ErrParentCycle", err)
 	}
@@ -267,7 +267,7 @@ func TestSetParentDetectsIndirectCycle(t *testing.T) {
 
 	// A pre-existing corrupt loop is stopped by the visited set rather than hanging.
 	f.exec(t, `UPDATE cards SET parent_id = ? WHERE id = ?`, c.ID, a.ID)
-	d := f.mustNew(t, NewRequest{})
+	d := f.mustNew(t, NewRequest{Content: withTitle(defaultTitleContent)})
 	got, err := f.svc.SetParent(ctx, d.ID, a.ID)
 	if err != nil || got.ParentID != a.ID {
 		t.Fatalf("SetParent over corrupt loop = %+v, %v", got, err)
@@ -279,8 +279,8 @@ func TestSetParentLogsAndDoesNotWake(t *testing.T) {
 	f := newFixture(t)
 	wakes := 0
 	f.svc.SetNotifier(func(string) { wakes++ })
-	p := f.mustNew(t, NewRequest{Content: "---\ntitle: Secret parent title\n---\nsecret body\n"})
-	child := f.mustNew(t, NewRequest{Content: "---\ntitle: Secret child title\n---\nchild secret\n"})
+	p := f.mustNew(t, NewRequest{Content: withTitle("---\ntitle: Secret parent title\n---\nsecret body\n")})
+	child := f.mustNew(t, NewRequest{Content: withTitle("---\ntitle: Secret child title\n---\nchild secret\n")})
 	beforeRev := child.Revision
 	beforeEvents := f.events(t, child.ID)
 	beforeSeq, _ := f.st.Seq(ctx)
@@ -328,9 +328,9 @@ func TestSetParentLogsAndDoesNotWake(t *testing.T) {
 func TestEditDiscardsParentChangeWithNote(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
-	p1 := f.mustNew(t, NewRequest{})
-	p2 := f.mustNew(t, NewRequest{})
-	child := f.mustNew(t, NewRequest{Parent: p1.ID})
+	p1 := f.mustNew(t, NewRequest{Content: withTitle(defaultTitleContent)})
+	p2 := f.mustNew(t, NewRequest{Content: withTitle(defaultTitleContent)})
+	child := f.mustNew(t, NewRequest{Parent: p1.ID, Content: withTitle(defaultTitleContent)})
 
 	got, err := f.svc.Edit(ctx, child.ID, EditRequest{Content: "---\nparent: " + p2.ID + "\nestimate: m\n---\nnew\n"})
 	if err != nil {
@@ -372,8 +372,8 @@ func TestEditDiscardsParentChangeWithNote(t *testing.T) {
 func TestDeleteParentClearsChildren(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
-	parent := f.mustNew(t, NewRequest{})
-	child := f.mustNew(t, NewRequest{Parent: parent.ID})
+	parent := f.mustNew(t, NewRequest{Content: withTitle(defaultTitleContent)})
+	child := f.mustNew(t, NewRequest{Parent: parent.ID, Content: withTitle(defaultTitleContent)})
 	if err := f.svc.Delete(ctx, parent.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -392,8 +392,8 @@ func TestDeleteParentClearsChildren(t *testing.T) {
 func TestSetParentErrorPaths(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
-	child := f.mustNew(t, NewRequest{})
-	parent := f.mustNew(t, NewRequest{})
+	child := f.mustNew(t, NewRequest{Content: withTitle(defaultTitleContent)})
+	parent := f.mustNew(t, NewRequest{Content: withTitle(defaultTitleContent)})
 
 	// resolveParent query failure.
 	tx, err := f.st.DB().BeginTx(ctx, nil)

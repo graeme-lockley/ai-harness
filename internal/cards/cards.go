@@ -1,6 +1,6 @@
 // Package cards is the card resource: it owns card rows and their history in the store
-// (Conceptual: Card, Draft and submit). Content is never judged here; only frontmatter that
-// cannot be read, an id that already exists, and addressing errors are refused.
+// (Conceptual: Card, Draft and submit). Content is not judged here; only frontmatter that
+// cannot be read, a missing title, an id that already exists, and addressing errors are refused.
 package cards
 
 import (
@@ -30,6 +30,8 @@ import (
 var (
 	// ErrCardExists: the supplied id is already a card.
 	ErrCardExists = errors.New("card exists")
+	// ErrMissingTitle: the card has no title, or its title is only whitespace.
+	ErrMissingTitle = errors.New("missing title")
 	// ErrCardNotFound: no card id starts with the reference.
 	ErrCardNotFound = errors.New("card not found")
 	// ErrAmbiguousCard: more than one card id starts with the reference.
@@ -78,6 +80,14 @@ var (
 	// ErrParentCycle: linking the parent would make a cycle.
 	ErrParentCycle = errors.New("parent cycle")
 )
+
+// requireTitle refuses a card whose title is empty or only whitespace.
+func requireTitle(title string) error {
+	if strings.TrimSpace(title) == "" {
+		return fmt.Errorf("%w: title is required: add a `title:` line to the frontmatter", ErrMissingTitle)
+	}
+	return nil
+}
 
 // Holding columns.
 const (
@@ -291,9 +301,7 @@ func (s *Service) New(ctx context.Context, req NewRequest) (Card, error) {
 		return Card{}, err
 	}
 	front, body := map[string]any{}, ""
-	if req.Content == "" {
-		body = d.Templates[req.Template].Template.Body
-	} else {
+	if req.Content != "" {
 		parsed, parsedBody, err := cardfile.Parse([]byte(req.Content))
 		if err != nil {
 			return Card{}, err
@@ -345,6 +353,9 @@ func (s *Service) New(ctx context.Context, req NewRequest) (Card, error) {
 			CreatedBy: CreatedByHuman, CreatedAt: s.now().UTC().Format(time.RFC3339), ParentID: parentID,
 		}
 		h, fields, notes := cardfile.Apply(base, front)
+		if err := requireTitle(h.Title); err != nil {
+			return err
+		}
 		c.Header, c.Fields, c.Notes = h, fields, notes
 		events := []event{{"created", map[string]any{"column": Draft}}}
 		if req.Submit {
@@ -449,8 +460,8 @@ func (s *Service) Submit(ctx context.Context, ref string) (Card, error) {
 }
 
 // Edit replaces a card's fields and body, in draft or anywhere in the flow while no command runs
-// for it. title and priority are taken from the content when present; the fixed header and
-// facts are kept.
+// for it. title and priority are taken from the content when present, and the result must keep
+// a non-empty title; the fixed header and facts are kept.
 func (s *Service) Edit(ctx context.Context, ref string, req EditRequest) (Card, error) {
 	parsed, body, err := cardfile.Parse([]byte(req.Content))
 	if err != nil {
@@ -473,6 +484,9 @@ func (s *Service) Edit(ctx context.Context, ref string, req EditRequest) (Card, 
 		return Card{}, fmt.Errorf("%w: card %s is at revision %d, not %d", ErrStaleRevision, c.ID, c.Revision, *req.Revision)
 	}
 	h, fields, notes := cardfile.Apply(c.Header, front)
+	if err := requireTitle(h.Title); err != nil {
+		return Card{}, err
+	}
 	at := s.now().UTC().Format(time.RFC3339)
 	if _, err := s.store.Mutate(ctx, func(tx *sql.Tx, seq int64) error {
 		var err error

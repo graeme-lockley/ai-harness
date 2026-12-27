@@ -389,7 +389,7 @@ func TestFrozenBoard_NonAgentVerbsContinue(t *testing.T) {
 
 	firstContent := "---\ntitle: Frozen\n---\n## Scope\n\nFirst.\n"
 	secondContent := "---\ntitle: Frozen\n---\n## Scope\n\nSecond.\n"
-	draft, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: firstContent})
+	draft, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: withTitle(firstContent)})
 	must(t, err)
 	if _, err := f.svc.Edit(ctx, draft.ID, EditRequest{Content: secondContent}); err != nil {
 		t.Errorf("Edit on frozen board = %v", err)
@@ -445,7 +445,7 @@ func TestFrozenBoard_NonAgentVerbsContinue(t *testing.T) {
 		t.Errorf("Move on frozen board = %+v", c.Position)
 	}
 
-	trash, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+	trash, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: withTitle(defaultTitleContent)})
 	must(t, err)
 	if err := f.svc.Delete(ctx, trash.ID); err != nil {
 		t.Errorf("Delete on frozen board = %v", err)

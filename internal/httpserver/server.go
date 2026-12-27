@@ -678,6 +678,8 @@ func cardError(w http.ResponseWriter, err error) bool {
 	switch {
 	case errors.As(err, &syntax):
 		writeError(w, http.StatusUnprocessableEntity, "invalid_frontmatter", err.Error())
+	case errors.Is(err, cards.ErrMissingTitle):
+		writeError(w, http.StatusUnprocessableEntity, "missing_title", err.Error())
 	case errors.Is(err, project.ErrUnknownProject):
 		writeError(w, http.StatusNotFound, "unknown_project", err.Error())
 	case errors.Is(err, project.ErrUnknownBoard):

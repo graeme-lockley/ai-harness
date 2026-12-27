@@ -10,7 +10,7 @@ import (
 func TestDeleteRemovesDraftAndItsEvents(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
-	c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+	c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: withTitle(defaultTitleContent)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +31,7 @@ func TestDeleteRemovesDraftAndItsEvents(t *testing.T) {
 func TestDeleteAdvancesSeqAndNotifies(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
-	c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+	c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: withTitle(defaultTitleContent)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func TestDeleteLogsCardDeleted(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
 	c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story",
-		Content: "---\ntitle: Secret draft\n---\nBody that must not be logged\n"})
+		Content: withTitle("---\ntitle: Secret draft\n---\nBody that must not be logged\n")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func TestDeleteLogsCardDeleted(t *testing.T) {
 func TestDeleteRefusesCardInFlow(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
-	c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+	c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: withTitle(defaultTitleContent)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,12 +107,12 @@ func TestDeleteRefusesCardInFlow(t *testing.T) {
 func TestDeleteRefusesWhenAnOpenCardDependsOnIt(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
-	a, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+	a, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: withTitle(defaultTitleContent)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	b, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story",
-		Content: "---\ndepends_on: [\"" + a.ID[:8] + "\"]\n---\nbody\n"})
+		Content: withTitle("---\ndepends_on: [\"" + a.ID[:8] + "\"]\n---\nbody\n")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,12 +128,12 @@ func TestDeleteRefusesWhenAnOpenCardDependsOnIt(t *testing.T) {
 func TestDeleteAllowsWhenOnlyClosedCardsDependOnIt(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
-	a, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+	a, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: withTitle(defaultTitleContent)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	b, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story",
-		Content: "---\ndepends_on: [\"" + a.ID[:8] + "\"]\n---\nbody\n"})
+		Content: withTitle("---\ndepends_on: [\"" + a.ID[:8] + "\"]\n---\nbody\n")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,10 +150,10 @@ func TestDeleteAllowsWhenOnlyClosedCardsDependOnIt(t *testing.T) {
 func TestDeleteRefusesAmbiguousAndUnknownRef(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
-	if _, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"}); err != nil {
+	if _, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: withTitle(defaultTitleContent)}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"}); err != nil {
+	if _, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: withTitle(defaultTitleContent)}); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.svc.Delete(ctx, "0000000"); !errors.Is(err, ErrAmbiguousCard) {
@@ -167,7 +167,7 @@ func TestDeleteRefusesAmbiguousAndUnknownRef(t *testing.T) {
 func TestDeleteRefusesWhenTheDraftHasRunHistory(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
-	c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+	c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: withTitle(defaultTitleContent)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +184,7 @@ func TestDeleteRefusesWhenTheDraftHasRunHistory(t *testing.T) {
 func TestDeleteRefusesWhenTheDraftHasAWorkspace(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
-	c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+	c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: withTitle(defaultTitleContent)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +200,7 @@ func TestDeleteRefusesWhenTheDraftHasAWorkspace(t *testing.T) {
 func TestDeleteRefusesWhenTheCardLeavesDraftUnderTheLock(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
-	c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+	c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: withTitle(defaultTitleContent)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,12 +213,12 @@ func TestDeleteRefusesWhenTheCardLeavesDraftUnderTheLock(t *testing.T) {
 func TestDeleteSurfacesDependantLookupFailure(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
-	c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+	c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: withTitle(defaultTitleContent)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	// A second row whose fields are not JSON cannot be resolved by the dependant scan.
-	a, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+	a, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: withTitle(defaultTitleContent)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +231,7 @@ func TestDeleteSurfacesDependantLookupFailure(t *testing.T) {
 func TestDeleteSurfacesCountFailure(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
-	c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+	c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: withTitle(defaultTitleContent)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,7 +244,7 @@ func TestDeleteSurfacesCountFailure(t *testing.T) {
 func TestDeleteSurfacesEventDeleteFailure(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
-	c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+	c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: withTitle(defaultTitleContent)})
 	if err != nil {
 		t.Fatal(err)
 	}

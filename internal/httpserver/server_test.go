@@ -1164,6 +1164,21 @@ func TestNewCard(t *testing.T) {
 	}
 }
 
+func TestCardMissingTitleRefused(t *testing.T) {
+	for _, tc := range []struct{ method, path, body string }{
+		{"POST", "/cards", `{"project":"acme/tools","board":"build","template":"story","content":""}`},
+		{"PUT", "/cards/74b3/content", `{"content":"body only"}`},
+	} {
+		srv := cardServer(&stubCards{err: fmt.Errorf("wrapped: %w", cards.ErrMissingTitle)})
+		rec := do(t, srv, tc.method, tc.path, tc.body)
+		var e api.Error
+		if rec.Code != http.StatusUnprocessableEntity || json.Unmarshal(rec.Body.Bytes(), &e) != nil ||
+			e.Error.Code != "missing_title" || !strings.Contains(e.Error.Message, "missing title") {
+			t.Errorf("%s %s: %d %s", tc.method, tc.path, rec.Code, rec.Body.String())
+		}
+	}
+}
+
 func TestNewCard_BadRequest(t *testing.T) {
 	for _, body := range []string{`nope`, `{"board":"build"}`, `{"template":"story"}`} {
 		if rec := do(t, cardServer(&stubCards{}), "POST", "/cards", body); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_request") {
@@ -1502,6 +1517,7 @@ func TestCardErrors(t *testing.T) {
 		code   string
 	}{
 		{&cardfile.SyntaxError{Msg: "bad"}, http.StatusUnprocessableEntity, "invalid_frontmatter"},
+		{cards.ErrMissingTitle, http.StatusUnprocessableEntity, "missing_title"},
 		{project.ErrUnknownProject, http.StatusNotFound, "unknown_project"},
 		{project.ErrUnknownBoard, http.StatusNotFound, "unknown_board"},
 		{cards.ErrCardNotFound, http.StatusNotFound, "card_not_found"},

@@ -248,8 +248,8 @@ func normalize(v any) any {
 
 // Apply lays supplied frontmatter over base. The fixed keys (id, board, template, created_by,
 // created_at) and facts always keep base's values; a supplied value that differs is reported in
-// notes. title and priority are taken when supplied; a priority other than high or normal keeps
-// base's. Every other key is a field.
+// notes. title is taken when supplied, and a null title clears it; priority is taken when
+// supplied, but one other than high or normal keeps base's. Every other key is a field.
 func Apply(base Header, front map[string]any) (Header, map[string]any, []string) {
 	h := base
 	fields := map[string]any{}
@@ -275,7 +275,11 @@ func Apply(base Header, front map[string]any) (Header, map[string]any, []string)
 		case KeyFacts:
 			notes = append(notes, "`facts` are recorded by the coordinator; ignored")
 		case KeyTitle:
-			h.Title = fmt.Sprint(v)
+			if v == nil {
+				h.Title = ""
+			} else {
+				h.Title = fmt.Sprint(v)
+			}
 		case KeyPriority:
 			if p := fmt.Sprint(v); p == PriorityHigh || p == PriorityNormal {
 				h.Priority = p

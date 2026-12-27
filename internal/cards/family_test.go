@@ -10,9 +10,9 @@ import (
 func TestGetCardCarriesParentAndChildren(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
-	parent := f.mustNew(t, NewRequest{Submit: true, Content: "---\ntitle: Parent title\n---\nbody\n"})
-	childB := f.mustNew(t, NewRequest{Parent: parent.ID, Content: "---\ntitle: Child B\n---\nbody\n"})
-	childA := f.mustNew(t, NewRequest{Parent: parent.ID, Content: "---\ntitle: Child A\n---\nbody\n"})
+	parent := f.mustNew(t, NewRequest{Submit: true, Content: withTitle("---\ntitle: Parent title\n---\nbody\n")})
+	childB := f.mustNew(t, NewRequest{Parent: parent.ID, Content: withTitle("---\ntitle: Child B\n---\nbody\n")})
+	childA := f.mustNew(t, NewRequest{Parent: parent.ID, Content: withTitle("---\ntitle: Child A\n---\nbody\n")})
 	// Children keep created_at, id order, not creation or id order.
 	f.exec(t, `UPDATE cards SET created_at = '2026-01-01T00:00:00Z' WHERE id IN (?, ?)`, childA.ID, childB.ID)
 	f.exec(t, `UPDATE cards SET created_at = '2026-01-02T00:00:00Z' WHERE id = ?`, childA.ID)
@@ -51,8 +51,8 @@ func TestGetCardCarriesParentAndChildren(t *testing.T) {
 func TestPositionsCarriesFamilySummaries(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
-	parent := f.mustNew(t, NewRequest{Submit: true, Content: "---\ntitle: Parent\n---\nbody\n"})
-	child := f.mustNew(t, NewRequest{Submit: true, Parent: parent.ID, Content: "---\ntitle: Child\n---\nbody\n"})
+	parent := f.mustNew(t, NewRequest{Submit: true, Content: withTitle("---\ntitle: Parent\n---\nbody\n")})
+	child := f.mustNew(t, NewRequest{Submit: true, Parent: parent.ID, Content: withTitle("---\ntitle: Child\n---\nbody\n")})
 	pos, err := f.svc.Positions(ctx, projectID, "build")
 	if err != nil {
 		t.Fatal(err)
@@ -78,7 +78,7 @@ func TestPositionsCarriesFamilySummaries(t *testing.T) {
 func TestPositionsFamilyAcrossBoardsAndHolding(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
-	parent := f.mustNew(t, NewRequest{Submit: true, Content: "---\ntitle: Parent\n---\nbody\n"})
+	parent := f.mustNew(t, NewRequest{Submit: true, Content: withTitle("---\ntitle: Parent\n---\nbody\n")})
 	f.exec(t, `INSERT INTO cards (id, project_id, board, template, title, priority, created_by, created_at,
 		fields, facts, body, column_id, sub_column, rank, revision, parent_id)
 		VALUES ('bbbbbbbb-0000-4000-8000-000000000001', ?, 'ideas', 'story', 'Idea child', 'normal', 'human', '2026-01-01T00:00:00Z',
@@ -123,7 +123,7 @@ func TestPositionsFamilyAcrossBoardsAndHolding(t *testing.T) {
 func TestFamilyReadFailureLeavesSummariesEmpty(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
-	c := f.mustNew(t, NewRequest{})
+	c := f.mustNew(t, NewRequest{Content: withTitle(defaultTitleContent)})
 	if _, err := f.st.DB().Exec(`PRAGMA ignore_check_constraints = ON`); err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +133,7 @@ func TestFamilyReadFailureLeavesSummariesEmpty(t *testing.T) {
 	}
 
 	// decorate ignores the read error, leaving summaries empty and still rendering the file.
-	created := f.mustNew(t, NewRequest{Content: "---\ntitle: Fresh\n---\nbody\n"})
+	created := f.mustNew(t, NewRequest{Content: withTitle("---\ntitle: Fresh\n---\nbody\n")})
 	if created.Parent != nil || created.Children == nil || len(created.Children) != 0 || created.File == "" {
 		t.Errorf("decorate failure = %+v", created)
 	}

@@ -187,7 +187,7 @@ func (f *fixture) parentOf(t *testing.T, id, parent string) {
 
 func TestAppendix_ParentPointer(t *testing.T) {
 	f := promptFixture(t)
-	parent := f.mustNew(t, NewRequest{Submit: true, Content: "---\ntitle: Parent title\n---\n\n## Solution\n\nparent solution secret\n"})
+	parent := f.mustNew(t, NewRequest{Submit: true, Content: withTitle("---\ntitle: Parent title\n---\n\n## Solution\n\nparent solution secret\n")})
 	f.exec(t, `UPDATE cards SET column_id = 'plan', sub_column = 'ready' WHERE id = ?`, parent.ID)
 	for _, col := range []string{"plan", "build", "review", "fix"} {
 		id := f.doing(t, col, 0)
@@ -222,7 +222,7 @@ func TestAppendix_NoParentOmitsParentPointer(t *testing.T) {
 
 func TestAppendix_ParentPointerStaysOnOneLine(t *testing.T) {
 	f := promptFixture(t)
-	parent := f.mustNew(t, NewRequest{Submit: true, Content: "---\ntitle: Parent\n---\nbody\n"})
+	parent := f.mustNew(t, NewRequest{Submit: true, Content: withTitle("---\ntitle: Parent\n---\nbody\n")})
 	f.exec(t, `UPDATE cards SET title = ? WHERE id = ?`, "  Parent\n\ttitle   here  ", parent.ID)
 	id := f.doing(t, "build", 0)
 	f.parentOf(t, id, parent.ID)
@@ -411,7 +411,7 @@ func (f *fixture) planDep(t *testing.T, title, column, sub, body string) string 
 	t.Helper()
 	c, err := f.svc.New(context.Background(), NewRequest{
 		Board: "build", Template: "story", Submit: true,
-		Content: "---\ntitle: " + title + "\n---\n" + body,
+		Content: withTitle("---\ntitle: " + title + "\n---\n" + body),
 	})
 	must(t, err)
 	var subCol any

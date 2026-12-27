@@ -41,7 +41,7 @@ func (f *fixture) useBoard(t *testing.T, yaml string) {
 // submitted creates a card at the entry column's ready.
 func (f *fixture) submitted(t *testing.T) string {
 	t.Helper()
-	c, err := f.svc.New(context.Background(), NewRequest{Board: "build", Template: "story", Submit: true})
+	c, err := f.svc.New(context.Background(), NewRequest{Board: "build", Template: "story", Submit: true, Content: withTitle(defaultTitleContent)})
 	if err != nil || c.Position.Column == Draft {
 		t.Fatalf("submit: %+v %v", c.Position, err)
 	}
@@ -189,7 +189,7 @@ func TestStrand_Refusals(t *testing.T) {
 	if err := f.svc.Strand(ctx, id); !errors.Is(err, ErrWrongPosition) || !strings.Contains(err.Error(), "still a column") {
 		t.Errorf("column still on the board: %v", err)
 	}
-	draft, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+	draft, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: withTitle(defaultTitleContent)})
 	must(t, err)
 	if err := f.svc.Strand(ctx, draft.ID); !errors.Is(err, ErrWrongPosition) || !strings.Contains(err.Error(), "holding column") {
 		t.Errorf("already in a holding column: %v", err)
@@ -340,7 +340,7 @@ func TestFlow_WIP(t *testing.T) {
 	f.useBoard(t, flowBoard)
 	a, b := f.submitted(t), f.submitted(t)
 
-	c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Submit: true})
+	c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Submit: true, Content: withTitle(defaultTitleContent)})
 	if err != nil || c.Position != (Position{Column: Draft}) || len(c.Notes) != 1 || !strings.HasPrefix(c.Notes[0], "column_full:") {
 		t.Fatalf("new into a full entry = %+v %v", c, err)
 	}
@@ -385,7 +385,7 @@ func TestFlow_WrongPositions(t *testing.T) {
 	if err := f.svc.Start(ctx, "abc"); !errors.Is(err, ErrCardNotFound) {
 		t.Errorf("unknown card: %v", err)
 	}
-	draft, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+	draft, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: withTitle(defaultTitleContent)})
 	must(t, err)
 	if err := f.svc.Start(ctx, draft.ID); !errors.Is(err, ErrWrongPosition) {
 		t.Errorf("draft is not a column: %v", err)
@@ -452,10 +452,10 @@ func TestFlow_WriteFailures(t *testing.T) {
 	if err := f.svc.Pull(ctx, id); err == nil || !strings.Contains(err.Error(), "count failed") {
 		t.Errorf("pull count failure: %v", err)
 	}
-	if _, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Submit: true}); err == nil || !strings.Contains(err.Error(), "count failed") {
+	if _, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Submit: true, Content: withTitle(defaultTitleContent)}); err == nil || !strings.Contains(err.Error(), "count failed") {
 		t.Errorf("new count failure: %v", err)
 	}
-	draft, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+	draft, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: withTitle(defaultTitleContent)})
 	must(t, err)
 	if _, err := f.svc.Submit(ctx, draft.ID); err == nil || !strings.Contains(err.Error(), "count failed") {
 		t.Errorf("submit count failure: %v", err)
@@ -492,7 +492,7 @@ func TestReorder(t *testing.T) {
 	f.svc.SetNotifier(func(string) { woken++ })
 	var ids []string
 	for range 3 {
-		c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+		c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: withTitle(defaultTitleContent)})
 		must(t, err)
 		ids = append(ids, c.ID)
 	}
@@ -543,8 +543,8 @@ func TestReorder_Errors(t *testing.T) {
 	if _, err := f.svc.Reorder(ctx, "abc", Up); !errors.Is(err, ErrCardNotFound) {
 		t.Errorf("unknown card: %v", err)
 	}
-	a, _ := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
-	b, _ := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+	a, _ := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: withTitle(defaultTitleContent)})
+	b, _ := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: withTitle(defaultTitleContent)})
 
 	f.exec(t, `CREATE TRIGGER no_update BEFORE UPDATE ON cards BEGIN SELECT RAISE(ABORT, 'nope'); END`)
 	for _, tc := range []struct{ id, dir string }{{a.ID, Down}, {b.ID, Top}} {
@@ -565,7 +565,7 @@ func TestFlowList(t *testing.T) {
 	f := newFixture(t)
 	f.useBoard(t, flowBoard)
 	id := f.submitted(t)
-	if _, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"}); err != nil {
+	if _, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: withTitle(defaultTitleContent)}); err != nil {
 		t.Fatal(err)
 	}
 	got, err := f.svc.Flow(ctx, projectID, "build")
@@ -592,7 +592,7 @@ func TestFlow_ReportsDependencyState(t *testing.T) {
 	f.useBoard(t, flowBoard)
 	a := f.submitted(t)
 	b, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Submit: true,
-		Content: "---\ndepends_on: [\"" + a[:8] + "\"]\n---\nbody\n"})
+		Content: withTitle("---\ndepends_on: [\"" + a[:8] + "\"]\n---\nbody\n")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -623,22 +623,22 @@ func TestFlow_ResolvesAcrossHoldingColumns(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
 	f.useBoard(t, flowBoard)
-	closed, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Submit: true})
+	closed, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Submit: true, Content: withTitle(defaultTitleContent)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.exec(t, `UPDATE cards SET column_id = 'closed', sub_column = NULL WHERE id = ?`, closed.ID)
-	draft, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+	draft, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: withTitle(defaultTitleContent)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	waitsOnClosed, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Submit: true,
-		Content: "---\ndepends_on: [\"" + closed.ID[:8] + "\"]\n---\nbody\n"})
+		Content: withTitle("---\ndepends_on: [\"" + closed.ID[:8] + "\"]\n---\nbody\n")})
 	if err != nil {
 		t.Fatal(err)
 	}
 	waitsOnDraft, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Submit: true,
-		Content: "---\ndepends_on: [\"" + draft.ID[:8] + "\"]\n---\nbody\n"})
+		Content: withTitle("---\ndepends_on: [\"" + draft.ID[:8] + "\"]\n---\nbody\n")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -663,10 +663,10 @@ func TestFlow_ReportsOpenChildren(t *testing.T) {
 	f.useBoard(t, flowBoard)
 	parent := f.submitted(t)
 	childless := f.submitted(t)
-	otherBoard := f.mustNew(t, NewRequest{Board: "build", Template: "story", Submit: true, Parent: parent})
+	otherBoard := f.mustNew(t, NewRequest{Board: "build", Template: "story", Submit: true, Parent: parent, Content: withTitle(defaultTitleContent)})
 	f.exec(t, `UPDATE cards SET board = 'ideas', column_id = 'refine', sub_column = 'doing' WHERE id = ?`, otherBoard.ID)
-	holding := f.mustNew(t, NewRequest{Board: "build", Template: "story", Parent: parent})
-	closed := f.mustNew(t, NewRequest{Board: "build", Template: "story", Submit: true, Parent: parent})
+	holding := f.mustNew(t, NewRequest{Board: "build", Template: "story", Parent: parent, Content: withTitle(defaultTitleContent)})
+	closed := f.mustNew(t, NewRequest{Board: "build", Template: "story", Submit: true, Parent: parent, Content: withTitle(defaultTitleContent)})
 	f.exec(t, `UPDATE cards SET board = 'ideas', column_id = 'closed', sub_column = NULL WHERE id = ?`, closed.ID)
 
 	flow := func() map[string]FlowCard {

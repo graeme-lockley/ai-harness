@@ -214,7 +214,7 @@ func depsFixture(t *testing.T) *fixture {
 // inDeps creates a card at deps/doing with the given body content.
 func (f *fixture) inDeps(t *testing.T, content string) string {
 	t.Helper()
-	c, err := f.svc.New(context.Background(), NewRequest{Board: "build", Template: "story", Submit: true, Content: content})
+	c, err := f.svc.New(context.Background(), NewRequest{Board: "build", Template: "story", Submit: true, Content: withTitle(content)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +226,7 @@ func (f *fixture) inDeps(t *testing.T, content string) string {
 func TestCheck_WaitsOnOpenDependency(t *testing.T) {
 	ctx := context.Background()
 	f := depsFixture(t)
-	dep, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Submit: true})
+	dep, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Submit: true, Content: withTitle(defaultTitleContent)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +262,7 @@ func TestCheck_WaitsOnOpenDependency(t *testing.T) {
 func TestCheck_PassesWhenDepsClosed(t *testing.T) {
 	ctx := context.Background()
 	f := depsFixture(t)
-	dep, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Submit: true})
+	dep, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Submit: true, Content: withTitle(defaultTitleContent)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -380,7 +380,7 @@ func childrenFixture(t *testing.T) *fixture {
 // inHolding creates a card at holding/doing, at its children-closed gate.
 func (f *fixture) inHolding(t *testing.T) string {
 	t.Helper()
-	c, err := f.svc.New(context.Background(), NewRequest{Board: "build", Template: "story", Submit: true})
+	c, err := f.svc.New(context.Background(), NewRequest{Board: "build", Template: "story", Submit: true, Content: withTitle(defaultTitleContent)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -393,7 +393,7 @@ func TestCheck_WaitsOnOpenChild(t *testing.T) {
 	ctx := context.Background()
 	f := childrenFixture(t)
 	parent := f.inHolding(t)
-	child := f.mustNew(t, NewRequest{Board: "build", Template: "story", Submit: true, Parent: parent})
+	child := f.mustNew(t, NewRequest{Board: "build", Template: "story", Submit: true, Parent: parent, Content: withTitle(defaultTitleContent)})
 	f.exec(t, `UPDATE cards SET board = 'ideas', column_id = 'delivering', sub_column = 'doing' WHERE id = ?`, child.ID)
 	before := f.position(t, parent)
 	runsBefore := f.count(t, `SELECT COUNT(*) FROM runs`)
@@ -427,7 +427,7 @@ func TestCheck_PassesWhenChildrenClosed(t *testing.T) {
 	ctx := context.Background()
 	f := childrenFixture(t)
 	parent := f.inHolding(t)
-	child := f.mustNew(t, NewRequest{Board: "build", Template: "story", Submit: true, Parent: parent})
+	child := f.mustNew(t, NewRequest{Board: "build", Template: "story", Submit: true, Parent: parent, Content: withTitle(defaultTitleContent)})
 	f.exec(t, `UPDATE cards SET board = 'ideas', column_id = 'closed', sub_column = NULL WHERE id = ?`, child.ID)
 	must(t, f.svc.Check(ctx, parent))
 	c := f.position(t, parent)
@@ -508,7 +508,7 @@ func resolvedFixture(t *testing.T) *fixture {
 // inPlan creates a card at plan/doing, at step 1 (the shape card gate after the action).
 func (f *fixture) inPlan(t *testing.T, content string) string {
 	t.Helper()
-	c, err := f.svc.New(context.Background(), NewRequest{Board: "build", Template: "story", Submit: true, Content: content})
+	c, err := f.svc.New(context.Background(), NewRequest{Board: "build", Template: "story", Submit: true, Content: withTitle(content)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -546,7 +546,7 @@ func TestCheck_FailsOnAmbiguousDependency(t *testing.T) {
 		"000000aa-0000-4000-8000-000000000002",
 	} {
 		if _, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Submit: true,
-			Content: "---\nid: \"" + id + "\"\n---\nbody\n"}); err != nil {
+			Content: withTitle("---\nid: \"" + id + "\"\n---\nbody\n")}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -570,7 +570,7 @@ func TestCheck_FailsOnSelfDependency(t *testing.T) {
 func TestCheck_PassesWithResolvedOpenDependency(t *testing.T) {
 	ctx := context.Background()
 	f := resolvedFixture(t)
-	dep, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Submit: true, Content: "body\n"})
+	dep, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Submit: true, Content: withTitle("body\n")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -585,7 +585,7 @@ func TestCheck_PassesWithResolvedOpenDependency(t *testing.T) {
 func TestCheck_ResolvedReadError(t *testing.T) {
 	ctx := context.Background()
 	f := resolvedFixture(t)
-	other, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Submit: true, Content: "body\n"})
+	other, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Submit: true, Content: withTitle("body\n")})
 	if err != nil {
 		t.Fatal(err)
 	}

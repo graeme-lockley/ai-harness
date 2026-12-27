@@ -82,6 +82,30 @@ func TestCardNew(t *testing.T) {
 	}
 }
 
+func TestCardNew_RefusesMissingTitle(t *testing.T) {
+	body := `{"error":{"code":"missing_title","message":"missing title: title is required"}}`
+	s := newCardServer(t, http.StatusUnprocessableEntity, body)
+	code, out, errOut := runCard(s, nil, "card", "new", "--board", "build", "--template", "story")
+	if code != 1 || out != "" || errOut != "missing_title: missing title: title is required\n" {
+		t.Errorf("code=%d stdout=%q stderr=%q", code, out, errOut)
+	}
+	if len(s.got) != 1 || s.got[0] != `POST /cards {"board":"build","template":"story"}` {
+		t.Errorf("requests = %q", s.got)
+	}
+}
+
+func TestCardEdit_RefusesMissingTitle(t *testing.T) {
+	body := `{"error":{"code":"missing_title","message":"missing title: title is required"}}`
+	s := newCardServer(t, http.StatusUnprocessableEntity, body)
+	code, out, errOut := runCard(s, strings.NewReader("---\ntitle: \"\"\n---\n"), "card", "edit", "74b3")
+	if code != 1 || out != "" || errOut != "missing_title: missing title: title is required\n" {
+		t.Errorf("code=%d stdout=%q stderr=%q", code, out, errOut)
+	}
+	if len(s.got) != 1 || s.got[0] != `PUT /cards/74b3/content {"content":"---\ntitle: \"\"\n---\n"}` {
+		t.Errorf("requests = %q", s.got)
+	}
+}
+
 func TestCardSubmitEditShow(t *testing.T) {
 	s := newCardServer(t, http.StatusOK, draftCard)
 	if code, out, _ := runCard(s, nil, "card", "submit", "74b3"); code != 0 || !strings.HasPrefix(out, "74b3edb2-") {

@@ -25,6 +25,24 @@ const (
 	seedID    = "74b3edb2-0c70-4ef6-9dfa-c14573065038"
 )
 
+// defaultTitleContent is a minimal titled card file for tests that do not care about content.
+const defaultTitleContent = "---\ntitle: Card\n---\n## Scope\n\n"
+
+// withTitle adds a title to frontmatter that lacks one, so existing fixtures keep testing what
+// they were written to test.
+func withTitle(content string) string {
+	if strings.HasPrefix(content, "---\n") {
+		if idx := strings.Index(content[4:], "\n---"); idx >= 0 {
+			front := content[4 : 4+idx]
+			if !strings.Contains(front, "title:") {
+				return "---\ntitle: Card\n" + content[4:]
+			}
+			return content
+		}
+	}
+	return defaultTitleContent + content
+}
+
 const buildBoard = "id: build\nversion: 1\nentry: intake\ncolumns:\n  - id: intake\n    wip: unlimited\n    action: { type: human }\n"
 
 const storyTemplate = "---\nid: story\nversion: 1\nfields:\n  - { name: estimate, type: enum, values: [s, m, l] }\nsections:\n  - { heading: Scope }\n---\n## Scope\n\n"
@@ -138,18 +156,20 @@ func (f *fixture) events(t *testing.T, id string) []string {
 	return out
 }
 
-func TestNew_DraftFromTemplate(t *testing.T) {
+func TestNew_DraftFromContent(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
-	c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+	content := "---\ntitle: Secret plan\n---\n\nOnly the supplied body.\n"
+	c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: content})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := cardfile.Header{ID: f.ids[0], Board: "build", Template: "story", Priority: "normal", CreatedBy: "human", CreatedAt: "2026-12-20T09:00:00Z"}
-	if c.Header != want || c.Body != "## Scope\n\n" || c.Position != (Position{Column: Draft}) || c.Revision != 1 || c.ProjectName != "acme/tools" {
+	want := cardfile.Header{ID: f.ids[0], Title: "Secret plan", Board: "build", Template: "story", Priority: "normal", CreatedBy: "human", CreatedAt: "2026-12-20T09:00:00Z"}
+	if c.Header != want || c.Body != "\nOnly the supplied body.\n" || c.Position != (Position{Column: Draft}) || c.Revision != 1 || c.ProjectName != "acme/tools" {
 		t.Errorf("card = %+v", c)
 	}
-	if !strings.Contains(c.File, "id: "+f.ids[0]) || !strings.HasSuffix(c.File, "---\n## Scope\n\n") {
+	if !strings.Contains(c.File, "id: "+f.ids[0]) || !strings.Contains(c.File, "title: Secret plan\n") ||
+		!strings.HasSuffix(c.File, "---\n\nOnly the supplied body.\n") || strings.Contains(c.File, "## Scope") {
 		t.Errorf("file = %q", c.File)
 	}
 	if got := f.events(t, c.ID); !reflect.DeepEqual(got, []string{`created@1 {"column":"draft"}`}) {
@@ -160,8 +180,39 @@ func TestNew_DraftFromTemplate(t *testing.T) {
 		recs[0]["template"] != "story" || recs[0]["column"] != "draft" || recs[0]["level"] != "INFO" {
 		t.Errorf("card created = %v", recs)
 	}
-	if strings.Contains(f.logs.String(), "Scope") {
+	if strings.Contains(f.logs.String(), "Secret plan") || strings.Contains(f.logs.String(), "Only the supplied body") {
 		t.Error("card content must not be logged")
+	}
+}
+
+func TestNew_RefusesMissingTitle(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct{ name, content string }{
+		{"empty content", ""},
+		{"no frontmatter", "body only\n"},
+		{"absent title", "---\nestimate: m\n---\nbody\n"},
+		{"empty title", "---\ntitle: \"\"\n---\nbody\n"},
+		{"whitespace title", "---\ntitle: \"  \t\"\n---\nbody\n"},
+		{"null title", "---\ntitle: null\n---\nbody\n"},
+		{"tilde null title", "---\ntitle: ~\n---\nbody\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			_, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: tc.content})
+			if !errors.Is(err, ErrMissingTitle) || !strings.Contains(err.Error(), "title is required") {
+				t.Fatalf("New = %v, want ErrMissingTitle", err)
+			}
+			if n := f.count(t, `SELECT COUNT(*) FROM cards`); n != 0 {
+				t.Errorf("cards after refusal = %d", n)
+			}
+			if n := f.count(t, `SELECT COUNT(*) FROM card_events`); n != 0 {
+				t.Errorf("events after refusal = %d", n)
+			}
+			if f.logs.Len() != 0 {
+				t.Errorf("refusal logged: %s", f.logs.String())
+			}
+		})
 	}
 }
 
@@ -169,7 +220,7 @@ func TestNew_ContentKeptAsWritten(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
 	content := "---\nid: " + strings.ToUpper(seedID) + "\ntitle: Secret plan\nboard: other\npriority: high\nestimate: xl\nundeclared: [1, 2]\nfacts: { sha: abc }\n---\n\nNo sections at all.\n"
-	c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "nosuch", Content: content})
+	c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "nosuch", Content: withTitle(content)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,17 +253,17 @@ func TestNew_IDs(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
 	content := "---\nid: " + seedID + "\n---\nbody\n"
-	if _, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: content}); err != nil {
+	if _, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: withTitle(content)}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: content}); !errors.Is(err, ErrCardExists) {
+	if _, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: withTitle(content)}); !errors.Is(err, ErrCardExists) {
 		t.Fatalf("repeat = %v, want ErrCardExists", err)
 	}
 	if got := f.events(t, seedID); len(got) != 1 {
 		t.Errorf("events after refused repeat = %v", got)
 	}
 
-	c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: "---\nid: card-7\n---\nbody\n"})
+	c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: withTitle("---\nid: card-7\n---\nbody\n")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,11 +275,11 @@ func TestNew_IDs(t *testing.T) {
 func TestNew_Submit(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
-	a, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Submit: true})
+	a, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Submit: true, Content: withTitle(defaultTitleContent)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, _ := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Submit: true})
+	b, _ := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Submit: true, Content: withTitle(defaultTitleContent)})
 	if a.Position != (Position{Column: "intake", SubColumn: Ready}) {
 		t.Errorf("position = %+v", a.Position)
 	}
@@ -242,7 +293,7 @@ func TestNew_Submit(t *testing.T) {
 	if seq, err := f.svc.Seq(ctx); err != nil || seq != 2 {
 		t.Errorf("seq = %d %v", seq, err)
 	}
-	want := []Ref{{ID: a.ID, Priority: "normal", Facts: map[string]any{}, Children: []Family{}}, {ID: b.ID, Priority: "normal", Facts: map[string]any{}, Children: []Family{}}}
+	want := []Ref{{ID: a.ID, Title: "Card", Priority: "normal", Facts: map[string]any{}, Children: []Family{}}, {ID: b.ID, Title: "Card", Priority: "normal", Facts: map[string]any{}, Children: []Family{}}}
 	if !reflect.DeepEqual(pos[Position{"intake", Ready}], want) {
 		t.Errorf("positions = %v", pos)
 	}
@@ -254,19 +305,19 @@ func TestNew_Submit(t *testing.T) {
 func TestNew_Errors(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
-	if _, err := f.svc.New(ctx, NewRequest{Board: "ideas", Template: "story"}); !errors.Is(err, project.ErrUnknownBoard) {
+	if _, err := f.svc.New(ctx, NewRequest{Board: "ideas", Template: "story", Content: withTitle(defaultTitleContent)}); !errors.Is(err, project.ErrUnknownBoard) {
 		t.Errorf("unknown board: %v", err)
 	}
 	var se *cardfile.SyntaxError
-	if _, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: "---\na: [\n---\n"}); !errors.As(err, &se) {
+	if _, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: withTitle("---\na: [\n---\n")}); !errors.As(err, &se) {
 		t.Errorf("bad yaml: %v", err)
 	}
 
 	f.defs.d.Board.Errors = []string{"broken"}
-	if _, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Submit: true}); !errors.Is(err, ErrInvalidBoard) {
+	if _, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Submit: true, Content: withTitle(defaultTitleContent)}); !errors.Is(err, ErrInvalidBoard) {
 		t.Errorf("invalid board submit: %v", err)
 	}
-	if _, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"}); err != nil {
+	if _, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: withTitle(defaultTitleContent)}); err != nil {
 		t.Errorf("a draft on an invalid board is still created: %v", err)
 	}
 	f.defs.d.Board.Errors = nil
@@ -274,13 +325,13 @@ func TestNew_Errors(t *testing.T) {
 	if _, err := f.st.DB().Exec(`CREATE TRIGGER no_events BEFORE INSERT ON card_events BEGIN SELECT RAISE(ABORT, 'nope'); END`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"}); err == nil || !strings.Contains(err.Error(), "nope") {
+	if _, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: withTitle(defaultTitleContent)}); err == nil || !strings.Contains(err.Error(), "nope") {
 		t.Errorf("event insert failure: %v", err)
 	}
 	if _, err := f.st.DB().Exec(`DROP TRIGGER no_events; CREATE TRIGGER no_cards BEFORE INSERT ON cards BEGIN SELECT RAISE(ABORT, 'nope'); END`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"}); err == nil || !strings.Contains(err.Error(), "nope") {
+	if _, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: withTitle(defaultTitleContent)}); err == nil || !strings.Contains(err.Error(), "nope") {
 		t.Errorf("card insert failure: %v", err)
 	}
 }
@@ -288,7 +339,7 @@ func TestNew_Errors(t *testing.T) {
 func TestSubmit(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
-	c, _ := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+	c, _ := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: withTitle(defaultTitleContent)})
 	got, err := f.svc.Submit(ctx, c.ID[:8])
 	if err != nil {
 		t.Fatal(err)
@@ -313,7 +364,7 @@ func TestSubmit_Errors(t *testing.T) {
 	if _, err := f.svc.Submit(ctx, "abc"); !errors.Is(err, ErrCardNotFound) {
 		t.Errorf("not found: %v", err)
 	}
-	c, _ := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+	c, _ := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: withTitle(defaultTitleContent)})
 
 	f.defs.d.Board.Errors = []string{"broken"}
 	if _, err := f.svc.Submit(ctx, c.ID); !errors.Is(err, ErrInvalidBoard) {
@@ -373,13 +424,13 @@ sections:
 	}
 	f.defs.d.Templates = map[string]template.Loaded{"story": {Template: tp}}
 	dep, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story",
-		Content: "---\nid: 18360400-9e88-4000-8000-000000000000\n---\nbody\n"})
+		Content: withTitle("---\nid: 18360400-9e88-4000-8000-000000000000\n---\nbody\n")})
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	content := "---\ndepends_on: [18360400]\ndoc: 12345e67\ncode: 00123456\nkind: 0x1f\nflag: 18360400\n---\nbody\n"
-	c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: content})
+	c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: withTitle(content)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -428,7 +479,7 @@ sections:
 func TestEdit_LookupFailureFallsBackToPlainFields(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
-	c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+	c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: withTitle(defaultTitleContent)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -445,7 +496,7 @@ func TestEdit_LookupFailureFallsBackToPlainFields(t *testing.T) {
 func TestEdit(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
-	c, _ := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: "---\ntitle: First\npriority: high\nzeta: 1\n---\nold\n"})
+	c, _ := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: withTitle("---\ntitle: First\npriority: high\nzeta: 1\n---\nold\n")})
 	got, err := f.svc.Edit(ctx, c.ID, EditRequest{Content: "---\nestimate: s\nboard: other\n---\nnew body\n"})
 	if err != nil {
 		t.Fatal(err)
@@ -478,7 +529,7 @@ func TestEdit(t *testing.T) {
 func TestEdit_Revision(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
-	c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+	c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: withTitle(defaultTitleContent)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -512,6 +563,40 @@ func TestEdit_Revision(t *testing.T) {
 	}
 }
 
+func TestEdit_RefusesMissingTitle(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct{ name, content string }{
+		{"empty title", "---\ntitle: \"\"\n---\nbody\n"},
+		{"whitespace title", "---\ntitle: \"  \"\n---\nbody\n"},
+		{"null title", "---\ntitle: null\n---\nbody\n"},
+		{"tilde null title", "---\ntitle: ~\n---\nbody\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: "---\ntitle: Kept\n---\nold\n"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			eventsBefore := f.events(t, c.ID)
+			_, err = f.svc.Edit(ctx, c.ID, EditRequest{Content: tc.content})
+			if !errors.Is(err, ErrMissingTitle) || !strings.Contains(err.Error(), "title is required") {
+				t.Fatalf("Edit = %v, want ErrMissingTitle", err)
+			}
+			got, err := f.svc.Get(ctx, c.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Revision != c.Revision || got.Title != "Kept" || got.Body != "old\n" {
+				t.Errorf("card changed after refusal: %+v", got)
+			}
+			if events := f.events(t, c.ID); !reflect.DeepEqual(events, eventsBefore) {
+				t.Errorf("events changed: %v -> %v", eventsBefore, events)
+			}
+		})
+	}
+}
+
 func TestEdit_Errors(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
@@ -522,7 +607,7 @@ func TestEdit_Errors(t *testing.T) {
 	if _, err := f.svc.Edit(ctx, "abc", EditRequest{Content: "x"}); !errors.Is(err, ErrCardNotFound) {
 		t.Errorf("not found: %v", err)
 	}
-	c, _ := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+	c, _ := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: withTitle(defaultTitleContent)})
 	if _, err := f.st.DB().Exec(`CREATE TRIGGER no_events BEFORE INSERT ON card_events BEGIN SELECT RAISE(ABORT, 'nope'); END`); err != nil {
 		t.Fatal(err)
 	}
@@ -579,8 +664,8 @@ func TestEdit_Errors(t *testing.T) {
 func TestGet(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
-	a, _ := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
-	f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+	a, _ := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: withTitle(defaultTitleContent)})
+	f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: withTitle(defaultTitleContent)})
 
 	if c, err := f.svc.Get(ctx, " "+strings.ToUpper(a.ID[:9])+" "); err != nil || c.ID != a.ID {
 		t.Errorf("prefix: %v %v", c.ID, err)
@@ -603,7 +688,7 @@ func TestGet(t *testing.T) {
 func TestGet_CorruptRows(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
-	c, _ := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+	c, _ := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: withTitle(defaultTitleContent)})
 	for _, tc := range []struct{ name, set, want string }{
 		{"revision", `revision = 'x'`, "Scan"},
 		{"fields", `fields = 'nope'`, "fields"},
@@ -656,12 +741,12 @@ func TestPositions_Errors(t *testing.T) {
 func TestPositions_DependsOnAndWaitingOn(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
-	a, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Submit: true})
+	a, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Submit: true, Content: withTitle(defaultTitleContent)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	b, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Submit: true,
-		Content: "---\ndepends_on: [\"" + a.ID[:8] + "\"]\n---\nbody\n"})
+		Content: withTitle("---\ndepends_on: [\"" + a.ID[:8] + "\"]\n---\nbody\n")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -696,7 +781,7 @@ func TestPositions_DependsOnAndWaitingOn(t *testing.T) {
 func TestPositions_FieldsError(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
-	c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+	c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: withTitle(defaultTitleContent)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -709,7 +794,7 @@ func TestPositions_FieldsError(t *testing.T) {
 func TestWaitingOn_ErrorPaths(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t)
-	c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+	c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: withTitle(defaultTitleContent)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -770,7 +855,7 @@ func TestCardCarriesTemplateViews(t *testing.T) {
 			t.Errorf("%s views = %+v, want %+v", verb, c.TemplateViews, want)
 		}
 	}
-	created, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+	created, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: withTitle(defaultTitleContent)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -801,7 +886,7 @@ func TestCardWithoutValidTemplateHasNoViews(t *testing.T) {
 	}
 	f.defs.d.Templates["story"] = template.Loaded{Template: tp}
 
-	unknown, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "nosuch"})
+	unknown, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "nosuch", Content: withTitle(defaultTitleContent)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -813,7 +898,7 @@ func TestCardWithoutValidTemplateHasNoViews(t *testing.T) {
 	}
 
 	f.defs.d.Templates["broken"] = template.Loaded{Template: tp, Errors: []string{"bad"}}
-	invalid, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "broken"})
+	invalid, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "broken", Content: withTitle(defaultTitleContent)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -821,7 +906,7 @@ func TestCardWithoutValidTemplateHasNoViews(t *testing.T) {
 		t.Errorf("invalid template views = %+v", invalid.TemplateViews)
 	}
 
-	valid, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story"})
+	valid, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Content: withTitle(defaultTitleContent)})
 	if err != nil || len(valid.TemplateViews) != 2 {
 		t.Fatalf("valid template = %+v, %v", valid.TemplateViews, err)
 	}
