@@ -2644,3 +2644,42 @@ func TestCodebaseMapNamesBoardFreezeOwners(t *testing.T) {
 		}
 	}
 }
+
+func TestReworkQueuesIntoFullTargetDocs(t *testing.T) {
+	conceptual := strings.Join(strings.Fields(read(t, "docs/conceptual-design.md")), " ")
+	technical := strings.Join(strings.Fields(read(t, "docs/technical-design.md")), " ")
+	docs := map[string]string{
+		"docs/conceptual-design.md": conceptual,
+		"docs/technical-design.md":  technical,
+	}
+	queued := "queues in the target's `ready` even when the target is at or over its `wip`, so the target total may temporarily exceed `wip`"
+	for name, text := range docs {
+		if !strings.Contains(text, queued) {
+			t.Errorf("%s: missing queued rework wording %q", name, queued)
+		}
+		if !strings.Contains(text, "entry stays refused while total is at or over `wip`") {
+			t.Errorf("%s: missing ordinary WIP entry refusal wording", name)
+		}
+	}
+	if !strings.Contains(conceptual, "only reaching `rework.limit` marks the card `failed` in place") {
+		t.Errorf("docs/conceptual-design.md: missing bound-only failure wording")
+	}
+	if !strings.Contains(technical, "Only reaching `rework.limit` fails the card in place") {
+		t.Errorf("docs/technical-design.md: missing bound-only failure wording")
+	}
+	old := []string{
+		"or when the target is full",
+		"if the target is full",
+		"a rework target was full",
+		"WARN rework " + "refused",
+		"the target has room under its WIP",
+		"while a full " + "target fails the card in place",
+	}
+	for name, text := range docs {
+		for _, needle := range old {
+			if strings.Contains(text, needle) {
+				t.Errorf("%s: still contains old rework wording %q", name, needle)
+			}
+		}
+	}
+}
