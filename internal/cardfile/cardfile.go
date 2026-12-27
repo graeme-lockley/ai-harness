@@ -171,6 +171,16 @@ func (f Front) Fields() map[string]any {
 	return f.m
 }
 
+// Title returns the trimmed string form of the header title, or "" when it is absent or null.
+// This matches Apply's stored title for scalar values such as numbers.
+func (f Front) Title() string {
+	v := f.Fields()[KeyTitle]
+	if v == nil {
+		return ""
+	}
+	return strings.TrimSpace(fmt.Sprint(v))
+}
+
 // FieldsAs returns the frontmatter map with every key named in text kept as its YAML source text:
 // a non-null scalar value, and every non-null scalar element of a sequence, is read as a string
 // whatever YAML would have inferred. Nested mappings and sequences, explicit nulls and keys not

@@ -651,8 +651,8 @@ func TestRun_CardGates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{`done: section "Scope" is empty`}; !reflect.DeepEqual(retry.Unmet, want) || !reflect.DeepEqual(retry.CheckAll(front.Fields(), body), want) {
-		t.Errorf("retry unmet = %v, card check = %v", retry.Unmet, retry.CheckAll(front.Fields(), body))
+	if want := []string{`done: section "Scope" is empty`}; !reflect.DeepEqual(retry.Unmet, want) || !reflect.DeepEqual(retry.CheckAll(front.Fields(), body, front.Title()), want) {
+		t.Errorf("retry unmet = %v, card check = %v", retry.Unmet, retry.CheckAll(front.Fields(), body, front.Title()))
 	}
 
 	checked := byMsg(jsonRecords(t, r.stderr.String()), "card checked")

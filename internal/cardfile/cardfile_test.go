@@ -333,6 +333,30 @@ facts:
 	}
 }
 
+func TestFrontTitle(t *testing.T) {
+	cases := []struct {
+		name, yaml, want string
+	}{
+		{"trimmed", "---\ntitle: \"  Make it  \"\n---\n", "Make it"},
+		{"absent", "---\nid: x\n---\n", ""},
+		{"null", "---\ntitle: null\n---\n", ""},
+		{"whitespace", "---\ntitle: \"   \"\n---\n", ""},
+		{"scalar", "---\ntitle: 123\n---\n", "123"},
+	}
+	for _, tc := range cases {
+		front, _, err := Parse([]byte(tc.yaml))
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if got := front.Title(); got != tc.want {
+			t.Errorf("%s: Title() = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+	if got := (Front{}).Title(); got != "" {
+		t.Errorf("zero Front Title() = %q", got)
+	}
+}
+
 func TestApplyNullTitle(t *testing.T) {
 	base := Header{Title: "Base title"}
 	noTitle, _, notes := Apply(base, map[string]any{"estimate": "m"})

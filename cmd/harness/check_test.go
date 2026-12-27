@@ -70,6 +70,23 @@ func TestCardCheck_CannotCheck(t *testing.T) {
 	}
 }
 
+const headerRequirements = `{"template":"story","gates":[
+ {"id":"shape","fields":[],"sections":[],"checklists":[],"header":["title"]}]}`
+
+func TestCardCheckReportsMissingTitle(t *testing.T) {
+	dir := t.TempDir()
+	reqs := writeTemp(t, dir, "requirements.json", headerRequirements)
+	met := writeTemp(t, dir, "met.md", "---\ntitle: Card\n---\nbody\n")
+	unmet := writeTemp(t, dir, "unmet.md", "---\ntitle: \"  \"\n---\nbody\n")
+	env := map[string]string{"HARNESS_REQUIREMENTS": reqs, "HARNESS_CARD": met}
+	if code, out, errOut := runCheck(env); code != 0 || out != "ok\n" {
+		t.Errorf("titled = %d %q %q", code, out, errOut)
+	}
+	if code, out, errOut := runCheck(env, "--file", unmet); code != 1 || out != "shape: title: missing\n" {
+		t.Errorf("blank title = %d %q %q", code, out, errOut)
+	}
+}
+
 const resolvedRequirements = `{"template":"story","gates":[
  {"id":"shape","fields":[{"name":"estimate","declared":true,"type":"enum","values":["s","m"]}],
   "sections":[{"heading":"Scope","declared":true}],"checklists":[],

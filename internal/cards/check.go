@@ -54,7 +54,7 @@ func (s *Service) Check(ctx context.Context, id string) error {
 			return ErrWaiting
 		}
 	}
-	unmet := req.Check(g, c.Fields, c.Body)
+	unmet := req.Check(g, c.Fields, c.Body, c.Title)
 	if len(g.Resolved) > 0 {
 		all, err := s.boardCards(ctx, c.ProjectID, c.Board)
 		if err != nil {

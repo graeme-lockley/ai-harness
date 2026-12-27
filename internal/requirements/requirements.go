@@ -32,6 +32,8 @@ type Gate struct {
 	Fields     []Field           `json:"fields"`
 	Sections   []RequiredSection `json:"sections"`
 	Checklists []RequiredSection `json:"checklists"`
+	// Header names the card header keys that must not be blank.
+	Header []string `json:"header,omitempty"`
 	// Closed names the list fields whose cards must be closed; Check does not evaluate them
 	// because another card's state is not card content.
 	Closed []Field `json:"closed,omitempty"`
@@ -78,6 +80,9 @@ func For(col board.Column, id string, tmpl template.Loaded, found bool) Requirem
 		for _, heading := range g.Require.Checklists {
 			gate.Checklists = append(gate.Checklists, section(tmpl.Template, heading))
 		}
+		if len(g.Require.Header) > 0 {
+			gate.Header = append([]string(nil), g.Require.Header...)
+		}
 		for _, name := range g.Require.Closed {
 			gate.Closed = append(gate.Closed, field(tmpl.Template, name))
 		}
@@ -117,12 +122,15 @@ func (r Requirements) Gate(id string) (Gate, bool) {
 	return Gate{}, false
 }
 
-// Check lists every requirement of g that a card with these fields and body does not meet.
-func (r Requirements) Check(g Gate, fields map[string]any, body string) []string {
+// Check lists every requirement of g that a card with these fields, body and title does not meet.
+func (r Requirements) Check(g Gate, fields map[string]any, body, title string) []string {
 	if r.Problem != "" {
 		return []string{r.Problem}
 	}
 	var unmet []string
+	if slices.Contains(g.Header, "title") && strings.TrimSpace(title) == "" {
+		unmet = append(unmet, "title: missing")
+	}
 	for _, f := range g.Fields {
 		if u := r.checkField(f, fields[f.Name]); u != "" {
 			unmet = append(unmet, u)
@@ -164,10 +172,10 @@ func (r Requirements) Check(g Gate, fields map[string]any, body string) []string
 }
 
 // CheckAll checks every gate, writing each unmet requirement as `<gate>: <requirement>`.
-func (r Requirements) CheckAll(fields map[string]any, body string) []string {
+func (r Requirements) CheckAll(fields map[string]any, body, title string) []string {
 	var unmet []string
 	for _, g := range r.Gates {
-		for _, u := range r.Check(g, fields, body) {
+		for _, u := range r.Check(g, fields, body, title) {
 			unmet = append(unmet, g.ID+": "+u)
 		}
 	}

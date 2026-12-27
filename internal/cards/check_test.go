@@ -190,6 +190,48 @@ func TestCheck_Errors(t *testing.T) {
 	}
 }
 
+// headerBoard has a card gate requiring the header title.
+const headerBoard = `id: build
+version: 1
+entry: intake
+columns:
+  - id: intake
+    wip: unlimited
+    action: { type: human }
+  - id: shape
+    wip: unlimited
+    gates:
+      - { id: shape, type: card, require: { header: [title] } }
+`
+
+func TestCheck_TitleRequiredByCardGate(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.useBoard(t, headerBoard)
+	c, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Submit: true, Content: withTitle(defaultTitleContent)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.exec(t, `UPDATE cards SET column_id = 'shape' WHERE id = ?`, c.ID)
+	must(t, f.svc.Start(ctx, c.ID))
+	must(t, f.svc.Check(ctx, c.ID))
+	if got := f.position(t, c.ID); got.Step != 1 || got.LastRun == nil || got.LastRun.Outcome != execute.OK {
+		t.Errorf("titled card = %+v %+v", got, got.LastRun)
+	}
+
+	legacy, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Submit: true, Content: withTitle(defaultTitleContent)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.exec(t, `UPDATE cards SET column_id = 'shape', title = '' WHERE id = ?`, legacy.ID)
+	must(t, f.svc.Start(ctx, legacy.ID))
+	must(t, f.svc.Check(ctx, legacy.ID))
+	got := f.position(t, legacy.ID)
+	if got.LastRun == nil || got.LastRun.Outcome != execute.Stuck || got.LastRun.Summary != "title: missing" {
+		t.Errorf("legacy card = %+v %+v", got, got.LastRun)
+	}
+}
+
 // depsBoard has a deps column whose only step is a dependency card gate.
 const depsBoard = `id: build
 version: 1

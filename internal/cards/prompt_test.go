@@ -378,6 +378,20 @@ func TestDeclared_Guidance(t *testing.T) {
 	}
 }
 
+func TestWriteRequirements_Header(t *testing.T) {
+	var b strings.Builder
+	col := board.Column{ID: "shape"}
+	req := requirements.Requirements{Template: "story", Gates: []requirements.Gate{{
+		ID:     "shape",
+		Header: []string{"title"},
+	}}}
+	writeRequirements(&b, col, req)
+	want := "- Header `title` must not be blank\n"
+	if !strings.Contains(b.String(), want) {
+		t.Errorf("requirements =\n%s\nwant %q", b.String(), want)
+	}
+}
+
 func TestWriteRequirements_Closed(t *testing.T) {
 	var b strings.Builder
 	col := board.Column{ID: "deps"}
