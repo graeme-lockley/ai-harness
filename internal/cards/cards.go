@@ -65,6 +65,16 @@ var (
 	ErrStaleRevision = errors.New("stale revision")
 	// ErrWaiting: the card is waiting at a dependency gate; nothing was recorded.
 	ErrWaiting = errors.New("card waiting")
+	// ErrParentNotFound: no card id starts with the parent reference.
+	ErrParentNotFound = errors.New("parent not found")
+	// ErrAmbiguousParent: more than one card id starts with the parent reference.
+	ErrAmbiguousParent = errors.New("ambiguous parent")
+	// ErrParentProject: the proposed parent is in another project.
+	ErrParentProject = errors.New("parent in another project")
+	// ErrParentSelf: the card cannot be its own parent.
+	ErrParentSelf = errors.New("card cannot be its own parent")
+	// ErrParentCycle: linking the parent would make a cycle.
+	ErrParentCycle = errors.New("parent cycle")
 )
 
 // Holding columns.
@@ -187,6 +197,7 @@ type NewRequest struct {
 	Board    string
 	Template string
 	Content  string
+	Parent   string
 	Submit   bool
 }
 
@@ -259,19 +270,37 @@ func (s *Service) New(ctx context.Context, req NewRequest) (Card, error) {
 			front[cardfile.KeyID] = id
 		}
 	}
-	base := cardfile.Header{
-		ID: id, Board: req.Board, Template: req.Template, Priority: cardfile.PriorityNormal,
-		CreatedBy: CreatedByHuman, CreatedAt: s.now().UTC().Format(time.RFC3339),
-	}
-	h, fields, notes := cardfile.Apply(base, front)
 	c := Card{
-		Card:      cardfile.Card{Header: h, Fields: fields, Facts: map[string]any{}, Body: body},
-		ProjectID: d.Project.ID, ProjectName: d.Project.Name, Position: pos, Revision: 1, Notes: notes,
+		Card:      cardfile.Card{Fields: map[string]any{}, Facts: map[string]any{}, Body: body},
+		ProjectID: d.Project.ID, ProjectName: d.Project.Name, Position: pos, Revision: 1,
 	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, err := s.store.Mutate(ctx, func(tx *sql.Tx, seq int64) error {
+		parentID := ""
+		if req.Parent != "" {
+			p, err := resolveParent(ctx, tx, req.Parent)
+			if err != nil {
+				return err
+			}
+			if p.projectID != c.ProjectID {
+				return fmt.Errorf("%w: card %s is in project %s", ErrParentProject, p.id, p.projectID)
+			}
+			if p.id == id {
+				return fmt.Errorf("%w: card %s", ErrParentSelf, id)
+			}
+			if err := checkParentCycle(ctx, tx, id, p.id); err != nil {
+				return err
+			}
+			parentID = p.id
+		}
+		base := cardfile.Header{
+			ID: id, Board: req.Board, Template: req.Template, Priority: cardfile.PriorityNormal,
+			CreatedBy: CreatedByHuman, CreatedAt: s.now().UTC().Format(time.RFC3339), ParentID: parentID,
+		}
+		h, fields, notes := cardfile.Apply(base, front)
+		c.Header, c.Fields, c.Notes = h, fields, notes
 		events := []event{{"created", map[string]any{"column": Draft}}}
 		if req.Submit {
 			open, err := entryOpen(ctx, tx, c.ProjectID, d.Board.Board)
@@ -288,12 +317,12 @@ func (s *Service) New(ctx context.Context, req NewRequest) (Card, error) {
 		}
 		err := tx.QueryRowContext(ctx,
 			`INSERT INTO cards (id, project_id, board, template, title, priority, created_by, created_at,
-			                    fields, facts, body, column_id, sub_column, rank, revision)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', ?, ?, ?, `+nextRank+`, 1)
+			                    fields, facts, body, column_id, sub_column, rank, revision, parent_id)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', ?, ?, ?, `+nextRank+`, 1, ?)
 			 ON CONFLICT (id) DO NOTHING RETURNING id`,
 			h.ID, c.ProjectID, h.Board, h.Template, h.Title, h.Priority, h.CreatedBy, h.CreatedAt,
 			toJSON(fields), body, pos.Column, nullable(pos.SubColumn),
-			c.ProjectID, h.Board, pos.Column, pos.SubColumn).Scan(new(string))
+			c.ProjectID, h.Board, pos.Column, pos.SubColumn, nullable(parentID)).Scan(new(string))
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("%w: %s", ErrCardExists, h.ID)
 		}
@@ -304,10 +333,10 @@ func (s *Service) New(ctx context.Context, req NewRequest) (Card, error) {
 	}); err != nil {
 		return Card{}, err
 	}
-	s.log.InfoContext(ctx, "card created", "project", c.ProjectName, "board", h.Board, "card", h.ID,
-		"template", h.Template, "column", Draft)
-	if pos.Column != Draft {
-		s.log.InfoContext(ctx, "card submitted", "card", h.ID, "column", pos.Column)
+	s.log.InfoContext(ctx, "card created", "project", c.ProjectName, "board", c.Board, "card", c.ID,
+		"template", c.Template, "column", Draft, "parent", c.ParentID)
+	if c.Position.Column != Draft {
+		s.log.InfoContext(ctx, "card submitted", "card", c.ID, "column", c.Position.Column)
 		s.notify(c.ProjectID)
 	}
 	s.decorate(ctx, &c)
@@ -441,6 +470,100 @@ func (s *Service) Edit(ctx context.Context, ref string, req EditRequest) (Card, 
 	return c, nil
 }
 
+// SetParent sets or clears a card's structural parent. An empty parent clears it. The parent
+// must exist, be in the same project, not be the card itself and not create a cycle. The parent
+// is store state: this does not bump the card's revision, write a card event or wake the
+// coordinator.
+func (s *Service) SetParent(ctx context.Context, ref, parent string) (Card, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, err := s.Get(ctx, ref)
+	if err != nil {
+		return Card{}, err
+	}
+	target := ""
+	if _, err := s.store.Mutate(ctx, func(tx *sql.Tx, _ int64) error {
+		if parent != "" {
+			p, err := resolveParent(ctx, tx, parent)
+			if err != nil {
+				return err
+			}
+			if p.projectID != c.ProjectID {
+				return fmt.Errorf("%w: card %s is in project %s", ErrParentProject, p.id, p.projectID)
+			}
+			if p.id == c.ID {
+				return fmt.Errorf("%w: card %s", ErrParentSelf, c.ID)
+			}
+			if err := checkParentCycle(ctx, tx, c.ID, p.id); err != nil {
+				return err
+			}
+			target = p.id
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE cards SET parent_id = ? WHERE id = ?`, nullable(target), c.ID)
+		return err
+	}); err != nil {
+		return Card{}, err
+	}
+	c.ParentID = target
+	s.log.InfoContext(ctx, "card parent set", "card", c.ID, "project", c.ProjectName, "parent", target)
+	s.decorate(ctx, &c)
+	return c, nil
+}
+
+// parentRef is a resolved parent card and its project.
+type parentRef struct {
+	id        string
+	projectID string
+}
+
+// resolveParent resolves a parent reference inside tx with the same syntax as Get.
+func resolveParent(ctx context.Context, tx *sql.Tx, ref string) (parentRef, error) {
+	ref = strings.ToLower(strings.TrimSpace(ref))
+	if ref == "" || strings.Trim(ref, "0123456789abcdef-") != "" {
+		return parentRef{}, fmt.Errorf("%w: no card matches %q", ErrParentNotFound, ref)
+	}
+	var n int
+	var p parentRef
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COUNT(*), COALESCE(MAX(id), ''), COALESCE(MAX(project_id), '')
+		 FROM (SELECT id, project_id FROM cards WHERE id LIKE ? ORDER BY id LIMIT 2)`, ref+"%").
+		Scan(&n, &p.id, &p.projectID); err != nil {
+		return parentRef{}, err
+	}
+	switch {
+	case n == 0:
+		return parentRef{}, fmt.Errorf("%w: no card matches %q", ErrParentNotFound, ref)
+	case n > 1:
+		return parentRef{}, fmt.Errorf("%w: %q matches more than one card", ErrAmbiguousParent, ref)
+	}
+	return p, nil
+}
+
+// checkParentCycle refuses linking cardID under parentID when walking parentID's ancestors
+// reaches cardID. A visited set stops a pre-existing corrupt loop.
+func checkParentCycle(ctx context.Context, tx *sql.Tx, cardID, parentID string) error {
+	seen := map[string]bool{}
+	for cur := parentID; cur != ""; {
+		if cur == cardID {
+			return fmt.Errorf("%w: card %s cannot descend from itself", ErrParentCycle, cardID)
+		}
+		if seen[cur] {
+			return nil
+		}
+		seen[cur] = true
+		var next sql.NullString
+		err := tx.QueryRowContext(ctx, `SELECT parent_id FROM cards WHERE id = ?`, cur).Scan(&next)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		cur = next.String
+	}
+	return nil
+}
+
 // Delete removes a draft card and its events. A card outside draft, or one a non-closed
 // card depends on, is refused and nothing is written.
 func (s *Service) Delete(ctx context.Context, ref string) error {
@@ -489,7 +612,7 @@ func (s *Service) Get(ctx context.Context, ref string) (Card, error) {
 	}
 	rows, err := s.store.DB().QueryContext(ctx,
 		`SELECT c.id, c.project_id, p.name, c.board, c.template, c.title, c.priority, c.created_by,
-		        c.created_at, c.fields, c.facts, c.body, c.column_id, COALESCE(c.sub_column, ''), c.revision,
+		        c.created_at, COALESCE(c.parent_id, ''), c.fields, c.facts, c.body, c.column_id, COALESCE(c.sub_column, ''), c.revision,
 		        c.step, c.rank, c.failed, c.attempts,
 		        COALESCE((SELECT r.step FROM runs r WHERE r.id = c.run_id), ''), c.slot
 		 FROM cards c JOIN projects p ON p.id = c.project_id
@@ -503,7 +626,7 @@ func (s *Service) Get(ctx context.Context, ref string) (Card, error) {
 		var c Card
 		var fields, facts string
 		if err := rows.Scan(&c.ID, &c.ProjectID, &c.ProjectName, &c.Board, &c.Template, &c.Title,
-			&c.Priority, &c.CreatedBy, &c.CreatedAt, &fields, &facts, &c.Body,
+			&c.Priority, &c.CreatedBy, &c.CreatedAt, &c.ParentID, &fields, &facts, &c.Body,
 			&c.Position.Column, &c.Position.SubColumn, &c.Revision, &c.Step, &c.Rank,
 			&c.Failed, &c.Attempts, &c.Running, &c.Slot); err != nil {
 			return Card{}, err
