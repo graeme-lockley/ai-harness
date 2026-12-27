@@ -2439,9 +2439,18 @@ describe("board navigator wiring", () => {
   };
   const measure = (contentWidth: number, contentHeight: number, clientWidth: number, clientHeight: number) => {
     const board = $("board");
+    const canvas = $("board-canvas");
     for (const [key, value] of Object.entries({ scrollWidth: contentWidth, scrollHeight: contentHeight, clientWidth, clientHeight })) {
       Object.defineProperty(board, key, { value, configurable: true });
     }
+    const zoom = () => Number(board.style.getPropertyValue("--board-zoom")) || 1;
+    Object.defineProperty(canvas, "offsetWidth", { configurable: true, get: () => contentWidth / zoom() });
+    Object.defineProperty(canvas, "offsetHeight", { configurable: true, get: () => contentHeight / zoom() });
+  };
+  const staleScroll = (width: number, height: number) => {
+    const board = $("board");
+    Object.defineProperty(board, "scrollWidth", { value: width, configurable: true });
+    Object.defineProperty(board, "scrollHeight", { value: height, configurable: true });
   };
   const vp = () => $("navigator").querySelector(".nav-viewport")!;
   type FakeObserver = {
@@ -2642,6 +2651,82 @@ describe("board navigator wiring", () => {
     expect(vp().getAttribute("width")).toBe("60");
     expect(vp().getAttribute("height")).toBe("40");
     expect(nav.querySelectorAll(".nav-card").length).toBe(1);
+  });
+
+  test("navigator viewport uses the laid-out board when scroll size stays large", async () => {
+    setZoomRecord({ zoom: 1.25 });
+    measure(1000, 500, 300, 200);
+    staleScroll(4000, 3000);
+    await reselect();
+    expect(vp().getAttribute("width")).toBe("60");
+    expect(vp().getAttribute("height")).toBe("40");
+  });
+
+  test("navigator click drag and pan use the laid-out board when scroll size stays large", async () => {
+    setZoomRecord({ zoom: 1.25 });
+    measure(1000, 500, 300, 200);
+    staleScroll(4000, 3000);
+    await reselect();
+    const board = $("board") as HTMLElement;
+    const nav = $("navigator");
+    board.scrollLeft = 0;
+    board.scrollTop = 0;
+    nav.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 100, clientY: 50 }));
+    await settle();
+    expect(board.scrollLeft).toBe(350);
+    expect(board.scrollTop).toBe(150);
+
+    board.scrollLeft = 400;
+    board.scrollTop = 200;
+    $("board").dispatchEvent(new Event("scroll"));
+    await settle();
+    const viewportEl = nav.querySelector(".nav-viewport")!;
+    const pointer = (type: string, x: number, y: number) => {
+      const ev = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y });
+      Object.defineProperty(ev, "pointerId", { value: 1 });
+      return ev;
+    };
+    viewportEl.dispatchEvent(pointer("pointerdown", 100, 100));
+    window.dispatchEvent(pointer("pointermove", 120, 105));
+    window.dispatchEvent(pointer("pointerup", 120, 105));
+    nav.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 10, clientY: 10 }));
+    await settle();
+    expect(board.scrollLeft).toBe(500);
+    expect(board.scrollTop).toBe(225);
+
+    board.scrollLeft = 600;
+    board.scrollTop = 250;
+    nav.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    await settle();
+    expect(board.scrollLeft).toBe(700);
+    nav.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    await settle();
+    expect(board.scrollTop).toBe(300);
+  });
+
+  test("threads overlay uses the laid-out board size when scroll size stays large", async () => {
+    const boardWS = live.find((s) => s.path === "/ws/board")!;
+    const depBoard = {
+      ...BOARD,
+      columns: BOARD.columns.map((col) =>
+        col.id === "build" ? { ...col, ready: [{ ...ACTIVE_CARD, depends_on: [ID] }] } : col,
+      ),
+    };
+    setZoomRecord({ zoom: 1.25 });
+    measure(1000, 500, 300, 200);
+    staleScroll(4000, 3000);
+    boardWS.push({ type: "board", seq: 90, data: { board: depBoard } });
+    await settle();
+    const card = $("board").querySelector(`.card[data-id="${ACTIVE}"]`) as HTMLElement;
+    expect(card).not.toBeNull();
+    card.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    const threads = document.getElementById("threads") as HTMLElement;
+    expect(threads).not.toBeNull();
+    expect(threads.style.width).toBe("1000px");
+    expect(threads.style.height).toBe("500px");
+    card.dispatchEvent(new MouseEvent("mouseout", { bubbles: true }));
+    boardWS.push({ type: "board", seq: 91, data: { board: BOARD } });
+    await settle();
   });
 
   test("the navigator hides when the whole board fits and returns when it overflows", async () => {

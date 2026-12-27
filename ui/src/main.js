@@ -30,7 +30,7 @@ import { icon } from "./icons";
 import { clampWidth, defaultPanel, loadPanel, savePanel } from "./panel";
 import { anchoredScroll, clampZoom, fitZoom, loadZoom, saveZoom, stepZoom, wheelZoom, zoomHTML } from "./zoom";
 import { defaultView, enterReport, leaveReport, loadView, saveView } from "./view";
-import { NAV_SIZE, clickScroll, contentBounds, defaultNavigator, dragScroll, loadNavigator, navigatorSVG, navigatorShown, navigatorToggleHTML, panBy, saveNavigator, toggledNavigator, viewportRect, wholeBoardVisible } from "./navigator";
+import { NAV_SIZE, clickScroll, defaultNavigator, dragScroll, laidOutContent, loadNavigator, navigatorSVG, navigatorShown, navigatorToggleHTML, panBy, saveNavigator, toggledNavigator, viewportRect, wholeBoardVisible } from "./navigator";
 import { CLOSED_ID, closeTab as closeTabModel, openTab, panelTabs, reorderTabs, restoreTabs, tabKind, tabModel, tabStripHTML, tabsToIds, touchMru } from "./tabs";
 import { closedBodyHTML, closedCount, closedShellHTML } from "./closed";
 import { defaultTreeState, expandDir, toggleExpand, setChildren, setLoading, defaultChangesState, filesBodyHTML, filesShellHTML } from "./files";
@@ -491,6 +491,18 @@ function syncColumnInfo() {
 
 // ---------- board render ----------
 
+function boardContentSize() {
+  const canvas = $("board-canvas");
+  const board = $("board");
+  return laidOutContent({
+    canvasWidth: canvas.offsetWidth,
+    canvasHeight: canvas.offsetHeight,
+    zoom: state.zoom,
+    clientWidth: board.clientWidth,
+    clientHeight: board.clientHeight,
+  });
+}
+
 function renderBoard() {
   $("board-canvas").innerHTML = boardHTML(state.data, { selected: state.activeTab, positions: state.positions });
   observeBoardLayout();
@@ -690,8 +702,9 @@ function paintThreads() {
     if (r.right <= mainRect.left || r.left >= mainRect.right || r.bottom <= mainRect.top || r.top >= mainRect.bottom) continue;
     rects.set(e.id, toOverlay(r));
   }
-  svg.style.width = `${board.scrollWidth}px`;
-  svg.style.height = `${board.scrollHeight}px`;
+  const content = boardContentSize();
+  svg.style.width = `${content.width}px`;
+  svg.style.height = `${content.height}px`;
   svg.innerHTML = threadsSVG(edges, focusRect, rects);
 }
 
@@ -1457,7 +1470,7 @@ function navigatorBox() {
 
 function navigatorView() {
   const board = $("board");
-  const content = contentBounds({ width: board.scrollWidth, height: board.scrollHeight });
+  const content = boardContentSize();
   const viewport = { left: board.scrollLeft, top: board.scrollTop, width: board.clientWidth, height: board.clientHeight };
   const context = { hasData: Boolean(state.data), wholeVisible: wholeBoardVisible(content, viewport) };
   return { content, viewport, context, shown: navigatorShown(state.navigator, context) };
@@ -1505,7 +1518,7 @@ function paintNavigatorViewport() {
   const viewportEl = $("navigator").querySelector(".nav-viewport");
   if (!viewportEl) return;
   const board = $("board");
-  const content = contentBounds({ width: board.scrollWidth, height: board.scrollHeight });
+  const content = boardContentSize();
   const viewport = { left: board.scrollLeft, top: board.scrollTop, width: board.clientWidth, height: board.clientHeight };
   const rect = viewportRect(viewport, content, navigatorBox());
   viewportEl.setAttribute("x", String(rect.left));
@@ -1534,7 +1547,7 @@ window.addEventListener("pointermove", (ev) => {
   if (!navDrag || ev.pointerId !== navDrag.pointerId) return;
   const board = $("board");
   const box = navigatorBox();
-  const content = contentBounds({ width: board.scrollWidth, height: board.scrollHeight });
+  const content = boardContentSize();
   const viewport = { left: board.scrollLeft, top: board.scrollTop, width: board.clientWidth, height: board.clientHeight };
   const delta = { x: ev.clientX - navDrag.x, y: ev.clientY - navDrag.y };
   if (delta.x || delta.y) navDragMoved = true;
@@ -1563,7 +1576,7 @@ $("navigator").addEventListener("click", (ev) => {
   const board = $("board");
   const rect = $("navigator").getBoundingClientRect();
   const box = navigatorBox();
-  const content = contentBounds({ width: board.scrollWidth, height: board.scrollHeight });
+  const content = boardContentSize();
   const viewport = { left: board.scrollLeft, top: board.scrollTop, width: board.clientWidth, height: board.clientHeight };
   const next = clickScroll({ x: ev.clientX - rect.left, y: ev.clientY - rect.top }, box, content, viewport);
   setBoardScroll(next);
@@ -1575,7 +1588,7 @@ $("navigator").addEventListener("keydown", (ev) => {
   ev.preventDefault();
   ev.stopPropagation();
   const board = $("board");
-  const content = contentBounds({ width: board.scrollWidth, height: board.scrollHeight });
+  const content = boardContentSize();
   const viewport = { left: board.scrollLeft, top: board.scrollTop, width: board.clientWidth, height: board.clientHeight };
   const next = panBy(dir, { left: board.scrollLeft, top: board.scrollTop }, viewport, content);
   setBoardScroll(next);
