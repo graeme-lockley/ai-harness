@@ -392,13 +392,25 @@ describe("header", () => {
     expect(decl("header", "height")).toBe("var(--header-h)");
     expect(decl("header", "flex-wrap")).toBe("nowrap");
     expect(decl("header strong", "flex-shrink")).toBe("0");
-    expect(decl("header select", "max-width")).toBe("200px");
+    expect(decl("header select", "max-width")).toBeUndefined();
+    expect(decl("header select", "flex")).toBe("0 0 auto");
     expect(decl(".agents", "flex-wrap")).toBe("nowrap");
     expect(css).not.toContain("aside#drawer");
     expect(css).not.toContain("#scrim");
     expect(css).not.toContain("sheet-in");
     expect(decl(":root", "--header-h")).toBe("44px");
     expect(decl("header", "height")).toBe("var(--header-h)");
+  });
+
+  test("the board selector measures its full label without shrinking the one-line header", () => {
+    expect(decl(".board-select-measure", "position")).toBe("absolute");
+    expect(decl(".board-select-measure", "visibility")).toBe("hidden");
+    expect(decl(".board-select-measure", "pointer-events")).toBe("none");
+    expect(decl(".board-select-measure", "white-space")).toBe("pre");
+    expect(decl("header select", "padding")).toBe("4px 6px");
+    expect(decl("header select", "flex")).toBe("0 0 auto");
+    expect(decl("header select", "max-width")).toBeUndefined();
+    expect(decl(".chat-meta-select", "max-width")).toBe("120px");
   });
 
   test("the header sits on the canvas", () => {

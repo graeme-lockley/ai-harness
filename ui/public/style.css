@@ -47,7 +47,8 @@
 body { margin: 0; font: 14px/1.4 "Schibsted Grotesk", system-ui, sans-serif; color: var(--ink); background: var(--canvas); height: 100vh; display: flex; flex-direction: column; }
 header { display: flex; align-items: center; gap: 12px; padding: 8px 16px; background: var(--canvas); color: var(--ink); border-bottom: 1px solid var(--hairline); height: var(--header-h); flex-wrap: nowrap; min-width: 0; overflow: hidden; }
 header strong { flex-shrink: 0; }
-header select { padding: 4px 6px; max-width: 200px; }
+header select { padding: 4px 6px; flex: 0 0 auto; }
+.board-select-measure { position: absolute; visibility: hidden; pointer-events: none; white-space: pre; left: -9999px; top: 0; }
 .spacer { flex: 1; }
 button { font: inherit; padding: 4px 10px; border: 1px solid var(--hairline); border-radius: var(--r-ctl); background: var(--card); cursor: pointer; }
 button:hover { background: var(--well); }
