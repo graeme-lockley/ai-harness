@@ -92,6 +92,9 @@ func (s *Service) Watch(ctx context.Context, projectName, board string) (Snapsho
 
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if err := e.checkRemoved(); err != nil {
+		return Snapshot{}, nil, nil, err
+	}
 	sub := s.addSub(key)
 	unwatch := s.unwatch(key, sub)
 	if err := s.ensureTranscriptLocked(e); err != nil {

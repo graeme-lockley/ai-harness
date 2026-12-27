@@ -61,6 +61,9 @@ func (s *Service) Send(ctx context.Context, projectName, board string, req Messa
 	e := s.entry(Key{Project: projectName, Board: board}, p.ID)
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if err := e.checkRemoved(); err != nil {
+		return err
+	}
 	if e.live == nil {
 		return s.startLocked(ctx, e, text, user)
 	}
@@ -371,6 +374,9 @@ func (s *Service) Abort(ctx context.Context, projectName, board string) error {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if err := e.checkRemoved(); err != nil {
+		return err
+	}
 	if e.live == nil {
 		return nil
 	}
@@ -388,6 +394,9 @@ func (s *Service) New(ctx context.Context, projectName, board string) error {
 	e := s.entry(key, p.ID)
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if err := e.checkRemoved(); err != nil {
+		return err
+	}
 	if e.live != nil {
 		res, err := e.live.sess.Command("new_session", nil)
 		if err != nil {
@@ -421,6 +430,9 @@ func (s *Service) Reset(ctx context.Context, projectName, board, branch string) 
 	e := s.entry(Key{Project: projectName, Board: board}, p.ID)
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if err := e.checkRemoved(); err != nil {
+		return err
+	}
 	if e.live != nil {
 		if err := e.live.sess.Abort(); err != nil {
 			return err
@@ -460,6 +472,9 @@ func (s *Service) SetModel(ctx context.Context, projectName, board, name string)
 	e := s.entry(Key{Project: projectName, Board: board}, p.ID)
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if err := e.checkRemoved(); err != nil {
+		return api.ProjectSessionStatus{}, err
+	}
 	if e.live != nil {
 		provider, modelID, found := strings.Cut(resolved, "/")
 		if !found {
@@ -491,6 +506,9 @@ func (s *Service) Compact(ctx context.Context, projectName, board string) error 
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if err := e.checkRemoved(); err != nil {
+		return err
+	}
 	if e.live == nil {
 		return nil
 	}

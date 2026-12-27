@@ -168,6 +168,7 @@ type entry struct {
 	projectID string
 	project   string
 	model     string
+	removed   bool
 	workspace Workspace
 	live      *liveSession
 	busy      bool
@@ -272,6 +273,15 @@ func (s *Service) existingEntry(key Key) *entry {
 	return s.entries[key]
 }
 
+// checkRemoved reports ErrUnknownBoard for an entry reconciled while an operation had already
+// resolved it. It requires e.mu held.
+func (e *entry) checkRemoved() error {
+	if e.removed {
+		return fmt.Errorf("%w: %s", ErrUnknownBoard, e.key.Board)
+	}
+	return nil
+}
+
 func neverUsedStatus(projectName, model string) api.ProjectSessionStatus {
 	return api.ProjectSessionStatus{
 		Project: projectName,
@@ -292,6 +302,9 @@ func (s *Service) Status(ctx context.Context, projectName, board string) (api.Pr
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if err := e.checkRemoved(); err != nil {
+		return api.ProjectSessionStatus{}, err
+	}
 	return s.statusLocked(ctx, e)
 }
 
@@ -364,7 +377,7 @@ func (s *Service) Health() []api.HealthSession {
 	out := []api.HealthSession{}
 	for _, e := range entries {
 		e.mu.Lock()
-		if e.live != nil {
+		if !e.removed && e.live != nil {
 			out = append(out, api.HealthSession{
 				Project:      e.project,
 				Model:        e.model,
@@ -377,6 +390,63 @@ func (s *Service) Health() []api.HealthSession {
 	}
 	slices.SortFunc(out, func(a, b api.HealthSession) int { return strings.Compare(a.Project, b.Project) })
 	return out
+}
+
+// Reconcile stops and forgets session entries whose projectID matches and whose board is no
+// longer in boardIDs. Transcripts, Pi dirs, logs, events and workspaces stay on disk.
+func (s *Service) Reconcile(ctx context.Context, projectID string, boardIDs []string) {
+	s.mu.Lock()
+	removed := make([]*entry, 0)
+	keys := make([]Key, 0)
+	for key, e := range s.entries {
+		if e.projectID != projectID || slices.Contains(boardIDs, key.Board) {
+			continue
+		}
+		delete(s.entries, key)
+		removed = append(removed, e)
+		keys = append(keys, key)
+		for sub := range s.subs[key] {
+			close(sub.ch)
+		}
+		delete(s.subs, key)
+	}
+	s.mu.Unlock()
+	for _, e := range removed {
+		e.mu.Lock()
+		e.removed = true
+		model := e.model
+		if e.idleTimer != nil {
+			e.idleTimer.Stop()
+			e.idleTimer = nil
+		}
+		if live := e.live; live != nil {
+			e.live = nil
+			e.busy = false
+			e.startedAt = time.Time{}
+			model = live.resolvedModel
+			live.sess.End()
+			live.closeFiles()
+		}
+		s.log.InfoContext(ctx, "session ended", "project", e.project, "board", e.key.Board, "model", model)
+		e.mu.Unlock()
+	}
+	// A Watch that resolved the entry before removal can add its subscriber while Reconcile
+	// waits on entry.mu; remove and close those trailing subscribers as well.
+	if len(keys) == 0 {
+		return
+	}
+	s.mu.Lock()
+	trailing := make([]*subscriber, 0)
+	for _, key := range keys {
+		for sub := range s.subs[key] {
+			trailing = append(trailing, sub)
+		}
+		delete(s.subs, key)
+	}
+	s.mu.Unlock()
+	for _, sub := range trailing {
+		close(sub.ch)
+	}
 }
 
 // EndAll ends every live session Pi, leaving transcripts, Pi session dirs and workspaces in
