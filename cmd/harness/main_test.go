@@ -46,6 +46,37 @@ func TestRun_HelpVariants(t *testing.T) {
 	}
 }
 
+func TestRun_HelpSubcommand(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"help"}, nil, &stdout, &stderr, getenvEmpty, http.DefaultClient); code != 0 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "Usage: harness <command>") {
+		t.Fatalf("bare help: code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+	for name, want := range commandUsage {
+		stdout.Reset()
+		stderr.Reset()
+		if code := run([]string{"help", name}, nil, &stdout, &stderr, getenvEmpty, http.DefaultClient); code != 0 || stderr.Len() != 0 || stdout.String() != want+"\n" {
+			t.Errorf("help %s: code=%d stdout=%q stderr=%q", name, code, stdout.String(), stderr.String())
+		}
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"help", "nope"}, nil, &stdout, &stderr, getenvEmpty, http.DefaultClient); code != 2 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "unknown command: nope") || !strings.Contains(stderr.String(), "Usage: harness <command>") {
+		t.Errorf("help nope: code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"help", "health", "extra"}, nil, &stdout, &stderr, getenvEmpty, http.DefaultClient); code != 2 || stdout.Len() != 0 || strings.TrimSpace(stderr.String()) != "usage: harness help [<command>]" {
+		t.Errorf("help health extra: code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+	for _, flag := range []string{"--help", "-h"} {
+		stdout.Reset()
+		stderr.Reset()
+		if code := run([]string{"health", flag}, nil, &stdout, &stderr, getenvEmpty, http.DefaultClient); code != 0 || stderr.Len() != 0 || stdout.String() != commandUsage["health"]+"\n" {
+			t.Errorf("health %s: code=%d stdout=%q stderr=%q", flag, code, stdout.String(), stderr.String())
+		}
+	}
+}
+
 func TestUsageDocumentsHarnessBoard(t *testing.T) {
 	var stdout bytes.Buffer
 	usage(&stdout)

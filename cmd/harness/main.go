@@ -129,7 +129,26 @@ func run(
 	}
 	cmd := args[0]
 	switch cmd {
-	case "help", "-h", "--help":
+	case "help":
+		switch {
+		case len(args) == 1:
+			usage(stderr)
+			return 0
+		case len(args) > 2:
+			fmt.Fprintln(stderr, "usage: harness help [<command>]")
+			return 2
+		default:
+			name := args[1]
+			u, ok := commandUsage[name]
+			if !ok {
+				fmt.Fprintf(stderr, "unknown command: %s\n", name)
+				usage(stderr)
+				return 2
+			}
+			fmt.Fprintln(stdout, u)
+			return 0
+		}
+	case "-h", "--help":
 		usage(stderr)
 		return 0
 	}
