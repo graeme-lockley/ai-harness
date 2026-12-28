@@ -339,6 +339,45 @@ func TestSession_ExitBeforeConnect(t *testing.T) {
 	}
 }
 
+func TestSession_WorkspaceDirValidation(t *testing.T) {
+	t.Run("missing directory", func(t *testing.T) {
+		h, _ := newHub(t, fake)
+		spec := sessionSpec(t, "sess-ok")
+		missing := filepath.Join(t.TempDir(), "missing")
+		events := filepath.Join(t.TempDir(), "events.jsonl")
+		spec.Dir = missing
+		spec.Events = events
+		_, err := h.Session(context.Background(), spec)
+		if err == nil || !strings.Contains(err.Error(), "session workspace") {
+			t.Fatalf("err = %v, want session workspace error", err)
+		}
+		if _, err := os.Stat(missing); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("Session created the missing workspace: %v", err)
+		}
+		if _, err := os.Stat(events); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("Session created the events file: %v", err)
+		}
+	})
+	t.Run("not a directory", func(t *testing.T) {
+		h, _ := newHub(t, fake)
+		spec := sessionSpec(t, "sess-ok")
+		file := filepath.Join(t.TempDir(), "workspace-file")
+		if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		events := filepath.Join(t.TempDir(), "events.jsonl")
+		spec.Dir = file
+		spec.Events = events
+		_, err := h.Session(context.Background(), spec)
+		if err == nil || !strings.Contains(err.Error(), "session workspace") || !strings.Contains(err.Error(), "is not a directory") {
+			t.Fatalf("err = %v, want not a directory error", err)
+		}
+		if _, err := os.Stat(events); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("Session created the events file: %v", err)
+		}
+	})
+}
+
 func TestSession_SetupFailures(t *testing.T) {
 	t.Run("missing binary", func(t *testing.T) {
 		h, _ := newHub(t, filepath.Join(t.TempDir(), "nope"))

@@ -109,6 +109,13 @@ type CommandResult struct {
 // message, and returns the live session. cx/hub close before the session is live returns an
 // error and leaves no finished log.
 func (h *Hub) Session(ctx context.Context, spec SessionSpec) (*Session, error) {
+	info, err := os.Stat(spec.Dir)
+	if err != nil {
+		return nil, fmt.Errorf("session workspace: %w", err)
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("session workspace %s is not a directory", spec.Dir)
+	}
 	tr := newTranscript(spec.Transcript, h.now)
 	events, err := os.OpenFile(spec.Events, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
