@@ -15,6 +15,7 @@ package; they do not re-specify every operation in prose. UI/UX does not constra
 | **[Web UI / UX](ui-ux.md)** | How the web client presents the API: visual language, card/column anatomy, colour, icons, keyboard, and the project panel (chat, files, card tabs beside the board). Data-driven, AI-native, visually rich. Not the wire and not the domain model. | Proposed — linen-and-pine chrome; hero cards for live work; project panel to the right of the board |
 | **[Agent entry guide](agents.md)** | Who runs what, how the human operator, board session agent and board agent enter the harness, runner skill loading, prompt ownership and the workspace `.pi/skills` and shipped `internal/skills` inventory. | Accepted — [ADR-0013](adr/0013-documentation-entry-paths-and-shipped-skills.md) |
 | **[Board reference](board-reference.md)** | Project-configurable boards: `.ai-harness/harness.yaml`, `.ai-harness/boards/<id>.board.yaml`, every parsed field, default, validation rule and flow rule from `internal/board`. | Accepted — [ADR-0013](adr/0013-documentation-entry-paths-and-shipped-skills.md) |
+| **[Executables reference](tools.md)** | The four binaries built by `scripts/build.sh`: `harness`, `harness-server`, `harness-runner` and `harness-ui` — arguments, flags, environment variables, exit codes, config files and modes. | Accepted |
 
 A [codebase map](codebase-map.md) lists every package and module, the common recipes and the
 traps. It is a curated working aid for agents and humans exploring the tree, not part of the
