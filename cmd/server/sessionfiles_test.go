@@ -12,6 +12,7 @@ import (
 	"github.com/graeme-lockley/ai-harness/api"
 	"github.com/graeme-lockley/ai-harness/internal/githubrepo"
 	"github.com/graeme-lockley/ai-harness/internal/project"
+	"github.com/graeme-lockley/ai-harness/internal/session"
 	"github.com/graeme-lockley/ai-harness/internal/sessionfiles"
 	"github.com/graeme-lockley/ai-harness/internal/sessionws"
 	"github.com/graeme-lockley/ai-harness/internal/testgit"
@@ -121,6 +122,7 @@ func TestSessionWorkspacesAdapter(t *testing.T) {
 	base := t.TempDir()
 	workspacesDir := filepath.Join(base, "workspaces")
 	sessionDir := filepath.Join(workspacesDir, "acme", "tools", "session")
+	testgit.Write(t, filepath.Join(sessionDir, ".git", "HEAD"), "ref: refs/heads/main\n")
 	testgit.Write(t, filepath.Join(sessionDir, "a.txt"), "a\n")
 	testgit.Write(t, filepath.Join(sessionDir, "dir", "b.txt"), "b\n")
 	outside := filepath.Join(base, "outside")
@@ -225,7 +227,9 @@ func TestSessionWorkspacesAdapterBoard(t *testing.T) {
 	buildDir := filepath.Join(legacy, "build")
 	ideationDir := filepath.Join(legacy, "ideation")
 	testgit.Write(t, filepath.Join(legacy, "sentinel.txt"), "legacy\n")
+	testgit.Write(t, filepath.Join(buildDir, ".git", "HEAD"), "ref: refs/heads/main\n")
 	testgit.Write(t, filepath.Join(buildDir, "a.txt"), "build\n")
+	testgit.Write(t, filepath.Join(ideationDir, ".git", "HEAD"), "ref: refs/heads/main\n")
 	testgit.Write(t, filepath.Join(ideationDir, "b.txt"), "idea\n")
 	outside := filepath.Join(base, "outside")
 	testgit.Write(t, filepath.Join(outside, "secret.txt"), "secret\n")
@@ -311,6 +315,79 @@ func resolvedPath(t *testing.T, path string) string {
 		t.Fatal(err)
 	}
 	return resolved
+}
+
+func TestSessionAgentAndFilesShareBoardClone(t *testing.T) {
+	ctx := context.Background()
+	bare := testgit.Bare(t, "main", testgit.HarnessFiles)
+	wsDir := filepath.Join(t.TempDir(), "workspaces")
+	projects := stubWSProjects{
+		name:   "acme/tools",
+		spec:   sessionws.Spec{Name: "acme/tools", Remote: bare},
+		boards: []string{"build", "ideation"},
+		ok:     true,
+	}
+	manager := sessionws.New(sessionws.Exec{}, projects, wsDir, nil)
+	ws, err := session.ManagerWorkspaces(manager).Ensure(ctx, "acme/tools", "build")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(wsDir, "acme", "tools", "session", "build")
+	if ws.Dir() != want {
+		t.Fatalf("session agent dir = %q, want %q", ws.Dir(), want)
+	}
+	resolvedWant := resolvedPath(t, want)
+	got, err := newSessionWorkspaces(manager, projects).Path("acme/tools", "build", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != resolvedWant {
+		t.Errorf("Files tab path = %q, want %q", got, resolvedWant)
+	}
+	if _, err := os.Stat(filepath.Join(want, ".git")); err != nil {
+		t.Errorf("board clone missing .git: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(wsDir, "acme", "tools", "session", ".git")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("legacy project clone was used: %v", err)
+	}
+}
+
+func TestRun_SessionFilesHealsEmptyBoardDir(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, "workspaces", "acme", "tools", "session", "build")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	remotes := map[string]string{
+		"acme/tools": testgit.Bare(t, "main", testgit.HarnessFiles),
+	}
+	d, addrs := testDeps(remotes)
+	r := start(t, []string{"-home", home, "-repos", "https://github.com/acme/tools"}, d, addrs)
+	defer r.stop(t)
+	resp, err := http.Get("http://" + r.addr + "/session/tree?project=acme/tools&board=build")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tree api.SessionTree
+	if err := json.NewDecoder(resp.Body).Decode(&tree); err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /session/tree = %d %+v", resp.StatusCode, tree)
+	}
+	found := false
+	for _, entry := range tree.Entries {
+		if entry.Name == ".ai-harness" && entry.Kind == api.SessionTreeEntryKindDir {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("healed tree = %+v, want .ai-harness directory", tree.Entries)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
+		t.Errorf("empty board dir was not re-cloned: %v", err)
+	}
 }
 
 func TestRun_SessionFilesWired(t *testing.T) {
