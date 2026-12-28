@@ -102,7 +102,7 @@ func ManagerWorkspaces(m *sessionws.Manager) Workspaces { return workspacesAdapt
 type workspacesAdapter struct{ m *sessionws.Manager }
 
 func (w workspacesAdapter) Ensure(ctx context.Context, project, board string) (Workspace, error) {
-	return w.m.Ensure(ctx, project)
+	return w.m.EnsureBoard(ctx, project, board)
 }
 
 // HubRunner adapts a runner.Hub to the Runner seam.

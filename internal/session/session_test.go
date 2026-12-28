@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"github.com/graeme-lockley/ai-harness/internal/project"
 	"github.com/graeme-lockley/ai-harness/internal/runner"
 	"github.com/graeme-lockley/ai-harness/internal/sessionws"
+	"github.com/graeme-lockley/ai-harness/internal/testgit"
 )
 
 type logCapture struct {
@@ -729,6 +731,72 @@ type unservedProjects struct{}
 
 func (unservedProjects) Served(context.Context, string) (sessionws.Spec, bool, error) {
 	return sessionws.Spec{}, false, nil
+}
+
+type servedProjects struct{ spec sessionws.Spec }
+
+func (p servedProjects) Served(context.Context, string) (sessionws.Spec, bool, error) {
+	return p.spec, true, nil
+}
+
+type failingGit struct{}
+
+func (failingGit) Clone(context.Context, string, string) (string, error) {
+	return "", errors.New("clone refused")
+}
+func (failingGit) Status(context.Context, string) (sessionws.Status, error) {
+	return sessionws.Status{}, nil
+}
+func (failingGit) Reset(context.Context, string, string) (string, error) {
+	return "", nil
+}
+
+func TestManagerWorkspaces_UsesBoardClone(t *testing.T) {
+	ctx := context.Background()
+	bare := testgit.Bare(t, "main", testgit.HarnessFiles)
+	wsDir := filepath.Join(t.TempDir(), "workspaces")
+	manager := sessionws.New(sessionws.Exec{}, servedProjects{spec: sessionws.Spec{Name: "acme/tools", Remote: bare}}, wsDir, nil)
+	ws, err := ManagerWorkspaces(manager).Ensure(ctx, "acme/tools", "build")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(wsDir, "acme", "tools", "session", "build")
+	if ws.Dir() != want {
+		t.Errorf("dir = %q, want %q", ws.Dir(), want)
+	}
+	if _, err := os.Stat(filepath.Join(want, ".git")); err != nil {
+		t.Errorf("board clone missing .git: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(wsDir, "acme", "tools", "session", ".git")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("legacy project clone was created: %v", err)
+	}
+}
+
+func TestSend_EnsureFailureDoesNotCreateWorkspace(t *testing.T) {
+	ctx := context.Background()
+	wsDir := filepath.Join(t.TempDir(), "workspaces")
+	runsDir := t.TempDir()
+	runnerStub := &fakeRunner{}
+	manager := sessionws.New(failingGit{}, servedProjects{spec: sessionws.Spec{Name: "acme/tools", Remote: "remote"}}, wsDir, nil)
+	svc := New(Config{
+		Projects:   newFakeProjects("acme/tools"),
+		Workspaces: ManagerWorkspaces(manager),
+		Runner:     runnerStub,
+		Models:     newFakeModels(),
+		RunsDir:    runsDir,
+	})
+	if err := svc.Send(ctx, "acme/tools", testBoard, MessageRequest{Text: "hi"}); err == nil || err.Error() != "clone refused" {
+		t.Fatalf("err = %v, want clone refused", err)
+	}
+	if runnerStub.count() != 0 {
+		t.Errorf("runner sessions = %d, want 0", runnerStub.count())
+	}
+	if _, err := os.Stat(filepath.Join(wsDir, "acme", "tools", "session", "build")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("failed ensure left a workspace: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(runsDir, "acme", "tools", "boards", "build", "session")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("failed ensure created the session run dir: %v", err)
+	}
 }
 
 func TestSeamAdapters(t *testing.T) {
