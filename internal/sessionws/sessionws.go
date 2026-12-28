@@ -21,8 +21,16 @@ var ErrNotServed = errors.New("project is not served")
 // ErrInvalidBoard is returned by EnsureBoard when the board id is not one safe path component.
 var ErrInvalidBoard = errors.New("board id is invalid")
 
-// renameDir is a test seam over os.Rename for workspace creation failures.
-var renameDir = os.Rename
+// ErrNotClone is returned when a session workspace path exists but is not a git clone.
+var ErrNotClone = errors.New("session workspace is not a clone")
+
+// Filesystem seams overridden in tests to exercise inspection and removal failures.
+var (
+	renameDir = os.Rename
+	statDir   = os.Stat
+	readDir   = os.ReadDir
+	removeDir = os.Remove
+)
 
 // Spec is what a session workspace needs to know about a served project.
 type Spec struct {
@@ -167,8 +175,12 @@ func (s *Session) Resolve(rel string) (string, error) {
 }
 
 // Ensure returns the served project's legacy session workspace at
-// <owner>/<repo>/session, cloning it on first use. Later calls reuse the clone exactly as it is:
-// nothing is fetched, reset or logged.
+// <owner>/<repo>/session, cloning it on first use. It remains only for explicit empty-board
+// legacy callers; board session agents and the Files API use EnsureBoard. A path is reusable
+// only when it contains the `.git` marker. An existing empty directory without `.git` is removed
+// and re-cloned (logged as repaired); a non-empty non-clone directory or regular file is
+// preserved and refused with ErrNotClone. Later calls reuse the clone exactly as it is: nothing
+// is fetched, reset or logged.
 func (m *Manager) Ensure(ctx context.Context, name string) (*Session, error) {
 	spec, ok, err := m.projects.Served(ctx, name)
 	if err != nil {
@@ -182,10 +194,13 @@ func (m *Manager) Ensure(ctx context.Context, name string) (*Session, error) {
 }
 
 // EnsureBoard returns the served board's session workspace at
-// <owner>/<repo>/session/<board>, cloning it on first use. Invalid board ids fail with
-// ErrInvalidBoard before any project lookup or filesystem change; a board that is not served
-// fails with ErrNotServed. Later calls reuse the clone exactly as it is: nothing is fetched,
-// reset or logged.
+// <owner>/<repo>/session/<board>, cloning it on first use. It is the clone shared by the board's
+// session agent and the Files API. Invalid board ids fail with ErrInvalidBoard before any project
+// lookup or filesystem change; a board that is not served fails with ErrNotServed. A path is
+// reusable only when it contains the `.git` marker. An existing empty directory without `.git` is
+// removed and re-cloned (logged as repaired); a non-empty non-clone directory or regular file is
+// preserved and refused with ErrNotClone. Later calls reuse the clone exactly as it is: nothing is
+// fetched, reset or logged.
 func (m *Manager) EnsureBoard(ctx context.Context, name, board string) (*Session, error) {
 	if !validBoard(board) {
 		return nil, fmt.Errorf("%w: %q", ErrInvalidBoard, board)
@@ -210,9 +225,43 @@ func validBoard(board string) bool {
 	return !strings.ContainsAny(board, "/\\\x00")
 }
 
+// prepareDir classifies an existing session workspace path before cloning. ready means the path
+// already holds a clone marker and can be reused; healed means an empty non-clone directory was
+// removed so the normal clone path can run.
+func prepareDir(dir string) (ready, healed bool, err error) {
+	info, err := statDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, err
+	}
+	if !info.IsDir() {
+		return false, false, fmt.Errorf("%w: %s is not a directory", ErrNotClone, dir)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+		return true, false, nil
+	}
+	entries, err := readDir(dir)
+	if err != nil {
+		return false, false, err
+	}
+	if len(entries) > 0 {
+		return false, false, fmt.Errorf("%w: %s is not empty and has no .git; move it aside before retrying", ErrNotClone, dir)
+	}
+	if err := removeDir(dir); err != nil {
+		return false, false, err
+	}
+	return false, true, nil
+}
+
 func (m *Manager) ensure(ctx context.Context, spec Spec, dir, board string) (*Session, error) {
 	s := &Session{dir: dir, spec: spec, git: m.git, log: m.log, board: board}
-	if _, err := os.Stat(dir); err == nil {
+	ready, healed, err := prepareDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	if ready {
 		return s, nil
 	}
 	// Cloned aside and moved into place, so a clone cut short never passes for a session.
@@ -231,14 +280,22 @@ func (m *Manager) ensure(ctx context.Context, spec Spec, dir, board string) (*Se
 		os.RemoveAll(dir)
 		return nil, err
 	}
-	if m.log != nil {
-		if board != "" {
-			m.log.InfoContext(ctx, "session workspace created", "project", spec.Name, "board", board, "dir", dir)
-		} else {
-			m.log.InfoContext(ctx, "session workspace created", "project", spec.Name, "dir", dir)
-		}
+	m.logWorkspace(ctx, "session workspace created", spec, dir, board)
+	if healed {
+		m.logWorkspace(ctx, "session workspace repaired", spec, dir, board)
 	}
 	return s, nil
+}
+
+func (m *Manager) logWorkspace(ctx context.Context, msg string, spec Spec, dir, board string) {
+	if m.log == nil {
+		return
+	}
+	if board != "" {
+		m.log.InfoContext(ctx, msg, "project", spec.Name, "board", board, "dir", dir)
+	} else {
+		m.log.InfoContext(ctx, msg, "project", spec.Name, "dir", dir)
+	}
 }
 
 // exclude keeps `.harness/` out of git in a clone, adding it to `.git/info/exclude` unless it
