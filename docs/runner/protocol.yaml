@@ -96,7 +96,7 @@ sync:
         properties:
           cwd:
             type: string
-            description: The project session workspace clone (shared by its boards in this slice)
+            description: The board's session workspace clone (workspaces/<owner>/<repo>/session/<board>/, created or healed through EnsureBoard and shared with the operator files API)
           model:
             type: string
             description: Pi model as provider/id; absent or empty for Pi's default

@@ -15,7 +15,7 @@ harness behaviour.
 
 Every delegated process starts in the clone it is changing and can rely on:
 
-- `$PROJECT_HOME` — root of the current clone: the card workspace, or the session workspace for a session agent.
+- `$PROJECT_HOME` — root of the current clone: the card workspace, or that board's session workspace clone (`workspaces/<owner>/<repo>/session/<board>/`) for a session agent.
 - `$SYSTEM_HOME` — harness root (for example `~/.ai-harness`). It is exported on purpose; never invent it.
 - `$HARNESS_CARD` — path to the materialized card file; the prompt already carries the card.
 - `$HARNESS_FACTS` — the card's facts as JSON.
@@ -28,8 +28,13 @@ A session agent also inherits the operator's API address (`$HARNESS_ADDR`), its 
 ## Roles
 
 - A **human operator** configures projects, boards, models and agents, and reviews results.
-- A **session agent** works interactively in one project's session workspace and uses the same
-  loopback client API as the operator. It may change that workspace and, when asked, commit or push.
+- A **session agent** works interactively in that board's session workspace clone
+  (`workspaces/<owner>/<repo>/session/<board>/`, shared with the operator files API) and uses the
+  same loopback client API as the operator. It may change that workspace and, when asked, commit or
+  push. An empty non-clone session directory is removed and re-cloned, a non-empty non-clone path is
+  refused with `ErrNotClone` without deleting its contents, and the runner refuses a missing or
+  non-directory session workspace before spawning Pi. The legacy project clone
+  `workspaces/<project>/session/` is preserved untouched and never used by a board session agent.
 - A **board agent** executes one card in one column in a card workspace. It never sees the board
   store or another card, and never gets board-mutation credentials.
 

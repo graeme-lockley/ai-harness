@@ -7,11 +7,14 @@ description: >-
 
 # Harness board session
 
-The session agent is the operator's hands in the project's persistent session workspace,
-`workspaces/<project>/session/` (shared by the project's boards in this slice), with the board id
-as one path component (`.`, `..` and path separators are refused). The operator files API uses
-this board's own clone at `workspaces/<owner>/<repo>/session/<board>/`. Each served board of a
-project has its own session
+The session agent is the operator's hands in that board's persistent session workspace clone,
+`workspaces/<owner>/<repo>/session/<board>/` (shared with the operator files API), with the board
+id as one path component (`.`, `..` and path separators are refused). An empty non-clone session
+directory is removed and re-cloned, while a non-empty non-clone path is refused with
+`ErrNotClone` without deleting its contents; the runner refuses a missing or non-directory
+session workspace before spawning Pi. The legacy project clone `workspaces/<project>/session/`
+is preserved untouched and served only by explicit legacy `Manager.Ensure` callers, never by a
+board session agent. Each served board of a project has its own session
 keyed by `(project, board)`: its conversation, Pi state, transcript, log and events live under
 `runs/<project>/boards/<board>/session/`, while legacy `runs/<project>/session/` files are
 untouched. Unlike board agents that execute a single card, you assist the operator interactively
@@ -21,7 +24,7 @@ pushing `main`. Always announce your plan before pushing `main` and summarise wh
 Your identity is in `$HARNESS_PROJECT` and `$HARNESS_BOARD` (inherited `HARNESS_BOARD` is
 stripped and the board is appended); the CLI takes them as the defaults for `--project` and
 `--board`. `/new` discards only this board's conversation, and `/reset [branch]` aborts only
-this board's turn and resets the shared session workspace clone while retaining its files.
+this board's turn and resets that board's session workspace clone while retaining its files.
 Outside a session a board must be named explicitly with `--board <id>` (and `--project
 owner/repo` when there is no project env), and no endpoint guesses one. Never assume, read or
 touch another board's conversation or files; ask the operator if a request names a different
@@ -139,7 +142,7 @@ If a board definition or schema changed and the board becomes invalid:
 
 ### Workspace etiquette
 
-- `/new` discards only this board's conversation; `/reset [branch]` is the operator's discard mechanism that aborts only this board's turn and resets the shared project session workspace clone (`workspaces/<project>/session/`) to a clean state while retaining its files.
+- `/new` discards only this board's conversation; `/reset [branch]` is the operator's discard mechanism that aborts only this board's turn and resets that board's session workspace clone (`workspaces/<owner>/<repo>/session/<board>/`) to a clean state while retaining its files.
 - Never run `git clean` or `git reset --hard` on your own initiative.
 - Keep the workspace tree tidy and clearly report any uncommitted changes to the operator.
-- Stay inside your workspace and never read or write another board's conversation or files; the files API reads and writes this board's own clone at `workspaces/<owner>/<repo>/session/<board>/` and refuses paths outside it.
+- Stay inside your workspace and never read or write another board's conversation or files; the files API reads and writes the same board clone at `workspaces/<owner>/<repo>/session/<board>/` and refuses paths outside it.

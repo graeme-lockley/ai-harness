@@ -12,10 +12,11 @@ A person builds the binaries with `./scripts/build.sh` and runs the server and w
 `./scripts/start.sh`; the script forwards arguments to `bin/harness-server`, defaults
 `HARNESS_ADDR` to `127.0.0.1:8741` and the UI port `PORT` to `8742`, and needs a prior build. The
 `bin/` directory then holds the CLI (`bin/harness`), server, Pi runner and UI. The CLI and web UI
-are ordinary API clients; the server owns the store, definition clones, card workspaces, the
-project session workspace for session agents (`workspaces/<project>/session/`, shared by its
-boards in this slice) and each board's own session files clone
-(`workspaces/<owner>/<repo>/session/<board>/`).
+are ordinary API clients; the server owns the store, definition clones, card workspaces, and each
+board's session workspace clone (`workspaces/<owner>/<repo>/session/<board>/`), shared by that
+board's session agent and the operator files API. The legacy project session clone at
+`workspaces/<project>/session/` is preserved untouched and served only by explicit legacy
+`Manager.Ensure` callers, never by a board session agent.
 
 The operator works on cards through the web UI or `bin/harness`, opens an interactive board
 session from the UI, starts and stops projects, and reviews board definitions under
@@ -32,12 +33,17 @@ Each served board has its own session keyed by `(project, board)`: one interacti
 conversation, transcript, Pi state, subscriber set and lifecycle independent of every other
 board. Its conversation lives under `runs/<project>/boards/<board>/session/` (legacy
 `runs/<project>/session/` files are untouched) and session agents work in the project's
-persistent session workspace clone `workspaces/<project>/session/`, shared by its boards in this
-slice. The operator files API uses each board's own clone at
-`workspaces/<owner>/<repo>/session/<board>/`. The board id is one path component (`.`, `..` or a
-path separator is refused). It has its own session seat beside the board's N agent slots, and
-`/new` discards only that board's conversation while `/reset [branch]` aborts only that board's
-turn and resets the session workspace clone (retaining its files). Removing or renaming a board
+persistent session workspace clone `workspaces/<owner>/<repo>/session/<board>/`, shared with the
+operator files API. The legacy project session clone at `workspaces/<project>/session/` is
+preserved untouched and served only by explicit legacy `Manager.Ensure` callers, never by a
+board session agent. The clone is never reused unless it is a directory containing `.git`: an
+empty non-clone directory is removed and re-cloned (`INFO session workspace repaired`), while a
+non-empty non-clone path fails with `ErrNotClone` and keeps its contents; the runner refuses a
+missing or non-directory session workspace before spawning Pi. The board id is one path
+component (`.`, `..` or a path separator is refused). It has its own session seat beside the
+board's N agent slots, and `/new` discards only that board's conversation while `/reset [branch]`
+aborts only that board's turn and resets that board's session workspace clone (retaining its
+files). Removing or renaming a board
 stops its live session, closes subscribers and rejects further operations with `unknown_board`
 while retaining its files. It is not a board agent and is not bound to a card. The operator's
 prompt is the first regular `.ai-harness/prompts/session/<board>.md`, else regular
@@ -47,9 +53,9 @@ using `$HARNESS_PROJECT` and `$HARNESS_BOARD` (inherited `HARNESS_BOARD` is stri
 CLI takes as the defaults for `--project` and `--board`; outside a session a board must be named
 explicitly and no endpoint guesses one. Session agents discover `harness-session` and every
 other workspace skill under `.pi/skills` and act through the same loopback operator API as a
-human, with session-agent work in the shared project session clone
-(`workspaces/<project>/session/`) and operator files API access confined to that board's clone
-(`workspaces/<owner>/<repo>/session/<board>/`). It may perform operator actions, including
+human, with session-agent work in that board's session workspace clone
+(`workspaces/<owner>/<repo>/session/<board>/`, shared with the operator files API, which is
+confined to that same clone). It may perform operator actions, including
 committing and pushing `main` when the operator asks, and it must not write the store directly.
 
 ## Board agent

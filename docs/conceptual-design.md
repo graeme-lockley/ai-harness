@@ -134,7 +134,7 @@ do not guess paths.
 
 | Variable | Meaning |
 |---|---|
-| **`$PROJECT_HOME`** | Root of the clone the process is running in — the card workspace, or the project's session workspace for a session agent (shared by its boards in this slice). |
+| **`$PROJECT_HOME`** | Root of the clone the process is running in — the card workspace, or that board's session workspace (`workspaces/<owner>/<repo>/session/<board>/`) for a session agent. |
 | **`$SYSTEM_HOME`** | Harness root (e.g. `~/.ai-harness`). Exported on purpose; an agent that needs the harness root must not invent it. |
 | **`$HARNESS_PROJECT`** | The session agent's project (`owner/repo`). The CLI takes it as the default `--project`. |
 | **`$HARNESS_BOARD`** | The session agent's board id. The CLI takes it as the default `--board`. |
@@ -152,13 +152,15 @@ CLI uses) so it can call the same API the operator uses; it still has no store-w
 `$HARNESS_BOARD` (its board id), which the CLI takes as the defaults for `--project` and
 `--board`, and the CLI's directory first on `$PATH`, so `harness` is the CLI built beside the
 server. Card-run variables (`$HARNESS_CARD`, `$HARNESS_FACTS`, `$HARNESS_REQUIREMENTS`,
-`$HARNESS_OUTPUT`) are absent on a session. For a session, `$PROJECT_HOME` is the persistent
-**session workspace** clone at `workspaces/<project>/session/`; the board-scoped session-agent
-clone is deferred to the session-workspace slice, so a project's boards share that clone for
-session-agent work for now while each board has its own conversation under
-`runs/<project>/boards/<board>/session/`. The operator files API operates on the board's own
-session clone at `workspaces/<owner>/<repo>/session/<board>/`. Outside a session a board must
-be named explicitly.
+`$HARNESS_OUTPUT`) are absent on a session. For a session, `$PROJECT_HOME` is that board's
+persistent **session workspace** clone at `workspaces/<owner>/<repo>/session/<board>/`, shared
+by the board's session agent and the operator files API, while each board has its own
+conversation under `runs/<project>/boards/<board>/session/`. The legacy project clone at
+`workspaces/<project>/session/` is preserved untouched and served only by explicit legacy
+`Manager.Ensure` callers, never by a board session agent. An empty non-clone directory is
+removed and re-cloned; a non-empty non-clone path is refused with `ErrNotClone` without deleting
+its contents, and the runner refuses a missing or non-directory session workspace before it
+starts. Outside a session a board must be named explicitly.
 
 ## Language
 
@@ -177,9 +179,9 @@ deliberately rejects; using one of them is a defect in the document, not a style
 | **runner** | the server's Pi wrapper: spawn, stream, collect. The only agent backend | provider, adapter, Cursor |
 | **agent** | one running Pi process: a **board agent** allocated to a card, or a **session agent** allocated to a served board's session | worker |
 | **board agent** | Pi handed one card, one column action, one card workspace; never sees the board | worker |
-| **session agent** | Pi in a project's session workspace; the operator's interactive conversation with one served board | copilot, assistant |
+| **session agent** | Pi in that board's session workspace clone; the operator's interactive conversation with one served board | copilot, assistant |
 | **session** | the one conversation a served board may have, keyed by `(project, board)`: Pi session file under `runs/<project>/boards/<board>/session/` + session workspace clone. Not a card | chat, thread |
-| **session workspace** | a persistent full clone of the project: the session agent's clone at `workspaces/<project>/session/`, shared by its boards in this slice, and a board's own clone at `workspaces/<owner>/<repo>/session/<board>/` for the files API (tree, read, write, status, diff); never pooled with card workspaces | worktree, sandbox |
+| **session workspace** | the persistent full clone of the project for one board at `workspaces/<owner>/<repo>/session/<board>/`, shared by that board's session agent and files API (tree, read, write, status, diff); the legacy project clone at `workspaces/<project>/session/` is preserved untouched and served only by explicit legacy callers, never by a board session agent; never pooled with card workspaces | worktree, sandbox |
 | **session seat** | dedicated capacity for that served board's session agent; not an **agent slot** and not counted against N | worker slot |
 | **agent slot** | one unit of board-agent capacity in the pool | worker slot |
 | **project** | one git repo containing `.ai-harness/` definitions | app |
@@ -194,7 +196,7 @@ deliberately rejects; using one of them is a defect in the document, not a style
 | **id** | a GUID on every card, with no semantic value | number, key |
 | **fact** | evidence the coordinator records on a card, from the coordinator itself or an action's output. Never edited through the card | field, metadata, meta, attribute |
 | **model** | a named Pi configuration in server setup (`cheap`, `strong`, …). Boards only use the name | provider model id, LLM |
-| **`$PROJECT_HOME`** | env: root of the clone the process is running in (card workspace or the project's session workspace) | |
+| **`$PROJECT_HOME`** | env: root of the clone the process is running in (card workspace or that board's session workspace) | |
 | **`$HARNESS_BOARD`** | env: board id of the session agent's board; the CLI default for `--board` | |
 | **`$SYSTEM_HOME`** | env: harness root (e.g. `~/.ai-harness`) | |
 | **action** | the work performed at a column | step, task |
@@ -276,7 +278,7 @@ harness-server --repos https://github.com/acme/aurora,https://github.com/acme/ri
 ├── workspaces/<project>/<ws>/      # pool of full clones of the project — reused across cards
 │   ├── …                           # project under development; board-agent work and land happen here
 │   └── .harness/card.md            # gitignored copy of the bound card; never a product commit
-├── workspaces/<project>/session/           # session-agent clone, shared in this slice (not pooled); files API uses per-board session/<board>/
+├── workspaces/<owner>/<repo>/session/<board>/ # board session clone shared by session agent and files API (not pooled); legacy workspaces/<project>/session/ preserved untouched
 ├── runs/<project>/<card>/                  # run records, logs, gate evidence — never committed
 ├── runs/<project>/boards/<board>/session/  # board session conversation (Pi session file, transcript, log, events); legacy runs/<project>/session/ untouched
 ├── skills/                         # embedded harness-generic skills and manifest.json
@@ -300,7 +302,7 @@ and freshen are in **Workspace lifetime** and [ADR-0003](adr/0003-reusable-proje
   (action, gates, publish — including `land` when that is the publish). No new **start** from
   `ready`, and no new cards into the project (`card new` / emit targets refused). When every
   in-flight column has drained, the project is **marked removed**: it is no longer served.
-  Store, `repos/<project>/`, card workspaces, the session workspace, each board's conversation
+  Store, `repos/<project>/`, card workspaces, each board's session workspace, each board's conversation
   files, and runs stay on disk. Once the project is no longer served, new session messages are
   refused on every board; a removed or renamed board stops serving its live session, closes its
   subscribers and session stream with `board_gone`/`unknown_board` errors, and keeps its
@@ -319,13 +321,15 @@ and freshen are in **Workspace lifetime** and [ADR-0003](adr/0003-reusable-proje
   project**, reused across cards (not one forever-clone per card). While allocated, a card is
   bound to one workspace; agents work there without worktree restrictions: any branch, push
   `main`, or a PR. Coordinator **`land`** runs in that bound workspace, not in `repos/<project>/`.
-  The card file in a workspace is a gitignored copy. Neither clone holds board state. A project's
-  persistent **session workspace** for session agents is `workspaces/<project>/session/`, not in
-  the pool and shared by its boards in this slice (the board-scoped session-agent clone is
-  deferred; each board's conversation is under `runs/<project>/boards/<board>/session/`), with
-  the board id validated as one path component ([ADR-0009](adr/0009-project-sessions.md)). The
-  operator files API uses each board's own session clone at
-  `workspaces/<owner>/<repo>/session/<board>/`. See
+  The card file in a workspace is a gitignored copy. Neither clone holds board state. A board's
+  persistent **session workspace** is `workspaces/<owner>/<repo>/session/<board>/`, not in the
+  pool and shared by that board's session agent and the operator files API (each board's
+  conversation is under `runs/<project>/boards/<board>/session/`), with the board id validated
+  as one path component ([ADR-0009](adr/0009-project-sessions.md)). The legacy project clone at
+  `workspaces/<project>/session/` is preserved untouched and served only by explicit legacy
+  `Manager.Ensure` callers, never by a board session agent. An empty non-clone directory is
+  removed and re-cloned (`INFO session workspace repaired`); a non-empty non-clone path is
+  refused with `ErrNotClone` without deleting its contents. See
   [ADR-0002](adr/0002-land-in-workspace-repos-pull-only.md) and
   [ADR-0003](adr/0003-reusable-project-workspaces.md).
 - **Projects are served in the order you list them.** A `--repos` list naming the `ledger` repo
@@ -484,7 +488,7 @@ These are the load-bearing rules. Everything else is negotiable.
     does not call the API for board mutations. Its appendix carries a one-line Parent pointer, and
     it may use the read-only `harness card show --json` to follow that pointer; mutating harness
     commands stay forbidden. A **session agent** is not a board agent: it is
-    the operator's interactive Pi in the project's session workspace. It may call the same API
+    the operator's interactive Pi in that board's session workspace clone. It may call the same API
     the operator uses (cards, answer, restart, agents, git including `main`) because it is acting
     as the operator. It still never writes the store except through the API (invariant 1).
     Binding: [ADR-0009](adr/0009-project-sessions.md).
@@ -524,7 +528,7 @@ These are the load-bearing rules. Everything else is negotiable.
     embeds a second agent product. Every board-agent action, agent publish, and `llm` gate goes
     through one wrapper the server owns: spawn Pi in the card workspace, stream events, collect
     structured output. A **session** uses the same wrapper in interactive mode: spawn (or resume)
-    Pi in the project's session workspace, stream events, accept further prompts; there is no
+    Pi in that board's session workspace clone, stream events, accept further prompts; there is no
     `output_schema` because the operator is the collector. Values a board agent returns are
     structured; prose stays inside the card. A later backend is allowed only if it implements
     that same wrapper — it is not planned.
@@ -568,26 +572,32 @@ These are the load-bearing rules. Everything else is negotiable.
     may shrink the pool but is not the primary valve. See [ADR-0003](adr/0003-reusable-project-workspaces.md).
     A served board's **session workspace** is not in this pool (invariant 20).
 20. **One session per board.** Every served board has at most one session, keyed by
-    `(project, board)`; the session agent's persistent project session workspace clone is
-    `workspaces/<project>/session/` (shared by its boards in this slice), and each
-    board's conversation runs under `runs/<project>/boards/<board>/session/` with Pi state,
-    transcript, log and events; legacy `runs/<project>/session/` files are neither read nor
-    deleted. The workspace is never pooled with card workspaces and never freshened by a card
-    start, and uncommitted work persists until `/reset`. The board id is one path component:
-    `.`, `..` or a path separator is refused and never joined. Each served board's Pi occupies
-    its own **session seat**, not an agent slot, so each served board may hold one session Pi
-    beside N and chatting never counts against N or WIP. Closing a client does not end the
-    session; Pi may idle-exit and resume from that board's session file on the next message.
-    `/new` discards only that board's conversation, leaving the workspace and every other board
-    untouched. `/reset` [`branch`] always fetches, then discards uncommitted and untracked files
-    and checks out `origin/main` or `origin/<branch>` in the shared session workspace (only the
-    selected board's turn is aborted). Removing or renaming a board stops its live session,
-    closes subscribers and rejects further operations with `unknown_board`, retaining its files.
-    The session prompt is the first regular `.ai-harness/prompts/session/<board>.md` then regular
+    `(project, board)`; the session agent's persistent session workspace clone is that board's
+    own `workspaces/<owner>/<repo>/session/<board>/`, shared by the board's session agent and
+    the operator files API, and each board's conversation runs under
+    `runs/<project>/boards/<board>/session/` with Pi state, transcript, log and events; legacy
+    `runs/<project>/session/` files are neither read nor deleted. The legacy project clone at
+    `workspaces/<project>/session/` is preserved untouched and served only by explicit legacy
+    `Manager.Ensure` callers, never by a board session agent. The workspace is never pooled with
+    card workspaces and never freshened by a card start, and uncommitted work persists until
+    `/reset`. The board id is one path component: `.`, `..` or a path separator is refused and
+    never joined. Each served board's Pi occupies its own **session seat**, not an agent slot, so
+    each served board may hold one session Pi beside N and chatting never counts against N or
+    WIP. Closing a client does not end the session; Pi may idle-exit and resume from that
+    board's session file on the next message. `/new` discards only that board's conversation,
+    leaving the workspace and every other board untouched. `/reset` [`branch`] always fetches,
+    then discards uncommitted and untracked files and checks out `origin/main` or
+    `origin/<branch>` in that board's session workspace clone (only the selected board's turn is
+    aborted). Removing or renaming a board stops its live session, closes subscribers and
+    rejects further operations with `unknown_board`, retaining its files. The session prompt is
+    the first regular `.ai-harness/prompts/session/<board>.md` then regular
     `.ai-harness/prompts/session.md`, otherwise none, and another board's prompt is never used.
-    Tree, read, write, status and diff operate on the board's own session clone at
-    `workspaces/<owner>/<repo>/session/<board>/` (created with `EnsureBoard`, never shared
-    between boards), and paths stay confined inside that clone. Binding: [ADR-0009](adr/0009-project-sessions.md).
+    Tree, read, write, status and diff operate on the same board session clone (created with
+    `EnsureBoard`, never shared between boards), and paths stay confined inside that clone. An
+    empty non-clone directory is removed and re-cloned (`INFO session workspace repaired`); a
+    non-empty non-clone path is refused with `ErrNotClone` without deleting its contents. The
+    runner refuses a missing or non-directory session workspace before it spawns Pi. Binding:
+    [ADR-0009](adr/0009-project-sessions.md).
 
 ## Domain model
 
@@ -615,7 +625,7 @@ These are the load-bearing rules. Everything else is negotiable.
 | **Agent** | One running Pi process: a board agent (a card) or a session agent (a served board's session). |
 | **Agent slot** | One unit of board-agent pool capacity. Not a session seat. |
 | **Session** | The one interactive conversation a served board may have, keyed by `(project, board)`. Not a card. |
-| **Session workspace** | Persistent project session clone at `workspaces/<project>/session/`, shared by the project's boards in this slice; conversation per board under `runs/<project>/boards/<board>/session/`. Not a pooled card workspace. |
+| **Session workspace** | Persistent board session clone at `workspaces/<owner>/<repo>/session/<board>/`, shared by that board's session agent and files API; conversation per board under `runs/<project>/boards/<board>/session/`; legacy project clone at `workspaces/<project>/session/` preserved untouched and never used by a board session agent. Not a pooled card workspace. |
 | **Session seat** | Dedicated capacity for that board's session agent; not counted against N. |
 | **Action** | The work performed at a column: `human`, `agent`, or `command`. |
 | **Publish** | Runs after the gates. Default `keep`. May be `command`, `agent`, `human`, or `land`, and may emit children linked by `cards.parent_id`. `land` integrates the card's commits onto `main` in the card workspace for a `branch` project. An emit does not close the parent; a `delivering` idea closes only when its `children-closed` gate passes. |
@@ -1153,17 +1163,21 @@ is keyed by `(project, board)`, not a card, not an allocation, and not a column.
 - **One per board.** Two clients on the same board share it; either may send. There is no second
   conversation on the same board, and another board of the same project has its own independent
   conversation. A project with N served boards may hold N sessions.
-- **Board-session workspace.** The session agent's persistent session clone is at
-  `workspaces/<project>/session/` (shared by its boards in this slice), each board has its own
-  files API clone at `workspaces/<owner>/<repo>/session/<board>/`, and each board's conversation
-  is under `runs/<project>/boards/<board>/session/` (legacy `runs/<project>/session/`
-  untouched). It is
-  never pooled with card workspaces ([ADR-0003](adr/0003-reusable-project-workspaces.md) does
-  not apply) and never freshened by a card start. The board id is one path component: `.`, `..`
-  or a path separator is refused and never joined. Uncommitted work persists until `/reset`,
-  and Pi or the operator may check out any branch. The clone is not a land working tree for a
-  card. Removing or renaming a board stops its live session and closes its subscribers while
-  retaining transcripts, Pi session dirs, logs, events and workspace files.
+- **Board-session workspace.** Each board has one persistent session clone at
+  `workspaces/<owner>/<repo>/session/<board>/`, shared by its session agent and the files API,
+  and each board's conversation is under `runs/<project>/boards/<board>/session/` (legacy
+  `runs/<project>/session/` untouched). The legacy project clone at
+  `workspaces/<project>/session/` is preserved untouched and served only by explicit legacy
+  `Manager.Ensure` callers, never by a board session agent. A non-clone path is never reused: an
+  empty directory is removed and re-cloned (`INFO session workspace repaired`), while a
+  non-empty non-clone path fails with `ErrNotClone` and keeps its contents. The runner refuses a
+  missing or non-directory session workspace before it starts Pi. The clone is never pooled with
+  card workspaces ([ADR-0003](adr/0003-reusable-project-workspaces.md) does not apply) and never
+  freshened by a card start. The board id is one path component: `.`, `..` or a path separator
+  is refused and never joined. Uncommitted work persists until `/reset`, and Pi or the operator
+  may check out any branch. The clone is not a land working tree for a card. Removing or
+  renaming a board stops its live session and closes its subscribers while retaining
+  transcripts, Pi session dirs, logs, events and workspace files.
 - **Session seat.** Each served board's session agent has its own **session seat** and does not
   hold an **agent slot**. N and WIP are unchanged; each served board may hold one session Pi
   beside the board pool.
@@ -1179,16 +1193,18 @@ is keyed by `(project, board)`, not a card, not an allocation, and not a column.
 - **`/new`** discards only that board's conversation and starts empty. The workspace and
   every other board are untouched. There is no archive.
 - **`/reset`** aborts only that board's turn, then fetches, discards every uncommitted change
-  and untracked file and checks out `origin/main` in the session workspace clone
-  (`workspaces/<project>/session/`, shared by the project's boards until the workspace slice).
+  and untracked file and checks out `origin/main` in that board's session workspace clone
+  (`workspaces/<owner>/<repo>/session/<board>/`, shared with the files API).
   **`/reset <branch>`** does the same for `origin/<branch>` there. A client confirms when there
   is something to lose (including unsaved editor buffers). Other boards' live Pi processes and
   conversations are untouched.
 - **`/compact`** shrinks that board's conversation context. It does not change the tree.
 - **Files.** Tree, read, write, git status and diff operate on that board's own session clone
-  at `workspaces/<owner>/<repo>/session/<board>/` (created on first use via `EnsureBoard`), never
-  shared with another board, and paths never escape the clone. A write is refused when the file
-  has changed since the client last read it. Path traversal and symlink escape are refused.
+  at `workspaces/<owner>/<repo>/session/<board>/` (created on first use via `EnsureBoard`, the
+  same clone the board's session agent works in), never shared with another board, and paths
+  never escape the clone. The legacy project clone at `workspaces/<project>/session/` is
+  preserved untouched and is never used by a board session agent. A write is refused when the
+  file has changed since the client last read it. Path traversal and symlink escape are refused.
   Binaries and oversized files are bounded (Technical design).
 - **Prompt.** The session prompt (and any session skill) is project config, read from the
   session workspace like other prompts: a regular `.ai-harness/prompts/session/<board>.md` first,
@@ -1621,8 +1637,10 @@ session({ model, workspace, session_dir }) → stream of events; further prompt 
 - For `run`, the wrapper spawns Pi in the card's workspace clone (`cwd` = that clone) with the
   **Environment** contract. That Pi does not see the board or other cards and does not write the
   store. The board agent is unrestricted inside the clone, the way a person with a local checkout is.
-  For `session`, `cwd` is the project's session workspace; the session agent inherits
-  `$HARNESS_ADDR`, `$HARNESS_PROJECT` and `$HARNESS_BOARD` and may call the API on that board.
+  For `session`, `cwd` is that board's session workspace clone
+  (`workspaces/<owner>/<repo>/session/<board>/`), which the runner refuses before spawning when
+  it is missing or not a directory; the session agent inherits `$HARNESS_ADDR`,
+  `$HARNESS_PROJECT` and `$HARNESS_BOARD` and may call the API on that board.
 - `model` on the call is a server-defined name. The wrapper resolves it through server model
   definitions before invoking Pi. Prompt paths are resolved inside the workspace (or via
   `$PROJECT_HOME` / `$SYSTEM_HOME`) and read by the coordinator; the wrapper receives the prompt

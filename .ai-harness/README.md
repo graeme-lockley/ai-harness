@@ -26,12 +26,15 @@ mapped in `$SYSTEM_HOME/server.yaml` (this host: `litellm/reasoning`, `litellm/f
 Each served board has its own session keyed by `(project, board)`: the operator's interactive Pi
 on its own session seat beside the board's N agent slots, with its conversation under
 `runs/<project>/boards/<board>/session/` (Pi session state, transcript, log, events). Session
-agents work in the project's persistent session workspace `workspaces/<project>/session/`
-(shared by its boards in this slice), the operator files API uses each board's own clone at
-`workspaces/<owner>/<repo>/session/<board>/`, and legacy `runs/<project>/session/` files are
-untouched. `/new` affects only that board's conversation; `/reset [branch]` aborts only that
-board's turn and resets the session workspace clone to `origin/<branch>` while retaining its
-files. The board id is one path component (`.`, `..` or a path separator is refused). Its prompt
+agents and the operator files API share that board's persistent session workspace clone at
+`workspaces/<owner>/<repo>/session/<board>/`; the legacy project session clone
+`workspaces/<project>/session/` is preserved untouched and served only by explicit legacy
+`Manager.Ensure` callers, never by a board session agent, and legacy `runs/<project>/session/`
+files are untouched. An empty non-clone session directory is removed and re-cloned, while a
+non-empty non-clone path is refused with `ErrNotClone` without deleting its contents; the runner
+refuses a missing or non-directory session workspace before spawning Pi. `/new` affects only that
+board's conversation; `/reset [branch]` aborts only that board's turn and resets that board's
+session workspace clone to `origin/<branch>` while retaining its files. The board id is one path component (`.`, `..` or a path separator is refused). Its prompt
 is the first regular `.ai-harness/prompts/session/<board>.md`, else regular
 `.ai-harness/prompts/session.md`, else none, and another board's prompt is never used; the longer
 how-to is `.pi/skills/harness-session/`. The agent works on the named board through

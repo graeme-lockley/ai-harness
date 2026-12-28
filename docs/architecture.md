@@ -21,10 +21,11 @@ where a system-boundary answer is enough; exact algorithms stay Technical design
 One **server process** on the operator's machine. It is the only process that:
 
 - opens the harness store;
-- owns definition clones (`repos/<project>/`), card workspaces (`workspaces/…/ws<n>`), the
-  project session workspace (`workspaces/…/session`, shared by a project's session agents in this
-  slice), and per-board session file clones (`workspaces/<owner>/<repo>/session/<board>/`) for
-  the operator files API;
+- owns definition clones (`repos/<project>/`), card workspaces (`workspaces/…/ws<n>`), and each
+  board's session workspace clone (`workspaces/<owner>/<repo>/session/<board>/`), shared by that
+  board's session agent and the operator files API; the legacy project session clone
+  `workspaces/…/session` (`workspaces/<project>/session/`) is preserved untouched and served only
+  by explicit legacy `Manager.Ensure` callers, never by a board session agent;
 - spawns Pi and command subprocesses (board agents and session agents);
 - serves the client API.
 
@@ -38,7 +39,7 @@ One **server process** on the operator's machine. It is the only process that:
   │                                    ├─ store/harness.db      │
   │                                    ├─ repos/<project>/      │  (main, pull/read)
 │                                    ├─ workspaces/…/ws<n>/   │  (pool; land here)
-│                                    ├─ workspaces/…/session/ │  (project session clone; session agents shared in this slice, files API board-keyed)
+│                                    ├─ workspaces/…/session/<board>/ │  (per-board clone shared by session agent and files API; legacy project session preserved)
 │                                    ├─ runs/…/               │
 │                                    └─ child: pi | commands  │
   └─────────────────────────────────────────────────────────────┘
@@ -181,15 +182,15 @@ publish phase on that workspace, not a parallel git job beside an agent run.
 | Parent-child family (`cards.parent_id` nullable self-reference, children derived by query) | Server | `store/harness.db`, owned by the store | Coordinator on emit and the parent operation; never a fact, never cached by a client |
 | Board freeze state (`board_state` per project and board, seeded-active marker) | Server | `store/harness.db`, owned by the store | Server board-state resource on freeze/resume; never in board YAML or client state |
 | Card workspace (product clone + gitignored `.harness/` files: card, review diff and commits) | Server | `workspaces/<project>/<ws>/`, bound to one card at a time | Coordinator (materialize, **`land`**); board agent/commands (product + card file); coordinator (harvest) |
-| Board session workspace (session agent) | Server | `workspaces/<project>/session/` | The project's session agents, shared by its boards in this slice; never a card land tree |
-| Board session files workspace | Server | `workspaces/<owner>/<repo>/session/<board>/` | Session workspace manager (`EnsureBoard`) for the operator files API (tree, read, write, status, diff), keyed by `(project, board)`, never shared between boards; never a card land tree |
+| Legacy project session workspace | Server | `workspaces/<project>/session/` | Preserved untouched; served only by explicit legacy `Manager.Ensure` callers, never by a board session agent |
+| Board session workspace | Server | `workspaces/<owner>/<repo>/session/<board>/` | Shared by that board's session agent and the operator files API (tree, read, write, status, diff): `EnsureBoard` creates or heals it (empty non-clone directory removed and re-cloned, non-empty non-clone path refused with `ErrNotClone` without deleting contents); keyed by `(project, board)`, never shared between boards; never a card land tree |
 | Board session conversation | Server | `runs/<project>/boards/<board>/session/` | Server / runner wrapper (Pi session file, transcript, log, events); legacy `runs/<project>/session/` untouched |
 | Onboarding setup workspace (clone, embedded skill, raw events) | Server | `workspaces/<project>/setup/<session-id>/` | Onboarding manager and cardless transient runner; disposable, never `repos/<project>/` or a card/session workspace |
 | Run records, run logs, gate evidence | Server | `runs/<project>/<card>/` | Server / runner wrapper |
 | Runtime config, model names | Server | `$SYSTEM_HOME/server.yaml` | Operator via CLI → API |
 | Server operational log | Server | stderr and `$SYSTEM_HOME/logs/server.log` | Server |
 | Restart updater log | Detached updater | `$SYSTEM_HOME/logs/restart.log` | Detached updater (timestamped, credential-redacted steps; distinct from the server log) |
-| Product commits on `main` / branches | Project git | Hosted remote; workspace clones; `repos/` mirrors `main` after pull | Board agents and/or coordinator `land` **in the card workspace**; each board's session agent in the project session workspace (shared in this slice) and operator file edits via the files API in that board's session clone |
+| Product commits on `main` / branches | Project git | Hosted remote; workspace clones; `repos/` mirrors `main` after pull | Board agents and/or coordinator `land` **in the card workspace**; each board's session agent and operator file edits via the files API in that board's session workspace clone (`workspaces/<owner>/<repo>/session/<board>/`) |
 
 `repos/<project>/` is a **pull/read mirror** of remote `main`: definitions and on-`main` evidence
 are read there; the harness never merges, commits, pushes, or checks out another branch on that
@@ -370,8 +371,8 @@ Technical design. Binding: [ADR-0002](adr/0002-land-in-workspace-repos-pull-only
 |---|---|
 | `repos/<project>/` | Always on `main`. **Pull/read only.** Board definitions and on-`main` evidence. The harness never merges, commits, pushes, or checks out another branch here. |
 | `workspaces/<project>/<ws>/` | Pooled full clone, bound to one card while allocated. Board-agent product work, commands, push/PR prep, and coordinator **`land`** all run here. |
-| `workspaces/<project>/session/` | Persistent project session clone for session-agent work, shared by its boards in this slice, never pooled. Each board's conversation is under `runs/<project>/boards/<board>/session/`, legacy `runs/<project>/session/` untouched, and the board id is one path component. Never a card land tree ([ADR-0009](adr/0009-project-sessions.md)). |
-| `workspaces/<owner>/<repo>/session/<board>/` | Per-board session clone for the operator files API (tree, read, write, status, diff), created on first use through `EnsureBoard`, never shared with another board and never pooled. Legacy project session files are untouched. Never a card land tree ([ADR-0009](adr/0009-project-sessions.md)). |
+| `workspaces/<project>/session/` | Legacy project session clone, preserved untouched and served only by explicit legacy `Manager.Ensure` callers, never by a board session agent; never pooled and never a card land tree ([ADR-0009](adr/0009-project-sessions.md)). |
+| `workspaces/<owner>/<repo>/session/<board>/` | Per-board session workspace clone shared by that board's session agent and the operator files API (tree, read, write, status, diff), created or healed on first use through `EnsureBoard` (an empty non-clone directory is removed and re-cloned; a non-empty non-clone path is refused with `ErrNotClone` without deleting its contents), never shared with another board and never pooled. Each board's conversation is under `runs/<project>/boards/<board>/session/`, legacy `runs/<project>/session/` untouched, and the board id is one path component. Never a card land tree ([ADR-0009](adr/0009-project-sessions.md)). |
 | `workspaces/<project>/setup/<session-id>/` | Disposable onboarding setup clone with the embedded harness-owned skill outside `repo/`. Never freshened, landed or used as a card or session workspace; removed on failure, cancel, shutdown or a new setup for the same project. An operator-approved apply publishes a setup branch from it and a finish after the manual merge removes it. |
 
 Card content is not part of the product path: it is harvested into the store; the workspace card
@@ -382,7 +383,7 @@ file is gitignored. `land` merges **product** code only.
 | Actor | Responsibility |
 |---|---|
 | Board agent (card workspace) | Prepares product work on the card branch, and/or opens a PR, and/or pushes — according to the project’s `integration` mode and the column’s actions. Always in the card workspace. |
-| Session agent (project session workspace) | The operator's interactive Pi for that `(project, board)`: any branch, commit, push (including `main`), and every harness API command the operator can. Always in the project's session workspace clone (`workspaces/<project>/session/`, shared by boards in this slice), with `$HARNESS_PROJECT` and `$HARNESS_BOARD` naming the session and the board's prompt (`prompts/session/<board>.md`, else `prompts/session.md`) appended. |
+| Session agent (board session workspace) | The operator's interactive Pi for that `(project, board)`: any branch, commit, push (including `main`), and every harness API command the operator can. Always in that board's session workspace clone (`workspaces/<owner>/<repo>/session/<board>/`, shared with the files API), with `$HARNESS_PROJECT` and `$HARNESS_BOARD` naming the session and the board's prompt (`prompts/session/<board>.md`, else `prompts/session.md`) appended; the runner refuses a missing or non-directory session workspace before spawning Pi. |
 | Coordinator | Runs `land` in the **card workspace** when integration is `branch`; pulls `repos/<project>/` after product arrives on the remote and before each pass that has work to dispatch; decides completion from **on-`main` evidence** read from that mirror (and forge metadata when a fact points there). |
 | Harness | Does **not** serialize agents behind a global lock on `main`. Does **not** use `repos/<project>/` as a land working tree. |
 
@@ -532,7 +533,11 @@ store except the API. Board agents still get no board-mutation credentials. A **
 uses the same loopback client API as the operator (no extra credentials); file tree/read/write/
 status/diff are confined to that board's session clone
 `workspaces/<owner>/<repo>/session/<board>/` (resolve the path, refuse escape and symlink-out),
-and the legacy project session directory is never touched by the files API.
+the legacy project session directory `workspaces/<project>/session/` is preserved untouched and
+never used by a board session agent or the files API; it is served only by explicit legacy
+`Manager.Ensure` callers. An empty non-clone session directory is removed and re-cloned
+(`INFO session workspace repaired`); a non-empty non-clone path is refused with `ErrNotClone`
+without deleting its contents.
 Narrowing forge credentials for board agents vs coordinator is Technical design.
 
 ## Consistency with Conceptual clocks
@@ -541,7 +546,7 @@ Narrowing forge credentials for board agents vs coordinator is Technical design.
 |---|---|
 | Definition | Pulled into `repos/<project>/` (read-only mirror); **board shape** read by control plane each pass. Prompt files are resolved in the card workspace. Live edits and `stranded` on a missing column are Conceptual **Fetching**. |
 | Board | Store only; mutated by control plane; observed by sync query + board stream |
-| Product | Card workspaces + project session workspace clone + per-board session file clones + remotes; `land`/push in the card workspace (execution plane); board session push in the project session workspace; evidence confirmed after pull of `repos/` |
+| Product | Card workspaces + per-board session workspace clones + remotes; `land`/push in the card workspace (execution plane); board session push in that board's session workspace clone; evidence confirmed after pull of `repos/` |
 
 ## Open decisions (Architecture → Technical / API package)
 

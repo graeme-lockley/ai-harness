@@ -196,13 +196,15 @@ untouched. **`POST /session/messages`** (send `text` with mode `prompt`, `steer`
 `follow_up`), **`POST /session/abort`** (stop that board's turn, leave Pi live),
 **`POST /session/new`** (discard only that board's conversation and leave the workspace),
 **`POST /session/reset`** (optional `branch`, default `main`: abort only that board's turn,
-fetch, discard the tree and checkout `origin/<branch>` in the project session workspace clone
-`workspaces/<project>/session/` shared by its boards in this slice, 404 `unknown_branch` with the
-tree untouched), **`POST /session/compact`** (ask Pi to compact its context) and
+fetch, discard the tree and checkout `origin/<branch>` in that board's session workspace clone
+`workspaces/<owner>/<repo>/session/<board>/` shared with the files API, 404 `unknown_branch` with
+the tree untouched), **`POST /session/compact`** (ask Pi to compact its context) and
 **`PUT /session/model`** (switch to a server-defined model name, 400 `unknown_model`; returns the
 session status),
-**`GET /session/tree?project=&board=&path=`** (one directory level of the board's session
-workspace clone at `workspaces/<owner>/<repo>/session/<board>/`: `entries` of `name`, `path`,
+**`GET /session/tree?project=&board=&path=`** (one directory level of the same board's session
+workspace clone at `workspaces/<owner>/<repo>/session/<board>/`, created or healed through
+`EnsureBoard` before use: an empty non-clone directory is removed and re-cloned, while a
+non-empty non-clone path fails with `ErrNotClone` and keeps its contents; `entries` of `name`, `path`,
 `kind`, `size`, `git` and `ignored`; `.git` is never
 listed and directories sort first, then names), **`GET /session/file?project=&board=&path=[&raw=1]`**
 (`path`, `size`, `version` as the SHA-256 of the bytes, `binary`, `truncated` and at most 1 MiB
