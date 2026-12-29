@@ -120,7 +120,7 @@ red danger, and the issue-page drawer.
 
 ### Surfaces
 
-- **Header.** 44px, dark, crowded: product name, a custom board picker trigger
+- **Header.** 44px, dark, crowded: the `ai-harness` wordmark, which is a two-state **Board ⇄ Overview** toggle reflecting the current surface and switching surfaces on click, carries an always-visible compact live glyph (needs-you card count, boards working and an estate-health warning mark; see **Overview**), and sits beside a custom board picker trigger
   (`#board-select` button with `aria-haspopup="dialog"`, `aria-expanded` and
   `aria-controls="board-popover"`) showing `owner/repo · board` plus a
   `● Active` or `⏸ Frozen` status cue, a `live`/`offline` pill, agent slots as
@@ -1348,14 +1348,17 @@ This page adds no new visual rules; it composes only primitives from `ui/src/cha
 
 ### Overview
 
-The header wordmark is a two-state **Board ⇄ Overview** toggle. It keeps the board picker
-and freeze cues available in both states, and the live glyph (connection and live work)
-stays always visible in both states. Overview has its own URL route that carries the origin
-`project` and `board`, so it is deep-linkable and a reload returns to the same estate view
-with the same origin; **Back** or **Esc** returns to the origin board with its scroll and
-zoom restored. Drill-through from any board, card, attention item or search result opens
-that destination, and **Back** returns to Overview. Overview creates no panel tab and
-leaves the panel's open state, active tab and drafts untouched.
+The header wordmark is a two-state **Board ⇄ Overview** toggle. It reflects the current
+surface and clicking it switches surfaces; it keeps the board picker and freeze cues
+available in both states, and the always-visible compact live glyph shows the needs-you
+card count, boards working and a warning mark for estate health. Overview has its own URL
+route that carries the origin `project` and `board`, so it is deep-linkable and a reload
+returns to the same estate view with the same origin; **Back** or **Esc** returns to the
+origin board with its scroll and zoom restored. Opened with no origin, Back/Esc falls back
+to the default board. Drill-through from any board, card, attention item or search result
+opens that destination, and **Back** returns to Overview. Board rows open their board, and
+card rows switch project/board and open the card tab in the panel. Overview creates no panel
+tab and leaves the panel's open state, active tab and drafts untouched.
 
 Overview is the estate-wide work-area view: one **GET /overview** snapshot rendered through
 links only in v1 (every board, card, seam, attention item and search result is a link; the
@@ -1371,13 +1374,21 @@ cue), the board's oldest in-flow card and age, seam labels (`waiting on <board> 
 headline (`closed_today`) and a seven-day UTC sparkline from `throughput.days`.
 
 Board activity is one of five server-classified states — `working`, `needs_you`, `stalled`,
-`silent` and `frozen` — with `frozen` winning every other state. Thresholds come only from
-the snapshot's `thresholds` (`moved_seconds` 600 / 10m, `stalled_seconds` 900 / 15m,
-`silent_seconds` 3600 / 1h); the browser never hard-codes them. Silent boards fold into a
-quiet `silent (N)` line at the end of their project and frozen boards fold into a quiet
-`frozen:` line; a valid board with no in-flow cards stays visible as a thin empty row rather
-than disappearing. Every in-flow card has exactly one server-derived verb: `running`,
+`silent` and `frozen` — with `frozen` winning every other state. Frozen boards are
+deliberately parked and excluded from busy/silent judgement, and `stalled` is distinct from
+`silent`: a board with a card in `doing` and no recent run looks alive but is not.
+Thresholds come only from the snapshot's `thresholds` (`moved_seconds` 600 / 10m,
+`stalled_seconds` 900 / 15m, `silent_seconds` 3600 / 1h); the browser never hard-codes
+them. Silent boards fold into a quiet `silent (N)` line at the end of their project and
+expand inline without leaving the overview; frozen boards fold into a quiet `frozen:` line
+on that same quiet line, not judged silent. A valid board with no in-flow cards stays
+visible as a thin empty row rather than disappearing, and folds only once it qualifies as
+silent or frozen. Every in-flow card has exactly one server-derived verb: `running`,
 `waiting_on_dependency`, `waiting_for_seat`, `awaiting_human`, `failed` or `delivering`.
+A `running` card shows a step with live elapsed, model and one log tail line;
+`waiting_on_dependency` and `waiting_for_seat` name their wait; `awaiting_human` shows the
+human step with age; `failed` shows attempts and last-run age; `delivering` shows an idea's
+open child count. The row never mixes verbs or recomputes classification in the browser.
 
 Hovering or focusing a card shows a **hover peek** built only from the snapshot's summary
 (the card's verb, step, attempts and compact `last_run`: status, elapsed, model and clipped
