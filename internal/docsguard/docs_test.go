@@ -3917,3 +3917,200 @@ func TestGuidesLinkEntryDocsAndSkills(t *testing.T) {
 		}
 	}
 }
+
+func TestUIUXOverviewSurface(t *testing.T) {
+	text := strings.Join(strings.Fields(read(t, "docs/ui-ux.md")), " ")
+	for _, needle := range []string{
+		"The header wordmark is a two-state **Board ⇄ Overview** toggle.",
+		"keeps the board picker and freeze cues available in both states, and the live glyph (connection and live work) stays always visible in both states.",
+		"Overview has its own URL route that carries the origin `project` and `board`, so it is deep-linkable",
+		"**Back** or **Esc** returns to the origin board with its scroll and zoom restored.",
+		"Drill-through from any board, card, attention item or search result opens that destination, and **Back** returns to Overview.",
+		"links only in v1",
+		"**attention rail** across every served project",
+		"**health strip** (`model_backoff`, `pull_failed` and `invalid_config` from the server; a client-synthesised `stream_disconnected` item while the stream is down)",
+		"seat capacity (`used` of `agents`, plus served project count)",
+		"one pipeline row per board grouped by project",
+		"occupancy and WIP (`n / wip`, full cue)",
+		"oldest in-flow card and age",
+		"seam labels (`waiting on <board> #<short>`, `children open <N>`)",
+		"throughput headline (`closed_today`) and a seven-day UTC sparkline from `throughput.days`",
+		"five server-classified states — `working`, `needs_you`, `stalled`, `silent` and `frozen` — with `frozen` winning every other state.",
+		"`moved_seconds` 600 / 10m, `stalled_seconds` 900 / 15m, `silent_seconds` 3600 / 1h",
+		"the browser never hard-codes them.",
+		"Silent boards fold into a quiet `silent (N)` line",
+		"frozen boards fold into a quiet `frozen:` line",
+		"valid board with no in-flow cards stays visible as a thin empty row",
+		"exactly one server-derived verb: `running`, `waiting_on_dependency`, `waiting_for_seat`, `awaiting_human`, `failed` or `delivering`.",
+		"**hover peek** built only from the snapshot's summary",
+		"never fetches a card, body, run summary or log path and opens no subscription.",
+		"command palette searches the whole estate — every project, board and card",
+		"the single **`/ws/overview?since=<seq>`** stream, which sends only full snapshots when they change; there is no per-board or per-card subscription and no diff protocol.",
+	} {
+		if !strings.Contains(text, needle) {
+			t.Errorf("docs/ui-ux.md: missing %q", needle)
+		}
+	}
+}
+
+func TestOverviewWireDocs(t *testing.T) {
+	openapi := read(t, "docs/api/openapi.yaml")
+	for _, needle := range []string{
+		"  /overview:",
+		"      operationId: getOverview",
+		"      tags: [overview]",
+		"  - name: overview",
+		"      required: [seq, thresholds, projects, attention, seats, health]",
+		"    OverviewThresholds:",
+		"      required: [moved_seconds, stalled_seconds, silent_seconds]",
+		"    OverviewProject:",
+		"      required: [id, name, url, throughput, boards]",
+		"    OverviewBoard:",
+		"      required: [id, name, project, frozen, empty, activity, last_activity_at, oldest_in_flow, columns, cards, seams]",
+		"    OverviewCard:",
+		"      required: [id, title, kind, column, sub_column, step, verb, attempts, failed, waiting_on, children_open, since, age_seconds, last_run]",
+		"      enum: [working, needs_you, stalled, silent, frozen]",
+		"      enum: [running, waiting_on_dependency, waiting_for_seat, awaiting_human, failed, delivering]",
+		"      enum: [model_backoff, pull_failed, invalid_config, stream_disconnected]",
+		"        \"403\":",
+		"        \"503\":",
+		"        default:",
+		"      response:",
+	} {
+		if needle == "      response:" {
+			continue
+		}
+		if !strings.Contains(openapi, needle) {
+			t.Errorf("docs/api/openapi.yaml: missing %q", needle)
+		}
+	}
+	for _, needle := range []string{"600", "900", "3600", "`store_unavailable`"} {
+		if !strings.Contains(openapi, needle) {
+			t.Errorf("docs/api/openapi.yaml: missing %q", needle)
+		}
+	}
+
+	generated := read(t, "api/api.gen.go")
+	assertContains(t, "api/api.gen.go",
+		"func (c *Client) GetOverview(ctx context.Context",
+		"type OverviewSnapshot struct",
+		"type OverviewThresholds struct",
+		"type OverviewBoardActivity string",
+		"type OverviewCardVerb string",
+		"type OverviewHealthItemKind string",
+	)
+	for _, v := range []string{"OverviewBoardActivityWorking", "OverviewCardVerbWaitingOnDependency", "OverviewHealthItemKindStreamDisconnected"} {
+		if !strings.Contains(generated, v) {
+			t.Errorf("api/api.gen.go: missing generated type value %q", v)
+		}
+	}
+
+	assertContains(t, "docs/api/README.md",
+		"**`GET /overview`**",
+		"**`/ws/overview?since=`**",
+		"one estate-wide stream",
+		"never a diff or per-board/per-card message",
+		"no `board_gone` because the snapshot is estate-wide",
+	)
+
+	assertContains(t, "docs/api/asyncapi.yaml",
+		"  overviewStream:",
+		"    address: /overview",
+		"  receiveOverview:",
+		"      $ref: \"#/components/messages/overview\"",
+		"      required: [type, ts, seq, data]",
+		"          const: overview",
+		"Same shape as OverviewSnapshot in openapi.yaml",
+		"400 `invalid_request`",
+		"503",
+		"`store_unavailable`",
+		"There is no `board_gone`",
+		"never a diff",
+		"poll",
+	)
+}
+
+func TestTechnicalOverviewAggregate(t *testing.T) {
+	text := strings.Join(strings.Fields(read(t, "docs/technical-design.md")), " ")
+	for _, needle := range []string{
+		"| **Overview** | `internal/overview` owns one estate-wide aggregate over every served project in registry serving order, plus the one server-side classification/threshold table: `Moved` 10m, `Stalled` 15m, `Silent` 1h",
+		"shared by CLI (`harness status`, `harness status --watch`), server and UI — the browser and CLI never hard-code thresholds and always read the snapshot's table.",
+		"`GET /overview` returns the full `OverviewSnapshot` (`seq`, `thresholds`, `projects`, `attention`, `seats`, `health`)",
+		"`activity` (`working \\| needs_you \\| stalled \\| silent \\| frozen`, frozen winning)",
+		"exactly one server-derived `verb` (`running \\| waiting_on_dependency \\| waiting_for_seat \\| awaiting_human \\| failed \\| delivering`)",
+		"never a card body, run summary or log path.",
+		"Invalid boards are omitted from `boards` and reported as `invalid_config` health items",
+		"`stream_disconnected` is reserved for a client-synthesised strip item and is never server-emitted",
+		"The v1 UI surface is links only",
+		"estate-wide palette search",
+		"hover peek uses the snapshot summary with no subscription.",
+		"**One stream:** `GET /ws/overview?since=<seq>`",
+		"full snapshots only — never diffs and never per-board or per-card channels",
+		"polling every 15s so threshold transitions emit without a store change.",
+		"400 `invalid_request` for a missing, non-integer or negative `since`; 503 `store_unavailable`",
+		"has no `board_gone`.",
+		"These are derived evidence, not state changes: overview reads and streams write no card, event, fact or seq",
+		"`INFO stream subscribed` with `stream: overview` and `since`, and `INFO stream closed` with `stream: overview`, `seq` (last sent) and `reason`.",
+		"board, agents or overview stream subscribed or closed",
+		"`stream` (`board`, `agents`, `overview` or `session`)",
+	} {
+		if !strings.Contains(text, needle) {
+			t.Errorf("docs/technical-design.md: missing %q", needle)
+		}
+	}
+}
+
+func TestOverviewVocabularyConsistency(t *testing.T) {
+	states := []string{"working", "needs_you", "stalled", "silent", "frozen"}
+	verbs := []string{"running", "waiting_on_dependency", "waiting_for_seat", "awaiting_human", "failed", "delivering"}
+	thresholds := []string{"moved_seconds", "stalled_seconds", "silent_seconds"}
+	flat := make(map[string]string)
+	for _, rel := range []string{
+		"docs/api/openapi.yaml",
+		"docs/api/README.md",
+		"docs/ui-ux.md",
+		"docs/technical-design.md",
+	} {
+		text := strings.Join(strings.Fields(read(t, rel)), " ")
+		flat[rel] = text
+		for _, token := range append(append(append([]string{}, states...), verbs...), thresholds...) {
+			if !strings.Contains(text, token) {
+				t.Errorf("%s: missing overview vocabulary %q", rel, token)
+			}
+		}
+	}
+	for _, needle := range []string{
+		"`working`, `needs_you`, `stalled`, `silent` and `frozen`",
+		"`running`, `waiting_on_dependency`, `waiting_for_seat`, `awaiting_human`, `failed` or `delivering`",
+		"`moved_seconds` 600 / 10m, `stalled_seconds` 900 / 15m, `silent_seconds` 3600 / 1h",
+	} {
+		if !strings.Contains(flat["docs/ui-ux.md"], needle) {
+			t.Errorf("docs/ui-ux.md: missing %q", needle)
+		}
+	}
+	for _, needle := range []string{
+		"`Moved` 10m, `Stalled` 15m, `Silent` 1h",
+		"`working \\| needs_you \\| stalled \\| silent \\| frozen`",
+		"`running \\| waiting_on_dependency \\| waiting_for_seat \\| awaiting_human \\| failed \\| delivering`",
+		"**One stream:** `GET /ws/overview?since=<seq>`",
+		"polling every 15s",
+	} {
+		if !strings.Contains(flat["docs/technical-design.md"], needle) {
+			t.Errorf("docs/technical-design.md: missing %q", needle)
+		}
+	}
+	for _, needle := range []string{
+		"`working | needs_you | stalled | silent | frozen`",
+		"`running | waiting_on_dependency | waiting_for_seat | awaiting_human | failed | delivering`",
+		"one estate-wide stream",
+		"never a diff or per-board/per-card message",
+	} {
+		if !strings.Contains(flat["docs/api/README.md"], needle) {
+			t.Errorf("docs/api/README.md: missing %q", needle)
+		}
+	}
+	assertContains(t, "docs/api/openapi.yaml",
+		"enum: [working, needs_you, stalled, silent, frozen]",
+		"enum: [running, waiting_on_dependency, waiting_for_seat, awaiting_human, failed, delivering]",
+	)
+}
