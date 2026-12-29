@@ -5369,17 +5369,21 @@ describe("Overview surface wiring", () => {
       await pushOverviewRoute({ project: PROJECT, board: "build" });
       const view = $("overview-content");
       expect(view.querySelectorAll(".ov-board-row")).toHaveLength(1);
-      expect([...view.querySelectorAll(".ov-column")].map((c) => (c as HTMLElement).dataset.column)).toEqual(["review", "build"]);
-      expect(view.querySelectorAll(".ov-card-link")).toHaveLength(2);
-      expect(view.querySelector(".ov-card-verbs")?.querySelectorAll(".ov-verb")).toHaveLength(1);
+      expect([...view.querySelectorAll(".ov-col-token")].map((c) => (c as HTMLElement).dataset.column)).toEqual(["review", "build"]);
+      expect([...view.querySelectorAll(".ov-col-token .ov-col-occ")].map((c) => c.textContent)).toEqual(["1", "1/1"]);
+      expect(view.querySelector('.ov-col-token[data-column="build"]')?.classList.contains("ov-col-full")).toBe(true);
+      expect(view.querySelector('.ov-col-token[data-column="build"]')?.getAttribute("title")).toBe("1/1");
+      expect(view.querySelectorAll(".ov-card-link")).toHaveLength(0);
+      expect(view.querySelectorAll(".ov-verb")).toHaveLength(0);
+      expect(view.querySelector(".ov-seam")).toBeNull();
       expect(view.querySelector(".ov-summary")?.textContent).toContain("2 / 4 × 1 projects");
       expect(view.querySelector(".ov-summary")?.textContent).toContain("Pull failed");
       expect(view.querySelector(".ov-summary")?.textContent).toContain("4 closed today");
       expect(view.querySelector(".ov-summary")?.textContent).toContain("build 1/1 full");
-      expect(view.querySelector(".ov-seam")).toBeNull();
       await pushOverviewSnapshot(21, pipelinePayload(21, "Second card"));
       expect(view.querySelector(".ov-estate")?.getAttribute("data-seq")).toBe("21");
-      expect(view.querySelector(".ov-card-link .ov-card-title")?.textContent).toBe("Second card");
+      expect(view.querySelector('.ov-board-link[data-board="build"]')?.textContent).toBe("build");
+      expect(view.querySelector('.ov-col-token[data-column="build"] .ov-col-occ')?.textContent).toBe("1/1");
       await closeOverview();
     } finally {
       await pushOverviewSnapshot(1, overviewFixture());
@@ -5393,6 +5397,7 @@ describe("Overview surface wiring", () => {
     try {
       const cardPayload = (seq: number) => overviewFixture({
         seq,
+        attention: [{ project: PROJECT, board: "review", card: CROSS, title: "Cross card", verb: "awaiting_human", step: "1", attempts: 1, since: "2026-12-20T08:59:00Z", age_seconds: 60 }],
         projects: [{
           id: "proj",
           name: PROJECT,
@@ -5429,7 +5434,7 @@ describe("Overview surface wiring", () => {
       await pushOverviewSnapshot(50, cardPayload(50));
       await pushOverviewRoute({ project: PROJECT, board: "build" });
       const before = location.pathname + location.search + location.hash;
-      const link = $("overview-content").querySelector(`.ov-card-link[data-id="${CROSS}"]`) as HTMLElement;
+      const link = $("overview-content").querySelector(`.ov-attention-link[data-id="${CROSS}"]`) as HTMLElement;
       expect(link).not.toBeNull();
       expect(link.dataset.project).toBe(PROJECT);
       expect(link.dataset.board).toBe("review");
@@ -5499,6 +5504,7 @@ describe("Overview surface wiring", () => {
     try {
       await pushOverviewSnapshot(52, overviewFixture({
         seq: 52,
+        attention: [{ project: PROJECT, board: "review", card: CROSS, title: "Cross card", verb: "awaiting_human", step: "1", attempts: 1, since: "", age_seconds: 1 }],
         projects: [{
           id: "proj",
           name: PROJECT,
@@ -5531,7 +5537,7 @@ describe("Overview surface wiring", () => {
         dlg.returnValue = "";
         dlg.onclose?.();
       };
-      const link = $("overview-content").querySelector(`.ov-card-link[data-id="${CROSS}"]`) as HTMLElement;
+      const link = $("overview-content").querySelector(`.ov-attention-link[data-id="${CROSS}"]`) as HTMLElement;
       link.click();
       await settle();
       expect(prompts).toBe(1);
@@ -5563,6 +5569,7 @@ describe("Overview surface wiring", () => {
     try {
       await pushOverviewSnapshot(53, overviewFixture({
         seq: 53,
+        attention: [{ project: PROJECT, board: "build", card: ACTIVE, title: "Peek card", verb: "awaiting_human", step: "build", attempts: 1, since: "2026-12-20T08:59:00Z", age_seconds: 60 }],
         projects: [{
           id: "proj",
           name: PROJECT,
@@ -5591,7 +5598,7 @@ describe("Overview surface wiring", () => {
         }],
       }));
       await pushOverviewRoute({ project: PROJECT, board: "build" });
-      const link = $("overview-content").querySelector(`.ov-card-link[data-id="${ACTIVE}"]`) as HTMLElement;
+      const link = $("overview-content").querySelector(`.ov-attention-link[data-id="${ACTIVE}"]`) as HTMLElement;
       const peek = $("overview-peek");
       expect(link).not.toBeNull();
       expect(peek.hidden).toBe(true);
@@ -5810,63 +5817,7 @@ describe("Overview surface wiring", () => {
     }
   });
 
-  test("overview live elapsed ticks from data-started-at", async () => {
-    await chooseBoard(PROJECT, "build");
-    try {
-      const started = new Date(Date.now() - 61200).toISOString();
-      await pushOverviewSnapshot(30, overviewFixture({
-        seq: 30,
-        projects: [{
-          id: "proj",
-          name: PROJECT,
-          boards: [{
-            id: "build",
-            name: "build",
-            project: PROJECT,
-            frozen: false,
-            empty: false,
-            activity: "working",
-            last_activity_at: started,
-            oldest_in_flow: null,
-            columns: [{ id: "build", name: "build", wip: null, full: false, ready: 0, doing: 1, done: 0, published: 0 }],
-            cards: [{
-              id: "r1",
-              title: "Running card",
-              kind: "story",
-              column: "build",
-              sub_column: "doing",
-              step: "1",
-              verb: "running",
-              attempts: 1,
-              failed: false,
-              waiting_on: [],
-              children_open: 0,
-              since: started,
-              age_seconds: 61,
-              last_run: { step: "action", status: "running", elapsed_seconds: 61, model: "fast", log_tail: "one line" },
-            }],
-            seams: [],
-          }],
-        }],
-      }));
-      await pushOverviewRoute({ project: PROJECT, board: "build" });
-      const elapsed = $("overview-content").querySelector(".ov-card-link .elapsed") as HTMLElement;
-      expect(elapsed).not.toBeNull();
-      expect(elapsed.getAttribute("data-started-at")).toBe(started);
-      expect(elapsed.textContent).toBe("1m 01s");
-      expect($("overview-content").querySelector(".ov-model")?.textContent).toBe("fast");
-      expect($("overview-content").querySelector(".ov-log-tail")?.textContent).toBe("one line");
-      const before = elapsed.textContent;
-      await new Promise((r) => setTimeout(r, 2200));
-      expect($("overview-content").querySelector(".ov-card-link .elapsed")).toBe(elapsed);
-      expect(elapsed.textContent).not.toBe(before);
-      await closeOverview();
-    } finally {
-      await pushOverviewSnapshot(1, overviewFixture());
-      history.replaceState(null, "", location.pathname + location.search);
-      await chooseBoard(PROJECT, "build");
-    }
-  });
+
 });
 
 describe("new card entry points", () => {

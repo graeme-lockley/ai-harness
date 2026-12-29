@@ -1445,12 +1445,6 @@ function paintCardElapsed() {
   }
 }
 
-function paintOverviewElapsed() {
-  for (const el of document.querySelectorAll("#overview-view .elapsed[data-started-at]")) {
-    el.textContent = elapsedText({ started_at: el.dataset.startedAt }, Date.now());
-  }
-}
-
 function paintLogTail() {
   const el = $("d-now").querySelector(".now-log");
   if (el) el.textContent = tailLines(activeState()?.logText ?? "", 3);
@@ -3488,7 +3482,7 @@ async function drillToCard(target) {
   await openCard(target.id);
 }
 
-const overviewPeekLink = (target) => target?.closest?.(".ov-card-link, .ov-attention-link") || null;
+const overviewPeekLink = (target) => target?.closest?.(".ov-attention-link") || null;
 const overviewViewEl = $("overview-view");
 overviewViewEl.addEventListener("pointerenter", (e) => {
   const link = overviewPeekLink(e.target);
@@ -3524,7 +3518,7 @@ $("overview-view").addEventListener("click", async (e) => {
     await drillToBoard({ project: boardLink.dataset.project || "", board: boardLink.dataset.board || "" });
     return;
   }
-  const cardLink = e.target.closest(".ov-card-link, .ov-attention-link");
+  const cardLink = e.target.closest(".ov-attention-link");
   if (cardLink) {
     e.preventDefault();
     e.stopPropagation();
@@ -6177,7 +6171,7 @@ function paintLogElapsed() {
 }
 
 window.addEventListener("popstate", onOverviewPopState);
-state.tickTimer = setInterval(() => { paintSeatElapsed(); paintSeatHoverTick(); paintCardProgressTick(); paintCardElapsed(); paintOverviewElapsed(); paintRunElapsed(); paintLogElapsed(); paintChatElapsed(); }, 1000);
+state.tickTimer = setInterval(() => { paintSeatElapsed(); paintSeatHoverTick(); paintCardProgressTick(); paintCardElapsed(); paintRunElapsed(); paintLogElapsed(); paintChatElapsed(); }, 1000);
 loadBoards().catch((e) => { setConn(false, e.message); $("board-canvas").innerHTML = `<p class="message err">${esc(e.message)}</p>`; });
 loadOverview();
 connectAgents();

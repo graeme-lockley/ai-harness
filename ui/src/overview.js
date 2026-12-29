@@ -300,17 +300,16 @@ export function overviewSummaryHTML(snapshot, now, opts = {}) {
 </section>`;
 }
 
-// boardRowModel preserves the server's declared column order and attaches the
-// in-flow cards and occupancy so presentation never reorders columns. Quiet
-// boards (frozen first, then silent) fold; other boards with no in-flow cards
-// stay as thin empty rows.
+// boardRowModel preserves the server's declared column order and attaches each
+// column's occupancy so presentation never reorders columns. Quiet boards
+// (frozen first, then silent) fold; other boards with no in-flow cards stay as
+// thin empty rows.
 export function boardRowModel(board) {
   const b = normalizeBoard(board);
-  const columns = b.columns.map((col) => {
-    const cards = b.cards.filter((c) => c.column === col.id);
-    const occupancy = col.ready + col.doing + col.done + col.published;
-    return { ...col, occupancy, cards };
-  });
+  const columns = b.columns.map((col) => ({
+    ...col,
+    occupancy: col.ready + col.doing + col.done + col.published,
+  }));
   let kind = "full";
   if (b.frozen || b.activity === "frozen") kind = "frozen";
   else if (b.activity === "silent") kind = "silent";
@@ -333,46 +332,6 @@ export function pipelineGroups(snapshot) {
   }));
 }
 
-function seamLabels(board, cardId, kind) {
-  return board.seams
-    .filter((s) => s.card === cardId && s.kind === kind && s.label)
-    .map((s) => s.label);
-}
-
-function cardVerbHTML(card, board) {
-  const verb = card.verb;
-  const slug = verb.replace(/[^a-z0-9_-]/gi, "");
-  const verbHTML = `<span class="ov-verb ov-verb-${esc(slug)}">${esc(verb)}</span>`;
-  let meta = "";
-  const last = card.last_run;
-  if (verb === "running") {
-    const elapsed = formatElapsed(card.age_seconds * 1000);
-    const model = last && last.model ? `<span class="ov-model">${esc(last.model)}</span>` : "";
-    const tail = last && last.log_tail ? `<span class="ov-log-tail">${esc(oneLine(last.log_tail))}</span>` : "";
-    meta = `<span class="ov-step">${esc(card.step)}</span><span class="elapsed" data-started-at="${esc(card.since)}">${esc(elapsed)}</span>${model}${tail}`;
-  } else if (verb === "waiting_on_dependency") {
-    const labels = seamLabels(board, card.id, "waiting_on_dependency");
-    const wait = card.waiting_reason
-      ? card.waiting_reason
-      : labels.length
-        ? labels.join(", ")
-        : card.waiting_on.map((r) => r.title || r.id).filter(Boolean).join(", ");
-    meta = wait ? `<span class="ov-wait">${esc(wait)}</span>` : "";
-  } else if (verb === "waiting_for_seat") {
-    meta = card.step ? `<span class="ov-step">${esc(card.step)}</span>` : "";
-  } else if (verb === "awaiting_human") {
-    meta = `<span class="ov-step">${esc(card.step)}</span><span class="ov-age">${esc(formatElapsed(card.age_seconds * 1000))}</span>`;
-  } else if (verb === "failed") {
-    const attempts = `${card.attempts} ${card.attempts === 1 ? "attempt" : "attempts"}`;
-    meta = `<span class="ov-attempts">${esc(attempts)}</span><span class="ov-age">${esc(formatElapsed(card.age_seconds * 1000))}</span>`;
-  } else if (verb === "delivering") {
-    const labels = seamLabels(board, card.id, "children_open");
-    const count = labels.length ? labels.join(", ") : `${card.children_open} open`;
-    meta = `<span class="ov-children">${esc(count)}</span>`;
-  }
-  return `<div class="ov-card-verbs">${verbHTML}${meta}</div>`;
-}
-
 // overviewCardTarget returns the project, board and card id a drill-through
 // link needs.
 export function overviewCardTarget(card) {
@@ -384,61 +343,47 @@ export function overviewCardTarget(card) {
   };
 }
 
-function cardRowHTML(card, board, project) {
-  const projectName = project.name || project.id || board.project;
-  const boardId = board.id || board.name;
-  const target = overviewCardTarget({ ...card, project: projectName, board: boardId });
-  const id = esc(target.id);
-  const title = esc(card.title || card.id);
-  const col = esc(card.column);
-  const sub = esc(card.sub_column);
-  return `<a class="ov-card-link" href="#card/${id}" data-project="${esc(target.project)}" data-board="${esc(target.board)}" data-id="${id}" data-column="${col}" data-sub-column="${sub}">
-  <span class="ov-card-title">${title}</span>
-  <span class="ov-card-id">${esc(str(card.id).slice(0, 8))}</span>
-  ${cardVerbHTML(card, board)}
-</a>`;
+const activitySlug = (activity) => str(activity).replace(/[^a-z0-9_-]/gi, "");
+
+function activityHTML(activity) {
+  const word = str(activity);
+  return `<span class="ov-activity ov-activity-${esc(activitySlug(word))}"><span class="ov-activity-dot" aria-hidden="true"></span>${esc(word)}</span>`;
 }
 
-function boardRowHTML(board, project) {
+function colTokenHTML(col, occText, extraClass = "") {
+  const occ = num(col.occupancy);
+  const classes = ["ov-col-token"];
+  if (occ === 0) classes.push("ov-col-zero");
+  if (col.full) classes.push("ov-col-full");
+  if (extraClass) classes.push(extraClass);
+  const title = col.wip == null ? "" : ` title="${esc(occ)}/${esc(col.wip)}"`;
+  return `<span class="${classes.join(" ")}" data-column="${esc(col.id)}" data-full="${col.full ? "true" : "false"}"${title}><span class="ov-col-name">${esc(col.name || col.id)}</span><span class="ov-col-occ">${esc(occText)}</span></span>`;
+}
+
+function boardRowHTML(board, project, showProject = true) {
   const activity = board.activity || "";
   const projectName = project.name || project.id;
   const boardId = board.id || board.name;
+  const columnIds = board.columns.map((c) => c.id);
+  const projectCell = showProject
+    ? `<span class="ov-row-project">${esc(projectName)}</span>`
+    : `<span class="ov-row-project" aria-hidden="true"></span>`;
   if (board.kind === "thin") {
+    const tokens = columnIds.map((id) => {
+      const col = board.columns.find((c) => c.id === id);
+      return colTokenHTML(col, "—");
+    }).join("");
     return `<section class="ov-board-row ov-board-thin" data-project="${esc(projectName)}" data-board="${esc(boardId)}" data-activity="${esc(activity)}" data-kind="thin">
-  <header class="ov-board-head">
-    <a class="ov-board-link" href="#board" data-project="${esc(projectName)}" data-board="${esc(boardId)}">${esc(board.name || board.id)}</a>
-    <span class="ov-activity ov-activity-${esc(activity.replace(/[^a-z0-9_-]/gi, ""))}">${esc(activity)}</span>
-    <span class="ov-board-empty">No cards in flow</span>
-  </header>
+  ${projectCell}<a class="ov-board-link" href="#board" data-project="${esc(projectName)}" data-board="${esc(boardId)}">${esc(board.name || board.id)}</a>${activityHTML(activity)}<span class="ov-col-tokens">${tokens}</span><span class="ov-board-age">—</span>
 </section>`;
   }
-  const columns = board.columns.map((col) => {
-    const cards = col.cards.map((card) => cardRowHTML(card, board, project)).join("");
-    const wip = col.wip == null ? "" : ` / ${esc(col.wip)}`;
-    const label = col.wip == null ? `${esc(col.occupancy)}` : `${esc(col.occupancy)}${wip}`;
-    const full = col.full ? `<span class="ov-col-full">full</span>` : "";
-    return `<div class="ov-column" data-column="${esc(col.id)}" data-full="${col.full ? "true" : "false"}">
-  <span class="ov-column-name">${esc(col.name || col.id)}</span>
-  <span class="ov-column-occ">${label}</span>
-  ${full}
-  <div class="ov-column-cards">${cards}</div>
-</div>`;
+  const tokens = board.columns.map((col) => {
+    const occText = col.wip == null ? `${col.occupancy}` : `${col.occupancy}/${col.wip}`;
+    return colTokenHTML(col, occText);
   }).join("");
-  const oldest = board.oldest_in_flow
-    ? `<span class="ov-board-oldest">oldest ${esc(board.oldest_in_flow.title || board.oldest_in_flow.card)} ${esc(formatElapsed(board.oldest_in_flow.age_seconds * 1000))}</span>`
-    : "";
-  const seams = board.seams
-    .filter((s) => s.label)
-    .map((s) => `<span class="ov-seam" data-kind="${esc(s.kind)}">${esc(s.label)}</span>`)
-    .join("");
+  const age = board.oldest_in_flow ? formatElapsed(board.oldest_in_flow.age_seconds * 1000) : "—";
   return `<section class="ov-board-row" data-project="${esc(projectName)}" data-board="${esc(boardId)}" data-activity="${esc(activity)}" data-kind="${esc(board.kind || "full")}">
-  <header class="ov-board-head">
-    <a class="ov-board-link" href="#board" data-project="${esc(projectName)}" data-board="${esc(boardId)}">${esc(board.name || board.id)}</a>
-    <span class="ov-activity ov-activity-${esc(activity.replace(/[^a-z0-9_-]/gi, ""))}">${esc(activity)}</span>
-    ${oldest}
-  </header>
-  <div class="ov-columns">${columns}</div>
-  <div class="ov-seams">${seams}</div>
+  ${projectCell}<a class="ov-board-link" href="#board" data-project="${esc(projectName)}" data-board="${esc(boardId)}">${esc(board.name || board.id)}</a>${activityHTML(activity)}<span class="ov-col-tokens">${tokens}</span><span class="ov-board-age">${esc(age)}</span>
 </section>`;
 }
 
@@ -451,13 +396,15 @@ function quietBoardLink(board, project) {
 // quietLineHTML renders the quiet line at the end of a project: frozen boards
 // are listed under `frozen:` and silent boards fold behind an inline
 // `silent (N)` control that expands their links without leaving the overview.
-export function quietLineHTML(quiet, expanded = false, project = {}) {
+export function quietLineHTML(quiet, expanded = false, project = {}, options = {}) {
   const boards = listOf(quiet);
   const kindOf = (b) => b.kind || (b.frozen || b.activity === "frozen" ? "frozen" : b.activity === "silent" ? "silent" : "");
   const silent = boards.filter((b) => kindOf(b) === "silent");
   const frozen = boards.filter((b) => kindOf(b) === "frozen");
   if (!silent.length && !frozen.length) return "";
   const p = objectOf(project);
+  const withProject = objectOf(options).withProject === true;
+  const projectHTML = withProject ? `<span class="ov-quiet-project">${esc(p.name || p.id)}</span>` : "";
   let silentHTML = "";
   if (silent.length) {
     const items = expanded
@@ -468,21 +415,21 @@ export function quietLineHTML(quiet, expanded = false, project = {}) {
   const frozenHTML = frozen.length
     ? `<span class="ov-quiet-frozen"><span class="ov-quiet-label">frozen:</span> ${frozen.map((b) => quietBoardLink(b, p)).join(", ")}</span>`
     : "";
-  return `<div class="ov-quiet-line" data-expanded="${expanded ? "true" : "false"}">${silentHTML}${frozenHTML}</div>`;
+  return `<div class="ov-quiet-line" data-expanded="${expanded ? "true" : "false"}">${projectHTML}${silentHTML}${frozenHTML}</div>`;
 }
 
-// pipelineGroupHTML renders one project's active and thin rows followed by
-// its quiet line for folded silent and frozen boards.
+// pipelineGroupHTML renders one compact occupancy row per active or thin board,
+// followed by the project's quiet line for folded silent and frozen boards. The
+// project name prints once, on the first visible row or the quiet line.
 export function pipelineGroupHTML(group, opts = {}) {
   const g = objectOf(group);
   const p = objectOf(g.project || g);
   const boards = listOf(g.boards);
   const visible = boards.filter((b) => b.kind !== "silent" && b.kind !== "frozen");
   const quiet = boards.filter((b) => b.kind === "silent" || b.kind === "frozen");
-  const rows = visible.map((b) => boardRowHTML(b, p)).join("");
-  const qline = quietLineHTML(quiet, Boolean(objectOf(opts).quietOpen), p);
+  const rows = visible.map((b, i) => boardRowHTML(b, p, i === 0)).join("");
+  const qline = quietLineHTML(quiet, Boolean(objectOf(opts).quietOpen), p, { withProject: visible.length === 0 });
   return `<section class="ov-project-group" data-project="${esc(p.id || p.name)}">
-  <header class="ov-project-head"><h2 class="ov-group-name">${esc(p.name || p.id)}</h2></header>
   ${rows}${qline}
 </section>`;
 }

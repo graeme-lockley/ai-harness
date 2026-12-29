@@ -92,16 +92,43 @@ describe("overview pipeline and summary", () => {
     expect(decl('.ov-wip-item[data-full="true"]', "color")).toBe("var(--rust)");
     expect(decl(".ov-board-row", "background")).toBe("var(--card)");
     expect(decl(".ov-board-row", "border")).toBe("1px solid var(--hairline)");
-    expect(decl(".ov-column", "background")).toBe("var(--well)");
-    expect(decl('.ov-column[data-full="true"]', "border-color")).toBe("var(--ochre)");
-    expect(decl(".ov-card-link", "background")).toBe("var(--card)");
-    expect(decl(".ov-card-link", "color")).toBe("var(--ink)");
-    expect(decl(".ov-verb-running", "background")).toBe("var(--pine-soft)");
-    expect(decl(".ov-verb-running", "color")).toBe("var(--pine)");
-    expect(decl(".ov-verb-failed", "background")).toBe("var(--ochre-soft)");
-    expect(decl(".ov-verb-failed", "color")).toBe("var(--rust)");
-    expect(decl(".ov-log-tail", "white-space")).toBe("nowrap");
-    expect(decl(".ov-log-tail", "text-overflow")).toBe("ellipsis");
+    expect(decl(".ov-board-row", "min-height")).toBe("26px");
+    expect(decl(".ov-col-tokens", "display")).toBe("flex");
+    expect(decl(".ov-col-tokens", "flex-wrap")).toBe("wrap");
+    expect(decl(".ov-col-tokens", "overflow-x")).toBeUndefined();
+    expect(decl(".ov-col-token", "background")).toBe("var(--well)");
+    expect(decl(".ov-col-token", "color")).toBe("var(--ink)");
+    expect(decl(".ov-col-zero", "color")).toBe("var(--faint)");
+    expect(decl(".ov-col-full", "background")).toBe("var(--ochre-soft)");
+    expect(decl(".ov-col-full", "color")).toBe("var(--rust)");
+    expect(decl(".ov-row-project", "color")).toBe("var(--muted)");
+    expect(decl(".ov-activity-dot", "background")).toBe("var(--faint)");
+    expect(decl(".ov-activity-working", "color")).toBe("var(--pine)");
+    expect(decl(".ov-activity-needs_you", "color")).toBe("var(--ochre)");
+    expect(decl(".ov-activity-stalled", "color")).toBe("var(--ochre)");
+    expect(decl(".ov-activity-silent", "color")).toBe("var(--faint)");
+    expect(decl(".ov-board-age", "color")).toBe("var(--muted)");
+    expect(decl(".ov-board-thin", "color")).toBe("var(--faint)");
+    for (const removed of [
+      ".ov-columns",
+      ".ov-column",
+      ".ov-column[data-full=\"true\"]",
+      ".ov-card-link",
+      ".ov-card-title",
+      ".ov-card-id",
+      ".ov-card-verbs",
+      ".ov-verb",
+      ".ov-verb-running",
+      ".ov-log-tail",
+      ".ov-seams",
+      ".ov-seam",
+      ".ov-board-oldest",
+      ".ov-board-empty",
+      ".ov-project-head",
+      ".ov-group-name",
+    ]) {
+      expect(rules.has(removed)).toBe(false);
+    }
     expect(withoutRoot(raw).match(/\brgba?\(/g)).toBeNull();
   });
 });
@@ -121,16 +148,17 @@ describe("overview attention rail", () => {
 
 describe("overview quiet fold and thin rows", () => {
   test("quiet line and thin empty rows use tokens without literal colours", () => {
-    expect(decl(".ov-board-thin", "flex-direction")).toBe("row");
-    expect(decl(".ov-board-empty", "color")).toBe("var(--muted)");
+    expect(decl(".ov-board-thin", "color")).toBe("var(--faint)");
     expect(decl(".ov-quiet-line", "background")).toBe("var(--well)");
     expect(decl(".ov-quiet-line", "border")).toBe("1px dashed var(--hairline)");
     expect(decl(".ov-quiet-line", "color")).toBe("var(--muted)");
+    expect(decl(".ov-quiet-project", "color")).toBe("var(--ink)");
     expect(decl(".ov-quiet-toggle", "background")).toBe("transparent");
     expect(decl(".ov-quiet-toggle", "color")).toBe("var(--muted)");
     expect(decl(".ov-quiet-board", "color")).toBe("var(--ink)");
     expect(decl(".ov-quiet-board:hover", "color")).toBe("var(--pine)");
     expect(decl(".ov-quiet-label", "color")).toBe("var(--muted)");
+    expect(rules.has(".ov-board-empty")).toBe(false);
     expect(withoutRoot(raw).match(/\brgba?\(/g)).toBeNull();
   });
 });
