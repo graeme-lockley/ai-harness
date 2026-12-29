@@ -1433,6 +1433,19 @@ click, route change and stream repaint. Only one column popover is open at a tim
 rows drill through to the card on click or Enter with Back returning to the overview, and
 they never open a stacked hover peek.
 
+Below the board strips, when any board has in-flow cards, a **Cards in progress** panel
+renders as a distinct card-surface section (hairline border, card radius, padding and a
+header row carrying the heading and the total in-flow card count, `1 card` / `N cards`);
+cards group owner → project → board with the owner as a muted uppercase eyebrow heading only
+when non-empty, the project as an ink `h4`, each populated board as a bordered block whose
+`--well` header band carries the board link and a right-aligned card count, followed by
+full-width hairline-divided rows on card tokens; each row orders the verb/state chip, the
+card's column display name from `displayName(card.column)` (`build` → `Build`, `menard-lang`
+→ `Menard Lang`) as a neutral metadata chip, the title link, the optional per-verb detail
+and the right-aligned age, and a card with no column omits the column chip; no card ids,
+model/log-tail/seam tiles, action buttons, WIP lists or sparklines are rendered in the
+panel and no new fetch is added.
+
 The attention rail keeps its **hover peek** built only from the snapshot's summary (the
 card's verb, step, attempts and compact `last_run`: status, elapsed, model and clipped log
 tail line); it never fetches a card, body, run summary or log path and opens no
@@ -1446,7 +1459,9 @@ unknown/ambiguous ref or `failed dependency <id>` sentence) over seam labels and
 `waiting_on` titles; `awaiting_human` shows the human step with age; `failed` shows attempts
 and last-run age; `delivering` shows an idea's open child count. A `running` card shows a
 step with live elapsed, model and one log tail line on the board, and the overview never
-mixes verbs or recomputes classification in the browser.
+mixes verbs or recomputes classification in the browser. Persistent **Cards in progress**
+rows share that hover peek and drill through to the card on click or Enter with Back
+returning to the overview; column popover rows never open a stacked hover peek.
 
 The command palette searches the whole estate — every project,
 board and card — and selecting a result drills through to its board or card. Data updates
