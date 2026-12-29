@@ -9,6 +9,7 @@ import {
   parseOverviewHash,
   pipelineGroupHTML,
   pipelineGroups,
+  quietLineHTML,
   resolveOverviewOrigin,
   wordmarkGlyphHTML,
   wordmarkModel,
@@ -419,5 +420,85 @@ describe("overview pipeline rows and summary", () => {
     expect(html).toContain("&lt;verb&gt;");
     expect(html).toContain("&lt;seam&gt;");
     expect(html).toContain("&lt;boom&gt;");
+  });
+});
+
+
+describe("overview quiet fold and thin empty rows", () => {
+  const boardFixture = (id: string, activity: string, cards: unknown[] = [], extra: Record<string, unknown> = {}) => ({
+    id,
+    name: id,
+    project: "acme/tools",
+    frozen: activity === "frozen",
+    empty: cards.length === 0,
+    activity,
+    last_activity_at: "",
+    oldest_in_flow: null,
+    columns: [{ id: "build", name: "build", wip: null, full: false, ready: cards.length, doing: 0, done: 0, published: 0 }],
+    cards,
+    seams: [],
+    ...extra,
+  });
+  const card = (id: string) => ({ id, title: id, column: "build", verb: "waiting_for_seat", since: "", age_seconds: 1 });
+  const groupWith = () => pipelineGroups(normalizeOverview({
+    projects: [{
+      id: "p",
+      name: "acme/tools",
+      boards: [
+        boardFixture("active", "working", [card("c1")]),
+        boardFixture("empty", "working", []),
+        boardFixture("quiet1", "silent", []),
+        boardFixture("quiet2", "silent", [card("c2")]),
+        boardFixture("parked", "silent", [card("c3")], { frozen: true }),
+      ],
+    }],
+  }))[0];
+
+  test("silent and frozen boards fold onto one quiet line while empty boards stay thin", () => {
+    const group = groupWith();
+    expect(group.boards.map((b: any) => b.kind)).toEqual(["full", "thin", "silent", "silent", "frozen"]);
+    const html = pipelineGroupHTML(group);
+    expect(html.match(/class="ov-board-row/g)).toHaveLength(2);
+    expect(html).toContain('data-board="active"');
+    expect(html).toContain('data-board="empty"');
+    expect(html).toContain("ov-board-thin");
+    expect(html).toContain("No cards in flow");
+    expect(html).toContain('data-kind="thin"');
+    expect(html.split('data-board="empty"')[1].split("</section>")[0]).not.toContain("ov-columns");
+    expect(html).not.toContain('data-board="quiet1" data-activity');
+    expect(html).not.toContain('data-board="quiet2" data-activity');
+    expect(html).not.toContain('data-board="parked" data-activity');
+    expect(html).toContain('class="ov-quiet-line"');
+    expect(html).toContain("silent (2)");
+    expect(html).toContain('class="ov-quiet-label">frozen:</span>');
+    expect(html).toContain('data-board="parked"');
+    expect(html).not.toContain("quiet1</a>");
+    expect(html).not.toContain("quiet2</a>");
+    expect(html.indexOf('class="ov-board-row')).toBeLessThan(html.indexOf('class="ov-quiet-line"'));
+    // Empty quiet line and thin-only groups.
+    expect(quietLineHTML([])).toBe("");
+    expect(quietLineHTML([boardFixture("empty", "working", [])])).toBe("");
+    const thinOnly = pipelineGroups(normalizeOverview({ projects: [{ id: "p", name: "p", boards: [boardFixture("empty", "working", [])] }] }))[0];
+    expect(pipelineGroupHTML(thinOnly)).not.toContain("ov-quiet-line");
+  });
+
+  test("quiet line expands silent boards inline and labels frozen boards", () => {
+    const collapsed = pipelineGroupHTML(groupWith());
+    const toggle = collapsed.match(/<button[^>]*class="ov-quiet-toggle"[^>]*>[^<]*<\/button>/)![0];
+    expect(toggle).toContain('aria-expanded="false"');
+    expect(toggle).toContain("silent (2)");
+    expect(collapsed).not.toContain('class="ov-quiet-silent"');
+    const expanded = pipelineGroupHTML(groupWith(), { quietOpen: true });
+    expect(expanded).toContain('aria-expanded="true"');
+    expect(expanded).toContain('class="ov-quiet-silent"');
+    expect(expanded).toContain('class="ov-quiet-board" href="#board" data-project="acme/tools" data-board="quiet1">quiet1</a>');
+    expect(expanded).toContain('data-board="quiet2">quiet2</a>');
+    expect(expanded).toContain("frozen:");
+    expect(expanded).toContain('data-board="parked">parked</a>');
+    expect(quietLineHTML([boardFixture("parked", "frozen", [], { frozen: true })], false, { name: "proj" })).toBe(
+      '<div class="ov-quiet-line" data-expanded="false"><span class="ov-quiet-frozen"><span class="ov-quiet-label">frozen:</span> <a class="ov-quiet-board" href="#board" data-project="proj" data-board="parked">parked</a></span></div>',
+    );
+    expect(quietLineHTML([boardFixture("rawsilent", "silent", [])], true, { name: "proj" })).toContain("rawsilent</a>");
+    expect(quietLineHTML([boardFixture("plain", "working", [])], false, { name: "proj" })).toBe("");
   });
 });

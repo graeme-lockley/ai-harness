@@ -300,7 +300,9 @@ export function overviewSummaryHTML(snapshot, now, opts = {}) {
 }
 
 // boardRowModel preserves the server's declared column order and attaches the
-// in-flow cards and occupancy so presentation never reorders columns.
+// in-flow cards and occupancy so presentation never reorders columns. Quiet
+// boards (frozen first, then silent) fold; other boards with no in-flow cards
+// stay as thin empty rows.
 export function boardRowModel(board) {
   const b = normalizeBoard(board);
   const columns = b.columns.map((col) => {
@@ -308,7 +310,11 @@ export function boardRowModel(board) {
     const occupancy = col.ready + col.doing + col.done + col.published;
     return { ...col, occupancy, cards };
   });
-  return { ...b, columns };
+  let kind = "full";
+  if (b.frozen || b.activity === "frozen") kind = "frozen";
+  else if (b.activity === "silent") kind = "silent";
+  else if (b.empty || b.cards.length === 0) kind = "thin";
+  return { ...b, columns, kind };
 }
 
 // pipelineGroups groups one board row model per served board under its project
@@ -380,6 +386,17 @@ function cardRowHTML(card, board, project) {
 
 function boardRowHTML(board, project) {
   const activity = board.activity || "";
+  const projectName = project.name || project.id;
+  const boardId = board.id || board.name;
+  if (board.kind === "thin") {
+    return `<section class="ov-board-row ov-board-thin" data-project="${esc(projectName)}" data-board="${esc(boardId)}" data-activity="${esc(activity)}" data-kind="thin">
+  <header class="ov-board-head">
+    <a class="ov-board-link" href="#board" data-project="${esc(projectName)}" data-board="${esc(boardId)}">${esc(board.name || board.id)}</a>
+    <span class="ov-activity ov-activity-${esc(activity.replace(/[^a-z0-9_-]/gi, ""))}">${esc(activity)}</span>
+    <span class="ov-board-empty">No cards in flow</span>
+  </header>
+</section>`;
+  }
   const columns = board.columns.map((col) => {
     const cards = col.cards.map((card) => cardRowHTML(card, board, project)).join("");
     const wip = col.wip == null ? "" : ` / ${esc(col.wip)}`;
@@ -399,9 +416,9 @@ function boardRowHTML(board, project) {
     .filter((s) => s.label)
     .map((s) => `<span class="ov-seam" data-kind="${esc(s.kind)}">${esc(s.label)}</span>`)
     .join("");
-  return `<section class="ov-board-row" data-project="${esc(project.name || project.id)}" data-board="${esc(board.id || board.name)}" data-activity="${esc(activity)}">
+  return `<section class="ov-board-row" data-project="${esc(projectName)}" data-board="${esc(boardId)}" data-activity="${esc(activity)}" data-kind="${esc(board.kind || "full")}">
   <header class="ov-board-head">
-    <a class="ov-board-link" href="#board" data-project="${esc(project.name || project.id)}" data-board="${esc(board.id || board.name)}">${esc(board.name || board.id)}</a>
+    <a class="ov-board-link" href="#board" data-project="${esc(projectName)}" data-board="${esc(boardId)}">${esc(board.name || board.id)}</a>
     <span class="ov-activity ov-activity-${esc(activity.replace(/[^a-z0-9_-]/gi, ""))}">${esc(activity)}</span>
     ${oldest}
   </header>
@@ -410,15 +427,48 @@ function boardRowHTML(board, project) {
 </section>`;
 }
 
-// pipelineGroupHTML renders one project's grouped board rows.
+function quietBoardLink(board, project) {
+  const projectName = project.name || project.id;
+  const boardId = board.id || board.name;
+  return `<a class="ov-quiet-board" href="#board" data-project="${esc(projectName)}" data-board="${esc(boardId)}">${esc(board.name || board.id)}</a>`;
+}
+
+// quietLineHTML renders the quiet line at the end of a project: frozen boards
+// are listed under `frozen:` and silent boards fold behind an inline
+// `silent (N)` control that expands their links without leaving the overview.
+export function quietLineHTML(quiet, expanded = false, project = {}) {
+  const boards = listOf(quiet);
+  const kindOf = (b) => b.kind || (b.frozen || b.activity === "frozen" ? "frozen" : b.activity === "silent" ? "silent" : "");
+  const silent = boards.filter((b) => kindOf(b) === "silent");
+  const frozen = boards.filter((b) => kindOf(b) === "frozen");
+  if (!silent.length && !frozen.length) return "";
+  const p = objectOf(project);
+  let silentHTML = "";
+  if (silent.length) {
+    const items = expanded
+      ? `<span class="ov-quiet-silent">${silent.map((b) => quietBoardLink(b, p)).join("")}</span>`
+      : "";
+    silentHTML = `<button type="button" class="ov-quiet-toggle" data-quiet-toggle="silent" aria-expanded="${expanded ? "true" : "false"}">silent (${silent.length})</button>${items}`;
+  }
+  const frozenHTML = frozen.length
+    ? `<span class="ov-quiet-frozen"><span class="ov-quiet-label">frozen:</span> ${frozen.map((b) => quietBoardLink(b, p)).join(", ")}</span>`
+    : "";
+  return `<div class="ov-quiet-line" data-expanded="${expanded ? "true" : "false"}">${silentHTML}${frozenHTML}</div>`;
+}
+
+// pipelineGroupHTML renders one project's active and thin rows followed by
+// its quiet line for folded silent and frozen boards.
 export function pipelineGroupHTML(group, opts = {}) {
   const g = objectOf(group);
   const p = objectOf(g.project || g);
   const boards = listOf(g.boards);
-  const rows = boards.map((b) => boardRowHTML(b, p)).join("");
+  const visible = boards.filter((b) => b.kind !== "silent" && b.kind !== "frozen");
+  const quiet = boards.filter((b) => b.kind === "silent" || b.kind === "frozen");
+  const rows = visible.map((b) => boardRowHTML(b, p)).join("");
+  const qline = quietLineHTML(quiet, Boolean(objectOf(opts).quietOpen), p);
   return `<section class="ov-project-group" data-project="${esc(p.id || p.name)}">
   <header class="ov-project-head"><h2 class="ov-group-name">${esc(p.name || p.id)}</h2></header>
-  ${rows}
+  ${rows}${qline}
 </section>`;
 }
 

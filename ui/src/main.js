@@ -3401,6 +3401,14 @@ $("wordmark").addEventListener("click", () => {
   else openOverview();
 });
 
+$("overview-view").addEventListener("click", (e) => {
+  const toggle = e.target.closest(".ov-quiet-toggle");
+  if (!toggle) return;
+  e.preventDefault();
+  state.overview.quietOpen = !state.overview.quietOpen;
+  renderOverview();
+});
+
 $("panel-resize").addEventListener("pointerdown", (e) => {
   const move = (ev) => {
     state.panel.width = clampWidth(window.innerWidth - ev.clientX, window.innerWidth);

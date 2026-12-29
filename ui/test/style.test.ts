@@ -106,6 +106,22 @@ describe("overview pipeline and summary", () => {
   });
 });
 
+describe("overview quiet fold and thin rows", () => {
+  test("quiet line and thin empty rows use tokens without literal colours", () => {
+    expect(decl(".ov-board-thin", "flex-direction")).toBe("row");
+    expect(decl(".ov-board-empty", "color")).toBe("var(--muted)");
+    expect(decl(".ov-quiet-line", "background")).toBe("var(--well)");
+    expect(decl(".ov-quiet-line", "border")).toBe("1px dashed var(--hairline)");
+    expect(decl(".ov-quiet-line", "color")).toBe("var(--muted)");
+    expect(decl(".ov-quiet-toggle", "background")).toBe("transparent");
+    expect(decl(".ov-quiet-toggle", "color")).toBe("var(--muted)");
+    expect(decl(".ov-quiet-board", "color")).toBe("var(--ink)");
+    expect(decl(".ov-quiet-board:hover", "color")).toBe("var(--pine)");
+    expect(decl(".ov-quiet-label", "color")).toBe("var(--muted)");
+    expect(withoutRoot(raw).match(/\brgba?\(/g)).toBeNull();
+  });
+});
+
 describe("overview shell", () => {
   test("overview view occupies the work area on canvas with token surfaces", () => {
     expect(decl(".overview-view", "background")).toBe("var(--canvas)");

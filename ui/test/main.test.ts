@@ -5029,6 +5029,26 @@ describe("Overview surface wiring", () => {
   test("the overview route opens the estate surface and Escape returns to the origin board", async () => {
     await chooseBoard(PROJECT, "build");
     try {
+      await pushOverviewSnapshot(2, overviewFixture({
+        seq: 2,
+        projects: [{
+          id: "proj",
+          name: PROJECT,
+          boards: [{
+            id: "build",
+            name: "build",
+            project: PROJECT,
+            frozen: false,
+            empty: true,
+            activity: "working",
+            last_activity_at: "",
+            oldest_in_flow: null,
+            columns: [],
+            cards: [],
+            seams: [],
+          }],
+        }],
+      }));
       await pushOverviewRoute({ project: PROJECT, board: "review" });
       expect($("overview-view").hidden).toBe(false);
       expect($("board").hidden).toBe(true);
@@ -5197,10 +5217,57 @@ describe("Overview surface wiring", () => {
     }
   });
 
+  test("silent boards fold into one expandable line without leaving the overview", async () => {
+    await chooseBoard(PROJECT, "build");
+    try {
+      await pushOverviewSnapshot(40, overviewFixture({
+        seq: 40,
+        projects: [{
+          id: "proj",
+          name: PROJECT,
+          boards: [
+            { id: "build", name: "build", project: PROJECT, frozen: false, empty: true, activity: "working", columns: [], cards: [], seams: [] },
+            { id: "quiet", name: "quiet", project: PROJECT, frozen: false, empty: true, activity: "silent", columns: [], cards: [], seams: [] },
+            { id: "parked", name: "parked", project: PROJECT, frozen: true, empty: true, activity: "frozen", columns: [], cards: [], seams: [] },
+          ],
+        }],
+      }));
+      await pushOverviewRoute({ project: PROJECT, board: "build" });
+      const view = $("overview-content");
+      expect(view.querySelectorAll(".ov-board-row")).toHaveLength(1);
+      expect(view.querySelector(".ov-board-thin")).not.toBeNull();
+      expect(view.querySelector(".ov-quiet-line")?.textContent).toContain("silent (1)");
+      expect(view.querySelector(".ov-quiet-label")?.textContent).toBe("frozen:");
+      expect(view.querySelector(".ov-quiet-silent")).toBeNull();
+      const requestsBefore = overviewRequests.length;
+      const socketsBefore = overviewSockets().length;
+      const storageBefore = localStorage.length;
+      const hashBefore = location.hash;
+      (view.querySelector(".ov-quiet-toggle") as HTMLButtonElement).click();
+      await settle();
+      expect($("overview-view").hidden).toBe(false);
+      expect(location.hash).toBe(hashBefore);
+      expect(overviewRequests).toHaveLength(requestsBefore);
+      expect(overviewSockets()).toHaveLength(socketsBefore);
+      expect(localStorage.length).toBe(storageBefore);
+      const expanded = $("overview-content");
+      expect(expanded.querySelector(".ov-quiet-toggle")?.getAttribute("aria-expanded")).toBe("true");
+      expect(expanded.querySelector('.ov-quiet-board[data-board="quiet"]')?.textContent).toBe("quiet");
+      (expanded.querySelector(".ov-quiet-toggle") as HTMLButtonElement).click();
+      await settle();
+      expect($("overview-content").querySelector(".ov-quiet-silent")).toBeNull();
+      await closeOverview();
+    } finally {
+      await pushOverviewSnapshot(1, overviewFixture());
+      history.replaceState(null, "", location.pathname + location.search);
+      await chooseBoard(PROJECT, "build");
+    }
+  });
+
   test("overview live elapsed ticks from data-started-at", async () => {
     await chooseBoard(PROJECT, "build");
     try {
-      const started = new Date(Date.now() - 61500).toISOString();
+      const started = new Date(Date.now() - 61200).toISOString();
       await pushOverviewSnapshot(30, overviewFixture({
         seq: 30,
         projects: [{
@@ -5244,7 +5311,7 @@ describe("Overview surface wiring", () => {
       expect($("overview-content").querySelector(".ov-model")?.textContent).toBe("fast");
       expect($("overview-content").querySelector(".ov-log-tail")?.textContent).toBe("one line");
       const before = elapsed.textContent;
-      await new Promise((r) => setTimeout(r, 1200));
+      await new Promise((r) => setTimeout(r, 2200));
       expect($("overview-content").querySelector(".ov-card-link .elapsed")).toBe(elapsed);
       expect(elapsed.textContent).not.toBe(before);
       await closeOverview();
