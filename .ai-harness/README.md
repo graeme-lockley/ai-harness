@@ -32,7 +32,7 @@ agents and the operator files API share that board's persistent session workspac
 `Manager.Ensure` callers, never by a board session agent, and legacy `runs/<project>/session/`
 files are untouched. An empty non-clone session directory is removed and re-cloned, while a
 non-empty non-clone path is refused with `ErrNotClone` without deleting its contents; the runner
-refuses a missing or non-directory session workspace before spawning Pi. `/new` affects only that
+refuses a missing, non-directory or non-clone session workspace before spawning Pi. `/new` affects only that
 board's conversation; `/reset [branch]` aborts only that board's turn and resets that board's
 session workspace clone to `origin/<branch>` while retaining its files. The board id is one path component (`.`, `..` or a path separator is refused). Its prompt
 is the first regular `.ai-harness/prompts/session/<board>.md`, else regular

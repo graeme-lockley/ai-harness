@@ -32,8 +32,8 @@ A session agent also inherits the operator's API address (`$HARNESS_ADDR`), its 
   (`workspaces/<owner>/<repo>/session/<board>/`, shared with the operator files API) and uses the
   same loopback client API as the operator. It may change that workspace and, when asked, commit or
   push. An empty non-clone session directory is removed and re-cloned, a non-empty non-clone path is
-  refused with `ErrNotClone` without deleting its contents, and the runner refuses a missing or
-  non-directory session workspace before spawning Pi. The legacy project clone
+  refused with `ErrNotClone` without deleting its contents, and the runner refuses a missing,
+  non-directory or non-clone session workspace before spawning Pi. The legacy project clone
   `workspaces/<project>/session/` is preserved untouched and never used by a board session agent.
 - A **board agent** executes one card in one column in a card workspace. It never sees the board
   store or another card, and never gets board-mutation credentials.

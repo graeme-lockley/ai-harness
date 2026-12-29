@@ -1789,7 +1789,8 @@ func TestBoardScopedSessionDocs(t *testing.T) {
 		"shared by that board's session agent and the operator files API",
 		"an empty non-clone directory is removed and re-cloned",
 		"refused with `ErrNotClone` without deleting its contents",
-		"the runner refuses a missing or non-directory session workspace before it starts Pi",
+		"the runner refuses a missing, non-directory or non-clone session workspace before it starts Pi",
+		"it checks the `.git` marker with `os.Lstat` and fails with `is not a clone`",
 		"Legacy `runs/<project>/session/` files are neither read nor deleted",
 		"The board id is one path component: `.`, `..` or a path separator is refused and never joined.",
 		"`$HARNESS_PROJECT` and `$HARNESS_BOARD`",
@@ -1828,7 +1829,7 @@ func TestBoardScopedSessionDocs(t *testing.T) {
 			"shared by that board's session agent and files API",
 			"is preserved untouched and served only by explicit legacy `Manager.Ensure` callers, never by a board session agent",
 			"empty non-clone directory is removed and re-cloned (`INFO session workspace repaired`); a non-empty non-clone path is refused with `ErrNotClone` without deleting its contents",
-			"the runner refuses a missing or non-directory session workspace before it starts",
+			"the runner refuses a missing, non-directory or non-clone session workspace before it starts",
 		},
 		"docs/architecture.md": {
 			"`(project, board)`",
@@ -1846,7 +1847,7 @@ func TestBoardScopedSessionDocs(t *testing.T) {
 			"shared by that board's session agent and the operator files API",
 			"is preserved untouched and served only by explicit legacy `Manager.Ensure` callers, never by a board session agent",
 			"empty non-clone session directory is removed and re-cloned (`INFO session workspace repaired`); a non-empty non-clone path is refused with `ErrNotClone` without deleting its contents",
-			"the runner refuses a missing or non-directory session workspace before spawning Pi",
+			"the runner refuses a missing, non-directory or non-clone session workspace before spawning Pi",
 		},
 		"docs/technical-design.md": {
 			"`(project, board)`",
@@ -1906,7 +1907,7 @@ func TestBoardScopedSessionDocs(t *testing.T) {
 			"is preserved untouched and served only by explicit legacy `Manager.Ensure` callers, never by a board session agent",
 			"empty non-clone directory is removed and re-cloned (`INFO session workspace repaired`)",
 			"non-empty non-clone path fails with `ErrNotClone` and keeps its contents",
-			"the runner refuses a missing or non-directory session workspace before spawning Pi",
+			"the runner refuses a missing, non-directory or non-clone session workspace before spawning Pi",
 		},
 		".ai-harness/README.md": {
 			"`workspaces/<project>/session/`",
@@ -1925,7 +1926,7 @@ func TestBoardScopedSessionDocs(t *testing.T) {
 			"Session agents and the operator files API share that board's persistent session workspace clone at `workspaces/<owner>/<repo>/session/<board>/`",
 			"is preserved untouched and served only by explicit legacy `Manager.Ensure` callers, never by a board session agent",
 			"empty non-clone session directory is removed and re-cloned, while a non-empty non-clone path is refused with `ErrNotClone` without deleting its contents",
-			"the runner refuses a missing or non-directory session workspace before spawning Pi",
+			"the runner refuses a missing, non-directory or non-clone session workspace before spawning Pi",
 		},
 		".ai-harness/prompts/session.md": {
 			"board named by `$HARNESS_BOARD` in the project named by `$HARNESS_PROJECT`",
@@ -1963,7 +1964,7 @@ func TestBoardScopedSessionDocs(t *testing.T) {
 			"`unknown_board`",
 			"that board's persistent session workspace clone, `workspaces/<owner>/<repo>/session/<board>/` (shared with the operator files API)",
 			"empty non-clone session directory is removed and re-cloned, while a non-empty non-clone path is refused with `ErrNotClone` without deleting its contents",
-			"the runner refuses a missing or non-directory session workspace before spawning Pi",
+			"the runner refuses a missing, non-directory or non-clone session workspace before spawning Pi",
 			"legacy project clone `workspaces/<project>/session/` is preserved untouched and served only by explicit legacy `Manager.Ensure` callers, never by a board session agent",
 		},
 		"docs/api/README.md": {
@@ -1975,7 +1976,7 @@ func TestBoardScopedSessionDocs(t *testing.T) {
 		},
 		"docs/runner/README.md": {
 			"`cwd` is that board's session workspace clone (`workspaces/<owner>/<repo>/session/<board>/`, shared with the files API)",
-			"the runner refuses a missing or non-directory workspace before spawning Pi",
+			"the runner refuses a missing, non-directory or non-clone workspace before spawning Pi",
 		},
 		"docs/runner/protocol.yaml": {
 			"The board's session workspace clone (workspaces/<owner>/<repo>/session/<board>/, created or healed through EnsureBoard and shared with the operator files API)",
@@ -1984,7 +1985,7 @@ func TestBoardScopedSessionDocs(t *testing.T) {
 			"that board's session workspace clone (`workspaces/<owner>/<repo>/session/<board>/`) for a session agent",
 			"that board's session workspace clone (`workspaces/<owner>/<repo>/session/<board>/`, shared with the operator files API)",
 			"empty non-clone session directory is removed and re-cloned, a non-empty non-clone path is refused with `ErrNotClone` without deleting its contents",
-			"the runner refuses a missing or non-directory session workspace before spawning Pi",
+			"the runner refuses a missing, non-directory or non-clone session workspace before spawning Pi",
 			"legacy project clone `workspaces/<project>/session/` is preserved untouched and never used by a board session agent",
 		},
 	}
@@ -2138,6 +2139,8 @@ func TestTechnicalDesignDescribesBoardKeyedSessionWorkspaces(t *testing.T) {
 		"legacy project clone at `$SYSTEM_HOME/workspaces/<owner>/<repo>/session` is preserved untouched",
 		"refusing a missing path",
 		"is not a directory",
+		"checks the `.git` clone marker with `os.Lstat`",
+		"is not a clone",
 		"`Resolve(project, board, rel)`",
 		"`Path(project, board, rel)`",
 		"`Status(ctx, project, board)`",
@@ -2156,7 +2159,8 @@ func TestTechnicalDesignDescribesBoardKeyedSessionWorkspaces(t *testing.T) {
 		"`srv.SetSessionFiles(sessionFiles)`",
 		"`session workspace repaired`",
 		"legacy `workspaces/<owner>/<repo>/session/` clone is preserved untouched",
-		"refuses a missing or non-directory `spec.Dir`",
+		"refuses a missing, non-directory or non-clone `spec.Dir` (`is not a clone`)",
+		"`.git` `os.Lstat` marker",
 		"preserved per-project legacy workspace",
 	)
 }

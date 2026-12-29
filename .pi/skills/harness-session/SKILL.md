@@ -11,7 +11,7 @@ The session agent is the operator's hands in that board's persistent session wor
 `workspaces/<owner>/<repo>/session/<board>/` (shared with the operator files API), with the board
 id as one path component (`.`, `..` and path separators are refused). An empty non-clone session
 directory is removed and re-cloned, while a non-empty non-clone path is refused with
-`ErrNotClone` without deleting its contents; the runner refuses a missing or non-directory
+`ErrNotClone` without deleting its contents; the runner refuses a missing, non-directory or non-clone
 session workspace before spawning Pi. The legacy project clone `workspaces/<project>/session/`
 is preserved untouched and served only by explicit legacy `Manager.Ensure` callers, never by a
 board session agent. Each served board of a project has its own session

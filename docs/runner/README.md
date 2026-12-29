@@ -25,7 +25,7 @@ A **board session** ([ADR-0009](../adr/0009-project-sessions.md)) uses the same 
 conversation under `session_dir` (`runs/<owner>/<repo>/boards/<board>/session/pi`, legacy
 `runs/<owner>/<repo>/session/` untouched) and resumes it when the server asks. `cwd` is that
 board's session workspace clone (`workspaces/<owner>/<repo>/session/<board>/`, shared with the
-files API); the runner refuses a missing or non-directory workspace before spawning Pi, and the
+files API); the runner refuses a missing, non-directory or non-clone workspace before spawning Pi, and the
 child environment carries `HARNESS_PROJECT` and `HARNESS_BOARD` (any inherited `HARNESS_BOARD`
 is stripped and the spec board appended). In session mode the runner never sends `result` on its
 own; an unexpected Pi exit is reported as `exited`.

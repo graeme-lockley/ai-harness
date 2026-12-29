@@ -56,8 +56,8 @@ tree.
   preserved untouched and served only by explicit legacy `Manager.Ensure` callers, never by a
   board session agent; an empty non-clone directory is removed and re-cloned (`INFO session
   workspace repaired`), while a non-empty non-clone path is refused with `ErrNotClone` without
-  deleting its contents, and the runner refuses a missing or non-directory session workspace
-  before it starts Pi. Legacy `runs/<project>/session/` files are neither read nor deleted, so a
+  deleting its contents, and the runner refuses a missing, non-directory or non-clone session workspace
+  before it starts Pi: it checks the `.git` marker with `os.Lstat` and fails with `is not a clone`. Legacy `runs/<project>/session/` files are neither read nor deleted, so a
   rename leaves the old board's transcript, Pi directory, logs, events and workspace files on
   disk. The board id is one path component: `.`, `..` or a path separator is refused and never
   joined. Uncommitted work survives visits, idle Pi exit, and server restart. Directory naming

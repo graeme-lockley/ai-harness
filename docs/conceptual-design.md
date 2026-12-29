@@ -159,7 +159,7 @@ conversation under `runs/<project>/boards/<board>/session/`. The legacy project 
 `workspaces/<project>/session/` is preserved untouched and served only by explicit legacy
 `Manager.Ensure` callers, never by a board session agent. An empty non-clone directory is
 removed and re-cloned; a non-empty non-clone path is refused with `ErrNotClone` without deleting
-its contents, and the runner refuses a missing or non-directory session workspace before it
+its contents, and the runner refuses a missing, non-directory or non-clone session workspace before it
 starts. Outside a session a board must be named explicitly.
 
 ## Language
@@ -596,7 +596,7 @@ These are the load-bearing rules. Everything else is negotiable.
     `EnsureBoard`, never shared between boards), and paths stay confined inside that clone. An
     empty non-clone directory is removed and re-cloned (`INFO session workspace repaired`); a
     non-empty non-clone path is refused with `ErrNotClone` without deleting its contents. The
-    runner refuses a missing or non-directory session workspace before it spawns Pi. Binding:
+    runner refuses a missing, non-directory or non-clone session workspace before it spawns Pi. Binding:
     [ADR-0009](adr/0009-project-sessions.md).
 
 ## Domain model
@@ -1171,7 +1171,7 @@ is keyed by `(project, board)`, not a card, not an allocation, and not a column.
   `Manager.Ensure` callers, never by a board session agent. A non-clone path is never reused: an
   empty directory is removed and re-cloned (`INFO session workspace repaired`), while a
   non-empty non-clone path fails with `ErrNotClone` and keeps its contents. The runner refuses a
-  missing or non-directory session workspace before it starts Pi. The clone is never pooled with
+  missing, non-directory or non-clone session workspace before it starts Pi. The clone is never pooled with
   card workspaces ([ADR-0003](adr/0003-reusable-project-workspaces.md) does not apply) and never
   freshened by a card start. The board id is one path component: `.`, `..` or a path separator
   is refused and never joined. Uncommitted work persists until `/reset`, and Pi or the operator

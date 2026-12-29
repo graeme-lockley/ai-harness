@@ -39,7 +39,7 @@ preserved untouched and served only by explicit legacy `Manager.Ensure` callers,
 board session agent. The clone is never reused unless it is a directory containing `.git`: an
 empty non-clone directory is removed and re-cloned (`INFO session workspace repaired`), while a
 non-empty non-clone path fails with `ErrNotClone` and keeps its contents; the runner refuses a
-missing or non-directory session workspace before spawning Pi. The board id is one path
+missing, non-directory or non-clone session workspace before spawning Pi. The board id is one path
 component (`.`, `..` or a path separator is refused). It has its own session seat beside the
 board's N agent slots, and `/new` discards only that board's conversation while `/reset [branch]`
 aborts only that board's turn and resets that board's session workspace clone (retaining its
