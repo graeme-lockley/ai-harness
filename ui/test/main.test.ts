@@ -104,6 +104,7 @@ const reportRequests: string[] = [];
 let reportFailure: string | null = null;
 let reportPayload: ((url: URL) => unknown) | null = null;
 const overviewRequests: string[] = [];
+let overviewBootFailure = true;
 const overviewFixture = (overrides: Record<string, unknown> = {}) => ({
   seq: 1,
   thresholds: { moved_seconds: 600, stalled_seconds: 900, silent_seconds: 3600 },
@@ -445,6 +446,10 @@ beforeAll(async () => {
     }
     if (path === "/api/overview") {
       overviewRequests.push(path);
+      if (overviewBootFailure) {
+        overviewBootFailure = false;
+        return Response.json({ error: { code: "overview_failed", message: "overview offline" } }, { status: 500 });
+      }
       return Response.json(overviewFixture());
     }
     if (path.startsWith("/api/report?")) {
@@ -4930,6 +4935,37 @@ describe("Report view wiring", () => {
   });
 });
 
+describe("Overview boot failure wiring", () => {
+  const overviewSockets = () => live.filter((s) => s.path === "/ws/overview");
+
+  test("a failed overview snapshot renders its error and the wordmark retries the single fetch", async () => {
+    expect(overviewRequests).toHaveLength(1);
+    expect(overviewSockets()).toHaveLength(0);
+    expect($("overview-content").querySelector(".ov-state.ov-error")?.textContent).toContain("overview_failed: overview offline");
+    const button = $("wordmark") as HTMLButtonElement;
+    expect(button.getAttribute("aria-label")).toBe("Open overview");
+    button.click();
+    await settle();
+    expect(overviewRequests).toHaveLength(2);
+    expect($("overview-view").hidden).toBe(false);
+    expect($("overview-content").querySelector(".ov-state.ov-error")).toBeNull();
+    expect($("overview-content").querySelector('.ov-estate[data-seq="1"]')).not.toBeNull();
+    expect(overviewSockets()).toHaveLength(1);
+    expect(new URL(overviewSockets()[0].url).searchParams.get("since")).toBe("1");
+    expect(button.getAttribute("aria-label")).toBe("Back to board");
+    button.click();
+    await settle();
+    button.click();
+    await settle();
+    expect(overviewRequests).toHaveLength(2);
+    expect(overviewSockets()).toHaveLength(1);
+    expect($("overview-view").hidden).toBe(false);
+    button.click();
+    await settle();
+    expect($("overview-view").hidden).toBe(true);
+  });
+});
+
 describe("Overview wordmark wiring", () => {
   const overviewSockets = () => live.filter((s) => s.path === "/ws/overview");
   const pushSnapshot = async (seq: number, data: unknown) => {
@@ -5148,12 +5184,12 @@ describe("Overview surface wiring", () => {
   test("overview uses one snapshot fetch and one aggregate push stream", async () => {
     await chooseBoard(PROJECT, "build");
     try {
-      expect(overviewRequests).toHaveLength(1);
+      expect(overviewRequests).toHaveLength(2);
       expect(overviewSockets()).toHaveLength(1);
       expect(new URL(overviewSockets()[0].url).searchParams.get("since")).toBe("1");
       await chooseBoard(PROJECT, "review");
       await chooseBoard(PROJECT, "build");
-      expect(overviewRequests).toHaveLength(1);
+      expect(overviewRequests).toHaveLength(2);
       expect(overviewSockets()).toHaveLength(1);
       overviewSockets()[0].push({
         type: "overview",
