@@ -388,3 +388,59 @@ func contains(list []string, want string) bool {
 	}
 	return false
 }
+
+func TestResolveRefs(t *testing.T) {
+	all := []Card{
+		{ID: "aaaa1111", Title: "Closed one", Column: "closed"},
+		{ID: "bbbb2222", Title: "Open one", Column: "review", SubColumn: "doing"},
+		{ID: "aa111111", Title: "Ambiguous A", Column: "build"},
+		{ID: "aa222222", Title: "Ambiguous B", Column: "build"},
+		{ID: "cccc3333", Title: "Self", Column: "plan", SubColumn: "ready"},
+	}
+	links, problems := ResolveRefs(all, "cccc3333", []string{"bbbb2222", "bbbb", "aaaa", "aa", "zzzz", "cccc", "bbbb2222"})
+	if len(problems) != 3 {
+		t.Fatalf("problems = %v, want unknown, ambiguous and self", problems)
+	}
+	wantOrdered := []string{
+		`ambiguous dependency "aa"`,
+		`unknown dependency "zzzz"`,
+		`dependency "cccc" is the card itself`,
+	}
+	if len(problems) != len(wantOrdered) {
+		t.Fatalf("problems = %v", problems)
+	}
+	for i := range wantOrdered {
+		if problems[i] != wantOrdered[i] {
+			t.Errorf("problem %d = %q, want %q", i, problems[i], wantOrdered[i])
+		}
+	}
+	if len(links) != 7 {
+		t.Fatalf("links = %d, want 7", len(links))
+	}
+	if links[0].Ref != "bbbb2222" || links[0].ID != "bbbb2222" || links[0].Title != "Open one" ||
+		links[0].Column != "review" || links[0].Sub != "doing" || links[0].Closed {
+		t.Errorf("exact link = %+v", links[0])
+	}
+	if links[1].Ref != "bbbb" || links[1].ID != "bbbb2222" {
+		t.Errorf("prefix link = %+v", links[1])
+	}
+	if links[2].ID != "aaaa1111" || !links[2].Closed {
+		t.Errorf("closed link = %+v", links[2])
+	}
+	if links[3].ID != "" || links[3].Ref != "aa" {
+		t.Errorf("ambiguous link = %+v", links[3])
+	}
+	if links[4].ID != "" || links[4].Ref != "zzzz" {
+		t.Errorf("unknown link = %+v", links[4])
+	}
+	if links[5].ID != "cccc3333" || links[5].Ref != "cccc" {
+		t.Errorf("self link = %+v", links[5])
+	}
+	if links[6].Ref != "bbbb2222" || links[6].ID != "bbbb2222" {
+		t.Errorf("duplicate link = %+v", links[6])
+	}
+	empty, none := ResolveRefs(all, "cccc3333", nil)
+	if len(empty) != 0 || len(none) != 0 {
+		t.Errorf("nil refs = %v %v", empty, none)
+	}
+}

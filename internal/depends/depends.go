@@ -62,6 +62,34 @@ func ListRefs(fields map[string]any, name string) []string {
 	return out
 }
 
+// ResolveRefs resolves one list-field's refs in declared order, reusing the same prefix
+// matching rules as depends_on. It returns one Link per declared entry, plus the unknown,
+// ambiguous and self problems in the same wording Unresolved uses. Duplicates stay in order.
+func ResolveRefs(all []Card, self string, refs []string) ([]Link, []string) {
+	var links []Link
+	var problems []string
+	for _, ref := range refs {
+		matches := match(all, ref)
+		switch len(matches) {
+		case 0:
+			links = append(links, Link{Ref: ref})
+			problems = append(problems, `unknown dependency "`+ref+`"`)
+		case 1:
+			m := matches[0]
+			links = append(links, Link{
+				Ref: ref, ID: m.ID, Title: m.Title, Column: m.Column, Sub: m.SubColumn, Closed: m.Column == "closed",
+			})
+			if m.ID == self {
+				problems = append(problems, `dependency "`+ref+`" is the card itself`)
+			}
+		default:
+			links = append(links, Link{Ref: ref})
+			problems = append(problems, `ambiguous dependency "`+ref+`"`)
+		}
+	}
+	return links, problems
+}
+
 // Unresolved reports, in declared order, each ref that names no card, more than one, or the
 // card self. An entry that resolves to exactly one other card yields nothing, whatever
 // column it sits in.
