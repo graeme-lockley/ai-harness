@@ -1650,3 +1650,172 @@ func TestPass_FrozenLookupErrorFailsPass(t *testing.T) {
 		t.Errorf("coordinator pass failed = %v", recs)
 	}
 }
+
+const withLand = twoHuman + `  - id: land
+    wip: unlimited
+    publish: { type: land }
+`
+
+// fakeLandWait answers LandConfigWait from waits or errs and records every call.
+type fakeLandWait struct {
+	mu    sync.Mutex
+	waits map[string]bool
+	errs  map[string]error
+	calls []string
+}
+
+func (w *fakeLandWait) LandConfigWait(_ context.Context, cardID string) (bool, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.calls = append(w.calls, cardID)
+	if err := w.errs[cardID]; err != nil {
+		return false, err
+	}
+	return w.waits[cardID], nil
+}
+
+func (w *fakeLandWait) callCount() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return len(w.calls)
+}
+
+func landFC(id string, rank int) cards.FlowCard {
+	c := fc(id, "normal", "land", "done", rank, 0)
+	c.Bound = true
+	return c
+}
+
+func TestCoordinatorParksLandConfigWaitAndMovesOthers(t *testing.T) {
+	ctx := context.Background()
+	f := boardFixture(t, withLand, "p1")
+	w := &fakeLandWait{waits: map[string]bool{"a": true}}
+	f.loop.SetLandWait(w)
+	f.cards.flow["p1"] = []cards.FlowCard{landFC("a", 0), landFC("b", 1)}
+
+	f.loop.pass(ctx)
+	if want := []string{"dispatch b"}; !reflect.DeepEqual(f.cards.calls, want) {
+		t.Errorf("calls = %v, want %v", f.cards.calls, want)
+	}
+	if !reflect.DeepEqual(w.calls, []string{"a", "b"}) {
+		t.Errorf("LandConfigWait calls = %v, want a then b", w.calls)
+	}
+	if len(f.exec.jobs) != 1 || f.exec.jobs[0].Card != "b" {
+		t.Errorf("jobs = %v, want dispatch of b", f.exec.jobs)
+	}
+	if !f.loop.parked["a"] || f.loop.parked["b"] {
+		t.Errorf("parked = %v, want only a", f.loop.parked)
+	}
+	if recs := f.records(t, "card waiting"); len(recs) != 0 {
+		t.Errorf("coordinator logged waiting for a parked land: %v", recs)
+	}
+
+	f.loop.Wake("p1")
+	f.loop.pass(ctx)
+	if want := []string{"dispatch b"}; !reflect.DeepEqual(f.cards.calls, want) {
+		t.Errorf("second pass calls = %v, want %v", f.cards.calls, want)
+	}
+	if got := w.callCount(); got != 2 {
+		t.Errorf("second pass LandConfigWait calls = %d, want unchanged 2", got)
+	}
+	if !f.loop.parked["a"] {
+		t.Errorf("parked after second pass = %v, want a", f.loop.parked)
+	}
+}
+
+func TestCoordinatorPrunesParkedLandWhenCardLeavesDone(t *testing.T) {
+	ctx := context.Background()
+	b := parse(t, withLand)
+	if !landWaitCandidate(b, landFC("ok", 0)) {
+		t.Error("done land card is not a land wait candidate")
+	}
+	for name, c := range map[string]cards.FlowCard{
+		"not done":       fc("x", "normal", "land", "doing", 0, 0),
+		"unknown column": fc("x", "normal", "gone", "done", 0, 0),
+		"no publish":     fc("x", "normal", "intake", "done", 0, 0),
+	} {
+		if landWaitCandidate(b, c) {
+			t.Errorf("%s card counted as a land wait candidate", name)
+		}
+	}
+
+	f := boardFixture(t, withLand, "p1")
+	w := &fakeLandWait{waits: map[string]bool{"a": true}}
+	f.loop.SetLandWait(w)
+	f.cards.flow["p1"] = []cards.FlowCard{landFC("a", 0)}
+	f.loop.pass(ctx)
+	if !f.loop.parked["a"] || len(f.cards.calls) != 0 || w.callCount() != 1 {
+		t.Fatalf("first pass parked %v calls %v wait calls %d", f.loop.parked, f.cards.calls, w.callCount())
+	}
+
+	// Moving out of done on the land column prunes the park and lets the card move again.
+	w.waits["a"] = false
+	f.cards.flow["p1"] = []cards.FlowCard{fc("a", "normal", "intake", "ready", 0, 0)}
+	f.loop.Wake("p1")
+	f.loop.pass(ctx)
+	if f.loop.parked["a"] {
+		t.Errorf("parked after leaving done = %v, want pruned", f.loop.parked)
+	}
+	if want := []string{"start a"}; !reflect.DeepEqual(f.cards.calls, want) {
+		t.Errorf("calls after leaving done = %v, want %v", f.cards.calls, want)
+	}
+	if got := w.callCount(); got != 1 {
+		t.Errorf("LandConfigWait calls after leaving done = %d, want 1", got)
+	}
+
+	// Back in done on the land column, the candidate is checked again and dispatched.
+	f.cards.flow["p1"] = []cards.FlowCard{landFC("a", 0)}
+	f.loop.Wake("p1")
+	f.loop.pass(ctx)
+	if got := w.callCount(); got != 2 {
+		t.Errorf("LandConfigWait calls after returning to done = %d, want 2", got)
+	}
+	if want := []string{"start a", "dispatch a"}; !reflect.DeepEqual(f.cards.calls, want) {
+		t.Errorf("calls after returning to done = %v, want %v", f.cards.calls, want)
+	}
+	if len(f.exec.jobs) != 1 || f.exec.jobs[0].Card != "a" {
+		t.Errorf("jobs after returning to done = %v, want dispatch of a", f.exec.jobs)
+	}
+
+	// A fresh Loop after restart has an empty parked map, so it checks and dispatches at once.
+	rf := boardFixture(t, withLand, "p1")
+	rw := &fakeLandWait{}
+	rf.loop.SetLandWait(rw)
+	rf.cards.flow["p1"] = []cards.FlowCard{landFC("a", 0)}
+	rf.loop.pass(ctx)
+	if !reflect.DeepEqual(rw.calls, []string{"a"}) {
+		t.Errorf("restart LandConfigWait calls = %v, want a", rw.calls)
+	}
+	if want := []string{"dispatch a"}; !reflect.DeepEqual(rf.cards.calls, want) {
+		t.Errorf("restart calls = %v, want %v", rf.cards.calls, want)
+	}
+	if len(rf.exec.jobs) != 1 || rf.exec.jobs[0].Card != "a" {
+		t.Errorf("restart jobs = %v, want dispatch of a", rf.exec.jobs)
+	}
+}
+
+func TestCoordinatorLandWaitErrorFailsPass(t *testing.T) {
+	ctx := context.Background()
+	f := boardFixture(t, withLand, "p1")
+	w := &fakeLandWait{errs: map[string]error{"a": errors.New("config check failed")}}
+	f.loop.SetLandWait(w)
+	f.cards.flow["p1"] = []cards.FlowCard{landFC("a", 0)}
+
+	f.loop.pass(ctx)
+	if len(f.cards.calls) != 0 {
+		t.Errorf("calls = %v, want none", f.cards.calls)
+	}
+	if len(f.exec.jobs) != 0 {
+		t.Errorf("jobs = %v, want none", f.exec.jobs)
+	}
+	if len(f.loop.parked) != 0 {
+		t.Errorf("parked = %v, want none", f.loop.parked)
+	}
+	if !reflect.DeepEqual(w.calls, []string{"a"}) {
+		t.Errorf("LandConfigWait calls = %v, want a", w.calls)
+	}
+	recs := f.records(t, "coordinator pass failed")
+	if len(recs) != 1 || recs[0]["level"] != "WARN" || recs[0]["project"] != "acme/p1" || recs[0]["err"] != "config check failed" {
+		t.Errorf("coordinator pass failed = %v", recs)
+	}
+}

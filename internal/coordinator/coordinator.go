@@ -58,6 +58,12 @@ type Mirror interface {
 	Pull(ctx context.Context, projectID string) ([]board.Loaded, error)
 }
 
+// LandWait reports whether a card's land must wait because the running server cannot load its
+// branch harness config.
+type LandWait interface {
+	LandConfigWait(ctx context.Context, cardID string) (bool, error)
+}
+
 // Verbs a move can make.
 const (
 	Strand   = "strand"
@@ -87,20 +93,22 @@ const (
 // Loop is the coordinator loop. It remembers which cards were waiting at a dependency gate on
 // each board's previous read so entering the waiting state is logged once.
 type Loop struct {
-	cards  Cards
-	boards Boards
-	exec   Executor
-	mirror Mirror
-	log    *slog.Logger
-	now    func() time.Time
-	after  func(time.Duration) <-chan time.Time
-	wake   chan struct{}
+	cards    Cards
+	boards   Boards
+	exec     Executor
+	mirror   Mirror
+	landWait LandWait
+	log      *slog.Logger
+	now      func() time.Time
+	after    func(time.Duration) <-chan time.Time
+	wake     chan struct{}
 
 	mu      sync.Mutex
 	woken   map[string]bool
 	all     bool
 	pace    map[string]*pace
 	waiting map[string]map[string]bool
+	parked  map[string]bool
 }
 
 // pace is one project's backoff: idle visits and the model-gateway retry deadline.
@@ -120,12 +128,16 @@ func New(c Cards, b Boards, x Executor, log *slog.Logger) *Loop {
 	return &Loop{
 		cards: c, boards: b, exec: x, log: log, now: time.Now, after: time.After,
 		wake: make(chan struct{}, 1), woken: map[string]bool{}, pace: map[string]*pace{},
-		waiting: map[string]map[string]bool{},
+		waiting: map[string]map[string]bool{}, parked: map[string]bool{},
 	}
 }
 
 // SetMirror gives the loop the mirror it pulls before the first move of a project's pass.
 func (l *Loop) SetMirror(m Mirror) { l.mirror = m }
+
+// SetLandWait gives the loop the pre-dispatch check that parks a land whose branch config the
+// running server cannot load; nil disables the check.
+func (l *Loop) SetLandWait(w LandWait) { l.landWait = w }
 
 // Wake asks for the project to be visited now; a pass is run as soon as the loop is free.
 func (l *Loop) Wake(projectID string) {
@@ -249,6 +261,16 @@ func (l *Loop) project(ctx context.Context, pb project.ProjectBoards) (int, erro
 			if !ok {
 				break
 			}
+			if m.Verb == Dispatch && l.landWait != nil {
+				wait, err := l.landWait.LandConfigWait(ctx, m.Card)
+				if err != nil {
+					return moved, err
+				}
+				if wait {
+					l.parked[m.Card] = true
+					continue
+				}
+			}
 			if err := l.apply(ctx, pb.Project.ID, pb.Project.Name, m); err != nil && !errors.Is(err, cards.ErrLadderExhausted) {
 				if errors.Is(err, cards.ErrColumnFull) || errors.Is(err, cards.ErrWrongPosition) || errors.Is(err, cards.ErrNoWorkspace) ||
 					errors.Is(err, cards.ErrNoSlot) || errors.Is(err, cards.ErrWaiting) || errors.Is(err, cards.ErrFrozen) {
@@ -282,6 +304,17 @@ func (l *Loop) nextBoardMove(ctx context.Context, projectID string, b board.Load
 	if err != nil {
 		return Move{}, false, err
 	}
+	current := make(map[string]bool, len(flow))
+	for _, c := range flow {
+		if landWaitCandidate(b.Board, c) {
+			current[c.ID] = true
+		}
+	}
+	for id := range l.parked {
+		if !current[id] {
+			delete(l.parked, id)
+		}
+	}
 	key := projectID + "/" + b.Ref.ID
 	prev := l.waiting[key]
 	now := map[string]bool{}
@@ -311,7 +344,16 @@ func (l *Loop) nextBoardMove(ctx context.Context, projectID string, b board.Load
 	if err != nil {
 		return Move{}, false, err
 	}
-	m, ok := nextMove(b.Board, flow, free, slots, l.modelOpen(projectID, l.now()), frozen)
+	available := flow
+	if len(l.parked) > 0 {
+		available = make([]cards.FlowCard, 0, len(flow))
+		for _, c := range flow {
+			if !l.parked[c.ID] {
+				available = append(available, c)
+			}
+		}
+	}
+	m, ok := nextMove(b.Board, available, free, slots, l.modelOpen(projectID, l.now()), frozen)
 	return m, ok, nil
 }
 
@@ -396,6 +438,19 @@ func (l *Loop) apply(ctx context.Context, projectID, projectName string, m Move)
 	default:
 		return l.cards.Start(ctx, m.Card)
 	}
+}
+
+// landWaitCandidate reports whether c is a done card in a column whose publish step is land.
+func landWaitCandidate(b board.Board, c cards.FlowCard) bool {
+	if c.Position.SubColumn != cards.Done {
+		return false
+	}
+	col, _, ok := b.Column(c.Position.Column)
+	if !ok {
+		return false
+	}
+	st, ok := col.PublishStep()
+	return ok && st.Kind == board.Land
 }
 
 // waitingAtGate reports whether c is in doing at a column step that waits on open children
