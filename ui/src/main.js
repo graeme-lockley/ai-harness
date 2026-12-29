@@ -1665,6 +1665,8 @@ function openOverview({ push = true, origin = null } = {}) {
   }
   applyViewMode();
   renderOverview();
+  // A failed boot snapshot leaves nothing to render; retry the single fetch when the surface opens.
+  if (!state.overview.snapshot && !state.overview.loading) void loadOverview();
 }
 
 function leaveOverview() {

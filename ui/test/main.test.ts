@@ -104,8 +104,6 @@ const reportRequests: string[] = [];
 let reportFailure: string | null = null;
 let reportPayload: ((url: URL) => unknown) | null = null;
 const overviewRequests: string[] = [];
-let overviewFailure: string | null = null;
-let overviewPayload: (() => unknown) | null = null;
 const overviewFixture = (overrides: Record<string, unknown> = {}) => ({
   seq: 1,
   thresholds: { moved_seconds: 600, stalled_seconds: 900, silent_seconds: 3600 },
@@ -447,10 +445,7 @@ beforeAll(async () => {
     }
     if (path === "/api/overview") {
       overviewRequests.push(path);
-      if (overviewFailure) {
-        return Response.json({ error: { code: "overview_failed", message: overviewFailure } }, { status: 500 });
-      }
-      return Response.json(overviewPayload ? overviewPayload() : overviewFixture());
+      return Response.json(overviewFixture());
     }
     if (path.startsWith("/api/report?")) {
       reportRequests.push(path);
