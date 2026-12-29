@@ -72,10 +72,11 @@ func TestBoardReferenceDocumentsSchema(t *testing.T) {
 	text := strings.Join(strings.Fields(raw), " ")
 	for _, field := range []string{
 		"integration", "boards", "priority", "id", "version", "entry", "columns",
-		"description", "wip", "action", "gates", "publish", "next", "rework",
+		"description", "wip", "action", "wait", "published", "gates", "publish", "next", "rework",
 		"type", "prompt", "run", "budget", "timeout", "attempts", "escalation",
 		"model", "require", "fields", "sections", "checklists", "header",
 		"closed", "resolved", "children_closed", "column", "limit", "when",
+		"waiting_to_start",
 	} {
 		if !strings.Contains(raw, "`"+field+"`") {
 			t.Errorf("%s: does not document field %q", rel, field)
@@ -99,6 +100,16 @@ func TestBoardReferenceDocumentsSchema(t *testing.T) {
 		"unknown key",
 		"report every validation problem together",
 		"`closed` is the drain",
+		"Optional pre-start wait `{published: [<field>]}`",
+		"This is a **pre-start wait** owned by the column, not a `card` gate",
+		"a dependency in `closed` is published",
+		"published only in its `published` sub-column",
+		"a dependency in `draft`, `stranded`, a column not on the board, a waiting column before `published`, or an unresolved, ambiguous or self reference is not published",
+		"A cycle is not refused here",
+		"The existing `deps` `card` gate keeps requiring `closed`; the two dependency waits compose",
+		"required `waiting_to_start` (true only for a held ready card)",
+		"Waiting — dependencies unpublished",
+		"Column wait: a `wait.published` list with no names, a blank name, a repeated name, or an unknown key under `wait`.",
 		"`when` is kept verbatim as a string and predicates are not interpreted yet",
 		"the first row without `when` is the catch-all successor",
 		"even if the target is at or over its WIP",

@@ -37,7 +37,7 @@ header, no Primer, no Monday rainbow.
 **Data-driven.** The view is a function of the board snapshot and the card.
 Column chrome comes from `action.type`, `wip`, gate count, `full` — never from
 a hardcoded "plan is blue". Card chrome comes from `facts`, `running`,
-`awaiting`, `last_run`, `depends_on`, `waiting_on`, `waiting_reason`, and the card body (task
+`awaiting`, `last_run`, `depends_on`, `waiting_on`, `waiting_reason`, `waiting_to_start`, and the card body (task
 graph, checklists). Unknown fact keys still render, as a generic chip; known
 shapes (`branch`, `sha`, a URL) have a visual. Configuration text (`publish:
 keep`, the gate id list) is not standing copy. If the snapshot does not carry
@@ -166,7 +166,9 @@ red danger, and the issue-page drawer.
   rail. Empty groups collapse rather than rendering band sentences.
 - **Cards.** Derived faces per sub-column (`ui/src/card.js` + `html.js`):
   every face leads its title with the ochre priority dot iff high;
-  ready/holding compact (title, dependency count);
+  ready/holding compact (title, dependency count); a ready card whose
+  `waiting_to_start` is true carries the quiet `.cue.waiting-deps` line
+  `Waiting — dependencies unpublished` (same quiet style as the frozen cue);
   doing hero (pine edge, model · step · live elapsed, `×n` past attempt 1);
   a doing card whose latest run is `unavailable` stays compact with the ochre
   unplug mark and `Waiting for model` until the coordinator retries it;
@@ -187,7 +189,9 @@ red danger, and the issue-page drawer.
   either direction. A dependency that is off-screen or unresolved becomes a
   small stacked end-cap on the card's right edge with its `title · position`
   (or `unknown <short>`) on hover. The overlay never intercepts clicks, and
-  redraws on board pushes, hover/focus, scroll and resize.
+  redraws on board pushes, hover/focus, scroll and resize. A held ready
+  card's `Waiting — dependencies unpublished` cue does not change the
+  dependency count or the threads.
 - **Project panel and card tabs.** The board stays left; a resizable panel
   sits right as a flex sibling (never an overlay): a drag handle clamps it to
   360px–60% of the viewport, and a header button, `⌘\` / `Ctrl-\` or the
@@ -393,7 +397,7 @@ red danger, and the issue-page drawer.
 
 The information architecture is honest, and some of the *data* is already
 on the wire: `CardRef` carries `facts`, `depends_on`, `waiting_on`,
-`waiting_reason`, `running`, `awaiting`. The drawer renders each view pane's Mermaid when its
+`waiting_reason`, `waiting_to_start`, `running`, `awaiting`. The drawer renders each view pane's Mermaid when its
 pane is shown and follows the log over WebSocket. Sub-column icons are not colour-only.
 Elapsed time on a running slot is the one number that matters. None of
 that should be thrown away — it is currently labelled (chips, JSON, a
@@ -977,7 +981,9 @@ here is a task graph and a live run. Those belong on the face.
   `--shadow-overlay`. The head keeps the display name, entry/land marks,
   tabular WIP and column description; the scrolling body is a two-column grid
   (`248px 1fr`, collapsing to `1fr` at `max-width: 700px`) with the
-  action/publish/rework/next rail on the left and gates on the right. The body
+  action/publish/rework/next rail on the left and gates on the right; a
+  declared column `wait` renders as a `Wait` section in that rail listing its
+  `published` field names, and is omitted when undeclared. The body
   scrolls vertically (`max-height: min(70vh, 640px)`, visible `--muted`
   scrollbar thumb on a transparent track) while the head stays put. Everything
   uses linen-and-pine tokens: the header's action/gate icons and words, pine
@@ -1928,6 +1934,14 @@ Out of scope for this document to land; constraints for whoever does:
   `reload.test.ts`, `api.test.ts`, `palette.test.ts` and `main.test.ts` pin the
   selector replacement, fallback, empty state, preservation and failure paths.
 - **Header board picker sizes to its longest label.** `ui/src/boardselect.js` owns the pure label and width model (`boardOptionLabel`, `boardSelectLabels`, `boardSelectWidth`, `BOARD_SELECT_STATUS_PX`); `ui/src/boardpicker.js` renders the trigger and popover HTML from the same `boardOptionLabel`; `ui/src/main.js` routes every board picker update through `renderBoardPicker`, measures each label with a hidden `.board-select-measure` mirror span, sets the inline width from the widest label plus selector chrome including the reserved status cue, and remeasures on `document.fonts.ready`. `header .board-trigger` has no `max-width` cap and is `flex: 0 0 auto`, so the trigger never shrinks or clips; `#chat-model` keeps its own 120px cap. `boardselect.test.ts`, `boardpicker.test.ts`, `main.test.ts` and `style.test.ts` pin the label/width math, wiring, shrink and font-ready remeasure, and the CSS rules.
+- **Dependency wait cue and column wait shipped.** `ui/src/boardpicker.js` exports
+  `WAITING_DEPS_TEXT` (`Waiting — dependencies unpublished`); `ui/src/html.js` renders
+  `.cue.waiting-deps` only on a ready card whose `waiting_to_start` is true and
+  `ui/public/style.css` gives `.waiting-deps` the same quiet muted 11px rule as
+  `.waiting-frozen`. `ui/src/columninfo.js` reads optional `col.definition.wait` and renders
+  the `Wait` section with its escaped `published` field list only when declared, as
+  `.ci-sec.ci-wait`; `html.test.ts`, `columninfo.test.ts` and `style.test.ts` pin the cue,
+  the definition section and the shared quiet declarations.
 - **Board freeze picker, banner and cues shipped.** `ui/src/boardpicker.js` owns the pure
   model and markup (`FROZEN_BANNER_TEXT`, `WAITING_FROZEN_TEXT`, `boardStatus`,
   `boardGroups`, `boardTriggerModel`, `boardTriggerHTML`, `boardPopoverHTML`,

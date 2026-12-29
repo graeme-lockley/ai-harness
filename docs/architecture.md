@@ -73,6 +73,33 @@ carry their own rules. The human, board-session and board-agent paths and the ex
 inventory are in [agents.md](agents.md), recorded by
 [ADR-0013](adr/0013-documentation-entry-paths-and-shipped-skills.md).
 
+### Dependency waits
+
+A card can be held by a dependency in two places with different predicates and owners. Both are
+board configuration, never a hard-coded column name, and they compose.
+
+- **Pre-start published wait.** A column may declare `wait: { published: [<field>] }`. A ready
+  card in that column is held in `ready` — taking no attempt, workspace or agent slot — while
+  any dependency named by a listed card list field has not published its plan. It counts against
+  WIP, the coordinator skips its `Start` and may start another ready card in the same pass, and
+  `cards.Service.Start` re-checks the wait inside its mutation transaction before freeze, slot
+  or workspace handling so a race cannot take a seat. `internal/board` owns `Column.Wait` and
+  `Column.WaitsOnPublished`; `internal/depends.ResolveRefs` owns the pure list-field resolution
+  (unknown, ambiguous and self references); `internal/cards` owns the `planWait` predicate,
+  `FlowCard.WaitOpen`/`WaitReason`, required `WaitingToStart` on `Card` and `Ref`, and wrapped
+  `ErrWaiting`. The
+  post-start `closed` card-gate wait stays where it is; a published plan is defined by position
+  on the same board (closed; the `published` sub-column of a column declaring the same wait;
+  any other flow column with a sub-column), so dependencies only need to have left the waiting
+  column with their plan published, not closed. A `depends_on` cycle is not refused; it waits.
+  `GET /boards` serves `ColumnDefinition.wait` only when declared and required
+  `waiting_to_start` on `CardRef` and `Card`; the card face shows the quiet
+  `Waiting — dependencies unpublished` cue and the column definition popover lists the wait.
+- **Post-start closed wait.** A `card` gate with `require: { closed: [<field>] }` holds a card
+  in `doing` until every dependency named by the field is `closed`, with the same no-attempt,
+  no-failure, no-workspace, no-slot terms and the existing waiting-reason reporting. The
+  pre-start published wait does not replace it and does not wait for closure itself.
+
 ### Detached updater
 
 A restart has three processes at the handoff: the old server, the UI, and a short-lived
@@ -158,7 +185,7 @@ Per-card workspace purge (disk housekeeping) stays separate from project purge.
 | **N** | Max **held agent slots** (server runtime config). A slot is a reservation, not a live Pi. |
 | **Pi** | Episodic: spawned only for agent work (an agent action or agent publish) via the runner wrapper. `llm` gates are accepted by the parser but not workable, so a column with one is never worked and spawns no Pi run. Idle while the slot is still held (card/command/human gates, between phases, `awaiting_human`, failed hold in `doing`); a card in `done` holds its workspace and no slot. |
 | **Workspace** | Holds work in progress for the card across those phases. |
-| **Who counts** | Slots held by columns that run an agent (action or agent publish), from `ready → doing` until `done`, including `failed` and `awaiting_human` holds in `doing`; the slot is released at `doing → done`, and an exhausted column's `rework` hop or `restart` releases it earlier. A card in `done` holds its workspace, not a slot. Columns made only of command, human and card steps do not consume N. |
+| **Who counts** | Slots held by columns that run an agent (action or agent publish), from `ready → doing` until `done`, including `failed` and `awaiting_human` holds in `doing`; the slot is released at `doing → done`, and an exhausted column's `rework` hop or `restart` releases it earlier. A card in `done` holds its workspace, not a slot. Columns made only of command, human and card steps do not consume N. A ready card held by a column's pre-start `wait.published` dependency wait takes no workspace and no slot. |
 | **Raise N** | Effective on the next `start`. |
 | **Lower N** | **Burn-down.** Do not kill Pi to meet N. Refuse new starts while held slots exceed N; capacity returns as work reaches `done`, a `rework` hop sends the card back, or `restart` clears a hold in `doing`. |
 | **Freed capacity** | A committed release of a held agent slot wakes **every** waiting project on the coordinator's next pass, not only the card's own project, so a slot freed in one project can start work in another without waiting out its backoff. Raising N offers the new capacity the same way. |

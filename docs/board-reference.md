@@ -78,6 +78,8 @@ columns:
   - id: work
     description: "Do the card's work."
     wip: 3
+    wait:
+      published: [depends_on]
     action:
       type: agent
       description: "An agent runs the task."
@@ -139,6 +141,7 @@ Every column has an `id` (required, unique on the board, and not the reserved `c
 | `description` | Free-form text. Accepted on a column, action, gate, publish and escalation rung; it changes no behaviour and is served in the board definition for readers and clients. |
 | `wip` | Positive integer or `unlimited`. Required when the column has an `action`; a column without an action and without `wip` is unlimited. `unlimited` disables the limit. `0`, negatives and other values are invalid. |
 | `action` | Optional work at the column: type `human`, `agent` or `command`. |
+| `wait` | Optional pre-start wait `{published: [<field>]}`: a ready card is held while any dependency named by a listed card list field has not published its plan. |
 | `gates` | Optional ordered list of acceptance criteria, checked in declaration order after the action. Each gate has a unique `id` (not `action`) and a `type`. |
 | `publish` | Optional step after the gates. Defaults to `keep` when omitted. |
 | `next` | Optional ordered list of successor rows `{column, when}`. Defaults to the next declared column, or `closed` after the last column. |
@@ -148,6 +151,41 @@ The three holding columns `draft`, `closed` and `stranded` belong to every board
 declared as flow columns (the parser rejects declaring `closed` or `stranded`); `closed` and
 `stranded` may be named by `next`, while `rework` may not target `closed`, `stranded` or itself.
 Holding columns are not subject to WIP, and `closed` is the drain.
+
+### Column waits
+
+A column may declare `wait: {published: [<field>]}`. The list names card list fields, the
+same way `require.closed` does, and must contain at least one name; each name must be non-blank
+and must not repeat within the list. Unknown keys inside `wait`, including a nested key other
+than `published`, are validation errors. A column without `wait` behaves as if no dependency
+hold existed.
+
+This is a **pre-start wait** owned by the column, not a `card` gate owned by `doing`. A card
+in `ready` of a waiting column is held while any dependency named by a listed field has not
+published its plan. It stays in `ready`, counts no attempt, is not failed, binds no workspace
+and takes no agent slot; the coordinator keeps its WIP place, skips its `Start`, and may start
+another ready card in the same pass. `Start` re-checks the wait inside its mutation transaction
+before freeze, slot or workspace handling, refusing with `ErrWaiting`. The card read and board
+positions carry required `waiting_to_start` (true only for a held ready card), and the board
+face renders the quiet cue `Waiting — dependencies unpublished` on that card. `GET /boards`
+serves the column definition's `wait.published` list only when declared, and the column
+definition popover lists it.
+
+"Published its plan" is a position predicate on the dependency, evaluated on the same board:
+
+- a dependency in `closed` is published;
+- a dependency in a column that declares `wait.published` for that field is published only in
+  its `published` sub-column — the gates and publish are done, and the plan is readable while
+  the pull is pending;
+- a dependency in any other flow column (with a sub-column) has left the waiting column and is
+  published;
+- a dependency in `draft`, `stranded`, a column not on the board, a waiting column before
+  `published`, or an unresolved, ambiguous or self reference is not published.
+
+A cycle is not refused here: its members simply have no published plan yet and wait. The
+existing `deps` `card` gate keeps requiring `closed`; the two dependency waits compose — plan
+waits for publication before an agent starts, and deps waits for closure after release.
+Boards without `wait` behave exactly as before.
 
 ### Action fields
 
@@ -271,6 +309,8 @@ field checks. Invalid configurations include:
   unknown action type, negative action attempts, command action missing `run`, agent action
   missing `prompt` or a non-positive/invalid `budget`, and an escalation rung missing `model` or
   with negative attempts.
+- Column wait: a `wait.published` list with no names, a blank name, a repeated name, or an
+  unknown key under `wait`.
 - Gates/publish: unknown gate type or publish type, duplicate/empty gate id, gate id `action`, a
   command gate or publish missing `run`, a non-positive/invalid `timeout`, a `card` gate with no
   requirement, `require` on a non-card gate, an empty or repeated requirement name, a

@@ -523,7 +523,10 @@ These are the load-bearing rules. Everything else is negotiable.
     continues. Completions are observed on a later pass. Cards wait; the loop does not.
 13. **Gates, then publish.** A card leaves `doing` only when every gate passes, and leaves `done`
     only when its publish action succeeds. A gate may also **wait**: waiting leaves the card where
-    it is, counts no attempt and never marks it `failed`, and never bypasses WIP.
+    it is, counts no attempt and never marks it `failed`, and never bypasses WIP. A column may
+    also declare a pre-start `wait.published` hold, which keeps a ready card in `ready` under the
+    same terms — no attempt, not `failed`, no workspace or slot, WIP kept — until the listed
+    dependencies publish their plans.
 14. **Pi only, behind the runner wrapper.** The coordinator never shells to `pi` itself and never
     embeds a second agent product. Every board-agent action, agent publish, and `llm` gate goes
     through one wrapper the server owns: spawn Pi in the card workspace, stream events, collect
@@ -786,6 +789,12 @@ Rules:
   ordinary `Submit`, `Pull` and `Move` entry stays refused while total is at or over `wip`. Only
   reaching `rework.limit` marks the card `failed` in place as usual, and `restart` still
   recovers it. Rework is only on attempt exhaustion. `next` predicates remain uninterpreted.
+- A column may declare a pre-start wait with `wait: { published: [<field>] }`. The list names at
+  least one non-blank, unique card list field (the same way `require.closed` names fields);
+  unknown keys inside `wait` are errors. A ready card whose column has that wait is held while
+  any dependency named by a listed field has not published its plan, using the position
+  predicate in the gate section below; a board column without `wait` keeps its current
+  behaviour. The card's definition serves the declared `wait.published` list only when set.
 - Every board has three holding columns, `draft`, `closed` and `stranded`. None is declared in
   the config and none is subject to WIP. `closed` is the drain; if it could fill, the rightmost
   column could never be emptied. A `next` of `closed` is always open. `draft` is where a card
@@ -807,18 +816,36 @@ Rules:
   gate fails and retries like any other unmet requirement, and never makes the card wait.
 - A `card` gate may require that the cards named by a list field — `require: { closed: [<field>] }` —
   are `closed`, so a card waits in its column until every card it depends on is closed. Unlike
-  every other result, this gate has a third outcome: **waiting**. Dependencies hold a card only
-  at this gate: nowhere else on the board — in planning, building, `done` or `published`, or at
-  a `card` gate without a `closed` requirement — do open or unresolved dependencies stop the
-  coordinator from starting, dispatching, checking, finishing, publishing or pulling it. A
-  waiting card stays where it is, counts no attempt, is not `failed`, binds no workspace and
-  holds no agent slot; the coordinator re-checks it on later passes, so it moves on as usual
-  once every dependency is `closed`. `closed` is the only column that satisfies the dependency;
-  `failed`, `stranded`, `draft` and every flow column keep it waiting. An entry that matches no
-  card or more than one, and a dependency cycle, keep the card waiting with that reason visible
-  on the card. A failed dependency also keeps it waiting and is named in the resolver's required
-  `waiting_reason` as `failed dependency <id>`, alongside a cycle path or unknown/ambiguous ref;
-  `waiting_reason` is empty when the card is not waiting and is shown on the card. Waiting never bypasses WIP.
+ every other result, this gate has a third outcome: **waiting**. This is the post-start,
+ **closed** dependency wait: nowhere else in `doing`, `done` or `published`, or at a `card`
+ gate without a `closed` requirement, do open or unresolved dependencies stop the coordinator
+ from dispatching, checking, finishing, publishing or pulling a card. A waiting card stays
+ where it is, counts no attempt, is not `failed`, binds no workspace and holds no agent slot;
+ the coordinator re-checks it on later passes, so it moves on as usual once every dependency
+ is `closed`. `closed` is the only column that satisfies this wait; `failed`, `stranded`,
+ `draft` and every flow column keep it waiting. An entry that matches no card or more than one,
+ and a dependency cycle, keep the card waiting with that reason visible on the card. A failed
+ dependency also keeps it waiting and is named in the resolver's required `waiting_reason` as
+ `failed dependency <id>`, alongside a cycle path or unknown/ambiguous ref; `waiting_reason`
+ is empty when the card is not waiting and is shown on the card. Waiting never bypasses WIP.
+- A column may also declare a **pre-start, published** wait — `wait: { published: [<field>] }` —
+  owned by the column rather than by a `card` gate. A card in `ready` of that column is held
+  while any dependency named by a listed field has not published its plan. It stays in `ready`,
+  counts no attempt, is not `failed`, binds no workspace and takes no agent slot; the coordinator
+  keeps its WIP place, skips its `Start`, and may start another ready card in the same pass.
+  "Published its plan" is a position predicate on the dependency, evaluated on the same board:
+  a dependency in `closed` is published; one in a column that declares `wait.published` for
+  that field is published only in its `published` sub-column (the gates and publish are done);
+  one in any other flow column with a sub-column has left the waiting column and is published;
+  a dependency in `draft`, `stranded`, a column not on the board, a waiting column before
+  `published`, or an unresolved, ambiguous or self reference is not published. A cycle is not
+  refused here: its members simply have no published plan yet and wait. The deps `card` gate's
+  `closed` wait is unchanged and composes with this pre-start wait: plan waits for publication,
+  deps waits for closure, and its `waiting_reason` carries the cycle path, unknown or ambiguous
+  ref or `failed dependency <id>` sentence (empty when not waiting) and is shown on the card.
+  The card read and board positions carry required `waiting_to_start`, true only for a held
+  ready card, and its face shows `Waiting — dependencies unpublished`. Boards without `wait`
+  behave as before.
 - A `card` gate may instead require that every entry of a list field —
   `require: { resolved: [<field>] }` — *resolves* to exactly one existing card on the board, in
   any column, `closed` included. An entry naming no card, several, or the card itself is an
@@ -1331,14 +1358,18 @@ later `next` row is not an overflow lane.
 The middle band — `doing → done → published` — is governed only by quality. Once a card is
 inside a column, nobody else's WIP can hold it back. Capacity is felt only at the boundaries.
 
-There are two distinct ways for a card to be waiting, and they mean different things:
+There are distinct ways for a card to be waiting, and they mean different things:
 
 - **`published`** — the card has been published here and its selected `next` is full. The
   constraint is downstream.
-- **`ready`** — this column has taken it and no agent is free yet. The constraint is agents.
+- **`ready`** — either the column has not taken it because no agent or workspace is free yet
+  (the constraint is agents), or the column declares `wait.published` and a listed dependency
+  has not published its plan (the constraint is the dependency's plan). A pre-start-wait card
+  stays in `ready` without taking a workspace, agent slot or attempt, and shows
+  `Waiting — dependencies unpublished`.
 
-`status` reporting the two separately is the point of the fourth sub-column: it tells you whether
-to look at a full board or a starved one.
+Reporting these separately is the point of the fourth sub-column: it tells you whether to look
+at a full board, a starved one, or a dependency still being planned.
 
 **Cards enter the flow at the entry column's `ready`**, by `harness card submit` from `draft`
 or by a publish action emitting into a target's `ready`. `harness card new` creates a card in
@@ -1368,6 +1399,7 @@ pull_one():
 
 start_one():
   eligible = every card in a `ready` sub-column that can run
+             and whose column's `wait.published` hold is satisfied
              (a free agent is needed only when the column runs one)
   start the first of them in the order above
 ```
@@ -1378,7 +1410,11 @@ start_one():
 - Card priority never makes room. A card whose next column is full is not eligible, however
   urgent it is. That is what "priority does not usurp WIP" means.
 - The pull never allocates; the start does. A card is never moved into `doing` before something
-  is ready to work it.
+  is ready to work it. A ready card held by a column's `wait.published` wait is not eligible for
+  `start_one`: it stays in `ready`, still counts against WIP, takes no workspace, agent slot or
+  attempt, and the coordinator may start another ready card in the same pass. `Start` re-checks
+  the wait inside its mutation transaction before freeze, slot or workspace handling, so a race
+  cannot take a seat.
 - When the column runs an agent, the workspace is held from `ready → doing` until the card reaches
   `published`; the agent slot is released at `doing → done`. A slow publish blocks its own
   workspace, not anyone else's slot.
@@ -1518,7 +1554,7 @@ space cannot take every child, the emit is held until it can. It is not applied 
 | Action returns `stuck` | The action stopped short of `ok`. Count a failed attempt, harvest, retry the action with the summary appended, same allocation |
 | Model gateway could not serve an agent run | The run is `unavailable`, not `stuck`: transport failure, HTTP 402/429/502/503/504/529, or provider billing/quota refusal (`insufficient_balance`, exceeded monthly quota). The card stays in `doing` at the same step keeping its workspace and agent slot, no attempt is counted, it is not `failed` and it does not climb the escalation ladder. The coordinator logs `WARN model unavailable` and retries that project's agent work after its backoff (30s, doubling to 5m, reset by any run that reaches the model) |
 | `card` gate fails | Retry the action, with the list of unmet requirements appended |
-| `card` gate waits on `closed` dependencies | The card stays in place: no attempt is counted, it is not `failed`, and it binds no workspace or agent slot. Dependencies hold a card only at this gate, nowhere else on the board. The coordinator re-checks it on later passes and it moves on once every dependency is `closed`; an unknown, ambiguous or cyclic dependency is shown as the waiting reason, and a failed dependency is named `failed dependency <id>` in the required `waiting_reason` (which carries the resolver's cycle path or unknown/ambiguous ref and is empty when not waiting) |
+| `card` gate waits on `closed` dependencies | The card stays in place: no attempt is counted, it is not `failed`, and it binds no workspace or agent slot. This is the post-start dependency wait: only this gate holds a card in `doing` on `closed`; a column's `wait.published` pre-start wait separately holds a card in `ready` before any slot is taken, and the two waits compose. The coordinator re-checks it on later passes and it moves on once every dependency is `closed`; an unknown, ambiguous or cyclic dependency is shown as the waiting reason, and a failed dependency is named `failed dependency <id>` in the required `waiting_reason` (which carries the resolver's cycle path or unknown/ambiguous ref and is empty when not waiting) |
 | `command` gate fails | Retry the action, with the gate output appended to the prompt |
 | Branch no longer rebases onto `main` | Build's first step rebases the card branch onto `origin/main` and pushes it with a lease, so the agent resolves the conflict with the card's context. A deterministic `rebase` column between `build` and `review` rebases and pushes immediately before review starts; on a conflict it aborts the rebase and sends the card back to `build` through `rework` naming the conflicted files. `review` and `pr` keep `conflict-free` as a deterministic gate, so a later conflict fails there and goes back to `build` through `rework` instead of failing the card in `done` |
 | `llm` gate returns `fail` | Retry the action, with the verdict and reasons appended |

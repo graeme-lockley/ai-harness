@@ -108,12 +108,13 @@ returning 204 with no body on success; 400 `invalid_request` when `project` is m
 blank, 404 `unknown_project`, 502 `git_failed` with URL credentials removed from the message
 and the previous definitions still serving, 503 `store_unavailable`; other projects and
 workspaces are untouched), **`GET /boards`** (every project's boards in
-priority order, with columns, WIP limits, a `full` flag, sub-columns, each column's `definition` (the column's description, action, gates, publish, rework and next) and the cards in each —
+priority order, with columns, WIP limits, a `full` flag, sub-columns, each column's `definition` (the column's description, action, gates, publish, rework and next), a declared `wait` with its `published` list, and the cards in each —
 `CardRef`: title, priority, attempts, failed flag, the human step it awaits, the step it runs,
 its facts, `depends_on` (as declared), `waiting_on` (dependencies not yet `closed`, or
 unresolved, ambiguous or cyclic), required `waiting_reason` (the resolver's cycle path,
 unknown or ambiguous ref, or `failed dependency <id>` sentence; empty when not waiting),
-required nullable `parent` and required `children` summaries
+required `waiting_to_start` (true only for a ready card held by a column's `wait.published`
+dependency wait), required nullable `parent` and required `children` summaries
 (`CardSummary`: `id`, `title`, `board`, `column`, nullable `sub_column` and `position`; links
 include cross-board and holding-column cards, and `children` is always an array) and an optional
 compact `last_run` summary (absent when the card has never run; no summary, log or exit code) — plus the `draft`, `closed` and `stranded`
@@ -148,7 +149,7 @@ card id or unique prefix is validated and linked), **`GET /cards/{ref}`**
 (a card by id or unique prefix, with its rendered file, position, attempts, failed flag, the
 step it is running, `waiting_on`, required `waiting_reason` (the resolver's cycle path, unknown
 or ambiguous ref, or `failed dependency <id>` sentence; empty when not waiting), required
-nullable `parent` and required `children` `CardSummary` summaries
+`waiting_to_start`, required nullable `parent` and required `children` `CardSummary` summaries
 and its last run — a card gate's check is a `gate` run with no log, its summary listing what is
 unmet),
 **`DELETE /cards/{ref}`** (delete a card in any column and its events: in one transaction it
