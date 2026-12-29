@@ -584,10 +584,17 @@ func failAttempt(c Card, col board.Column) (step, attempts int, failed bool, rew
 	if attempts < col.Attempts() {
 		return 0, attempts, false, ""
 	}
+	rework, failed = reworkOrFail(c, col)
+	return 0, attempts, failed, rework
+}
+
+// reworkOrFail decides whether an exhausted column reworks c to its declared target or fails
+// it in place when the column declares no target or c has spent its rework limit.
+func reworkOrFail(c Card, col board.Column) (rework string, failed bool) {
 	if to, limit, ok := col.ReworkTarget(); ok && reworkCount(c) < limit {
-		return 0, attempts, false, to
+		return to, false
 	}
-	return 0, attempts, true, ""
+	return "", true
 }
 
 // reworkCount is how many rework hops c has made: facts.rework_count, or 0 when absent.

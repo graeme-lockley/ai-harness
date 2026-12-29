@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -33,6 +35,38 @@ func landing(t *testing.T) (*fixture, string) {
 	f.defs.d.Remote = "remote"
 	f.svc.SetWorkspaces(Workspaces{Agents: 1, Dir: "/ws", RunLogs: "/runs"})
 	id := f.at(t, "ship")
+	must(t, f.svc.Start(context.Background(), id))
+	f.exec(t, `UPDATE cards SET sub_column = 'done', facts = '{"branch":"card-1"}' WHERE id = ?`, id)
+	return f, id
+}
+
+// landReworkBoard has a build agent and a land column that reworks to build.
+func landReworkBoard(column string) string {
+	return `id: build
+version: 1
+entry: intake
+columns:
+  - id: intake
+    wip: unlimited
+    action: { type: human }
+  - id: build
+    wip: unlimited
+    action: { type: agent, prompt: prompts/build.md }
+  - id: ` + column + `
+    wip: 1
+    publish: { type: land, timeout: 2m }
+    rework: { column: build, limit: 3 }
+`
+}
+
+// landingRework is a card in column's done with a conflict rework target of build.
+func landingRework(t *testing.T, column string) (*fixture, string) {
+	t.Helper()
+	f := newFixture(t)
+	f.useBoard(t, landReworkBoard(column))
+	f.defs.d.Remote = "remote"
+	f.svc.SetWorkspaces(Workspaces{Agents: 2, Dir: "/ws", RunLogs: t.TempDir()})
+	id := f.at(t, column)
 	must(t, f.svc.Start(context.Background(), id))
 	f.exec(t, `UPDATE cards SET sub_column = 'done', facts = '{"branch":"card-1"}' WHERE id = ?`, id)
 	return f, id
@@ -124,6 +158,95 @@ func TestLand_FailureRestartsAtPublish(t *testing.T) {
 	}
 	if again := f.dispatch(t, id); again.Kind != execute.KindLand || again.Dir != job.Dir {
 		t.Errorf("redispatch = %+v", again)
+	}
+}
+
+func TestLand_ReworksFailureToBuild(t *testing.T) {
+	ctx := context.Background()
+	f, id := landingRework(t, "land")
+	job := f.dispatch(t, id)
+	const summary = "rebase of card-1 onto origin/main conflicts in: docs/codebase-map.md"
+	must(t, os.MkdirAll(filepath.Dir(job.Log), 0o755))
+	must(t, os.WriteFile(job.Log, []byte("harness: "+summary+"\n"), 0o644))
+	f.complete(t, execute.Result{RunID: job.RunID, Outcome: execute.Stuck, ExitCode: -1, Summary: summary})
+
+	c := f.position(t, id)
+	if c.Position != (Position{"build", Ready}) || c.Failed || c.Step != 0 || c.Attempts != 0 || c.Slot != nil {
+		t.Errorf("reworked land = %+v", c)
+	}
+	if c.Facts["rework_from"] != "land" || c.Facts["rework_count"] != float64(1) {
+		t.Errorf("facts = %v", c.Facts)
+	}
+	if f.free(t) != 2 {
+		t.Errorf("workspace not released: free %d", f.free(t))
+	}
+	ev := f.events(t, id)
+	if len(ev) < 2 || !strings.HasPrefix(ev[len(ev)-2], "transition@") ||
+		!strings.Contains(ev[len(ev)-2], `"from":"land","from_sub_column":"done"`) ||
+		!strings.Contains(ev[len(ev)-2], `"sub_column":"ready","to":"build"`) ||
+		!strings.HasPrefix(ev[len(ev)-1], "rework@") ||
+		!strings.Contains(ev[len(ev)-1], `"column":"land","count":1,"to":"build"`) {
+		t.Errorf("events = %v", ev)
+	}
+	for _, e := range ev {
+		if strings.HasPrefix(e, "failed@") {
+			t.Errorf("reworked land must not record a failed event: %v", ev)
+		}
+	}
+	if r := f.records(t, "card reworked"); len(r) != 1 || r[0]["level"] != "INFO" || r[0]["card"] != id ||
+		r[0]["column"] != "land" || r[0]["to"] != "build" || r[0]["count"] != float64(1) {
+		t.Errorf("card reworked = %v", r)
+	}
+	if r := f.records(t, "card moved"); len(r) == 0 || r[len(r)-1]["from"] != "land/done" || r[len(r)-1]["to"] != "build/ready" {
+		t.Errorf("card moved = %v", r)
+	}
+	if r := f.records(t, "workspace released"); len(r) != 1 || r[0]["card"] != id || r[0]["workspace"] != "ws1" {
+		t.Errorf("workspace released = %v", r)
+	}
+	if r := f.records(t, "card failed"); len(r) != 0 {
+		t.Errorf("a reworked land must not fail: %v", r)
+	}
+	if strings.Contains(f.logs.String(), summary) || strings.Contains(f.logs.String(), "docs/codebase-map.md") {
+		t.Error("land conflict summary and paths must not be logged")
+	}
+
+	must(t, f.svc.Start(ctx, id))
+	next := f.dispatch(t, id)
+	if next.Kind != execute.KindAgent {
+		t.Errorf("build dispatch = %+v", next)
+	}
+	contains(t, "land rework evidence", next.Appendix,
+		"## Sent back from land",
+		summary,
+		"rebase of card-1 onto origin/main conflicts in: docs/codebase-map.md",
+	)
+}
+
+func TestLand_ReworkLimitFailsInPlace(t *testing.T) {
+	f, id := landingRework(t, "ship")
+	f.exec(t, `UPDATE cards SET facts = '{"branch":"card-1","rework_count":3}' WHERE id = ?`, id)
+	job := f.dispatch(t, id)
+	f.complete(t, execute.Result{RunID: job.RunID, Outcome: execute.Stuck, ExitCode: -1,
+		Summary: "rebase of card-1 onto origin/main conflicts in: docs/codebase-map.md"})
+
+	c := f.position(t, id)
+	if c.Position != (Position{"ship", Done}) || !c.Failed || c.Attempts != 1 || c.Step != 0 {
+		t.Errorf("spent land rework = %+v", c)
+	}
+	if c.Facts["rework_count"] != float64(3) || c.Facts["rework_from"] != nil {
+		t.Errorf("facts = %v", c.Facts)
+	}
+	if f.free(t) != 1 {
+		t.Errorf("a failed land must keep its workspace: free %d", f.free(t))
+	}
+	if n := f.count(t, `SELECT COUNT(*) FROM card_events WHERE card_id = ? AND kind = 'rework'`, id); n != 0 {
+		t.Errorf("rework events = %d, want 0", n)
+	}
+	if r := f.records(t, "card reworked"); len(r) != 0 {
+		t.Errorf("card reworked = %v, want none", r)
+	}
+	if r := f.records(t, "card failed"); len(r) != 1 || r[0]["column"] != "ship" || r[0]["attempts"] != float64(1) {
+		t.Errorf("card failed = %v", r)
 	}
 }
 
