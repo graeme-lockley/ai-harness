@@ -199,6 +199,25 @@ func (e *Executor) SetAgents(a Agents) { e.agents = a }
 // every land is stuck after its push.
 func (e *Executor) SetMirror(m Mirror) { e.mirror = m }
 
+// ErrLandConfig marks a branch whose harness config the running server cannot load.
+var ErrLandConfig = errors.New("branch harness config unloadable")
+
+// CheckLandConfig freshens the workspace to branch and checks its harness config with the
+// server's loaders. A freshen error is returned unchanged; an unloadable config wraps
+// ErrLandConfig with the file, the error and the rebuild and restart recovery.
+func (e *Executor) CheckLandConfig(ctx context.Context, dir, branch string) error {
+	if _, err := e.git.Freshen(ctx, dir, branch); err != nil {
+		return err
+	}
+	if e.mirror == nil {
+		return nil
+	}
+	if err := e.mirror.CheckLand(ctx, dir); err != nil {
+		return fmt.Errorf("%w: %v; rebuild and restart the server with the new code from branch %s", ErrLandConfig, err, branch)
+	}
+	return nil
+}
+
 // Run starts job and returns at once. done is called with the result from the run's goroutine,
 // and not at all when ctx is cancelled first.
 func (e *Executor) Run(ctx context.Context, job Job, done func(Result)) {

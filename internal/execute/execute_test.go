@@ -26,10 +26,11 @@ func logger() (*slog.Logger, *bytes.Buffer) {
 
 // fakeGit clones by running setup on the directory, and freshens by returning commit or err.
 type fakeGit struct {
-	setup    func(dir string)
-	cloneErr error
-	freshErr error
-	freshens []string
+	setup       func(dir string)
+	cloneErr    error
+	freshErr    error
+	freshens    []string
+	freshenDirs []string
 
 	landing     Landing
 	landErr     error
@@ -58,8 +59,9 @@ func (f *fakeGit) Clone(_ context.Context, _, dir string) (string, error) {
 	return "c0", nil
 }
 
-func (f *fakeGit) Freshen(_ context.Context, _, branch string) (string, error) {
+func (f *fakeGit) Freshen(_ context.Context, dir, branch string) (string, error) {
 	f.freshens = append(f.freshens, branch)
+	f.freshenDirs = append(f.freshenDirs, dir)
 	return "c1", f.freshErr
 }
 

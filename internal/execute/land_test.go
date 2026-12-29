@@ -132,6 +132,68 @@ func TestRun_LandDoesNotStageTheCardFile(t *testing.T) {
 	}
 }
 
+func TestCheckLandConfigFreshensThenChecksMirror(t *testing.T) {
+	log, _ := logger()
+	g := &fakeGit{}
+	m := &mirror{}
+	e := New(g, "/h", log)
+	e.SetMirror(m)
+	if err := e.CheckLandConfig(context.Background(), "/ws", "card"); err != nil {
+		t.Fatalf("CheckLandConfig = %v", err)
+	}
+	if len(g.freshens) != 1 || g.freshens[0] != "card" || len(g.freshenDirs) != 1 || g.freshenDirs[0] != "/ws" {
+		t.Errorf("freshens = %v dirs = %v, want card at /ws", g.freshens, g.freshenDirs)
+	}
+	if len(m.checked) != 1 || m.checked[0] != "/ws" {
+		t.Errorf("checked = %v, want /ws", m.checked)
+	}
+}
+
+func TestCheckLandConfigWrapsUnloadableConfig(t *testing.T) {
+	log, _ := logger()
+	g := &fakeGit{}
+	m := &mirror{checkErr: errors.New("boards/build.board.yaml: unknown field views")}
+	e := New(g, "/h", log)
+	e.SetMirror(m)
+	err := e.CheckLandConfig(context.Background(), "/ws", "card-x")
+	if !errors.Is(err, ErrLandConfig) {
+		t.Fatalf("CheckLandConfig = %v, want ErrLandConfig", err)
+	}
+	want := "branch harness config unloadable: boards/build.board.yaml: unknown field views; " +
+		"rebuild and restart the server with the new code from branch card-x"
+	if err.Error() != want {
+		t.Errorf("error = %q, want %q", err, want)
+	}
+}
+
+func TestCheckLandConfigFreshenErrorIsNotConfigWait(t *testing.T) {
+	log, _ := logger()
+	freshErr := errors.New("fetch origin: network down")
+	g := &fakeGit{freshErr: freshErr}
+	m := &mirror{}
+	e := New(g, "/h", log)
+	e.SetMirror(m)
+	err := e.CheckLandConfig(context.Background(), "/ws", "card")
+	if err != freshErr || errors.Is(err, ErrLandConfig) {
+		t.Errorf("CheckLandConfig = %v, want unwrapped freshen error", err)
+	}
+	if len(m.checked) != 0 {
+		t.Errorf("mirror was checked after a freshen error: %v", m.checked)
+	}
+}
+
+func TestCheckLandConfigWithoutMirrorPasses(t *testing.T) {
+	log, _ := logger()
+	g := &fakeGit{}
+	e := New(g, "/h", log)
+	if err := e.CheckLandConfig(context.Background(), "/ws", "card"); err != nil {
+		t.Errorf("CheckLandConfig without mirror = %v", err)
+	}
+	if len(g.freshens) != 1 || g.freshens[0] != "card" {
+		t.Errorf("freshens = %v, want card", g.freshens)
+	}
+}
+
 func TestRun_LandRefusesUnloadableConfig(t *testing.T) {
 	log, buf := logger()
 	g := &fakeGit{landing: Landing{Commit: "c9", Tries: 1}, onMain: true}
