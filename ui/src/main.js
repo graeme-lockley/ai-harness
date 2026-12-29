@@ -101,7 +101,6 @@ const state = {
     reconnectTimer: null,
     loading: false,
     error: "",
-    quietOpen: false,
     peek: null,
     connected: false,
   },
@@ -1635,7 +1634,6 @@ function renderOverview() {
     error: state.overview.error,
     now: Date.now(),
     streamDisconnected: Boolean(state.overview.snapshot) && !state.overview.connected,
-    quietOpen: state.overview.quietOpen,
   });
 }
 
@@ -3504,14 +3502,7 @@ overviewViewEl.addEventListener("focusout", (e) => {
 });
 
 $("overview-view").addEventListener("click", async (e) => {
-  const toggle = e.target.closest(".ov-quiet-toggle");
-  if (toggle) {
-    e.preventDefault();
-    state.overview.quietOpen = !state.overview.quietOpen;
-    renderOverview();
-    return;
-  }
-  const boardLink = e.target.closest(".ov-board-link, .ov-quiet-board");
+  const boardLink = e.target.closest(".ov-board-link");
   if (boardLink) {
     e.preventDefault();
     e.stopPropagation();

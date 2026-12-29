@@ -1,8 +1,10 @@
 // Overview surface pure logic: URL route helpers, snapshot normalisation and the
 // shell markup. Board activity and card verbs come from the server snapshot; this
 // module never classifies boards or cards.
+import { displayName } from "./column";
 import { formatElapsed } from "./elapsed";
 import { esc } from "./html";
+import { icon } from "./icons";
 
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 const objectOf = (v) => (isObject(v) ? v : {});
@@ -108,6 +110,7 @@ function normalizeColumn(v) {
   return {
     id: str(o.id),
     name: str(o.name),
+    state: str(o.state),
     wip: o.wip === null || o.wip === undefined ? null : num(o.wip),
     full: bool(o.full),
     ready: num(o.ready),
@@ -266,38 +269,6 @@ export function overviewSummaryHTML(snapshot, now, opts = {}) {
 </section>`;
 }
 
-// boardRowModel preserves the server's declared column order and attaches each
-// column's occupancy so presentation never reorders columns. Quiet boards
-// (frozen first, then silent) fold; other boards with no in-flow cards stay as
-// thin empty rows.
-export function boardRowModel(board) {
-  const b = normalizeBoard(board);
-  const columns = b.columns.map((col) => ({
-    ...col,
-    occupancy: col.ready + col.doing + col.done + col.published,
-  }));
-  let kind = "full";
-  if (b.frozen || b.activity === "frozen") kind = "frozen";
-  else if (b.activity === "silent") kind = "silent";
-  else if (b.empty || b.cards.length === 0) kind = "thin";
-  return { ...b, columns, kind };
-}
-
-// pipelineGroups groups one board row model per served board under its project
-// in the server's project and board order.
-export function pipelineGroups(snapshot) {
-  const snap = normalizeOverview(snapshot);
-  return snap.projects.map((p) => ({
-    project: {
-      id: p.id,
-      name: p.name,
-      url: p.url,
-      throughput: p.throughput,
-    },
-    boards: p.boards.map((b) => boardRowModel(b)),
-  }));
-}
-
 // overviewCardTarget returns the project, board and card id a drill-through
 // link needs.
 export function overviewCardTarget(card) {
@@ -316,90 +287,6 @@ function activityHTML(activity) {
   return `<span class="ov-activity ov-activity-${esc(activitySlug(word))}"><span class="ov-activity-dot" aria-hidden="true"></span>${esc(word)}</span>`;
 }
 
-function colTokenHTML(col, occText, extraClass = "") {
-  const occ = num(col.occupancy);
-  const classes = ["ov-col-token"];
-  if (occ === 0) classes.push("ov-col-zero");
-  if (col.full) classes.push("ov-col-full");
-  if (extraClass) classes.push(extraClass);
-  const title = col.wip == null ? "" : ` title="${esc(occ)}/${esc(col.wip)}"`;
-  return `<span class="${classes.join(" ")}" data-column="${esc(col.id)}" data-full="${col.full ? "true" : "false"}"${title}><span class="ov-col-name">${esc(col.name || col.id)}</span><span class="ov-col-occ">${esc(occText)}</span></span>`;
-}
-
-function boardRowHTML(board, project, showProject = true) {
-  const activity = board.activity || "";
-  const projectName = project.name || project.id;
-  const boardId = board.id || board.name;
-  const columnIds = board.columns.map((c) => c.id);
-  const projectCell = showProject
-    ? `<span class="ov-row-project">${esc(projectName)}</span>`
-    : `<span class="ov-row-project" aria-hidden="true"></span>`;
-  if (board.kind === "thin") {
-    const tokens = columnIds.map((id) => {
-      const col = board.columns.find((c) => c.id === id);
-      return colTokenHTML(col, "—");
-    }).join("");
-    return `<section class="ov-board-row ov-board-thin" data-project="${esc(projectName)}" data-board="${esc(boardId)}" data-activity="${esc(activity)}" data-kind="thin">
-  ${projectCell}<a class="ov-board-link" href="#board" data-project="${esc(projectName)}" data-board="${esc(boardId)}">${esc(board.name || board.id)}</a>${activityHTML(activity)}<span class="ov-col-tokens">${tokens}</span><span class="ov-board-age">—</span>
-</section>`;
-  }
-  const tokens = board.columns.map((col) => {
-    const occText = col.wip == null ? `${col.occupancy}` : `${col.occupancy}/${col.wip}`;
-    return colTokenHTML(col, occText);
-  }).join("");
-  const age = board.oldest_in_flow ? formatElapsed(board.oldest_in_flow.age_seconds * 1000) : "—";
-  return `<section class="ov-board-row" data-project="${esc(projectName)}" data-board="${esc(boardId)}" data-activity="${esc(activity)}" data-kind="${esc(board.kind || "full")}">
-  ${projectCell}<a class="ov-board-link" href="#board" data-project="${esc(projectName)}" data-board="${esc(boardId)}">${esc(board.name || board.id)}</a>${activityHTML(activity)}<span class="ov-col-tokens">${tokens}</span><span class="ov-board-age">${esc(age)}</span>
-</section>`;
-}
-
-function quietBoardLink(board, project) {
-  const projectName = project.name || project.id;
-  const boardId = board.id || board.name;
-  return `<a class="ov-quiet-board" href="#board" data-project="${esc(projectName)}" data-board="${esc(boardId)}">${esc(board.name || board.id)}</a>`;
-}
-
-// quietLineHTML renders the quiet line at the end of a project: frozen boards
-// are listed under `frozen:` and silent boards fold behind an inline
-// `silent (N)` control that expands their links without leaving the overview.
-export function quietLineHTML(quiet, expanded = false, project = {}, options = {}) {
-  const boards = listOf(quiet);
-  const kindOf = (b) => b.kind || (b.frozen || b.activity === "frozen" ? "frozen" : b.activity === "silent" ? "silent" : "");
-  const silent = boards.filter((b) => kindOf(b) === "silent");
-  const frozen = boards.filter((b) => kindOf(b) === "frozen");
-  if (!silent.length && !frozen.length) return "";
-  const p = objectOf(project);
-  const withProject = objectOf(options).withProject === true;
-  const projectHTML = withProject ? `<span class="ov-quiet-project">${esc(p.name || p.id)}</span>` : "";
-  let silentHTML = "";
-  if (silent.length) {
-    const items = expanded
-      ? `<span class="ov-quiet-silent">${silent.map((b) => quietBoardLink(b, p)).join("")}</span>`
-      : "";
-    silentHTML = `<button type="button" class="ov-quiet-toggle" data-quiet-toggle="silent" aria-expanded="${expanded ? "true" : "false"}">silent (${silent.length})</button>${items}`;
-  }
-  const frozenHTML = frozen.length
-    ? `<span class="ov-quiet-frozen"><span class="ov-quiet-label">frozen:</span> ${frozen.map((b) => quietBoardLink(b, p)).join(", ")}</span>`
-    : "";
-  return `<div class="ov-quiet-line" data-expanded="${expanded ? "true" : "false"}">${projectHTML}${silentHTML}${frozenHTML}</div>`;
-}
-
-// pipelineGroupHTML renders one compact occupancy row per active or thin board,
-// followed by the project's quiet line for folded silent and frozen boards. The
-// project name prints once, on the first visible row or the quiet line.
-export function pipelineGroupHTML(group, opts = {}) {
-  const g = objectOf(group);
-  const p = objectOf(g.project || g);
-  const boards = listOf(g.boards);
-  const visible = boards.filter((b) => b.kind !== "silent" && b.kind !== "frozen");
-  const quiet = boards.filter((b) => b.kind === "silent" || b.kind === "frozen");
-  const rows = visible.map((b, i) => boardRowHTML(b, p, i === 0)).join("");
-  const qline = quietLineHTML(quiet, Boolean(objectOf(opts).quietOpen), p, { withProject: visible.length === 0 });
-  return `<section class="ov-project-group" data-project="${esc(p.id || p.name)}">
-  ${rows}${qline}
-</section>`;
-}
-
 // splitProjectName splits a served project name into the owner and project
 // segments on the first slash; names without an owner keep the whole name.
 export function splitProjectName(name) {
@@ -407,43 +294,6 @@ export function splitProjectName(name) {
   const i = n.indexOf("/");
   if (i <= 0) return { owner: "", project: n };
   return { owner: n.slice(0, i), project: n.slice(i + 1) };
-}
-
-// progressGroups nests every board with in-flow cards under its owner and
-// project in snapshot order, merging projects that share an owner.
-export function progressGroups(snapshot) {
-  const snap = normalizeOverview(snapshot);
-  const owners = [];
-  const byOwner = new Map();
-  for (const p of snap.projects) {
-    const projectName = str(p.name);
-    const split = splitProjectName(projectName);
-    const label = split.project || projectName || p.id;
-    const linkProject = projectName || p.id;
-    const boards = p.boards
-      .filter((b) => b.cards.length > 0)
-      .map((b) => ({
-        id: b.id || b.name,
-        name: b.name || b.id,
-        project: linkProject,
-        cards: b.cards,
-      }));
-    if (!boards.length) continue;
-    let group = byOwner.get(split.owner);
-    if (!group) {
-      group = { owner: split.owner, projects: [] };
-      byOwner.set(split.owner, group);
-      owners.push(group);
-    }
-    group.projects.push({
-      id: p.id,
-      name: p.name,
-      url: p.url,
-      label,
-      boards,
-    });
-  }
-  return owners;
 }
 
 function progressDetail(card) {
@@ -473,37 +323,117 @@ function progressCardHTML(rawCard, projectName, boardId) {
   return `<a class="ov-progress-card" href="#card/${id}" data-project="${esc(projectName)}" data-board="${esc(boardId)}" data-id="${id}"><span class="ov-progress-verb ov-progress-verb-${slug}">${esc(verbText)}</span><span class="ov-progress-title">${esc(card.title || card.id)}</span>${detailHTML}<span class="ov-progress-age">${esc(formatElapsed(card.age_seconds * 1000))}</span></a>`;
 }
 
-// progressGroupHTML renders one owner group with project sections, one
-// full-width horizontal heading per populated board and compact card rows.
-export function progressGroupHTML(group) {
-  const g = objectOf(group);
-  const owner = str(g.owner);
-  const ownerHead = owner ? `<h3 class="ov-progress-owner">${esc(owner)}</h3>` : "";
-  const projects = listOf(g.projects).map((rawProject) => {
-    const project = objectOf(rawProject);
-    const projectName = str(project.name) || str(project.id);
-    const label = str(project.label) || str(project.name) || str(project.id);
-    const boards = listOf(project.boards).map((rawBoard) => {
-      const board = objectOf(rawBoard);
-      const boardId = str(board.id) || str(board.name);
-      const boardName = str(board.name) || str(board.id);
-      const cards = listOf(board.cards);
-      const countText = cards.length === 1 ? "1 card" : `${cards.length} cards`;
-      const rows = cards.map((card) => progressCardHTML(card, projectName, boardId)).join("");
-      return `<div class="ov-progress-board-group" data-board="${esc(boardId)}"><h5 class="ov-progress-board"><a class="ov-board-link" href="#board" data-project="${esc(projectName)}" data-board="${esc(boardId)}">${esc(boardName)}</a><span class="ov-progress-count">${esc(countText)}</span></h5><div class="ov-progress-cards">${rows}</div></div>`;
-    }).join("");
-    return `<section class="ov-progress-project-group" data-project="${esc(projectName)}"><h4 class="ov-progress-project">${esc(label)}</h4>${boards}</section>`;
-  }).join("");
-  return `<section class="ov-progress-owner-group" data-owner="${esc(owner)}">${ownerHead}${projects}</section>`;
+// stripGroups nests every served board under its owner and project in snapshot
+// order, merging projects that share an owner and omitting projects with no
+// boards. Every board is kept with its declared columns and snapshot cards.
+export function stripGroups(snapshot) {
+  const snap = normalizeOverview(snapshot);
+  const owners = [];
+  const byOwner = new Map();
+  for (const p of snap.projects) {
+    if (!p.boards.length) continue;
+    const projectName = str(p.name);
+    const split = splitProjectName(projectName);
+    const label = split.project || projectName || p.id;
+    let group = byOwner.get(split.owner);
+    if (!group) {
+      group = { owner: split.owner, projects: [] };
+      byOwner.set(split.owner, group);
+      owners.push(group);
+    }
+    group.projects.push({
+      id: p.id,
+      name: p.name,
+      url: p.url,
+      label,
+      boards: p.boards,
+    });
+  }
+  return owners;
 }
 
-// progressHTML renders the Cards in progress section from every board with
-// in-flow cards and returns empty when no board carries a card.
-export function progressHTML(snapshot) {
-  const groups = progressGroups(snapshot);
-  if (!groups.length) return "";
-  const heads = groups.map(progressGroupHTML).join("");
-  return `<section class="ov-progress" aria-label="Cards in progress"><h2 class="ov-progress-head">Cards in progress</h2>${heads}</section>`;
+// columnCards returns the board's cards in the given column in snapshot order,
+// without filtering verbs or reclassifying anything.
+export function columnCards(board, columnId) {
+  const b = normalizeBoard(board);
+  const id = str(columnId);
+  return b.cards.filter((card) => card.column === id);
+}
+
+const STATE_ICONS = {
+  blocked: "x",
+  human: "hand",
+  waiting: "circle",
+  ok: "circle-dot",
+  idle: "",
+};
+
+const columnState = (state) => (Object.hasOwn(STATE_ICONS, state) ? state : "idle");
+
+const columnCount = (col) => {
+  const occ = col.ready + col.doing + col.done + col.published;
+  return { occ, text: col.wip == null ? `${occ}` : `${occ} / ${col.wip}` };
+};
+
+function stripColumnHTML(board, column, projectLink) {
+  const boardId = board.id || board.name;
+  const state = columnState(column.state);
+  const { occ, text } = columnCount(column);
+  const name = displayName(column.id);
+  const n = columnCards(board, column.id).length;
+  const attrs = `data-project="${esc(projectLink)}" data-board="${esc(boardId)}" data-column="${esc(column.id)}" data-state="${esc(state)}" data-full="${column.full ? "true" : "false"}" data-zero="${occ === 0 ? "true" : "false"}"`;
+  const markName = STATE_ICONS[state];
+  const mark = markName ? icon(markName, { size: 12, cls: "ov-strip-col-mark" }) : "";
+  const body = `${mark}<span class="ov-strip-col-name">${esc(name)}</span><span class="ov-strip-col-count">${esc(text)}</span>`;
+  if (n > 0) {
+    const aria = `${name} ${text}, ${state}, ${n} ${n === 1 ? "card" : "cards"}`;
+    return `<button type="button" class="ov-strip-col" ${attrs} aria-haspopup="dialog" aria-expanded="false" aria-label="${esc(aria)}">${body}</button>`;
+  }
+  return `<span class="ov-strip-col" ${attrs}>${body}</span>`;
+}
+
+// stripBoardHTML renders one board strip: its header link, server activity word
+// and a wrapping row of declared column cells.
+export function stripBoardHTML(board, projectLink) {
+  const b = normalizeBoard(board);
+  const linkProject = str(projectLink);
+  const boardId = b.id || b.name;
+  const boardName = b.name || b.id;
+  const inactive = b.frozen || b.activity === "silent" || b.activity === "frozen";
+  const cells = b.columns.map((col) => stripColumnHTML(b, col, linkProject)).join("");
+  return `<section class="ov-strip-board" data-project="${esc(linkProject)}" data-board="${esc(boardId)}" data-activity="${esc(b.activity)}" data-inactive="${inactive ? "true" : "false"}"><div class="ov-strip-board-head"><h5 class="ov-strip-board-name"><a class="ov-board-link" href="#board" data-project="${esc(linkProject)}" data-board="${esc(boardId)}">${esc(boardName)}</a></h5>${activityHTML(b.activity)}</div><div class="ov-strip-cols">${cells}</div></section>`;
+}
+
+// stripGroupsHTML renders owner, project and board strips, omitting the owner
+// heading for the ownerless group.
+export function stripGroupsHTML(groups) {
+  return listOf(groups).map((rawGroup) => {
+    const g = objectOf(rawGroup);
+    const owner = str(g.owner);
+    const ownerHead = owner ? `<h3 class="ov-strip-owner-name">${esc(owner)}</h3>` : "";
+    const projects = listOf(g.projects).map((rawProject) => {
+      const project = objectOf(rawProject);
+      const projectLink = str(project.name) || str(project.id);
+      const label = str(project.label) || str(project.name) || str(project.id);
+      const boards = listOf(project.boards).map((board) => stripBoardHTML(board, projectLink)).join("");
+      return `<section class="ov-strip-project" data-project="${esc(projectLink)}"><h4 class="ov-strip-project-name">${esc(label)}</h4>${boards}</section>`;
+    }).join("");
+    return `<section class="ov-strip-owner" data-owner="${esc(owner)}">${ownerHead}${projects}</section>`;
+  }).join("");
+}
+
+// columnPopoverHTML renders the column popover header and compact card rows, or
+// empty when the column has no cards.
+export function columnPopoverHTML(board, column) {
+  const b = normalizeBoard(board);
+  const col = normalizeColumn(column);
+  const cards = columnCards(b, col.id);
+  if (!cards.length) return "";
+  const projectName = b.project || b.id;
+  const boardId = b.id || b.name;
+  const { text } = columnCount(col);
+  const rows = cards.map((card) => progressCardHTML(card, projectName, boardId)).join("");
+  return `<div class="ov-col-pop-head"><span class="ov-col-pop-name">${esc(displayName(col.id))}</span><span class="ov-col-pop-count">${esc(text)}</span></div><div class="ov-col-pop-list">${rows}</div>`;
 }
 
 // attentionItems keeps awaiting-human cards and failed cards from the snapshot,
@@ -623,7 +553,7 @@ export function peekHTML(model) {
 
 // overviewShellHTML renders the load, error, empty and loaded states for the
 // overview surface.
-export function overviewShellHTML({ snapshot = null, loading = false, error = "", now = 0, streamDisconnected = false, quietOpen = false } = {}) {
+export function overviewShellHTML({ snapshot = null, loading = false, error = "", now = 0, streamDisconnected = false } = {}) {
   if (error) {
     return `<div class="ov-state ov-error" role="alert"><p class="message err">${esc(error)}</p></div>`;
   }
@@ -635,9 +565,7 @@ export function overviewShellHTML({ snapshot = null, loading = false, error = ""
   }
   const attention = attentionHTML(snapshot.attention);
   const summary = overviewSummaryHTML(snapshot, now, { streamDisconnected });
-  const groups = pipelineGroups(snapshot).map((g) => pipelineGroupHTML(g, { now, quietOpen })).join("");
-  const progress = progressHTML(snapshot);
-  return `<div class="ov-estate" data-seq="${snapshot.seq}">${attention}${summary}<div class="ov-pipeline">${groups}</div>${progress}</div>`;
+  return `<div class="ov-estate" data-seq="${snapshot.seq}">${attention}${summary}<div class="ov-strips">${stripGroupsHTML(stripGroups(snapshot))}</div></div>`;
 }
 
 // overviewGlyph summarises the estate snapshot for the wordmark: needs-you comes

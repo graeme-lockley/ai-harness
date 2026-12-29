@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 import {
   attentionHTML,
   attentionItems,
-  boardRowModel,
+  columnCards,
+  columnPopoverHTML,
   estateBoards,
   estateCards,
   normalizeOverview,
@@ -13,16 +14,13 @@ import {
   overviewShellHTML,
   overviewSummaryHTML,
   parseOverviewHash,
-  pipelineGroupHTML,
   peekHTML,
   peekModel,
-  pipelineGroups,
-  progressGroupHTML,
-  progressGroups,
-  progressHTML,
-  quietLineHTML,
   splitProjectName,
   resolveOverviewOrigin,
+  stripBoardHTML,
+  stripGroups,
+  stripGroupsHTML,
   wordmarkGlyphHTML,
   wordmarkModel,
 } from "../src/overview";
@@ -117,7 +115,7 @@ describe("overview snapshot normalization", () => {
               activity: "needs_you",
               last_activity_at: "2026-01-01T00:00:00Z",
               oldest_in_flow: { card: "c1", title: "Stuck", since: "2026-01-01T00:00:00Z", age_seconds: 90 },
-              columns: [{ id: "build", name: "build", wip: 2, full: false, ready: 1, doing: 0, done: 0, published: 0 }],
+              columns: [{ id: "build", name: "build", state: "ok", wip: 2, full: false, ready: 1, doing: 0, done: 0, published: 0 }],
               cards: [
                 {
                   id: "c1",
@@ -153,6 +151,7 @@ describe("overview snapshot normalization", () => {
     const board = snap.projects[0].boards[0];
     expect(board.activity).toBe("needs_you");
     expect(board.oldest_in_flow?.card).toBe("c1");
+    expect(board.columns[0].state).toBe("ok");
     expect(board.columns[0].wip).toBe(2);
     expect(board.cards[0].verb).toBe("awaiting_human");
     expect(board.cards[0].waiting_on[0].id).toBe("d1");
@@ -179,6 +178,7 @@ describe("overview snapshot normalization", () => {
     expect(weird.seq).toBe(0);
     expect(weird.projects[0].boards).toEqual([]);
     expect(weird.projects[1].boards[1].columns[1].wip).toBeNull();
+    expect(weird.projects[1].boards[1].columns[1].state).toBe("");
     expect(weird.projects[1].boards[1].cards[0].last_run).toBeNull();
     expect(weird.projects[1].boards[1].cards[0].waiting_reason).toBe("");
     expect(normalizeOverview({ seq: 7 }).seq).toBe(7);
@@ -201,6 +201,9 @@ describe("overview shell states", () => {
     expect(loaded).toContain('data-seq="4"');
     expect(loaded).toContain("acme/&lt;tools&gt;");
     expect(loaded).toContain("bu&lt;ild");
+    expect(loaded).toContain('<div class="ov-strips">');
+    expect(loaded).not.toContain("ov-pipeline");
+    expect(loaded).not.toContain("ov-progress");
   });
 });
 
@@ -266,7 +269,7 @@ describe("overview wordmark", () => {
 });
 
 
-describe("overview pipeline rows and summary", () => {
+describe("overview board strips", () => {
   const card = (id: string, column: string, verb: string, extra: Record<string, unknown> = {}) => ({
     id,
     title: `Card ${id}`,
@@ -278,13 +281,360 @@ describe("overview pipeline rows and summary", () => {
     attempts: 2,
     failed: verb === "failed",
     waiting_on: [],
+    waiting_reason: "",
     children_open: 0,
     since: "2026-01-01T00:00:00Z",
     age_seconds: 61,
     last_run: null,
     ...extra,
   });
-  const snapshotWith = (overrides: Record<string, unknown> = {}) => normalizeOverview({
+  const board = (id: string, name: string, project: string, cards: unknown[], extra: Record<string, unknown> = {}) => ({
+    id,
+    name,
+    project,
+    frozen: false,
+    empty: cards.length === 0,
+    activity: "working",
+    columns: [],
+    cards,
+    seams: [],
+    ...extra,
+  });
+  const sixVerbs = () => ([
+    card("run", "build", "running", { step: "action", waiting_reason: "ignored" }),
+    card("dep", "build", "waiting_on_dependency", { waiting_reason: "cycle path", waiting_on: [{ project: "acme/tools", board: "build", id: "d1", title: "Ignored" }] }),
+    card("seat", "build", "waiting_for_seat"),
+    card("human", "build", "awaiting_human", { step: "review" }),
+    card("fail", "build", "failed", { attempts: 2 }),
+    card("kids", "build", "delivering", { children_open: 2 }),
+  ]);
+
+  test("splitProjectName splits owner and project on the first slash", () => {
+    expect(splitProjectName("graeme-lockley/ai-harness")).toEqual({ owner: "graeme-lockley", project: "ai-harness" });
+    expect(splitProjectName("acme/tools/extra")).toEqual({ owner: "acme", project: "tools/extra" });
+    expect(splitProjectName("noslash")).toEqual({ owner: "", project: "noslash" });
+    expect(splitProjectName("/repo")).toEqual({ owner: "", project: "/repo" });
+    expect(splitProjectName(null)).toEqual({ owner: "", project: "" });
+    expect(splitProjectName(42)).toEqual({ owner: "", project: "" });
+  });
+
+  test("strips list every board under owner and project including silent, frozen and empty boards", () => {
+    const col = { id: "build", name: "build", state: "ok", wip: null, full: false, ready: 1, doing: 0, done: 0, published: 0 };
+    const snapshot = {
+      projects: [
+        {
+          id: "p1",
+          name: "acme/tools",
+          url: "https://github.com/acme/tools",
+          boards: [
+            board("active", "active", "acme/tools", [card("c1", "build", "running")], { activity: "working", columns: [col] }),
+            board("empty", "empty", "acme/tools", [], { activity: "working", columns: [col], empty: true }),
+            board("silent", "silent", "acme/tools", [], { activity: "silent", columns: [] }),
+            board("parked", "parkedboard", "acme/tools", [], { activity: "frozen", frozen: true, columns: [] }),
+          ],
+        },
+        { id: "p2", name: "zeta/empty", url: "", boards: [{ id: "only", name: "only", project: "zeta/empty", activity: "working", columns: [col], cards: [], seams: [] }] },
+        { id: "p3", name: "acme/other", url: "https://github.com/acme/other", boards: [board("ideas", "ideas", "acme/other", [card("idea", "build", "delivering")], { columns: [col] })] },
+        { id: "noboards", name: "acme/none", url: "", boards: [] },
+        { id: "p4", name: "standalone", url: "", boards: [board("main", "main", "standalone", [], { columns: [col] })] },
+        { id: "fallback", name: "", url: "", boards: [{ id: "", name: "named", project: "", frozen: true, empty: false, activity: "silent", columns: [], cards: [card("fb", "build", "running")], seams: [] }] },
+      ],
+    };
+    const groups = stripGroups(snapshot);
+    expect(groups.map((g: any) => g.owner)).toEqual(["acme", "zeta", ""]);
+    expect(groups[0].projects.map((p: any) => p.name)).toEqual(["acme/tools", "acme/other"]);
+    expect(groups[0].projects.map((p: any) => p.label)).toEqual(["tools", "other"]);
+    expect(groups[0].projects[0].project).toBeUndefined();
+    expect(groups[0].projects[0].id).toBe("p1");
+    expect(groups[0].projects[0].url).toBe("https://github.com/acme/tools");
+    expect(groups[0].projects[0].boards.map((b: any) => b.id)).toEqual(["active", "empty", "silent", "parked"]);
+    expect(groups[0].projects[0].boards[0].columns).toHaveLength(1);
+    expect(groups[0].projects[0].boards[0].cards.map((c: any) => c.id)).toEqual(["c1"]);
+    expect(groups.some((g: any) => g.projects.some((p: any) => p.id === "noboards"))).toBe(false);
+    expect(groups[1].projects.map((p: any) => p.name)).toEqual(["zeta/empty"]);
+    expect(groups[2].projects.map((p: any) => p.name)).toEqual(["standalone", ""]);
+    expect(groups[2].projects.map((p: any) => p.label)).toEqual(["standalone", "fallback"]);
+    expect(groups[2].projects[1].boards[0]).toMatchObject({ id: "", name: "named", activity: "silent", frozen: true });
+    expect(groups[2].projects[1].boards[0].cards[0].id).toBe("fb");
+
+    const html = stripGroupsHTML(groups);
+    expect(html).toContain('<section class="ov-strip-owner" data-owner="acme"><h3 class="ov-strip-owner-name">acme</h3>');
+    expect(html.indexOf('<h3 class="ov-strip-owner-name">acme</h3>')).toBeLessThan(html.indexOf('<h4 class="ov-strip-project-name">tools</h4>'));
+    expect(html.indexOf('<h4 class="ov-strip-project-name">tools</h4>')).toBeLessThan(html.indexOf('data-board="active"'));
+    expect(html).toContain('<section class="ov-strip-project" data-project="acme/tools"><h4 class="ov-strip-project-name">tools</h4>');
+    expect(html).toContain('class="ov-strip-board" data-project="acme/tools" data-board="active" data-activity="working" data-inactive="false"');
+    expect(html).toContain('class="ov-strip-board" data-project="acme/tools" data-board="silent" data-activity="silent" data-inactive="true"');
+    expect(html).toContain('class="ov-strip-board" data-project="acme/tools" data-board="parked" data-activity="frozen" data-inactive="true"');
+    expect(html).toContain('data-board="empty" data-activity="working" data-inactive="false"');
+    expect(html).toContain('<a class="ov-board-link" href="#board" data-project="acme/tools" data-board="active">active</a></h5><span class="ov-activity ov-activity-working"><span class="ov-activity-dot" aria-hidden="true"></span>working</span>');
+    expect(html).toContain('data-board="silent">silent</a></h5><span class="ov-activity ov-activity-silent">');
+    expect(html).toContain('data-board="parked">parkedboard</a>');
+    expect(html).toContain('data-board="named">named</a>');
+    expect(html.indexOf('data-board="active"')).toBeLessThan(html.indexOf('data-board="empty"'));
+    expect(html.indexOf('data-board="empty"')).toBeLessThan(html.indexOf('data-board="silent"'));
+    expect(html.indexOf('data-board="silent"')).toBeLessThan(html.indexOf('data-board="parked"'));
+    expect(html).not.toContain("ov-quiet");
+    expect(html).not.toContain("ov-pipeline");
+    expect(html).not.toContain("silent (");
+    expect(html).not.toContain("frozen:");
+    expect(html).not.toContain("ov-progress-card");
+    expect(stripGroupsHTML(null)).toBe("");
+    expect(stripGroups(null)).toEqual([]);
+    expect(stripGroupsHTML([{ owner: "", projects: [{ id: "p", name: "plain", boards: [] }] }])).toContain('data-owner=""');
+    expect(stripGroupsHTML([{ owner: "", projects: [{ id: "p", name: "plain", boards: [] }] }])).not.toContain("ov-strip-owner-name");
+  });
+
+  test("strip columns show display names and one occupancy over wip count", () => {
+    const snapshot = normalizeOverview({
+      projects: [{
+        id: "p1",
+        name: "acme/tools",
+        boards: [{
+          id: "build",
+          name: "build",
+          project: "acme/tools",
+          activity: "working",
+          columns: [
+            { id: "plan", name: "plan-name", state: "ok", wip: null, full: false, ready: 2, doing: 0, done: 0, published: 0 },
+            { id: "menard-lang", name: "ml", state: "ok", wip: 3, full: true, ready: 1, doing: 1, done: 0, published: 0 },
+            { id: "empty", name: "", state: "idle", wip: null, full: false, ready: 0, doing: 0, done: 0, published: 0 },
+          ],
+          cards: [card("c1", "plan", "running")],
+          seams: [],
+        }],
+      }],
+    });
+    const html = stripGroupsHTML(stripGroups(snapshot));
+    expect(html).toContain('<div class="ov-strip-cols">');
+    expect(html.indexOf('data-column="plan"')).toBeLessThan(html.indexOf('data-column="menard-lang"'));
+    expect(html.indexOf('data-column="menard-lang"')).toBeLessThan(html.indexOf('data-column="empty"'));
+    const plan = html.slice(html.indexOf('data-column="plan"'), html.indexOf('data-column="menard-lang"'));
+    expect(plan).toContain('<span class="ov-strip-col-name">Plan</span><span class="ov-strip-col-count">2</span>');
+    expect(plan).toContain('data-full="false"');
+    expect(plan).toContain('data-zero="false"');
+    expect(plan).not.toContain("2 / ");
+    const menard = html.slice(html.indexOf('data-column="menard-lang"'), html.indexOf('data-column="empty"'));
+    expect(menard).toContain('<span class="ov-strip-col-name">Menard Lang</span><span class="ov-strip-col-count">2 / 3</span>');
+    expect(menard).toContain('data-full="true"');
+    expect(menard).toContain('data-zero="false"');
+    const empty = html.slice(html.indexOf('data-column="empty"'));
+    expect(empty).toContain('<span class="ov-strip-col-name">Empty</span><span class="ov-strip-col-count">0</span>');
+    expect(empty).toContain('data-zero="true"');
+    expect(empty).toContain('data-full="false"');
+    for (const removed of [".ov-col-", "ov-col-token", "ov-col-name", "ov-col-occ", "ov-column"]) {
+      expect(html).not.toContain(removed);
+    }
+    const cells = html.slice(html.indexOf('<div class="ov-strip-cols">'), html.indexOf("</div></section>"));
+    expect(cells).not.toContain("<a ");
+    expect(html).not.toContain("∞");
+  });
+
+  test("strip column states colour and mark blocked, human, waiting, ok and idle from the server state", () => {
+    const columns = [
+      { id: "blocked-col", state: "blocked", wip: null, full: false, ready: 0, doing: 0, done: 0, published: 0 },
+      { id: "human-col", state: "human", wip: null, full: false, ready: 0, doing: 0, done: 0, published: 0 },
+      { id: "waiting-col", state: "waiting", wip: null, full: false, ready: 0, doing: 0, done: 0, published: 0 },
+      { id: "ok-col", state: "ok", wip: null, full: false, ready: 1, doing: 0, done: 0, published: 0 },
+      { id: "idle-col", state: "idle", wip: null, full: false, ready: 0, doing: 1, done: 0, published: 0 },
+      { id: "missing-col", wip: null, full: false, ready: 0, doing: 0, done: 0, published: 0 },
+      { id: "unknown-col", state: "weird", wip: null, full: false, ready: 0, doing: 0, done: 0, published: 0 },
+    ];
+    const snapshot = normalizeOverview({
+      projects: [{
+        id: "p",
+        name: "acme/tools",
+        boards: [{
+          id: "build",
+          name: "build",
+          project: "acme/tools",
+          activity: "stalled",
+          columns,
+          cards: [card("c1", "idle-col", "running"), card("c2", "unknown-col", "failed")],
+          seams: [],
+        }],
+      }],
+    });
+    const html = stripGroupsHTML(stripGroups(snapshot));
+    for (const state of ["blocked", "human", "waiting", "ok", "idle"]) {
+      expect(html).toContain(`data-state="${state}"`);
+    }
+    expect(html).toContain('data-column="blocked-col" data-state="blocked"');
+    expect(html).toContain('data-column="human-col" data-state="human"');
+    expect(html).toContain('data-column="waiting-col" data-state="waiting"');
+    expect(html).toContain('data-column="ok-col" data-state="ok"');
+    expect(html).toContain('data-column="idle-col" data-state="idle"');
+    expect(html).toContain('data-column="missing-col" data-state="idle"');
+    expect(html).toContain('data-column="unknown-col" data-state="idle"');
+    expect(html.match(/ov-strip-col-mark/g)).toHaveLength(4);
+    expect(html).toContain('data-column="blocked-col"');
+    expect(html.slice(html.indexOf('data-column="idle-col"'), html.indexOf('data-column="missing-col"'))).not.toContain("ov-strip-col-mark");
+
+    expect(html).toContain('<span class="ov-strip-col" data-project="acme/tools" data-board="build" data-column="ok-col" data-state="ok" data-full="false" data-zero="false">');
+    expect(html).toContain('data-column="idle-col" data-state="idle" data-full="false" data-zero="false" aria-haspopup="dialog" aria-expanded="false" aria-label="Idle Col 1, idle, 1 card"');
+    expect(html).toContain('data-column="unknown-col" data-state="idle" data-full="false" data-zero="true" aria-haspopup="dialog" aria-expanded="false" aria-label="Unknown Col 0, idle, 1 card"');
+    expect(stripBoardHTML({ id: "b", name: "b", activity: "stalled", columns, cards: [], seams: [] }, "acme/tools")).toContain('data-state="idle"');
+  });
+
+  test("empty columns render without popover buttons and cards stay out of strips", () => {
+    const snapshot = normalizeOverview({
+      projects: [{
+        id: "p",
+        name: "acme/tools",
+        boards: [
+          {
+            id: "build",
+            name: "build",
+            project: "acme/tools",
+            activity: "working",
+            columns: [
+              { id: "full", state: "ok", wip: null, full: false, ready: 1, doing: 0, done: 0, published: 0 },
+              { id: "none", state: "idle", wip: 1, full: false, ready: 0, doing: 0, done: 0, published: 0 },
+            ],
+            cards: [card("c1", "full", "running")],
+            seams: [],
+          },
+          { id: "bare", name: "bare", project: "acme/tools", activity: "working", columns: [], cards: [], seams: [] },
+        ],
+      }],
+    });
+    const html = stripGroupsHTML(stripGroups(snapshot));
+    expect(html).toContain('<button type="button" class="ov-strip-col" data-project="acme/tools" data-board="build" data-column="full"');
+    expect(html).toContain('class="ov-strip-col" data-project="acme/tools" data-board="build" data-column="full" data-state="ok" data-full="false" data-zero="false" aria-haspopup="dialog" aria-expanded="false"');
+    expect(html).toContain('<span class="ov-strip-col" data-project="acme/tools" data-board="build" data-column="none"');
+    expect(html).not.toContain('data-column="none" data-state="idle" data-full="false" data-zero="true" aria');
+    expect(html).toContain('data-board="bare"');
+    expect(html).toContain('<div class="ov-strip-cols"></div>');
+    expect(html).not.toContain("ov-progress-card");
+    expect(html).not.toContain('href="#card/');
+    const bare = stripBoardHTML({ id: "", name: "bare", activity: "working", columns: [], cards: [], seams: [] }, "acme/tools");
+    expect(bare).toContain('data-board="bare"');
+    expect(bare).not.toContain("data-column=");
+  });
+
+  test("columnCards and columnPopoverHTML list a column's cards in snapshot order with compact lines", () => {
+    const snapshot = normalizeOverview({
+      projects: [{
+        id: "p1",
+        name: "acme/tools",
+        boards: [
+          board("build", "build", "acme/tools", sixVerbs(), {
+            columns: [
+              { id: "build", name: "build", state: "blocked", wip: 3, full: false, ready: 5, doing: 0, done: 0, published: 0 },
+              { id: "empty", name: "empty", state: "idle", wip: null, full: false, ready: 0, doing: 0, done: 0, published: 0 },
+            ],
+          }),
+          board("review", "review", "acme/tools", [
+            card("dep2", "build", "waiting_on_dependency", {
+              waiting_on: [
+                { project: "acme/tools", board: "build", id: "d1", title: "Dep" },
+                { project: "acme/tools", board: "build", id: "d2", title: "" },
+                { project: "acme/tools", board: "build", id: "", title: "" },
+                { project: "acme/tools", board: "build", id: "", title: "Ignored" },
+              ],
+            }),
+            card("fail1", "build", "failed", { attempts: 1 }),
+            card("kids0", "build", "delivering", { children_open: 0 }),
+            card("mystery", "build", "paused", { title: "", step: "ignored" }),
+          ], {
+            columns: [{ id: "build", name: "build", state: "idle", wip: null, full: false, ready: 4, doing: 0, done: 0, published: 0 }],
+          }),
+        ],
+      }],
+    });
+    const buildBoard = snapshot.projects[0].boards[0];
+    expect(columnCards(buildBoard, "build").map((c: any) => c.id)).toEqual(["run", "dep", "seat", "human", "fail", "kids"]);
+    expect(columnCards(buildBoard, "nope")).toEqual([]);
+    expect(columnCards(null, "build")).toEqual([]);
+
+    const pop = columnPopoverHTML(buildBoard, buildBoard.columns[0]);
+    expect(pop).toContain('<div class="ov-col-pop-head"><span class="ov-col-pop-name">Build</span><span class="ov-col-pop-count">5 / 3</span></div>');
+    expect(pop).toContain('<div class="ov-col-pop-list">');
+    expect(pop.indexOf("Card run")).toBeLessThan(pop.indexOf("Card dep"));
+    expect(pop.indexOf("Card dep")).toBeLessThan(pop.indexOf("Card seat"));
+    expect(pop.indexOf("Card seat")).toBeLessThan(pop.indexOf("Card human"));
+    expect(pop.indexOf("Card human")).toBeLessThan(pop.indexOf("Card fail"));
+    expect(pop.indexOf("Card fail")).toBeLessThan(pop.indexOf("Card kids"));
+    const rows = [...pop.matchAll(/<a class="ov-progress-card"[^>]*>.*?<\/a>/g)].map((m) => m[0]);
+    expect(rows).toHaveLength(6);
+    const find = (id: string) => rows.find((r) => r.includes(`data-id="${id}"`))!;
+    expect(find("run")).toContain('href="#card/run" data-project="acme/tools" data-board="build" data-id="run"');
+    expect(find("run")).toContain('<span class="ov-progress-verb ov-progress-verb-running">running</span>');
+    expect(find("run")).toContain('<span class="ov-progress-title">Card run</span>');
+    expect(find("run")).toContain('<span class="ov-progress-detail">action</span>');
+    expect(find("run")).toContain('<span class="ov-progress-age">1m 01s</span>');
+    expect(find("dep")).toContain('<span class="ov-progress-verb ov-progress-verb-waiting_on_dependency">waiting_on_dependency</span>');
+    expect(find("dep")).toContain('<span class="ov-progress-detail">cycle path</span>');
+    expect(find("dep")).not.toContain("Ignored");
+    expect(find("seat")).toContain('<span class="ov-progress-verb ov-progress-verb-waiting_for_seat">waiting_for_seat</span>');
+    expect(find("seat")).not.toContain("ov-progress-detail");
+    expect(find("human")).toContain('<span class="ov-progress-verb ov-progress-verb-awaiting_human">awaiting_human</span>');
+    expect(find("human")).toContain('<span class="ov-progress-detail">review</span>');
+    expect(find("fail")).toContain('<span class="ov-progress-verb ov-progress-verb-failed">failed ×2</span>');
+    expect(find("fail")).toContain('<span class="ov-progress-detail">2 attempts</span>');
+    expect(find("kids")).toContain('<span class="ov-progress-verb ov-progress-verb-delivering">delivering</span>');
+    expect(find("kids")).toContain('<span class="ov-progress-detail">2 open</span>');
+    expect(pop).not.toContain("<button");
+    expect(pop).not.toContain("log_tail");
+    expect(pop).not.toContain("fast");
+    expect(columnPopoverHTML(buildBoard, buildBoard.columns[1])).toBe("");
+    expect(columnPopoverHTML(null, { id: "build" })).toBe("");
+
+    const reviewBoard = snapshot.projects[0].boards[1];
+    const pop2 = columnPopoverHTML(reviewBoard, reviewBoard.columns[0]);
+    expect(pop2).toContain('<span class="ov-col-pop-count">4</span>');
+    const find2 = (id: string) => pop2.slice(pop2.indexOf(`data-id="${id}"`), pop2.indexOf(`data-id="${id}"`) + 300);
+    expect(find2("fail1")).toContain('<span class="ov-progress-detail">1 attempt</span>');
+    expect(find2("kids0")).not.toContain("ov-progress-detail");
+    expect(find2("dep2")).toContain('<span class="ov-progress-detail">Dep, d2, Ignored</span>');
+    expect(find2("mystery")).toContain('<span class="ov-progress-verb ov-progress-verb-paused">paused</span>');
+    expect(find2("mystery")).toContain('<span class="ov-progress-title">mystery</span>');
+    expect(find2("mystery")).not.toContain("ov-progress-detail");
+  });
+
+  test("strip headings and cells escape owner, project, board, column and card text", () => {
+    const snapshot = normalizeOverview({
+      seats: { used: 1, agents: 2, projects: 1 },
+      health: [{ kind: "pull_failed", project: "<proj>", board: "<board>", message: "<boom>" }],
+      projects: [{
+        id: "p",
+        name: "<own>/<proj>",
+        throughput: { closed_today: 1, days: [] },
+        boards: [{
+          id: "<board>",
+          name: "<bname>",
+          project: "<own>/<proj>",
+          activity: "<activity>",
+          columns: [{ id: "<col>", name: "<colname>", state: "<state>", wip: 1, full: true, ready: 1, doing: 0, done: 0, published: 0 }],
+          cards: [card("<cid>", "<col>", "<verb>", { title: "<title>", step: "<step>", waiting_reason: "" })],
+          seams: [],
+        }],
+      }],
+    });
+    const html = overviewShellHTML({ snapshot, now: 0, streamDisconnected: true });
+    const pop = columnPopoverHTML(snapshot.projects[0].boards[0], snapshot.projects[0].boards[0].columns[0]);
+    for (const raw of ["<own>", "<proj>", "<board>", "<bname>", "<activity>", "<col>", "<state>", "<cid>", "<title>", "<verb>", "<step>", "<boom>"]) {
+      expect(html).not.toContain(raw);
+      expect(pop).not.toContain(raw);
+    }
+    expect(html).toContain("&lt;own&gt;");
+    expect(html).toContain("&lt;proj&gt;");
+    expect(html).toContain("&lt;board&gt;");
+    expect(html).toContain("&lt;bname&gt;");
+    expect(html).toContain("&lt;activity&gt;");
+    expect(html).toContain("&lt;col&gt;");
+    expect(html).toContain("&lt;boom&gt;");
+    expect(pop).toContain('href="#card/&lt;cid&gt;"');
+    expect(pop).toContain('data-id="&lt;cid&gt;"');
+    expect(pop).toContain('<span class="ov-progress-title">&lt;title&gt;</span>');
+    expect(pop).toContain('<span class="ov-progress-verb ov-progress-verb-verb">&lt;verb&gt;</span>');
+    expect(pop).toContain('data-project="&lt;own&gt;/&lt;proj&gt;"');
+    expect(pop).toContain('data-board="&lt;board&gt;"');
+    expect(html).toContain('data-state="idle"');
+  });
+});
+
+describe("overview summary", () => {
+  const snapshotWith = () => normalizeOverview({
     seq: 3,
     thresholds: { moved_seconds: 600, stalled_seconds: 900, silent_seconds: 3600 },
     seats: { used: 2, agents: 4, projects: 3 },
@@ -299,124 +649,10 @@ describe("overview pipeline rows and summary", () => {
         id: "p1",
         name: "acme/tools",
         url: "https://github.com/acme/tools",
-        throughput: { closed_today: 5, days: [
-          { date: "2026-01-01", closed: 1 }, { date: "2026-01-02", closed: 2 },
-          { date: "2026-01-03", closed: 0 }, { date: "2026-01-04", closed: 3 },
-          { date: "2026-01-05", closed: 1 }, { date: "2026-01-06", closed: 4 },
-          { date: "2026-01-07", closed: 5 },
-        ] },
-        boards: [
-          {
-            id: "build",
-            name: "build",
-            project: "acme/tools",
-            frozen: false,
-            empty: false,
-            activity: "working",
-            last_activity_at: "2026-01-01T00:00:00Z",
-            oldest_in_flow: { card: "r", title: "Run", since: "2026-01-01T00:00:00Z", age_seconds: 125 },
-            columns: [
-              { id: "review", name: "review", wip: null, full: false, ready: 0, doing: 1, done: 0, published: 0 },
-              { id: "build", name: "build", wip: 2, full: true, ready: 1, doing: 1, done: 0, published: 0 },
-              { id: "empty", name: "", wip: null, full: false, ready: 0, doing: 0, done: 0, published: 0 },
-            ],
-            cards: [
-              card("r", "review", "running", { since: "2026-01-01T00:00:00Z", age_seconds: 61, last_run: { step: "action", status: "running", elapsed_seconds: 60, model: "fast", log_tail: "line one\nline two" } }),
-              card("dep", "review", "waiting_on_dependency", { waiting_on: [{ project: "acme/tools", board: "build", id: "d1", title: "Dep" }] }),
-              card("seat", "build", "waiting_for_seat"),
-              card("human", "build", "awaiting_human"),
-              card("fail", "build", "failed"),
-              card("kids", "build", "delivering", { children_open: 2 }),
-            ],
-            seams: [
-              { kind: "waiting_on_dependency", card: "dep", target_project: "acme/tools", target_board: "build", target_card: "d1", count: 1, label: "waiting on build #d1" },
-              { kind: "children_open", card: "kids", target_project: "", target_board: "", target_card: "", count: 2, label: "children open 2" },
-            ],
-          },
-        ],
+        throughput: { closed_today: 5, days: [{ date: "2026-01-01", closed: 1 }] },
+        boards: [],
       },
     ],
-    ...overrides,
-  });
-
-  test("pipeline rows render one line per board with occupancy tokens and no card tiles", () => {
-    const snapshot = snapshotWith();
-    const groups = pipelineGroups(snapshot);
-    expect(groups).toHaveLength(1);
-    expect(groups[0].project.name).toBe("acme/tools");
-    expect(groups[0].boards).toHaveLength(1);
-    const row = groups[0].boards[0];
-    expect(row.columns.map((c: any) => c.id)).toEqual(["review", "build", "empty"]);
-    expect(row.columns.every((c: any) => !("cards" in c))).toBe(true);
-    expect(boardRowModel(snapshot.projects[0].boards[0]).columns.map((c: any) => c.id)).toEqual(["review", "build", "empty"]);
-    const html = pipelineGroupHTML(groups[0]);
-    expect(html.indexOf('data-column="review"')).toBeLessThan(html.indexOf('data-column="build"'));
-    expect(html.indexOf('data-column="build"')).toBeLessThan(html.indexOf('data-column="empty"'));
-    expect(html.match(/class="ov-col-token[ "]/g)).toHaveLength(3);
-    for (const removed of ["ov-card-link", "ov-card-title", "ov-card-id", "ov-card-verbs", "ov-verb", "ov-seam", "ov-seams", "ov-columns", "ov-column ", "ov-board-oldest", "ov-board-empty"]) {
-      expect(html).not.toContain(removed);
-    }
-    const tokens = [...html.matchAll(/<span class="ov-col-token[^>]*>.*?<\/span><\/span>/g)].map((m) => m[0]);
-    expect(tokens).toHaveLength(3);
-    const review = tokens[0];
-    expect(review).toContain('data-full="false"');
-    expect(review).not.toContain("title=");
-    expect(review).not.toContain("ov-col-full");
-    expect(review).toContain('<span class="ov-col-name">review</span><span class="ov-col-occ">1</span>');
-    const build = tokens[1];
-    expect(build).toContain('data-full="true"');
-    expect(build).toContain('title="2/2"');
-    expect(build).toContain("ov-col-full");
-    expect(build).toContain('<span class="ov-col-name">build</span><span class="ov-col-occ">2/2</span>');
-    const empty = tokens[2];
-    expect(empty).toContain("ov-col-zero");
-    expect(empty).toContain('<span class="ov-col-name">empty</span><span class="ov-col-occ">0</span>');
-    expect(html).toContain('class="ov-board-row" data-project="acme/tools" data-board="build" data-activity="working" data-kind="full"');
-    expect(html).toContain('<a class="ov-board-link" href="#board" data-project="acme/tools" data-board="build">build</a>');
-    expect(html).toContain('<span class="ov-activity ov-activity-working"><span class="ov-activity-dot" aria-hidden="true"></span>working</span>');
-    expect(html).toContain('<span class="ov-board-age">2m 05s</span>');
-    expect(html.match(/<section class="ov-board-row/g)).toHaveLength(1);
-  });
-
-  test("active boards print their project once and thin empty boards stay visible", () => {
-    const card = (id: string) => ({ id, title: id, column: "build", verb: "waiting_for_seat", since: "", age_seconds: 1 });
-    const col = { id: "build", name: "build", wip: null, full: false, ready: 1, doing: 0, done: 0, published: 0 };
-    const group = pipelineGroups(normalizeOverview({
-      projects: [{
-        id: "p",
-        name: "acme/tools",
-        boards: [
-          { id: "active", name: "active", project: "acme/tools", activity: "working", columns: [col], cards: [card("c1")] },
-          { id: "second", name: "second", project: "acme/tools", activity: "working", columns: [col], cards: [card("c2")] },
-          { id: "thin-cols", name: "thin-cols", project: "acme/tools", activity: "working", columns: [col, { id: "other", name: "other", wip: 1, full: false, ready: 0, doing: 0, done: 0, published: 0 }], cards: [], empty: true },
-          { id: "thin-none", name: "thin-none", project: "acme/tools", activity: "working", columns: [], cards: [], empty: true },
-        ],
-      }],
-    }))[0];
-    const html = pipelineGroupHTML(group);
-    expect(html.match(/<section class="ov-board-row/g)).toHaveLength(4);
-    expect(html).not.toContain("ov-project-head");
-    expect(html).not.toContain("ov-group-name");
-    const projectCells = [...html.matchAll(/<span class="ov-row-project"([^>]*)>([^<]*)<\/span>/g)];
-    expect(projectCells).toHaveLength(4);
-    expect(projectCells[0][2]).toBe("acme/tools");
-    expect(projectCells[0][1]).toBe("");
-    expect(projectCells[1][1]).toBe(' aria-hidden="true"');
-    expect(projectCells[1][2]).toBe("");
-    expect(projectCells[2][1]).toBe(' aria-hidden="true"');
-    expect(projectCells[3][2]).toBe("");
-    const thinCols = html.slice(html.indexOf('data-board="thin-cols"'));
-    expect(thinCols).toContain('class="ov-board-row ov-board-thin"');
-    expect(thinCols).toContain('data-kind="thin"');
-    expect(thinCols).not.toContain("No cards in flow");
-    expect(thinCols).toContain('<span class="ov-board-age">—</span>');
-    const thinColsSection = thinCols.split("</section>")[0];
-    expect(thinColsSection.match(/class="ov-col-token[ "]/g)).toHaveLength(2);
-    expect(thinColsSection).toContain('<span class="ov-col-occ">—</span>');
-    const thinNoneSection = html.slice(html.indexOf('data-board="thin-none"')).split("</section>")[0];
-    expect(thinNoneSection).toContain('data-kind="thin"');
-    expect(thinNoneSection.match(/class="ov-col-token[ "]/)).toBeNull();
-    expect(thinNoneSection).toContain('<span class="ov-col-tokens"></span>');
   });
 
   test("summary renders one status line with health, seats and closed today", () => {
@@ -456,370 +692,34 @@ describe("overview pipeline rows and summary", () => {
     expect(empty).not.toContain("oldest in flow");
     expect(empty).not.toContain("ov-spark");
     expect(empty).not.toContain("ov-wip");
+    expect(html).not.toContain("ov-progress");
   });
 
-  test("overview markup escapes board, column, activity and health text", () => {
-    const evil = normalizeOverview({
-      seats: { used: 1, agents: 2, projects: 1 },
-      health: [{ kind: "pull_failed", project: "<proj>", board: "<board>", message: "<boom>" }],
+  test("overview shell renders strips with no persistent card section", () => {
+    const loaded = normalizeOverview({
       projects: [{
         id: "p",
-        name: "<proj>",
-        throughput: { closed_today: 1, days: [] },
-        boards: [{
-          id: "<board>",
-          name: "<board>",
-          project: "<proj>",
-          activity: "<activity>",
-          oldest_in_flow: { card: "<c>", title: "<old>", since: "", age_seconds: 1 },
-          columns: [{ id: "<col>", name: "<col>", wip: 1, full: true, ready: 1, doing: 0, done: 0, published: 0 }],
-          cards: [card("<card>", "<col>", "<verb>", { title: "<title>" })],
-          seams: [{ kind: "children_open", card: "<card>", target_project: "", target_board: "", target_card: "", count: 1, label: "<seam>" }],
-        }],
-      }],
-    });
-    const html = overviewShellHTML({ snapshot: evil, now: 0, streamDisconnected: true });
-    for (const raw of ["<proj>", "<board>", "<activity>", "<col>", "<boom>"]) {
-      expect(html).not.toContain(raw);
-    }
-    expect(html).toContain("&lt;proj&gt;");
-    expect(html).toContain("&lt;board&gt;");
-    expect(html).toContain("&lt;activity&gt;");
-    expect(html).toContain("&lt;col&gt;");
-    expect(html).toContain("&lt;boom&gt;");
-  });
-});
-
-
-describe("overview cards in progress", () => {
-  const card = (id: string, verb: string, extra: Record<string, unknown> = {}) => ({
-    id,
-    title: `Card ${id}`,
-    kind: "story",
-    column: "build",
-    sub_column: "doing",
-    step: "1",
-    verb,
-    attempts: 2,
-    failed: verb === "failed",
-    waiting_on: [],
-    waiting_reason: "",
-    children_open: 0,
-    since: "2026-01-01T00:00:00Z",
-    age_seconds: 61,
-    last_run: null,
-    ...extra,
-  });
-  const board = (id: string, name: string, project: string, cards: unknown[]) => ({
-    id, name, project, frozen: false, empty: cards.length === 0, activity: "working", columns: [], cards, seams: [],
-  });
-  const sixVerbs = () => ([
-    card("run", "running", { step: "action", waiting_reason: "ignored" }),
-    card("dep", "waiting_on_dependency", { waiting_reason: "cycle path", waiting_on: [{ project: "acme/tools", board: "build", id: "d1", title: "Ignored" }] }),
-    card("seat", "waiting_for_seat"),
-    card("human", "awaiting_human", { step: "review" }),
-    card("fail", "failed", { attempts: 2 }),
-    card("kids", "delivering", { children_open: 2 }),
-  ]);
-
-  test("splitProjectName splits owner and project on the first slash", () => {
-    expect(splitProjectName("graeme-lockley/ai-harness")).toEqual({ owner: "graeme-lockley", project: "ai-harness" });
-    expect(splitProjectName("acme/tools/extra")).toEqual({ owner: "acme", project: "tools/extra" });
-    expect(splitProjectName("noslash")).toEqual({ owner: "", project: "noslash" });
-    expect(splitProjectName("/repo")).toEqual({ owner: "", project: "/repo" });
-    expect(splitProjectName(null)).toEqual({ owner: "", project: "" });
-    expect(splitProjectName(42)).toEqual({ owner: "", project: "" });
-  });
-
-  test("progress groups nest boards under owner and project in snapshot order", () => {
-    const snapshot = {
-      projects: [
-        {
-          id: "p1",
-          name: "acme/tools",
-          url: "https://github.com/acme/tools",
-          boards: [
-            board("build", "build", "acme/tools", sixVerbs()),
-            board("empty", "empty", "acme/tools", []),
-            board("review", "review", "acme/tools", [card("rev", "running")]),
-          ],
-        },
-        { id: "p2", name: "zeta/empty", url: "https://github.com/zeta/empty", boards: [board("only", "only", "zeta/empty", [])] },
-        { id: "p3", name: "acme/other", url: "https://github.com/acme/other", boards: [board("ideas", "ideas", "acme/other", [card("idea", "delivering")])] },
-        { id: "p4", name: "standalone", url: "", boards: [board("main", "main", "standalone", [card("solo", "waiting_for_seat")])] },
-        { id: "fallback", name: "", url: "", boards: [{ id: "", name: "named", project: "", frozen: false, empty: false, activity: "working", columns: [], cards: [card("fb", "running")], seams: [] }] },
-      ],
-    };
-    const groups = progressGroups(snapshot);
-    expect(groups.map((g: any) => g.owner)).toEqual(["acme", ""]);
-    expect(groups[0].projects.map((p: any) => p.name)).toEqual(["acme/tools", "acme/other"]);
-    expect(groups[0].projects.map((p: any) => p.label)).toEqual(["tools", "other"]);
-    expect(groups[0].projects[0].project).toBeUndefined();
-    expect(groups[0].projects[0].id).toBe("p1");
-    expect(groups[0].projects[0].url).toBe("https://github.com/acme/tools");
-    expect(groups[0].projects[0].boards.map((b: any) => b.id)).toEqual(["build", "review"]);
-    expect(groups[0].projects[0].boards[0].project).toBe("acme/tools");
-    expect(groups[0].projects[0].boards[0].cards.map((c: any) => c.id)).toEqual(["run", "dep", "seat", "human", "fail", "kids"]);
-    expect(groups[0].projects[0].boards[0].cards[0]).toMatchObject({
-      id: "run",
-      title: "Card run",
-      verb: "running",
-      step: "action",
-      attempts: 2,
-      failed: false,
-      waiting_reason: "ignored",
-      waiting_on: [],
-      children_open: 0,
-      age_seconds: 61,
-    });
-    expect(groups[0].projects[0].boards[0].cards[1].waiting_on).toEqual([{ project: "acme/tools", board: "build", id: "d1", title: "Ignored" }]);
-    expect(groups[0].projects[0].boards[0].cards[1].waiting_reason).toBe("cycle path");
-    expect(groups[0].projects[0].boards[0].cards[5].children_open).toBe(2);
-    expect(groups[1].projects.map((p: any) => p.name)).toEqual(["standalone", ""]);
-    expect(groups[1].projects.map((p: any) => p.label)).toEqual(["standalone", "fallback"]);
-    expect(groups[1].projects[1].boards[0]).toMatchObject({ id: "named", name: "named", project: "fallback" });
-    expect(groups[1].projects[1].boards[0].cards[0].id).toBe("fb");
-  });
-
-  test("progress rows render one horizontal per board with compact card lines", () => {
-    const snapshot = normalizeOverview({
-      projects: [{
-        id: "p1",
         name: "acme/tools",
-        boards: [
-          board("build", "build", "acme/tools", sixVerbs()),
-          board("review", "review", "acme/tools", [card("dep2", "waiting_on_dependency", {
-            waiting_on: [
-              { project: "acme/tools", board: "build", id: "d1", title: "Dep" },
-              { project: "acme/tools", board: "build", id: "d2", title: "" },
-              { project: "acme/tools", board: "build", id: "", title: "" },
-              { project: "acme/tools", board: "build", id: "", title: "Ignored" },
-            ],
-          })]),
-        ],
-      }, {
-        id: "p2",
-        name: "acme/other",
-        boards: [board("ideas", "ideas", "acme/other", [
-          card("fail1", "failed", { attempts: 1 }),
-          card("kids0", "delivering", { children_open: 0 }),
-          card("mystery", "paused", { title: "", step: "ignored" }),
-        ])],
-      }],
-    });
-    const html = progressHTML(snapshot);
-    expect(html.startsWith('<section class="ov-progress" aria-label="Cards in progress"><h2 class="ov-progress-head">Cards in progress</h2>')).toBe(true);
-    expect(html.endsWith("</section>")).toBe(true);
-    expect(html).toContain('<section class="ov-progress-owner-group" data-owner="acme"><h3 class="ov-progress-owner">acme</h3>');
-    expect(html.indexOf('<h3 class="ov-progress-owner">acme</h3>')).toBeLessThan(html.indexOf('<h4 class="ov-progress-project">tools</h4>'));
-    expect(html.indexOf('<h4 class="ov-progress-project">tools</h4>')).toBeLessThan(html.indexOf('<h5 class="ov-progress-board">'));
-    expect(html).toContain('<section class="ov-progress-project-group" data-project="acme/tools"><h4 class="ov-progress-project">tools</h4>');
-    expect(html).toContain('<div class="ov-progress-board-group" data-board="build"><h5 class="ov-progress-board"><a class="ov-board-link" href="#board" data-project="acme/tools" data-board="build">build</a><span class="ov-progress-count">6 cards</span></h5>');
-    expect(html).toContain('<div class="ov-progress-board-group" data-board="review"><h5 class="ov-progress-board"><a class="ov-board-link" href="#board" data-project="acme/tools" data-board="review">review</a><span class="ov-progress-count">1 card</span></h5>');
-    expect(html).toContain('<span class="ov-progress-count">3 cards</span>');
-    expect(html.indexOf('data-board="build"')).toBeLessThan(html.indexOf('data-board="review"'));
-    expect(html.indexOf("Card run")).toBeLessThan(html.indexOf("Card dep"));
-    expect(html.indexOf("Card dep")).toBeLessThan(html.indexOf("Card seat"));
-    expect(html.indexOf("Card seat")).toBeLessThan(html.indexOf("Card human"));
-    expect(html.indexOf("Card human")).toBeLessThan(html.indexOf("Card fail"));
-    expect(html.indexOf("Card fail")).toBeLessThan(html.indexOf("Card kids"));
-
-    const rows = [...html.matchAll(/<a class="ov-progress-card"[^>]*>.*?<\/a>/g)].map((m) => m[0]);
-    expect(rows).toHaveLength(10);
-    const find = (id: string) => rows.find((r) => r.includes(`data-id="${id}"`))!;
-    expect(find("run")).toContain('href="#card/run" data-project="acme/tools" data-board="build" data-id="run"');
-    expect(find("run")).toContain('<span class="ov-progress-verb ov-progress-verb-running">running</span>');
-    expect(find("run")).toContain('<span class="ov-progress-title">Card run</span>');
-    expect(find("run")).toContain('<span class="ov-progress-detail">action</span>');
-    expect(find("run")).toContain('<span class="ov-progress-age">1m 01s</span>');
-    expect(find("dep")).toContain('<span class="ov-progress-verb ov-progress-verb-waiting_on_dependency">waiting_on_dependency</span>');
-    expect(find("dep")).toContain('<span class="ov-progress-detail">cycle path</span>');
-    expect(find("dep")).not.toContain("Ignored");
-    expect(find("seat")).toContain('<span class="ov-progress-verb ov-progress-verb-waiting_for_seat">waiting_for_seat</span>');
-    expect(find("seat")).not.toContain("ov-progress-detail");
-    expect(find("human")).toContain('<span class="ov-progress-verb ov-progress-verb-awaiting_human">awaiting_human</span>');
-    expect(find("human")).toContain('<span class="ov-progress-detail">review</span>');
-    expect(find("fail")).toContain('<span class="ov-progress-verb ov-progress-verb-failed">failed ×2</span>');
-    expect(find("fail")).toContain('<span class="ov-progress-detail">2 attempts</span>');
-    expect(find("fail1")).toContain('<span class="ov-progress-detail">1 attempt</span>');
-    expect(find("kids")).toContain('<span class="ov-progress-verb ov-progress-verb-delivering">delivering</span>');
-    expect(find("kids")).toContain('<span class="ov-progress-detail">2 open</span>');
-    expect(find("kids0")).not.toContain("ov-progress-detail");
-    expect(find("dep2")).toContain('<span class="ov-progress-detail">Dep, d2, Ignored</span>');
-    expect(find("mystery")).toContain('<span class="ov-progress-verb ov-progress-verb-paused">paused</span>');
-    expect(find("mystery")).not.toContain("ov-progress-detail");
-    expect(find("mystery")).toContain('<span class="ov-progress-title">mystery</span>');
-    for (const removed of ["ov-card-link", "ov-card-title", "ov-card-id", "ov-card-verbs", "ov-verb", "ov-seam", "<button", "log_tail", "fast"]) {
-      expect(html).not.toContain(removed);
-    }
-  });
-
-  test("progress collection escapes owner, project, board and card text", () => {
-    const snapshot = normalizeOverview({
-      projects: [{
-        id: "p",
-        name: "<own>/<proj>",
         boards: [{
-          id: "<board>",
-          name: "<bname>",
-          project: "<own>/<proj>",
-          columns: [],
-          cards: [
-            card("<cid>", "<bad>", { title: "<title>", step: "<step>", waiting_reason: "" }),
-            card("<depcid>", "waiting_on_dependency", { waiting_reason: "<reason>" }),
-            card("<waitcid>", "waiting_on_dependency", {
-              waiting_on: [{ project: "p", board: "b", id: "<wid>", title: "<wt>" }],
-            }),
-            card("<empty>", "waiting_for_seat", { title: "" }),
-          ],
+          id: "build",
+          name: "build",
+          project: "acme/tools",
+          activity: "working",
+          columns: [{ id: "build", name: "build", state: "ok", wip: null, full: false, ready: 1, doing: 0, done: 0, published: 0 }],
+          cards: [{ id: "c1", title: "Card c1", column: "build", verb: "running", age_seconds: 1 }],
+          seams: [],
         }],
       }],
     });
-    const html = progressHTML(snapshot);
-    for (const raw of ["<own>", "<proj>", "<board>", "<bname>", "<cid>", "<title>", "<bad>", "<reason>", "<step>", "<wid>", "<wt>", "<empty>"]) {
-      expect(html).not.toContain(raw);
-    }
-    expect(html).toContain('data-owner="&lt;own&gt;"');
-    expect(html).toContain('<h3 class="ov-progress-owner">&lt;own&gt;</h3>');
-    expect(html).toContain('data-project="&lt;own&gt;/&lt;proj&gt;"');
-    expect(html).toContain('<h4 class="ov-progress-project">&lt;proj&gt;</h4>');
-    expect(html).toContain('data-board="&lt;board&gt;"');
-    expect(html).toContain('>&lt;bname&gt;</a>');
-    expect(html).toContain('href="#card/&lt;cid&gt;"');
-    expect(html).toContain('data-id="&lt;cid&gt;"');
-    expect(html).toContain('<span class="ov-progress-title">&lt;title&gt;</span>');
-    expect(html).toContain('<span class="ov-progress-verb ov-progress-verb-bad">&lt;bad&gt;</span>');
-    expect(html).toContain('<span class="ov-progress-detail">&lt;reason&gt;</span>');
-    expect(html).toContain('<span class="ov-progress-detail">&lt;wt&gt;</span>');
-    expect(html).toContain('<span class="ov-progress-title">&lt;empty&gt;</span>');
-    expect(html).toContain('<span class="ov-progress-count">4 cards</span>');
-    expect(html).toContain('<span class="ov-progress-age">1m 01s</span>');
-  });
-
-  test("progress section renders only when a board has in-flow cards", () => {
-    expect(progressHTML(null)).toBe("");
-    expect(progressHTML(normalizeOverview({ projects: [] }))).toBe("");
-    const emptySnapshot = normalizeOverview({
-      projects: [{ id: "p", name: "acme/tools", boards: [board("empty", "empty", "acme/tools", [])] }],
-    });
-    expect(progressHTML(emptySnapshot)).toBe("");
-    const emptyShell = overviewShellHTML({ snapshot: emptySnapshot });
-    expect(emptyShell).toContain("ov-estate");
-    expect(emptyShell).not.toContain("ov-progress");
-    expect(emptyShell).not.toContain("Cards in progress");
-    const loadedCards = normalizeOverview({
-      projects: [{ id: "p", name: "acme/tools", boards: [board("build", "build", "acme/tools", sixVerbs())] }],
-    });
-    const loadedShell = overviewShellHTML({ snapshot: loadedCards, now: 0 });
-    expect(loadedShell).toContain('<div class="ov-pipeline">');
-    expect(loadedShell).toContain('</div><section class="ov-progress" aria-label="Cards in progress">');
-    expect(loadedShell.indexOf("ov-summary")).toBeLessThan(loadedShell.indexOf("ov-pipeline"));
-    expect(loadedShell.indexOf("ov-pipeline")).toBeLessThan(loadedShell.indexOf("ov-progress"));
-    expect(loadedShell.endsWith("</section></div>")).toBe(true);
+    const html = overviewShellHTML({ snapshot: loaded, now: 0 });
+    expect(html).toContain('<div class="ov-strips">');
+    expect(html).not.toContain("ov-pipeline");
+    expect(html).not.toContain("ov-progress");
+    expect(html).not.toContain("Cards in progress");
+    expect(html.indexOf("ov-summary")).toBeLessThan(html.indexOf("ov-strips"));
     expect(overviewShellHTML({ loading: true })).not.toContain("ov-progress");
     expect(overviewShellHTML({ error: "bad" })).not.toContain("ov-progress");
     expect(overviewShellHTML({ snapshot: normalizeOverview({ projects: [] }) })).not.toContain("ov-progress");
-    expect(progressGroups(null)).toEqual([]);
-  });
-});
-
-describe("overview quiet fold and thin empty rows", () => {
-  const boardFixture = (id: string, activity: string, cards: unknown[] = [], extra: Record<string, unknown> = {}) => ({
-    id,
-    name: id,
-    project: "acme/tools",
-    frozen: activity === "frozen",
-    empty: cards.length === 0,
-    activity,
-    last_activity_at: "",
-    oldest_in_flow: null,
-    columns: [{ id: "build", name: "build", wip: null, full: false, ready: cards.length, doing: 0, done: 0, published: 0 }],
-    cards,
-    seams: [],
-    ...extra,
-  });
-  const card = (id: string) => ({ id, title: id, column: "build", verb: "waiting_for_seat", since: "", age_seconds: 1 });
-  const groupWith = () => pipelineGroups(normalizeOverview({
-    projects: [{
-      id: "p",
-      name: "acme/tools",
-      boards: [
-        boardFixture("active", "working", [card("c1")]),
-        boardFixture("empty", "working", []),
-        boardFixture("quiet1", "silent", []),
-        boardFixture("quiet2", "silent", [card("c2")]),
-        boardFixture("parked", "silent", [card("c3")], { frozen: true }),
-      ],
-    }],
-  }))[0];
-
-  test("quiet line folds silent and frozen boards into one expandable line", () => {
-    const group = groupWith();
-    expect(group.boards.map((b: any) => b.kind)).toEqual(["full", "thin", "silent", "silent", "frozen"]);
-    const html = pipelineGroupHTML(group);
-    expect(html.match(/class="ov-board-row/g)).toHaveLength(2);
-    expect(html).toContain('data-board="active"');
-    expect(html).toContain('data-board="empty"');
-    expect(html).toContain("ov-board-thin");
-    expect(html).not.toContain("No cards in flow");
-    expect(html).toContain('data-kind="thin"');
-    const emptySection = html.slice(html.indexOf('data-board="empty"')).split("</section>")[0];
-    expect(emptySection).not.toContain("ov-columns");
-    expect(emptySection).toContain("ov-col-token");
-    expect(emptySection).toContain("—");
-    expect(html).not.toContain('data-board="quiet1" data-activity');
-    expect(html).not.toContain('data-board="quiet2" data-activity');
-    expect(html).not.toContain('data-board="parked" data-activity');
-    expect(html).toContain('class="ov-quiet-line"');
-    expect(html).toContain("silent (2)");
-    expect(html).toContain('class="ov-quiet-label">frozen:</span>');
-    expect(html).toContain('data-board="parked"');
-    expect(html).not.toContain("quiet1</a>");
-    expect(html).not.toContain("quiet2</a>");
-    expect(html.indexOf('class="ov-board-row')).toBeLessThan(html.indexOf('class="ov-quiet-line"'));
-    expect(html).not.toContain("ov-quiet-project");
-    // Empty quiet line and thin-only groups.
-    expect(quietLineHTML([])).toBe("");
-    expect(quietLineHTML([boardFixture("empty", "working", [])])).toBe("");
-    const thinOnly = pipelineGroups(normalizeOverview({ projects: [{ id: "p", name: "p", boards: [boardFixture("empty", "working", [])] }] }))[0];
-    expect(pipelineGroupHTML(thinOnly)).not.toContain("ov-quiet-line");
-  });
-
-  test("quiet-only project groups prefix the project name on the quiet line", () => {
-    const quietOnly = pipelineGroups(normalizeOverview({
-      projects: [{
-        id: "p",
-        name: "acme/tools",
-        boards: [
-          boardFixture("quiet1", "silent", []),
-          boardFixture("parked", "frozen", [], { frozen: true }),
-        ],
-      }],
-    }))[0];
-    const html = pipelineGroupHTML(quietOnly);
-    expect(html).not.toContain("ov-board-row");
-    expect(html).toContain('<span class="ov-quiet-project">acme/tools</span>');
-    expect(quietLineHTML([boardFixture("quiet1", "silent", [])], false, { name: "proj" }, { withProject: true })).toContain('<span class="ov-quiet-project">proj</span>');
-  });
-
-  test("quiet line expands silent boards inline and labels frozen boards", () => {
-    const collapsed = pipelineGroupHTML(groupWith());
-    const toggle = collapsed.match(/<button[^>]*class="ov-quiet-toggle"[^>]*>[^<]*<\/button>/)![0];
-    expect(toggle).toContain('aria-expanded="false"');
-    expect(toggle).toContain("silent (2)");
-    expect(collapsed).not.toContain('class="ov-quiet-silent"');
-    const expanded = pipelineGroupHTML(groupWith(), { quietOpen: true });
-    expect(expanded).toContain('aria-expanded="true"');
-    expect(expanded).toContain('class="ov-quiet-silent"');
-    expect(expanded).toContain('class="ov-quiet-board" href="#board" data-project="acme/tools" data-board="quiet1">quiet1</a>');
-    expect(expanded).toContain('data-board="quiet2">quiet2</a>');
-    expect(expanded).toContain("frozen:");
-    expect(expanded).toContain('data-board="parked">parked</a>');
-    expect(quietLineHTML([boardFixture("parked", "frozen", [], { frozen: true })], false, { name: "proj" })).toBe(
-      '<div class="ov-quiet-line" data-expanded="false"><span class="ov-quiet-frozen"><span class="ov-quiet-label">frozen:</span> <a class="ov-quiet-board" href="#board" data-project="proj" data-board="parked">parked</a></span></div>',
-    );
-    expect(quietLineHTML([boardFixture("rawsilent", "silent", [])], true, { name: "proj" })).toContain("rawsilent</a>");
-    expect(quietLineHTML([boardFixture("plain", "working", [])], false, { name: "proj" })).toBe("");
   });
 });
 
@@ -912,11 +812,13 @@ describe("overview drill-through card targets", () => {
         }],
       }],
     });
-    const html = pipelineGroupHTML(pipelineGroups(snap)[0]);
+    const html = stripGroupsHTML(stripGroups(snap));
     expect(html).not.toContain('href="#card/c1"');
     expect(html).toContain('data-project="acme/tools"');
     expect(html).toContain('data-board="review"');
     expect(html).toContain('class="ov-board-link" href="#board" data-project="acme/tools" data-board="review"');
+    const pop = columnPopoverHTML(snap.projects[0].boards[0], snap.projects[0].boards[0].columns[0]);
+    expect(pop).toContain('href="#card/c1"');
     const rail = attentionHTML([{ project: "acme/tools", board: "review", card: "c1", title: "Card one", verb: "failed", step: "1", attempts: 1, since: "", age_seconds: 1 }]);
     expect(rail).toContain('href="#card/c1" data-project="acme/tools" data-board="review" data-id="c1"');
   });
