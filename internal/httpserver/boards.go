@@ -110,7 +110,7 @@ func refs(in []cards.Ref) []api.CardRef {
 		ref := api.CardRef{
 			Id: r.ID, Title: r.Title, Priority: api.CardRefPriority(r.Priority), Attempts: r.Attempts,
 			Failed: r.Failed, Awaiting: r.Awaiting, Running: r.Running, Facts: facts,
-			DependsOn: dependsOn, WaitingOn: waitingOn, Children: []api.CardSummary{},
+			DependsOn: dependsOn, WaitingOn: waitingOn, WaitingReason: r.WaitingReason, Children: []api.CardSummary{},
 		}
 		if r.Parent != nil {
 			p := toCardSummary(*r.Parent)

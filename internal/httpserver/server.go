@@ -747,7 +747,7 @@ func toCard(c cards.Card) api.Card {
 		Fields: map[string]any{}, Facts: map[string]any{}, Body: c.Body, File: c.File,
 		Position: api.CardPosition{Column: c.Position.Column}, Awaiting: c.Awaiting, Revision: c.Revision, Notes: []string{},
 		Failed: c.Failed, Attempts: c.Attempts, Running: c.Running, WaitingOn: []string{},
-		TemplateViews: []api.TemplateView{}, Children: []api.CardSummary{},
+		WaitingReason: c.WaitingReason, TemplateViews: []api.TemplateView{}, Children: []api.CardSummary{},
 	}
 	for _, v := range c.TemplateViews {
 		out.TemplateViews = append(out.TemplateViews, api.TemplateView{

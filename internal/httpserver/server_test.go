@@ -910,7 +910,10 @@ func TestBoards_DependsOnAndWaitingOn(t *testing.T) {
 	}
 	const id = "6e492a7c-bb12-46a1-bf88-c96427f02a33"
 	cs := &stubCards{positions: map[string]cards.Positions{
-		"b": {{Column: "a", SubColumn: "doing"}: {{ID: "c1", DependsOn: []string{"dep1", "dep2"}, WaitingOn: []string{"dep2"}}}},
+		"b": {
+			{Column: "a", SubColumn: "doing"}: {{ID: "c1", DependsOn: []string{"dep1", "dep2"}, WaitingOn: []string{"dep2"}, WaitingReason: "failed dependency dep2"}},
+			{Column: "a", SubColumn: "ready"}: {{ID: "c2"}},
+		},
 	}}
 	rec := getBoards(t, stubBoards{pbs: []project.ProjectBoards{{
 		Project: project.Project{ID: id, Name: "acme/tools"},
@@ -924,10 +927,17 @@ func TestBoards_DependsOnAndWaitingOn(t *testing.T) {
 		t.Fatal(err)
 	}
 	ref := snap.Projects[0].Boards[0].Columns[0].Doing[0]
-	if len(ref.DependsOn) != 2 || ref.DependsOn[1] != "dep2" || len(ref.WaitingOn) != 1 || ref.WaitingOn[0] != "dep2" {
+	if len(ref.DependsOn) != 2 || ref.DependsOn[1] != "dep2" || len(ref.WaitingOn) != 1 || ref.WaitingOn[0] != "dep2" ||
+		ref.WaitingReason != "failed dependency dep2" {
 		t.Errorf("card ref = %+v", ref)
 	}
-	if !strings.Contains(rec.Body.String(), `"depends_on": [`) || !strings.Contains(rec.Body.String(), `"waiting_on": [`) {
+	plain := snap.Projects[0].Boards[0].Columns[0].Ready[0]
+	if plain.Id != "c2" || plain.WaitingReason != "" {
+		t.Errorf("plain card ref = %+v", plain)
+	}
+	if !strings.Contains(rec.Body.String(), `"depends_on": [`) || !strings.Contains(rec.Body.String(), `"waiting_on": [`) ||
+		!strings.Contains(rec.Body.String(), `"waiting_reason": "failed dependency dep2"`) ||
+		!strings.Contains(rec.Body.String(), `"waiting_reason": ""`) {
 		t.Errorf("body = %s", rec.Body.String())
 	}
 }
@@ -1448,15 +1458,23 @@ func TestCardAwaiting(t *testing.T) {
 func TestCardWaitingOn(t *testing.T) {
 	waiting := sampleCard
 	waiting.WaitingOn = []string{"dep1", "dep2"}
+	waiting.WaitingReason = `dependency cycle: 74b3 → dep2 → 74b3; waiting on dep2`
 	rec := do(t, cardServer(&stubCards{card: waiting}), "GET", "/cards/74b3", "")
 	var c api.Card
-	if err := json.Unmarshal(rec.Body.Bytes(), &c); err != nil || len(c.WaitingOn) != 2 || c.WaitingOn[1] != "dep2" {
-		t.Errorf("waiting_on = %v %v", c.WaitingOn, err)
+	if err := json.Unmarshal(rec.Body.Bytes(), &c); err != nil || len(c.WaitingOn) != 2 || c.WaitingOn[1] != "dep2" ||
+		c.WaitingReason != waiting.WaitingReason {
+		t.Errorf("waiting_on = %v reason %q %v", c.WaitingOn, c.WaitingReason, err)
+	}
+	if !strings.Contains(rec.Body.String(), `"waiting_reason": "dependency cycle`) {
+		t.Errorf("body = %s", rec.Body.String())
 	}
 	rec = do(t, cardServer(&stubCards{card: sampleCard}), "GET", "/cards/74b3", "")
 	c = api.Card{}
-	if err := json.Unmarshal(rec.Body.Bytes(), &c); err != nil || c.WaitingOn == nil || len(c.WaitingOn) != 0 {
-		t.Errorf("empty waiting_on = %v %v", c.WaitingOn, err)
+	if err := json.Unmarshal(rec.Body.Bytes(), &c); err != nil || c.WaitingOn == nil || len(c.WaitingOn) != 0 || c.WaitingReason != "" {
+		t.Errorf("empty waiting_on = %v reason %q %v", c.WaitingOn, c.WaitingReason, err)
+	}
+	if !strings.Contains(rec.Body.String(), `"waiting_reason": ""`) {
+		t.Errorf("body = %s", rec.Body.String())
 	}
 }
 
