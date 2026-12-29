@@ -1030,6 +1030,30 @@ func TestPass_ModelBackoffKeepsOtherMoves(t *testing.T) {
 	}
 }
 
+func TestModelBackoffs_ReportsActiveAndSkipsExpired(t *testing.T) {
+	f := newFixture(t, "p1")
+	now := f.current()
+	f.loop.pace["p1"] = &pace{modelDue: now.Add(time.Minute)}
+	f.loop.pace["p2"] = &pace{modelDue: now.Add(-time.Second)}
+	f.loop.pace["p3"] = &pace{}
+	f.loop.pace["p4"] = nil
+	got := f.loop.ModelBackoffs()
+	if len(got) != 1 || !got["p1"].Equal(now.Add(time.Minute)) {
+		t.Errorf("backoffs = %v", got)
+	}
+	f.loop.pace["p1"].modelDue = now
+	if got := f.loop.ModelBackoffs(); len(got) != 0 {
+		t.Errorf("deadline at now must be omitted: %v", got)
+	}
+}
+
+func TestModelBackoffs_EmptyWhenNoPace(t *testing.T) {
+	f := newFixture(t)
+	if got := f.loop.ModelBackoffs(); len(got) != 0 {
+		t.Errorf("backoffs = %v", got)
+	}
+}
+
 func TestNoteModelResult_NewProject(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t, "p1")

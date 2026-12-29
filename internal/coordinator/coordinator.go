@@ -323,6 +323,21 @@ func (l *Loop) modelOpen(projectID string, now time.Time) bool {
 	return p == nil || !now.Before(p.modelDue)
 }
 
+// ModelBackoffs returns each project's active model-gateway backoff deadline. Projects with
+// no backoff or whose deadline has passed are omitted.
+func (l *Loop) ModelBackoffs() map[string]time.Time {
+	now := l.now()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := make(map[string]time.Time)
+	for id, p := range l.pace {
+		if p != nil && p.modelDue.After(now) {
+			out[id] = p.modelDue
+		}
+	}
+	return out
+}
+
 // noteModelResult updates the project's model-gateway backoff from an agent run's result: an
 // unavailable result defers agent dispatch, logging how long until the retry, and backs off
 // further up to Max; any other agent result reached the model and resets the backoff.
