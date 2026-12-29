@@ -272,7 +272,7 @@ func TestSnapshot_HealthStripStateErrorWithoutMirror(t *testing.T) {
 	}
 	healthy := project.ProjectBoards{
 		Project: project.Project{ID: "p2", Name: "acme/ok", URL: "u", State: project.StateServing},
-		Boards: []board.Loaded{},
+		Boards:  []board.Loaded{},
 	}
 	svc := New(f.st, &stubProjects{list: []project.ProjectBoards{proj, healthy}}, nil, nil, nil, nil)
 	svc.now = func() time.Time { return now }
