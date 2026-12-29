@@ -241,23 +241,50 @@ func TestSnapshot_HealthStrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Health) != 4 {
+	if len(got.Health) != 3 {
 		t.Fatalf("health = %+v", got.Health)
 	}
-	wantKinds := []string{HealthInvalidConfig, HealthInvalidConfig, HealthModelBackoff, HealthPullFailed}
+	wantKinds := []string{HealthInvalidConfig, HealthModelBackoff, HealthPullFailed}
 	for i, k := range wantKinds {
 		if got.Health[i].Kind != k {
 			t.Errorf("health[%d].kind = %q, want %q (%+v)", i, got.Health[i].Kind, k, got.Health)
 		}
 	}
-	if got.Health[1].Board != "bad" || got.Health[1].Message != "columns: missing" {
-		t.Errorf("invalid board health = %+v", got.Health[1])
+	if got.Health[0].Board != "bad" || got.Health[0].Message != "columns: missing" {
+		t.Errorf("invalid board health = %+v", got.Health[0])
 	}
-	if got.Health[2].Until != until.Format(time.RFC3339) || !strings.Contains(got.Health[2].Message, "model gateway backoff") {
-		t.Errorf("backoff health = %+v", got.Health[2])
+	if got.Health[1].Until != until.Format(time.RFC3339) || !strings.Contains(got.Health[1].Message, "model gateway backoff") {
+		t.Errorf("backoff health = %+v", got.Health[1])
 	}
-	if got.Health[3].Message != "pull failed: timeout" {
-		t.Errorf("pull health = %+v", got.Health[3])
+	if got.Health[2].Project != "acme/tools" || got.Health[2].Message != "pull failed: timeout" {
+		t.Errorf("pull health = %+v", got.Health[2])
+	}
+}
+
+func TestSnapshot_HealthStripStateErrorWithoutMirror(t *testing.T) {
+	f := newFixture(t)
+	now := fixedNow()
+	proj := project.ProjectBoards{
+		Project: project.Project{
+			ID: "p1", Name: "acme/tools", URL: "u", State: project.StateError, Error: "invalid harness.yaml: bad",
+		},
+		Boards: []board.Loaded{validLoaded(activityBoard())},
+	}
+	healthy := project.ProjectBoards{
+		Project: project.Project{ID: "p2", Name: "acme/ok", URL: "u", State: project.StateServing},
+		Boards: []board.Loaded{},
+	}
+	svc := New(f.st, &stubProjects{list: []project.ProjectBoards{proj, healthy}}, nil, nil, nil, nil)
+	svc.now = func() time.Time { return now }
+	got, err := svc.Snapshot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Health) != 1 {
+		t.Fatalf("health = %+v", got.Health)
+	}
+	if got.Health[0].Kind != HealthPullFailed || got.Health[0].Project != "acme/tools" || got.Health[0].Message != "invalid harness.yaml: bad" {
+		t.Errorf("pull health = %+v", got.Health[0])
 	}
 }
 

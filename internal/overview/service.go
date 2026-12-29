@@ -433,11 +433,8 @@ func (s *Service) runRow(r storedRun, now time.Time) *Run {
 func projectHealth(p project.ProjectBoards, backoffs map[string]time.Time, now time.Time) []HealthItem {
 	var out []HealthItem
 	name := p.Project.Name
-	if p.Project.Mirror.Error != "" {
-		out = append(out, HealthItem{Kind: HealthPullFailed, Project: name, Message: p.Project.Mirror.Error})
-	}
-	if p.Project.Error != "" {
-		out = append(out, HealthItem{Kind: HealthInvalidConfig, Project: name, Message: p.Project.Error})
+	if msg := pullFailure(p.Project); msg != "" {
+		out = append(out, HealthItem{Kind: HealthPullFailed, Project: name, Message: msg})
 	}
 	for _, l := range p.Boards {
 		if !l.Valid() {
@@ -453,6 +450,18 @@ func projectHealth(p project.ProjectBoards, backoffs map[string]time.Time, now t
 		})
 	}
 	return out
+}
+
+// pullFailure returns the redacted pull failure text for a project whose last load or
+// refresh failed, preferring the mirror error when both are recorded.
+func pullFailure(p project.Project) string {
+	if p.Mirror.Error != "" {
+		return p.Mirror.Error
+	}
+	if p.State == project.StateError {
+		return p.Error
+	}
+	return ""
 }
 
 func freezeFlag(states map[boardstate.Key]bool, have bool, key boardstate.Key) bool {
