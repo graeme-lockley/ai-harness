@@ -64,6 +64,11 @@ func (s *Service) Check(ctx context.Context, id string) error {
 			for _, msg := range depends.Unresolved(all, c.ID, depends.ListRefs(c.Fields, f.Name)) {
 				unmet = append(unmet, f.Name+": "+msg)
 			}
+			if f.Name == "depends_on" {
+				if path := depends.Cycle(all, c.ID); path != "" {
+					unmet = append(unmet, "depends_on: dependency cycle: "+path)
+				}
+			}
 		}
 	}
 

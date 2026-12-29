@@ -624,6 +624,71 @@ func TestCheck_PassesWithResolvedOpenDependency(t *testing.T) {
 	}
 }
 
+func TestCheck_FailsOnDependencyCycle(t *testing.T) {
+	ctx := context.Background()
+	f := resolvedFixture(t)
+	id := f.inPlan(t, "---\nid: \"aaaa1111-0000-4000-8000-000000000000\"\ndepends_on: [\"bbbb2222\"]\n---\nbody\n")
+	if _, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Submit: true,
+		Content: withTitle("---\nid: \"bbbb2222-0000-4000-8000-000000000000\"\ndepends_on: [\"aaaa1111\"]\n---\nbody\n")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.Check(ctx, id); err != nil {
+		t.Fatalf("check = %v, want nil (never ErrWaiting)", err)
+	}
+	c := f.position(t, id)
+	if c.Step != 0 || c.Attempts != 1 || c.Failed {
+		t.Errorf("after a failed check: %+v", c)
+	}
+	want := "depends_on: dependency cycle: aaaa1111-0000-4000-8000-000000000000 → bbbb2222-0000-4000-8000-000000000000 → aaaa1111-0000-4000-8000-000000000000"
+	if c.LastRun == nil || c.LastRun.Outcome != execute.Stuck || c.LastRun.Summary != want {
+		t.Errorf("last run = %+v, want %q", c.LastRun, want)
+	}
+	recs := f.records(t, "card checked")
+	if len(recs) != 1 || recs[0]["outcome"] != execute.Stuck || recs[0]["unmet"] != float64(1) {
+		t.Errorf("card checked = %v", recs)
+	}
+}
+
+const resolvedRelatedBoard = `id: build
+version: 1
+entry: intake
+columns:
+  - id: intake
+    wip: unlimited
+    action: { type: human }
+  - id: plan
+    wip: unlimited
+    action: { type: command, run: make, attempts: 2 }
+    gates:
+      - { id: shape, type: card, require: { resolved: [related] } }
+`
+
+const resolvedRelatedTemplate = "---\nid: story\nversion: 1\nfields:\n  - { name: depends_on, type: list }\n  - { name: related, type: list }\nsections:\n  - { heading: Scope }\n---\n"
+
+func TestCheck_ResolvedOtherFieldSkipsCycle(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.useBoard(t, resolvedRelatedBoard)
+	tp, errs := template.Parse("story", []byte(resolvedRelatedTemplate))
+	if len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	f.defs.d.Templates = map[string]template.Loaded{"story": {Template: tp}}
+	f.defs.d.Remote = "remote"
+	f.svc.SetWorkspaces(Workspaces{Agents: 2, Dir: "/ws", RunLogs: "/runs"})
+
+	id := f.inPlan(t, "---\nid: \"aaaa1111-0000-4000-8000-000000000000\"\ndepends_on: [\"bbbb2222\"]\nrelated: [\"bbbb2222\"]\n---\nbody\n")
+	if _, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Submit: true,
+		Content: withTitle("---\nid: \"bbbb2222-0000-4000-8000-000000000000\"\ndepends_on: [\"aaaa1111\"]\n---\nbody\n")}); err != nil {
+		t.Fatal(err)
+	}
+	must(t, f.svc.Check(ctx, id))
+	c := f.position(t, id)
+	if c.Step != 2 || c.Attempts != 0 || c.LastRun == nil || c.LastRun.Outcome != execute.OK || c.LastRun.Summary != "" {
+		t.Errorf("after pass: %+v %+v", c, c.LastRun)
+	}
+}
+
 func TestCheck_ResolvedReadError(t *testing.T) {
 	ctx := context.Background()
 	f := resolvedFixture(t)
