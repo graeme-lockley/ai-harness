@@ -8,6 +8,7 @@
 import { makeDiagrams } from "./diagrams";
 import { actionsHTML, blocksHTML, boardHTML, coverHTML, dependsHTML, depIndex, esc, seatsHTML, sessionSeatHTML, short, waitingHTML } from "./html";
 import { columnInfoHTML, infoRect } from "./columninfo";
+import { displayName } from "./column";
 import { appendTail, lastLogLine, taskGraph, taskProgress } from "./covers";
 import { cardTab, cardTabsHTML, cardViewsHTML, drawerMeta, drawerTitle, evidenceHTML, familyBlockHTML, nowStrip, tailLines } from "./drawer";
 import { overlayRect, threadEdges, threadsSVG } from "./threads";
@@ -60,7 +61,7 @@ import { reportInputs, retriesByColumn, retriesCauseBarHTML } from "./retries";
 import { cycleInputs } from "./cycletime";
 import { flowAnchor, flowModel } from "./flow";
 import { burnupForecast, burnupHTML, burnupSeries, loadSelection, normalizeSelection, normalizeView, reportCards, saveSelection, selectCards } from "./burnup";
-import { estateBoards, estateCards, normalizeOverview, overviewCardIndex, overviewCardTarget, overviewHash, overviewShellHTML, parseOverviewHash, peekHTML, peekModel, resolveOverviewOrigin, wordmarkGlyphHTML, wordmarkModel } from "./overview";
+import { columnPopoverHTML, estateBoards, estateCards, normalizeOverview, overviewCardIndex, overviewCardTarget, overviewHash, overviewShellHTML, parseOverviewHash, peekHTML, peekModel, resolveOverviewOrigin, wordmarkGlyphHTML, wordmarkModel } from "./overview";
 
 // Card bodies are agent-written and agents read steerable repo content, so Mermaid is loaded
 // only when a card has a diagram, from the fixed /mermaid.js chunk configured with strict
@@ -102,6 +103,7 @@ const state = {
     loading: false,
     error: "",
     peek: null,
+    column: null, // { key, project, board, column, button } | null
     connected: false,
   },
   navigator: defaultNavigator(), // { visible, pinned }
@@ -1003,6 +1005,7 @@ window.addEventListener("resize", () => {
   scheduleNavigator(true);
   if (state.panel.open) applyPanelWidth();
   if (state.openInfo) placeColumnInfo(infoBtn(state.openInfo.column));
+  if (state.overview.column) placeOverviewColumn(state.overview.column.button);
   if (state.seatHover) placeSeatDetail();
   if (state.cardProgress) placeCardProgress();
 });
@@ -1020,6 +1023,7 @@ document.addEventListener("pointerdown", (e) => {
     if (!onSeat) dismissSeatHover();
   }
   if (state.cardProgress && !closest("#card-progress") && !closest('[data-act="progress"]')) closeCardProgress();
+  if (state.overview.column && !closest("#overview-col-pop") && !closest("button.ov-strip-col")) closeOverviewColumn();
   if (!state.openInfo) return;
   if (closest("#col-info") || closest('[data-act="col-info"]')) return;
   closeColumnInfo();
@@ -1623,7 +1627,98 @@ function showOverviewPeek(row) {
   positionOverviewPeek(row);
 }
 
+function findOverviewColumn(projectLink, boardId, columnId) {
+  const snapshot = state.overview.snapshot;
+  for (const project of snapshot?.projects || []) {
+    if ((project.name || project.id) !== projectLink) continue;
+    for (const board of project.boards || []) {
+      if ((board.id || board.name) !== boardId) continue;
+      const column = (board.columns || []).find((col) => col.id === columnId);
+      if (column) return { board, column };
+    }
+  }
+  return null;
+}
+
+function placeOverviewColumn(btn) {
+  const host = $("overview-col-pop");
+  if (!host || !btn) return;
+  const rect = infoRect(
+    btn.getBoundingClientRect(),
+    { width: window.innerWidth, height: window.innerHeight },
+    { width: 380, gutter: 16, gap: 0, minHeight: 120 },
+  );
+  host.style.left = `${rect.left}px`;
+  host.style.top = `${rect.top}px`;
+  host.style.width = `${rect.width}px`;
+  host.style.maxHeight = `${rect.maxHeight}px`;
+}
+
+function openOverviewColumn(btn) {
+  if (!btn || !isOverviewMode()) return;
+  const host = $("overview-col-pop");
+  const project = btn.dataset.project || "";
+  const boardId = btn.dataset.board || "";
+  const columnId = btn.dataset.column || "";
+  const found = findOverviewColumn(project, boardId, columnId);
+  if (!host || !found) {
+    closeOverviewColumn();
+    return;
+  }
+  const html = columnPopoverHTML(found.board, found.column);
+  if (!html) {
+    closeOverviewColumn();
+    return;
+  }
+  const key = `${project}\u0000${boardId}\u0000${columnId}`;
+  if (state.overview.column?.key === key) {
+    placeOverviewColumn(btn);
+    return;
+  }
+  closeOverviewColumn();
+  hideOverviewPeek();
+  host.innerHTML = html;
+  host.setAttribute("aria-label", `Cards in ${displayName(found.column.id)}`);
+  host.hidden = false;
+  btn.setAttribute("aria-expanded", "true");
+  state.overview.column = { key, project, board: boardId, column: columnId, button: btn };
+  placeOverviewColumn(btn);
+}
+
+let suppressOverviewColumnFocus = false;
+
+function closeOverviewColumn({ focus } = {}) {
+  const current = state.overview.column;
+  const host = $("overview-col-pop");
+  if (host) {
+    host.hidden = true;
+    host.innerHTML = "";
+    host.removeAttribute("aria-label");
+  }
+  if (!current) return;
+  state.overview.column = null;
+  if (!current.button) return;
+  current.button.setAttribute("aria-expanded", "false");
+  if (focus && current.button.isConnected) {
+    suppressOverviewColumnFocus = true;
+    try {
+      current.button.focus();
+    } finally {
+      suppressOverviewColumnFocus = false;
+    }
+  }
+}
+
+function keepOverviewColumnOpen(related) {
+  const current = state.overview.column;
+  if (!related || !current) return false;
+  const host = $("overview-col-pop");
+  if (host && (host === related || host.contains(related))) return true;
+  return Boolean(current.button && current.button.contains(related));
+}
+
 function renderOverview() {
+  closeOverviewColumn();
   renderWordmark();
   hideOverviewPeek();
   const host = $("overview-content");
@@ -1642,6 +1737,7 @@ function sameBoardRoute(a, b) {
 }
 
 function openOverview({ push = true, origin = null } = {}) {
+  closeOverviewColumn();
   const current = state.project && state.board ? { project: state.project, board: state.board } : null;
   const routeOrigin = origin || state.overview.origin || current;
   if (isReportMode()) {
@@ -1663,6 +1759,7 @@ function openOverview({ push = true, origin = null } = {}) {
 
 function leaveOverview() {
   if (!isOverviewMode()) return;
+  closeOverviewColumn();
   const origin = state.overview.origin;
   state.overview.open = false;
   state.overview.origin = null;
@@ -1676,6 +1773,7 @@ function leaveOverview() {
 }
 
 function onOverviewPopState() {
+  closeOverviewColumn();
   const route = parseOverviewHash(location.hash);
   if (route) {
     if (!isOverviewMode()) {
@@ -1770,6 +1868,7 @@ function renderStrip() {
 
 function applyViewMode({ restoreBoardScroll = false } = {}) {
   const overview = isOverviewMode();
+  if (!overview) closeOverviewColumn();
   const report = !overview && isReportMode();
   $("overview-view").hidden = !overview;
   $("report-view").hidden = !report;
@@ -3480,32 +3579,60 @@ async function drillToCard(target) {
   await openCard(target.id);
 }
 
-const overviewPeekLink = (target) => target?.closest?.(".ov-attention-link, .ov-progress-card") || null;
+const overviewPeekLink = (target) => target?.closest?.(".ov-attention-link") || null;
 const overviewViewEl = $("overview-view");
+const overviewColumnPopEl = $("overview-col-pop");
+const overviewColumnBtn = (target) => target?.closest?.("button.ov-strip-col") || null;
 overviewViewEl.addEventListener("pointerenter", (e) => {
   const link = overviewPeekLink(e.target);
   if (link && e.target === link) showOverviewPeek(link);
+  const cell = overviewColumnBtn(e.target);
+  if (cell) openOverviewColumn(cell);
 }, true);
 overviewViewEl.addEventListener("pointerleave", (e) => {
   const link = overviewPeekLink(e.target);
   if (link && e.target === link) hideOverviewPeek();
+  if (state.overview.column && !keepOverviewColumnOpen(e.relatedTarget)) closeOverviewColumn();
 }, true);
 overviewViewEl.addEventListener("focusin", (e) => {
   const link = overviewPeekLink(e.target);
   if (link) showOverviewPeek(link);
+  const cell = overviewColumnBtn(e.target);
+  if (cell && !suppressOverviewColumnFocus) openOverviewColumn(cell);
 });
 overviewViewEl.addEventListener("focusout", (e) => {
   const link = overviewPeekLink(e.target);
-  if (!link) return;
-  if (e.relatedTarget && link.contains(e.relatedTarget)) return;
-  hideOverviewPeek();
+  if (link) {
+    if (!(e.relatedTarget && link.contains(e.relatedTarget))) hideOverviewPeek();
+  }
+  if (state.overview.column && !keepOverviewColumnOpen(e.relatedTarget)) closeOverviewColumn();
+});
+overviewColumnPopEl.addEventListener("pointerenter", () => {
+  if (state.overview.column) hideOverviewPeek();
+});
+overviewColumnPopEl.addEventListener("pointerleave", (e) => {
+  if (state.overview.column && !keepOverviewColumnOpen(e.relatedTarget)) closeOverviewColumn();
+});
+overviewColumnPopEl.addEventListener("focusin", () => {
+  if (state.overview.column) hideOverviewPeek();
+});
+overviewColumnPopEl.addEventListener("focusout", (e) => {
+  if (state.overview.column && !keepOverviewColumnOpen(e.relatedTarget)) closeOverviewColumn();
 });
 
-$("overview-view").addEventListener("click", async (e) => {
+async function onOverviewClick(e) {
+  const cell = overviewColumnBtn(e.target);
+  if (cell) {
+    e.preventDefault();
+    e.stopPropagation();
+    openOverviewColumn(cell);
+    return;
+  }
   const boardLink = e.target.closest(".ov-board-link");
   if (boardLink) {
     e.preventDefault();
     e.stopPropagation();
+    closeOverviewColumn();
     await drillToBoard({ project: boardLink.dataset.project || "", board: boardLink.dataset.board || "" });
     return;
   }
@@ -3513,6 +3640,7 @@ $("overview-view").addEventListener("click", async (e) => {
   if (cardLink) {
     e.preventDefault();
     e.stopPropagation();
+    closeOverviewColumn();
     await drillToCard({
       project: cardLink.dataset.project || "",
       board: cardLink.dataset.board || "",
@@ -3520,7 +3648,9 @@ $("overview-view").addEventListener("click", async (e) => {
     });
     return;
   }
-});
+}
+overviewViewEl.addEventListener("click", onOverviewClick);
+overviewColumnPopEl.addEventListener("click", onOverviewClick);
 
 $("panel-resize").addEventListener("pointerdown", (e) => {
   const move = (ev) => {
@@ -5938,6 +6068,11 @@ document.addEventListener("keydown", async (e) => {
   }
 
   if (action === "close-overview") {
+    if (state.overview.column) {
+      e.preventDefault();
+      closeOverviewColumn({ focus: true });
+      return;
+    }
     if (state.seatHover) {
       e.preventDefault();
       dismissSeatHover();

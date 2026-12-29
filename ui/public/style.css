@@ -573,6 +573,11 @@ button.ov-strip-col:focus-visible { outline: 2px solid var(--pine); outline-offs
 .ov-progress-title { min-width: 0; overflow: hidden; color: var(--ink); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .ov-progress-detail { min-width: 0; overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
 .ov-progress-age { flex: 0 0 auto; margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+.ov-col-pop { position: fixed; z-index: 20; display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-2); border: 1px solid var(--hairline); border-radius: var(--r-card); background: var(--card); color: var(--ink); box-shadow: var(--shadow-overlay); overflow-y: auto; }
+.ov-col-pop-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2); padding: 0 var(--space-1); }
+.ov-col-pop-name { color: var(--ink); font-size: 12px; font-weight: 600; }
+.ov-col-pop-count { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.ov-col-pop-list { display: flex; flex-direction: column; gap: var(--space-1); }
 .overview-peek { position: fixed; z-index: 30; max-width: 360px; padding: var(--space-3); border: 1px solid var(--hairline); border-radius: var(--r-card); background: var(--card); color: var(--ink); box-shadow: var(--shadow-overlay); pointer-events: none; }
 .ov-peek { display: flex; flex-direction: column; gap: var(--space-1); }
 .ov-peek-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }

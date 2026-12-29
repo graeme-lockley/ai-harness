@@ -298,6 +298,7 @@ describe("overview shell", () => {
     expect(shell).toContain('id="overview-view"');
     expect(shell).toContain('id="overview-content"');
     expect(indexHTML).toContain('id="overview-peek"');
+    expect(indexHTML).toContain('<div id="overview-col-pop" class="ov-col-pop" role="dialog" hidden></div>');
   });
 });
 
@@ -316,6 +317,35 @@ describe("overview hover peek", () => {
     expect(decl(".ov-peek-tail", "color")).toBe("var(--muted)");
     expect(decl(".ov-peek-tail", "white-space")).toBe("nowrap");
     expect(withoutRoot(raw).match(/\brgba?\(/g)).toBeNull();
+  });
+});
+
+describe("overview column popover", () => {
+  test("the column card popover sits on the overlay plane above strips and below the hover peek", () => {
+    expect(decl(".ov-col-pop", "position")).toBe("fixed");
+    expect(Number(decl(".ov-col-pop", "z-index"))).toBe(20);
+    expect(Number(decl(".ov-col-pop", "z-index"))).toBeLessThan(Number(decl(".overview-peek", "z-index")));
+    expect(Number(decl(".ov-col-pop", "z-index"))).toBeLessThan(60);
+    expect(decl(".ov-col-pop", "display")).toBe("flex");
+    expect(decl(".ov-col-pop", "flex-direction")).toBe("column");
+    expect(decl(".ov-col-pop", "gap")).toBe("var(--space-1)");
+    expect(decl(".ov-col-pop", "overflow-y")).toBe("auto");
+    expect(decl(".ov-col-pop", "background")).toBe("var(--card)");
+    expect(decl(".ov-col-pop", "color")).toBe("var(--ink)");
+    expect(decl(".ov-col-pop", "border")).toBe("1px solid var(--hairline)");
+    expect(decl(".ov-col-pop", "border-radius")).toBe("var(--r-card)");
+    expect(decl(".ov-col-pop", "box-shadow")).toBe("var(--shadow-overlay)");
+    expect(decl(".ov-col-pop-head", "display")).toBe("flex");
+    expect(decl(".ov-col-pop-head", "align-items")).toBe("baseline");
+    expect(decl(".ov-col-pop-name", "color")).toBe("var(--ink)");
+    expect(decl(".ov-col-pop-name", "font-weight")).toBe("600");
+    expect(decl(".ov-col-pop-count", "color")).toBe("var(--muted)");
+    expect(decl(".ov-col-pop-count", "font-variant-numeric")).toBe("tabular-nums");
+    expect(decl(".ov-col-pop-list", "display")).toBe("flex");
+    expect(decl(".ov-col-pop-list", "flex-direction")).toBe("column");
+    expect(decl(".ov-col-pop-list", "gap")).toBe("var(--space-1)");
+    expect(withoutRoot(raw).match(/\brgba?\(/g)).toBeNull();
+    expect(withoutRoot(raw).match(/#[0-9a-fA-F]{3,8}\b/g)).toBeNull();
   });
 });
 

@@ -5165,6 +5165,38 @@ describe("Overview surface wiring", () => {
     overviewSockets()[0].push({ type: "overview", ts: "2026-12-20T09:00:00Z", seq, data });
     await settle();
   };
+  const overviewCard = (id: string, title: string, column: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    title,
+    kind: "story",
+    column,
+    sub_column: "doing",
+    step: "build",
+    verb: "running",
+    attempts: 1,
+    failed: false,
+    waiting_on: [],
+    waiting_reason: "",
+    children_open: 0,
+    since: "2026-12-20T08:59:00Z",
+    age_seconds: 60,
+    last_run: null,
+    ...extra,
+  });
+  const cellRect = (left: number, top: number, width = 120, height = 24) =>
+    ({ left, top, right: left + width, bottom: top + height, width, height, x: left, y: top, toJSON: () => ({}) }) as DOMRect;
+  const stubCellRect = (cell: HTMLElement, left: number, top: number) => {
+    cell.getBoundingClientRect = () => cellRect(left, top);
+  };
+  const setViewport = (width: number, height: number) => {
+    const saved = { width: window.innerWidth, height: window.innerHeight };
+    Object.defineProperty(window, "innerWidth", { value: width, configurable: true });
+    Object.defineProperty(window, "innerHeight", { value: height, configurable: true });
+    return () => {
+      Object.defineProperty(window, "innerWidth", { value: saved.width, configurable: true });
+      Object.defineProperty(window, "innerHeight", { value: saved.height, configurable: true });
+    };
+  };
   const openReport = async () => clickPaletteAction("report", "open-report");
   const tabIds = () => [...document.querySelectorAll("#tabstrip .tab-item")].map((t) => (t as HTMLElement).dataset.id);
 
@@ -5753,6 +5785,400 @@ describe("Overview surface wiring", () => {
       const html = view.innerHTML;
       expect(html.indexOf("ov-attention-rail")).toBeLessThan(html.indexOf("ov-summary"));
       expect(html.indexOf("ov-attention-rail")).toBeLessThan(html.indexOf("ov-strips"));
+      await closeOverview();
+    } finally {
+      await pushOverviewSnapshot(1, overviewFixture());
+      history.replaceState(null, "", location.pathname + location.search);
+      await chooseBoard(PROJECT, "build");
+    }
+  });
+
+  test("overview column popover opens on hover, focus and tap and lists that column's cards", async () => {
+    await chooseBoard(PROJECT, "build");
+    const restoreViewport = setViewport(1000, 600);
+    try {
+      const payload = (seq: number) => overviewFixture({
+        seq,
+        projects: [{
+          id: "proj",
+          name: PROJECT,
+          boards: [{
+            id: "build",
+            name: "build",
+            project: PROJECT,
+            frozen: false,
+            empty: false,
+            activity: "working",
+            columns: [
+              { id: "build", name: "build", state: "blocked", wip: 2, full: false, ready: 2, doing: 0, done: 0, published: 0 },
+              { id: "review", name: "review", state: "human", wip: null, full: false, ready: 1, doing: 0, done: 0, published: 0 },
+              { id: "empty", name: "empty", state: "idle", wip: null, full: false, ready: 0, doing: 0, done: 0, published: 0 },
+            ],
+            cards: [
+              overviewCard("c1", "First build", "build", { verb: "running", step: "compile", age_seconds: 90 }),
+              overviewCard("c2", "Seat build", "build", { verb: "waiting_for_seat", step: "ignored", age_seconds: 120 }),
+              overviewCard("c3", "Review card", "review", { verb: "awaiting_human", step: "review", age_seconds: 30 }),
+            ],
+            seams: [],
+          }],
+        }],
+      });
+      await pushOverviewRoute({ project: PROJECT, board: "build" });
+      await pushOverviewSnapshot(60, payload(60));
+      const view = $("overview-content");
+      const viewEl = $("overview-view");
+      const host = $("overview-col-pop") as HTMLElement;
+      expect(host.hidden).toBe(true);
+      const buildBtn = view.querySelector('button.ov-strip-col[data-column="build"]') as HTMLButtonElement;
+      const reviewBtn = view.querySelector('button.ov-strip-col[data-column="review"]') as HTMLButtonElement;
+      const emptyCell = view.querySelector('.ov-strip-col[data-column="empty"]') as HTMLElement;
+      expect(buildBtn.tagName).toBe("BUTTON");
+      expect(reviewBtn.tagName).toBe("BUTTON");
+      expect(emptyCell.tagName).toBe("SPAN");
+      expect(emptyCell.hasAttribute("aria-haspopup")).toBe(false);
+      stubCellRect(buildBtn, 100, 200);
+      stubCellRect(reviewBtn, 240, 200);
+      const requestsBefore = requests.length;
+      const socketsBefore = sockets.length;
+      const storageBefore = JSON.stringify({ ...localStorage });
+
+      buildBtn.dispatchEvent(new PointerEvent("pointerenter", { bubbles: false }));
+      expect(host.hidden).toBe(false);
+      expect(host.getAttribute("aria-label")).toBe("Cards in Build");
+      expect(host.getAttribute("role")).toBe("dialog");
+      expect(buildBtn.getAttribute("aria-expanded")).toBe("true");
+      expect(reviewBtn.getAttribute("aria-expanded")).toBe("false");
+      expect(host.querySelector(".ov-col-pop-name")?.textContent).toBe("Build");
+      expect(host.querySelector(".ov-col-pop-count")?.textContent).toBe("2 / 2");
+      const rows = [...host.querySelectorAll(".ov-progress-card")] as HTMLElement[];
+      expect(rows.map((r) => r.dataset.id)).toEqual(["c1", "c2"]);
+      expect(rows[0].getAttribute("href")).toBe("#card/c1");
+      expect(rows[0].dataset.project).toBe(PROJECT);
+      expect(rows[0].dataset.board).toBe("build");
+      expect(rows[0].textContent).toContain("running");
+      expect(rows[0].textContent).toContain("First build");
+      expect(rows[0].textContent).toContain("compile");
+      expect(rows[0].textContent).toContain("1m 30s");
+      expect(rows[1].textContent).toContain("waiting_for_seat");
+      expect(rows[1].querySelector(".ov-progress-detail")).toBeNull();
+      expect(host.style.left).toBe("100px");
+      expect(host.style.top).toBe("224px");
+      expect(host.style.width).toBe("380px");
+      expect(host.style.maxHeight).toBe("360px");
+
+      reviewBtn.dispatchEvent(new PointerEvent("pointerenter", { bubbles: false }));
+      expect(host.hidden).toBe(false);
+      expect(host.getAttribute("aria-label")).toBe("Cards in Review");
+      expect(buildBtn.getAttribute("aria-expanded")).toBe("false");
+      expect(reviewBtn.getAttribute("aria-expanded")).toBe("true");
+      expect([...host.querySelectorAll(".ov-progress-card")].map((r) => (r as HTMLElement).dataset.id)).toEqual(["c3"]);
+      expect(host.style.left).toBe("240px");
+
+      viewEl.dispatchEvent(new PointerEvent("pointerleave", { bubbles: false, relatedTarget: host }));
+      expect(host.hidden).toBe(false);
+      host.dispatchEvent(new PointerEvent("pointerleave", { bubbles: false, relatedTarget: reviewBtn }));
+      expect(host.hidden).toBe(false);
+      viewEl.dispatchEvent(new PointerEvent("pointerleave", { bubbles: false, relatedTarget: document.body }));
+      expect(host.hidden).toBe(true);
+      expect(host.innerHTML).toBe("");
+      expect(host.getAttribute("aria-label")).toBeNull();
+      expect(reviewBtn.getAttribute("aria-expanded")).toBe("false");
+
+      buildBtn.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+      expect(host.hidden).toBe(false);
+      expect(host.getAttribute("aria-label")).toBe("Cards in Build");
+      expect(host.style.left).toBe("100px");
+      const firstRow = host.querySelector(".ov-progress-card") as HTMLElement;
+      viewEl.dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: firstRow }));
+      expect(host.hidden).toBe(false);
+      viewEl.dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: document.body }));
+      expect(host.hidden).toBe(true);
+
+      buildBtn.click();
+      await settle();
+      expect(host.hidden).toBe(false);
+      expect(buildBtn.getAttribute("aria-expanded")).toBe("true");
+      buildBtn.click();
+      await settle();
+      expect(host.hidden).toBe(false);
+      reviewBtn.click();
+      await settle();
+      expect(host.hidden).toBe(false);
+      expect(host.getAttribute("aria-label")).toBe("Cards in Review");
+      expect(buildBtn.getAttribute("aria-expanded")).toBe("false");
+      expect(reviewBtn.getAttribute("aria-expanded")).toBe("true");
+      host.dispatchEvent(new PointerEvent("pointerenter", { bubbles: false }));
+      expect(host.hidden).toBe(false);
+      host.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+      expect(host.hidden).toBe(false);
+      viewEl.dispatchEvent(new PointerEvent("pointerleave", { bubbles: false, relatedTarget: document.body }));
+      expect(host.hidden).toBe(true);
+
+      emptyCell.click();
+      await settle();
+      expect(host.hidden).toBe(true);
+      emptyCell.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+      expect(host.hidden).toBe(true);
+      emptyCell.dispatchEvent(new PointerEvent("pointerenter", { bubbles: false }));
+      expect(host.hidden).toBe(true);
+
+      expect($("overview-view").hidden).toBe(false);
+      expect(requests.length).toBe(requestsBefore);
+      expect(sockets.length).toBe(socketsBefore);
+      expect(JSON.stringify({ ...localStorage })).toBe(storageBefore);
+      await closeOverview();
+    } finally {
+      restoreViewport();
+      await pushOverviewSnapshot(1, overviewFixture());
+      history.replaceState(null, "", location.pathname + location.search);
+      await chooseBoard(PROJECT, "build");
+    }
+  });
+
+  test("overview column popover closes on escape, outside click, route change and snapshot replacement", async () => {
+    await chooseBoard(PROJECT, "build");
+    const restoreViewport = setViewport(1000, 600);
+    try {
+      const payload = (seq: number) => overviewFixture({
+        seq,
+        projects: [{
+          id: "proj",
+          name: PROJECT,
+          boards: [{
+            id: "build",
+            name: "build",
+            project: PROJECT,
+            frozen: false,
+            empty: false,
+            activity: "working",
+            columns: [{ id: "build", name: "build", state: "ok", wip: 2, full: false, ready: 1, doing: 0, done: 0, published: 0 }],
+            cards: [overviewCard("c1", "Build card", "build")],
+            seams: [],
+          }],
+        }],
+      });
+      await pushOverviewRoute({ project: PROJECT, board: "build" });
+      await pushOverviewSnapshot(61, payload(61));
+      const viewEl = $("overview-view");
+      const host = $("overview-col-pop") as HTMLElement;
+      const cell = () => $("overview-content").querySelector('button.ov-strip-col[data-column="build"]') as HTMLButtonElement;
+      const openCell = () => {
+        const btn = cell();
+        stubCellRect(btn, 100, 200);
+        btn.click();
+        return btn;
+      };
+
+      let btn = openCell();
+      await settle();
+      expect(host.hidden).toBe(false);
+      (host.querySelector(".ov-progress-card") as HTMLElement).focus();
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      await settle();
+      expect(host.hidden).toBe(true);
+      expect($("overview-view").hidden).toBe(false);
+      expect(document.activeElement).toBe(btn);
+      expect(btn.getAttribute("aria-expanded")).toBe("false");
+
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      await settle();
+      expect(host.hidden).toBe(true);
+      expect($("overview-view").hidden).toBe(true);
+
+      await pushOverviewRoute({ project: PROJECT, board: "build" });
+      await pushOverviewSnapshot(62, payload(62));
+      btn = openCell();
+      await settle();
+      expect(host.hidden).toBe(false);
+      host.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      expect(host.hidden).toBe(false);
+      document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      expect(host.hidden).toBe(true);
+      expect($("overview-view").hidden).toBe(false);
+      expect(btn.getAttribute("aria-expanded")).toBe("false");
+
+      btn = openCell();
+      await settle();
+      expect(host.hidden).toBe(false);
+      const boardUrl = location.pathname + location.search;
+      history.pushState(null, "", boardUrl);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      await settle();
+      expect(host.hidden).toBe(true);
+      expect($("overview-view").hidden).toBe(true);
+
+      await pushOverviewRoute({ project: PROJECT, board: "build" });
+      await pushOverviewSnapshot(63, payload(63));
+      btn = openCell();
+      await settle();
+      expect(host.hidden).toBe(false);
+      await pushOverviewSnapshot(64, payload(64));
+      expect(host.hidden).toBe(true);
+      expect(host.innerHTML).toBe("");
+      expect($("overview-content").querySelector(".ov-estate")?.getAttribute("data-seq")).toBe("64");
+      expect($("overview-view").hidden).toBe(false);
+
+      btn = openCell();
+      await settle();
+      expect(host.hidden).toBe(false);
+      btn.dispatchEvent(new PointerEvent("pointerenter", { bubbles: false }));
+      expect(host.hidden).toBe(false);
+      $("wordmark").click();
+      await settle();
+      expect(host.hidden).toBe(true);
+      expect($("overview-view").hidden).toBe(true);
+    } finally {
+      restoreViewport();
+      await pushOverviewSnapshot(1, overviewFixture());
+      history.replaceState(null, "", location.pathname + location.search);
+      await chooseBoard(PROJECT, "build");
+    }
+  });
+
+  test("overview popover card rows drill through and back returns to the overview", async () => {
+    await chooseBoard(PROJECT, "build");
+    const restoreViewport = setViewport(1000, 600);
+    try {
+      const payload = (seq: number) => overviewFixture({
+        seq,
+        attention: [{ project: PROJECT, board: "build", card: "attention-card", title: "Attention card", verb: "awaiting_human", step: "review", attempts: 1, since: "2026-12-20T08:59:00Z", age_seconds: 60 }],
+        projects: [{
+          id: "proj",
+          name: PROJECT,
+          boards: [{
+            id: "build",
+            name: "build",
+            project: PROJECT,
+            frozen: false,
+            empty: false,
+            activity: "working",
+            columns: [{ id: "build", name: "build", state: "ok", wip: null, full: false, ready: 2, doing: 0, done: 0, published: 0 }],
+            cards: [
+              overviewCard(CROSS, "Popover card", "build", { verb: "running", step: "compile", age_seconds: 90, last_run: { step: "compile", status: "running", elapsed_seconds: 90, model: "fast", log_tail: "popover tail\nsecond line" } }),
+              overviewCard("seat-card", "Seat wait", "build", { verb: "waiting_for_seat", step: "ignored", age_seconds: 120 }),
+              overviewCard("attention-card", "Attention card", "build", { verb: "awaiting_human", step: "review", age_seconds: 60, last_run: { step: "review", status: "awaiting_human", elapsed_seconds: 60, model: "fast", log_tail: "attention tail" } }),
+            ],
+            seams: [],
+          }],
+        }],
+      });
+      await pushOverviewRoute({ project: PROJECT, board: "build" });
+      await pushOverviewSnapshot(65, payload(65));
+      const viewEl = $("overview-view");
+      const host = $("overview-col-pop") as HTMLElement;
+      const btn = $("overview-content").querySelector('button.ov-strip-col[data-column="build"]') as HTMLButtonElement;
+      stubCellRect(btn, 100, 200);
+      btn.click();
+      await settle();
+      expect(host.hidden).toBe(false);
+      const rows = [...host.querySelectorAll(".ov-progress-card")] as HTMLElement[];
+      expect(rows.map((r) => r.dataset.id)).toEqual([CROSS, "seat-card", "attention-card"]);
+      const peek = $("overview-peek");
+      expect(peek.hidden).toBe(true);
+      rows[0].dispatchEvent(new PointerEvent("pointerenter", { bubbles: false }));
+      rows[0].dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+      expect(peek.hidden).toBe(true);
+      expect(host.hidden).toBe(false);
+      const before = location.pathname + location.search + location.hash;
+      const requestsBefore = requests.length;
+      const overviewRequestsBefore = overviewRequests.length;
+
+      const title = rows[0].querySelector(".ov-progress-title") as HTMLElement;
+      title.click();
+      await settle();
+      expect(host.hidden).toBe(true);
+      expect(host.innerHTML).toBe("");
+      expect($("overview-view").hidden).toBe(true);
+      expect(boardLabel()).toBe(`${PROJECT} · build`);
+      expect(selected()).toContain(CROSS);
+      expect(location.hash).toBe("");
+      expect(requests).toContain(`/api/cards/${CROSS}`);
+      expect(overviewRequests.length).toBe(overviewRequestsBefore);
+      expect(requests.slice(requestsBefore).some((r) => r.startsWith("/api/overview"))).toBe(false);
+      const requestsAfterDrill = requests.length;
+
+      history.replaceState(null, "", before);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      await settle();
+      expect($("overview-view").hidden).toBe(false);
+      expect($("board").hidden).toBe(true);
+      expect($("overview-content").querySelector(".ov-strip-board")).not.toBeNull();
+
+      const attention = $("overview-content").querySelector(".ov-attention-link") as HTMLElement;
+      attention.dispatchEvent(new PointerEvent("pointerenter", { bubbles: false }));
+      expect(peek.hidden).toBe(false);
+      attention.dispatchEvent(new PointerEvent("pointerleave", { bubbles: false }));
+      expect(peek.hidden).toBe(true);
+
+      const btn2 = $("overview-content").querySelector('button.ov-strip-col[data-column="build"]') as HTMLButtonElement;
+      stubCellRect(btn2, 100, 200);
+      btn2.dispatchEvent(new PointerEvent("pointerenter", { bubbles: false }));
+      expect(host.hidden).toBe(false);
+      viewEl.dispatchEvent(new PointerEvent("pointerleave", { bubbles: false, relatedTarget: document.body }));
+      expect(host.hidden).toBe(true);
+      expect(requests.length).toBe(requestsAfterDrill);
+    } finally {
+      restoreViewport();
+      await pushOverviewSnapshot(1, overviewFixture());
+      history.replaceState(null, "", location.pathname + location.search);
+      await chooseBoard(PROJECT, "build");
+    }
+  });
+
+  test("overview empty columns and strips render without popovers", async () => {
+    await chooseBoard(PROJECT, "build");
+    try {
+      await pushOverviewSnapshot(66, overviewFixture({
+        seq: 66,
+        projects: [{
+          id: "proj",
+          name: PROJECT,
+          boards: [
+            {
+              id: "build",
+              name: "build",
+              project: PROJECT,
+              frozen: false,
+              empty: false,
+              activity: "working",
+              columns: [
+                { id: "empty", name: "empty", state: "idle", wip: null, full: false, ready: 0, doing: 0, done: 0, published: 0 },
+                { id: "mismatch", name: "mismatch", state: "idle", wip: null, full: false, ready: 0, doing: 0, done: 0, published: 0 },
+              ],
+              cards: [overviewCard("c1", "Other column", "elsewhere")],
+              seams: [],
+            },
+            { id: "bare", name: "bare", project: PROJECT, frozen: false, empty: true, activity: "silent", columns: [], cards: [], seams: [] },
+          ],
+        }],
+      }));
+      await pushOverviewRoute({ project: PROJECT, board: "build" });
+      const view = $("overview-content");
+      const host = $("overview-col-pop") as HTMLElement;
+      expect(host.hidden).toBe(true);
+      expect(view.querySelectorAll("button.ov-strip-col")).toHaveLength(0);
+      const cells = [...view.querySelectorAll(".ov-strip-col")] as HTMLElement[];
+      expect(cells.map((c) => c.dataset.column)).toEqual(["empty", "mismatch"]);
+      expect(cells.every((c) => c.tagName === "SPAN")).toBe(true);
+      expect(cells.every((c) => !c.hasAttribute("aria-haspopup") && !c.hasAttribute("aria-expanded"))).toBe(true);
+      expect(view.querySelectorAll(".ov-progress-card")).toHaveLength(0);
+      expect(view.querySelector('.ov-strip-board[data-board="bare"] .ov-strip-cols')?.innerHTML).toBe("");
+      expect(view.querySelector(".ov-strip-board")?.textContent).not.toContain("Other column");
+      const requestsBefore = requests.length;
+      const socketsBefore = sockets.length;
+      const storageBefore = JSON.stringify({ ...localStorage });
+      for (const cell of cells) {
+        cell.dispatchEvent(new PointerEvent("pointerenter", { bubbles: false }));
+        cell.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+        cell.click();
+        await settle();
+        expect(host.hidden).toBe(true);
+        expect(host.innerHTML).toBe("");
+      }
+      expect($("overview-view").hidden).toBe(false);
+      expect(requests.length).toBe(requestsBefore);
+      expect(sockets.length).toBe(socketsBefore);
+      expect(JSON.stringify({ ...localStorage })).toBe(storageBefore);
       await closeOverview();
     } finally {
       await pushOverviewSnapshot(1, overviewFixture());
