@@ -181,7 +181,7 @@ button:focus-visible, [tabindex]:focus-visible, .card:focus-visible, .seat:focus
 .card .m .model, .card .m .step, .card .m .outcome { color: var(--muted); }
 .card .m .elapsed { font-variant-numeric: tabular-nums; color: var(--ink); }
 .card .m .attempt { font-variant-numeric: tabular-nums; color: var(--rust); }
-.waiting-frozen { color: var(--muted); font-size: 11px; }
+.waiting-frozen, .waiting-deps { color: var(--muted); font-size: 11px; }
 .prio { display: inline-block; width: 6px; height: 6px; border-radius: 999px; background: var(--ochre); }
 .dep-count { display: inline-flex; align-items: center; gap: 2px; font-variant-numeric: tabular-nums; color: var(--muted); }
 .family { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-top: var(--space-1); }

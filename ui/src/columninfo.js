@@ -22,6 +22,7 @@ function definitionOf(col) {
     gates: d.gates || [],
     publish: d.publish || null,
     rework: d.rework || null,
+    wait: d.wait || null,
     next: d.next || [],
   };
 }
@@ -92,6 +93,13 @@ function reworkHTML(r) {
   return `<section class="ci-sec ci-rework"><h3 class="ci-h ci-ic-ink">${icon("rotate-ccw")}Rework</h3><div class="ci-kv">${esc(displayName(r.column))} <span class="ci-mono">limit ${esc(r.limit)}</span></div></section>`;
 }
 
+function waitHTML(w) {
+  if (!w) return "";
+  const published = Array.isArray(w.published) ? w.published : [];
+  const rows = published.length ? `<div class="ci-kv">published: <span class="ci-mono">${esc(published.join(", "))}</span></div>` : "";
+  return `<section class="ci-sec ci-wait"><h3 class="ci-h ci-ic-ink">${icon("circle")}Wait</h3>${rows}</section>`;
+}
+
 function nextHTML(rows) {
   if (!rows.length) return "";
   const items = rows
@@ -160,6 +168,7 @@ export function columnInfoHTML(col, { entry = false, board = "" } = {}) {
     actionHTML(d.action),
     publishHTML(d.publish),
     reworkHTML(d.rework),
+    waitHTML(d.wait),
     nextHTML(d.next),
   ]
     .filter(Boolean)

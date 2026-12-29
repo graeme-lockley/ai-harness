@@ -124,6 +124,20 @@ describe("columnInfoHTML", () => {
     expect(html).not.toContain("null");
   });
 
+  test("shows a declared wait in the column definition", () => {
+    const html = columnInfoHTML({
+      id: "plan",
+      definition: { wait: { published: ["depends_on", "relates_to"] }, gates: [] },
+    });
+    expect(html).toContain(`class="ci-sec ci-wait"`);
+    expect(html).toContain(`>Wait</h3>`);
+    expect(html).toContain(`published: <span class="ci-mono">depends_on, relates_to</span>`);
+    const none = columnInfoHTML({ id: "review", definition: { gates: [] } });
+    expect(none).not.toContain(`ci-wait`);
+    expect(none).not.toContain("undefined");
+    expect(none).not.toContain("null");
+  });
+
   test("card gate require renders the header list", () => {
     const html = columnInfoHTML({
       id: "shape",

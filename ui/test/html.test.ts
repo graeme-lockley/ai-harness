@@ -18,6 +18,7 @@ import {
   sessionSeatHTML,
   short,
   subHTML,
+  WAITING_DEPS_TEXT,
   waitingHTML,
   waitingReasons,
   where,
@@ -123,6 +124,20 @@ describe("cardHTML, listHTML, holdingHTML", () => {
     expect(cardHTML(ready, "build/ready", { ...ctx(), columnAction: "human", frozen: true })).not.toContain(waiting);
     expect(cardHTML(ready, "build/ready", { ...ctx(), columnAction: "agent", frozen: false })).not.toContain(waiting);
     expect(cardHTML(doing, "build/doing", { ...ctx(), columnAction: "agent", frozen: true })).not.toContain(waiting);
+  });
+
+  test("shows a dependency wait cue on held ready cards", () => {
+    const ready = card({ position: { column: "build", sub_column: "ready" } });
+    const cue = `<div class="m cue waiting-deps">Waiting — dependencies unpublished</div>`;
+    expect(WAITING_DEPS_TEXT).toBe("Waiting — dependencies unpublished");
+    expect(cardHTML(card({ ...ready, waiting_to_start: true }), "build/ready", ctx())).toContain(cue);
+    expect(cardHTML(card({ ...ready, waiting_to_start: false }), "build/ready", ctx())).not.toContain("waiting-deps");
+    expect(cardHTML(card({ ...ready, waiting_to_start: true, depends_on: ["a", "b"] }), "build/ready", ctx())).toContain(
+      `<span class="dep-count" title="2 dependencies">`,
+    );
+    for (const where of ["build/doing", "build/done", "build/published"]) {
+      expect(cardHTML(card({ waiting_to_start: true }), where, ctx())).not.toContain("waiting-deps");
+    }
   });
 
   test("compact faces also cover doing cards without a live run and keep selection and flash", () => {

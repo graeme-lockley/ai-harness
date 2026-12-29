@@ -4,6 +4,7 @@ import { boardOptionLabel } from "./boardselect";
 
 export const FROZEN_BANNER_TEXT = "Frozen — no new agent work starts. Command and human steps still run.";
 export const WAITING_FROZEN_TEXT = "Waiting — board frozen";
+export const WAITING_DEPS_TEXT = "Waiting — dependencies unpublished";
 
 const esc = (s) =>
   String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);

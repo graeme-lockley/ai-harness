@@ -588,6 +588,13 @@ describe("board picker, freeze controls and banner", () => {
     expect(decl(".waiting-frozen", "color")).toBe("var(--muted)");
     expect(decl(".waiting-frozen", "font-size")).toBe("11px");
   });
+
+  test("dependency wait cue matches the quiet waiting cue", () => {
+    expect(decl(".waiting-deps", "color")).toBe(decl(".waiting-frozen", "color"));
+    expect(decl(".waiting-deps", "color")).toBe("var(--muted)");
+    expect(decl(".waiting-deps", "font-size")).toBe(decl(".waiting-frozen", "font-size"));
+    expect(decl(".waiting-deps", "font-size")).toBe("11px");
+  });
 });
 
 describe("project panel shell", () => {

@@ -6,7 +6,8 @@ import { actionMark, displayName, fill, gateSummary, wipText } from "./column";
 import { face, factEntries, shortBranch, subOf, truncate } from "./card";
 import { icon } from "./icons";
 import { familyLabel, familyWhere } from "./family";
-import { WAITING_FROZEN_TEXT, readyCardWaiting } from "./boardpicker";
+import { WAITING_DEPS_TEXT, WAITING_FROZEN_TEXT, readyCardWaiting } from "./boardpicker";
+export { WAITING_DEPS_TEXT };
 import { sessionSeatLabel } from "./session";
 
 export const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
@@ -213,9 +214,12 @@ export function cardHTML(c, where, { selected, positions, now = Date.now(), boar
   const waitCue = readyCardWaiting({ sub, columnAction, frozen })
     ? `<div class="m cue waiting-frozen">${esc(WAITING_FROZEN_TEXT)}</div>`
     : "";
+  const depsCue = sub === "ready" && c.waiting_to_start === true
+    ? `<div class="m cue waiting-deps">${esc(WAITING_DEPS_TEXT)}</div>`
+    : "";
   const cover = sub === "doing" ? `<div class="cover" data-id="${esc(c.id)}"></div>` : "";
   const prio = c.priority === "high" ? '<span class="prio" aria-label="high"></span>' : "";
-  return `<div class="${cls.join(" ")}" data-id="${c.id}" tabindex="0"><div class="t">${prio}${esc(c.title)}</div>${metaHTML}${family}${waitCue}${cover}</div>`;
+  return `<div class="${cls.join(" ")}" data-id="${c.id}" tabindex="0"><div class="t">${prio}${esc(c.title)}</div>${metaHTML}${family}${waitCue}${depsCue}${cover}</div>`;
 }
 
 // The per-state icon table. The header stepper carries the icons and counts; the body shows
