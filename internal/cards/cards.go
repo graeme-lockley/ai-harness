@@ -104,6 +104,12 @@ const Ready = "ready"
 // CreatedByHuman marks cards created through a client.
 const CreatedByHuman = "human"
 
+// LandConfig checks a branch's harness config before land is dispatched; the executor
+// implements it.
+type LandConfig interface {
+	CheckLandConfig(ctx context.Context, dir, branch string) error
+}
+
 // FreezeState reads a board's server-owned freeze flag through a query reader, so card writes
 // can read it in their active transaction.
 type FreezeState interface {
@@ -253,16 +259,18 @@ type EditRequest struct {
 // Service is the card resource.
 // State changes run one at a time under mu; reads do not take it.
 type Service struct {
-	mu      sync.Mutex
-	notify  func(projectID string)
-	wakeAll func()
-	store   *store.Store
-	freeze  FreezeState
-	defs    Definitions
-	log     *slog.Logger
-	newID   func() string
-	now     func() time.Time
-	ws      Workspaces
+	mu         sync.Mutex
+	notify     func(projectID string)
+	wakeAll    func()
+	store      *store.Store
+	freeze     FreezeState
+	landConfig LandConfig
+	landWait   map[string]bool
+	defs       Definitions
+	log        *slog.Logger
+	newID      func() string
+	now        func() time.Time
+	ws         Workspaces
 	// agents is N, changed live by SetAgents; it shadows ws.Agents.
 	agents atomic.Int64
 	cfg    serverconfig.Config
@@ -271,8 +279,12 @@ type Service struct {
 // New builds the card resource.
 func New(st *store.Store, defs Definitions, log *slog.Logger) *Service {
 	return &Service{store: st, defs: defs, log: log, newID: uuid.NewString, now: time.Now,
-		notify: func(string) {}, wakeAll: func() {}}
+		landWait: map[string]bool{}, notify: func(string) {}, wakeAll: func() {}}
 }
+
+// SetLandConfig sets the checker LandConfigWait uses before land is dispatched; nil disables
+// the pre-dispatch wait check.
+func (s *Service) SetLandConfig(c LandConfig) { s.landConfig = c }
 
 // SetFreezeState sets the freeze-state reader used to guard agent admission and restart; nil
 // means every board is treated as active.

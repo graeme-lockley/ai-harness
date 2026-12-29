@@ -2,7 +2,9 @@ package cards
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -240,5 +242,207 @@ func TestComplete_FailedLandOnInvalidBoardStillAbandons(t *testing.T) {
 	}
 	if r := f.records(t, "land closed with invalid board"); len(r) != 0 {
 		t.Errorf("land closed with invalid board = %v", r)
+	}
+}
+
+// stubLandConfig answers CheckLandConfig with err and records the arguments.
+type stubLandConfig struct {
+	err   error
+	dirs  []string
+	cards []string
+}
+
+func (c *stubLandConfig) CheckLandConfig(_ context.Context, dir, branch string) error {
+	c.dirs = append(c.dirs, dir)
+	c.cards = append(c.cards, branch)
+	return c.err
+}
+
+func TestLandConfigWaitParksOnlyLandPublish(t *testing.T) {
+	ctx := context.Background()
+	f, id := landing(t)
+	checker := &stubLandConfig{err: fmt.Errorf("%w: boards/build.board.yaml: unknown field views; rebuild and restart the server with the new code from branch card-1", execute.ErrLandConfig)}
+	f.svc.SetLandConfig(checker)
+	eventsBefore := len(f.events(t, id))
+
+	wait, err := f.svc.LandConfigWait(ctx, id)
+	if err != nil || !wait {
+		t.Fatalf("LandConfigWait = %v, %v; want true, nil", wait, err)
+	}
+	if len(checker.dirs) != 1 || checker.dirs[0] != "/ws/acme/tools/ws1" || len(checker.cards) != 1 || checker.cards[0] != "card-1" {
+		t.Errorf("check = dirs %v cards %v, want /ws/acme/tools/ws1 card-1", checker.dirs, checker.cards)
+	}
+	c := f.position(t, id)
+	if c.Position != (Position{"ship", Done}) || c.Failed || c.Attempts != 0 || c.Running != "" || c.LastRun != nil {
+		t.Errorf("parked card = %+v failed %v attempts %d running %q last run %+v", c.Position, c.Failed, c.Attempts, c.Running, c.LastRun)
+	}
+	if n := f.count(t, `SELECT COUNT(*) FROM runs WHERE card_id = ?`, id); n != 0 {
+		t.Errorf("parked card wrote %d runs", n)
+	}
+	if got := len(f.events(t, id)); got != eventsBefore {
+		t.Errorf("parked card events = %d, want unchanged %d", got, eventsBefore)
+	}
+	recs := f.records(t, "card waiting")
+	if len(recs) != 1 || recs[0]["level"] != "INFO" || recs[0]["card"] != id || recs[0]["column"] != "ship" ||
+		recs[0]["step"] != "publish" || recs[0]["reason"] != "config_unloadable" ||
+		!strings.Contains(recs[0]["err"].(string), "boards/build.board.yaml: unknown field views") {
+		t.Errorf("card waiting = %v", recs)
+	}
+	if !strings.Contains(recs[0]["err"].(string), "rebuild and restart") {
+		t.Errorf("wait log err is missing recovery: %v", recs)
+	}
+
+	// Non-candidate steps, failed land cards and a missing checker never call the checker.
+	t.Run("ready", func(t *testing.T) {
+		f := newFixture(t)
+		f.useBoard(t, landBoard)
+		checker := &stubLandConfig{err: fmt.Errorf("%w: bad config", execute.ErrLandConfig)}
+		f.svc.SetLandConfig(checker)
+		id := f.submitted(t)
+		f.svc.landWait[id] = true
+		if wait, err := f.svc.LandConfigWait(ctx, id); err != nil || wait {
+			t.Fatalf("LandConfigWait = %v, %v; want false, nil", wait, err)
+		}
+		if len(checker.dirs) != 0 || len(f.svc.landWait) != 0 {
+			t.Errorf("checker dirs %v landWait %v; want no call and cleared", checker.dirs, f.svc.landWait)
+		}
+	})
+	for _, tc := range []struct {
+		name string
+		set  func(*fixture, string)
+	}{
+		{"doing", func(f *fixture, id string) {
+			f.exec(t, `UPDATE cards SET sub_column = 'doing', step = 0 WHERE id = ?`, id)
+		}},
+		{"failed", func(f *fixture, id string) {
+			f.exec(t, `UPDATE cards SET failed = 1 WHERE id = ?`, id)
+		}},
+		{"nil checker", func(f *fixture, id string) {
+			f.svc.SetLandConfig(nil)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, id := landing(t)
+			checker := &stubLandConfig{err: fmt.Errorf("%w: bad config", execute.ErrLandConfig)}
+			f.svc.SetLandConfig(checker)
+			f.svc.landWait[id] = true
+			tc.set(f, id)
+			got, err := f.svc.LandConfigWait(ctx, id)
+			if err != nil || got {
+				t.Fatalf("LandConfigWait = %v, %v; want false, nil", got, err)
+			}
+			if len(checker.dirs) != 0 {
+				t.Errorf("checker called for a non-candidate: %v", checker.dirs)
+			}
+			if len(f.svc.landWait) != 0 {
+				t.Errorf("landWait = %v, want cleared", f.svc.landWait)
+			}
+		})
+	}
+}
+
+func TestLandConfigWaitLogsOnceAndClearsOnSuccess(t *testing.T) {
+	ctx := context.Background()
+	f, id := landing(t)
+	checker := &stubLandConfig{err: fmt.Errorf("%w: templates/story.yaml: bad schema", execute.ErrLandConfig)}
+	f.svc.SetLandConfig(checker)
+
+	for range 2 {
+		wait, err := f.svc.LandConfigWait(ctx, id)
+		if err != nil || !wait {
+			t.Fatalf("LandConfigWait = %v, %v; want true, nil", wait, err)
+		}
+	}
+	if recs := f.records(t, "card waiting"); len(recs) != 1 {
+		t.Errorf("card waiting = %v, want logged once", recs)
+	}
+	if !f.svc.landWait[id] {
+		t.Errorf("landWait = %v, want %s parked", f.svc.landWait, id)
+	}
+
+	checker.err = nil
+	wait, err := f.svc.LandConfigWait(ctx, id)
+	if err != nil || wait {
+		t.Fatalf("LandConfigWait after success = %v, %v; want false, nil", wait, err)
+	}
+	if f.svc.landWait[id] {
+		t.Errorf("landWait = %v, want success to clear %s", f.svc.landWait, id)
+	}
+	if len(checker.dirs) != 3 {
+		t.Errorf("checker calls = %d, want 3", len(checker.dirs))
+	}
+
+	// A non-candidate call clears an existing parked entry without calling the checker.
+	checker.err = fmt.Errorf("%w: templates/story.yaml: bad schema", execute.ErrLandConfig)
+	if wait, err := f.svc.LandConfigWait(ctx, id); err != nil || !wait {
+		t.Fatalf("re-park = %v, %v", wait, err)
+	}
+	f.exec(t, `UPDATE cards SET column_id = 'intake', sub_column = 'ready', step = 0 WHERE id = ?`, id)
+	if wait, err := f.svc.LandConfigWait(ctx, id); err != nil || wait {
+		t.Fatalf("non-candidate = %v, %v; want false, nil", wait, err)
+	}
+	if len(f.svc.landWait) != 0 {
+		t.Errorf("landWait = %v, want cleared", f.svc.landWait)
+	}
+	if len(checker.dirs) != 4 {
+		t.Errorf("checker calls = %d, want 4", len(checker.dirs))
+	}
+}
+
+func TestLandConfigWaitIgnoresNonConfigErrorsAndMissingWorkspace(t *testing.T) {
+	ctx := context.Background()
+	f, id := landing(t)
+	f.exec(t, `DELETE FROM workspaces WHERE card_id = ?`, id)
+	checker := &stubLandConfig{err: errors.New("fetch origin: network down")}
+	f.svc.SetLandConfig(checker)
+	wait, err := f.svc.LandConfigWait(ctx, id)
+	if err != nil || wait {
+		t.Fatalf("LandConfigWait without workspace = %v, %v; want false, nil", wait, err)
+	}
+	if len(checker.dirs) != 0 {
+		t.Errorf("checker called without a workspace: %v", checker.dirs)
+	}
+	if recs := f.records(t, "card waiting"); len(recs) != 0 {
+		t.Errorf("missing workspace logged waiting: %v", recs)
+	}
+
+	f.exec(t, `INSERT INTO workspaces (project_id, name, dir, card_id) VALUES (?, 'ws1', '/ws/acme/tools/ws1', ?)`, projectID, id)
+	wait, err = f.svc.LandConfigWait(ctx, id)
+	if err != nil || wait {
+		t.Fatalf("LandConfigWait with network error = %v, %v; want false, nil", wait, err)
+	}
+	if len(checker.dirs) != 1 || len(f.svc.landWait) != 0 {
+		t.Errorf("network error dirs %v landWait %v; want one call and not parked", checker.dirs, f.svc.landWait)
+	}
+	if recs := f.records(t, "card waiting"); len(recs) != 0 {
+		t.Errorf("network error logged waiting: %v", recs)
+	}
+	if job := f.dispatch(t, id); job.Kind != execute.KindLand {
+		t.Errorf("normal land dispatch = %+v", job)
+	}
+}
+
+func TestLandConfigWaitPropagatesErrors(t *testing.T) {
+	ctx := context.Background()
+	f, id := landing(t)
+	checker := &stubLandConfig{err: fmt.Errorf("%w: bad config", execute.ErrLandConfig)}
+	f.svc.SetLandConfig(checker)
+	if _, err := f.svc.LandConfigWait(ctx, "no-such-card"); !errors.Is(err, ErrCardNotFound) {
+		t.Errorf("unknown card error = %v, want ErrCardNotFound", err)
+	}
+	if len(checker.dirs) != 0 {
+		t.Errorf("checker called for unknown card: %v", checker.dirs)
+	}
+
+	old := landWorkspaceDir
+	t.Cleanup(func() { landWorkspaceDir = old })
+	landWorkspaceDir = func(context.Context, *sql.DB, string) (string, bool, error) {
+		return "", false, errors.New("workspace lookup failed")
+	}
+	if wait, err := f.svc.LandConfigWait(ctx, id); wait || err == nil || !strings.Contains(err.Error(), "workspace lookup failed") {
+		t.Errorf("workspace lookup error = %v, %v; want false with lookup error", wait, err)
+	}
+	if len(checker.dirs) != 0 {
+		t.Errorf("checker called after workspace lookup error: %v", checker.dirs)
 	}
 }

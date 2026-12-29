@@ -256,6 +256,66 @@ func commandStep(b board.Board, col board.Column, c Card) (board.Step, string, b
 	return st, kind, ok && (st.Kind == board.Command || st.Kind == board.Agent)
 }
 
+// landWorkspaceDir reads a card's bound workspace directory; tests replace it to fail.
+var landWorkspaceDir = func(ctx context.Context, db *sql.DB, cardID string) (string, bool, error) {
+	var dir string
+	err := db.QueryRowContext(ctx, `SELECT dir FROM workspaces WHERE card_id = ?`, cardID).Scan(&dir)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return dir, true, nil
+}
+
+// LandConfigWait reports whether a card waiting to land must be parked because the running
+// server cannot load the branch head's harness config. It snapshots the card under s.mu, runs
+// the git check unlocked, and logs INFO card waiting once per parked entry. A non-config error
+// returns false so normal land dispatch and its existing failure path still run.
+func (s *Service) LandConfigWait(ctx context.Context, id string) (bool, error) {
+	s.mu.Lock()
+	c, col, d, err := s.inColumn(ctx, id)
+	if err != nil {
+		s.mu.Unlock()
+		return false, err
+	}
+	st, kind, ok := commandStep(d.Board.Board, col, c)
+	if !ok || kind != execute.KindLand || s.landConfig == nil {
+		delete(s.landWait, id)
+		s.mu.Unlock()
+		return false, nil
+	}
+	column, step, br, checker := c.Position.Column, st.Name, branch(c.Facts), s.landConfig
+	dir, found, err := landWorkspaceDir(ctx, s.store.DB(), c.ID)
+	if err != nil {
+		s.mu.Unlock()
+		return false, err
+	}
+	if !found {
+		s.mu.Unlock()
+		return false, nil
+	}
+	s.mu.Unlock()
+	if err := checker.CheckLandConfig(ctx, dir, br); err != nil {
+		if !errors.Is(err, execute.ErrLandConfig) {
+			return false, nil
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if !s.landWait[id] {
+			s.landWait[id] = true
+			s.log.InfoContext(ctx, "card waiting", "card", id, "column", column, "step", step,
+				"reason", "config_unloadable", "err", err)
+		}
+		return true, nil
+	}
+	s.mu.Lock()
+	delete(s.landWait, id)
+	s.mu.Unlock()
+	return false, nil
+}
+
 // jobKind is the executor's kind for a board step: the one place board vocabulary becomes
 // execute vocabulary.
 func jobKind(k string) string {
