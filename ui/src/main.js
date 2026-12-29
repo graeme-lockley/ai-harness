@@ -3482,7 +3482,7 @@ async function drillToCard(target) {
   await openCard(target.id);
 }
 
-const overviewPeekLink = (target) => target?.closest?.(".ov-attention-link") || null;
+const overviewPeekLink = (target) => target?.closest?.(".ov-attention-link, .ov-progress-card") || null;
 const overviewViewEl = $("overview-view");
 overviewViewEl.addEventListener("pointerenter", (e) => {
   const link = overviewPeekLink(e.target);
@@ -3518,7 +3518,7 @@ $("overview-view").addEventListener("click", async (e) => {
     await drillToBoard({ project: boardLink.dataset.project || "", board: boardLink.dataset.board || "" });
     return;
   }
-  const cardLink = e.target.closest(".ov-attention-link");
+  const cardLink = e.target.closest(".ov-attention-link, .ov-progress-card");
   if (cardLink) {
     e.preventDefault();
     e.stopPropagation();

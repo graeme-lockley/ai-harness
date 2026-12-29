@@ -5748,6 +5748,128 @@ describe("Overview surface wiring", () => {
     }
   });
 
+  test("overview progress card rows drill through and peek from the snapshot", async () => {
+    await chooseBoard(PROJECT, "build");
+    try {
+      const progressPayload = (seq: number) => overviewFixture({
+        seq,
+        projects: [{
+          id: "proj",
+          name: PROJECT,
+          boards: [{
+            id: "build",
+            name: "build",
+            project: PROJECT,
+            frozen: false,
+            empty: false,
+            activity: "working",
+            last_activity_at: "2026-12-20T09:00:00Z",
+            oldest_in_flow: null,
+            columns: [{ id: "build", name: "build", wip: null, full: false, ready: 1, doing: 1, done: 0, published: 0 }],
+            cards: [
+              {
+                id: CROSS,
+                title: "Progress card",
+                kind: "story",
+                column: "build",
+                sub_column: "doing",
+                step: "build",
+                verb: "running",
+                attempts: 1,
+                failed: false,
+                waiting_on: [],
+                waiting_reason: "",
+                children_open: 0,
+                since: "2026-12-20T08:58:30Z",
+                age_seconds: 90,
+                last_run: { step: "build", status: "running", elapsed_seconds: 90, model: "fast", log_tail: "progress tail\nsecond line" },
+              },
+              {
+                id: "seat-card",
+                title: "Seat wait",
+                kind: "story",
+                column: "build",
+                sub_column: "ready",
+                step: "ignored",
+                verb: "waiting_for_seat",
+                attempts: 1,
+                failed: false,
+                waiting_on: [],
+                waiting_reason: "",
+                children_open: 0,
+                since: "2026-12-20T08:57:00Z",
+                age_seconds: 120,
+                last_run: null,
+              },
+            ],
+            seams: [],
+          }],
+        }],
+      });
+      await pushOverviewRoute({ project: PROJECT, board: "build" });
+      await pushOverviewSnapshot(46, progressPayload(46));
+      const view = $("overview-content");
+      const progress = view.querySelector(".ov-progress");
+      expect(progress).not.toBeNull();
+      const rows = [...progress!.querySelectorAll(".ov-progress-card")] as HTMLElement[];
+      expect(rows.map((r) => r.dataset.id)).toEqual([CROSS, "seat-card"]);
+      expect(rows[0].textContent).toContain("running");
+      expect(rows[0].textContent).toContain("Progress card");
+      expect(rows[0].textContent).toContain("build");
+      expect(rows[0].textContent).toContain("1m 30s");
+      expect(rows[1].textContent).toContain("waiting_for_seat");
+      expect(rows[1].textContent).toContain("Seat wait");
+      expect(rows[1].textContent).toContain("2m 00s");
+      expect(rows[1].querySelector(".ov-progress-detail")).toBeNull();
+      const before = location.pathname + location.search + location.hash;
+      const link = rows[0];
+      const peek = $("overview-peek");
+      expect(peek.hidden).toBe(true);
+      const requestsBefore = requests.length;
+      const socketsBefore = sockets.length;
+      const storageBefore = JSON.stringify({ ...localStorage });
+      link.getBoundingClientRect = () => ({ left: 120, top: 80, right: 320, bottom: 120, width: 200, height: 40, x: 120, y: 80, toJSON() { return {}; } }) as DOMRect;
+      link.dispatchEvent(new PointerEvent("pointerenter", { bubbles: false }));
+      expect(peek.hidden).toBe(false);
+      expect(peek.innerHTML).toContain("build");
+      expect(peek.innerHTML).toContain("running");
+      expect(peek.innerHTML).toContain("1m 30s");
+      expect(peek.innerHTML).toContain("fast");
+      expect(peek.innerHTML).toContain("progress tail");
+      expect(peek.innerHTML).not.toContain("second line");
+      expect($("overview-view").hidden).toBe(false);
+      expect(requests.length).toBe(requestsBefore);
+      expect(sockets.length).toBe(socketsBefore);
+      expect(JSON.stringify({ ...localStorage })).toBe(storageBefore);
+      link.dispatchEvent(new PointerEvent("pointerleave", { bubbles: false }));
+      expect(peek.hidden).toBe(true);
+
+      const title = link.querySelector(".ov-progress-title") as HTMLElement;
+      title.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+      expect(peek.hidden).toBe(false);
+      title.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+      expect(peek.hidden).toBe(true);
+
+      title.click();
+      await settle();
+      expect($("overview-view").hidden).toBe(true);
+      expect(boardLabel()).toBe(`${PROJECT} · build`);
+      expect(selected()).toContain(CROSS);
+      expect(location.hash).toBe("");
+      expect(requests).toContain(`/api/cards/${CROSS}`);
+      history.replaceState(null, "", before);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      await settle();
+      expect($("overview-view").hidden).toBe(false);
+      expect($("board").hidden).toBe(true);
+      await closeOverview();
+    } finally {
+      await pushOverviewSnapshot(1, overviewFixture());
+      history.replaceState(null, "", location.pathname + location.search);
+      await chooseBoard(PROJECT, "build");
+    }
+  });
+
   test("silent boards fold into one expandable line without leaving the overview", async () => {
     await chooseBoard(PROJECT, "build");
     try {
