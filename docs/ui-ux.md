@@ -1363,27 +1363,30 @@ card count, boards working and a warning mark for estate health. Overview has it
 route that carries the origin `project` and `board`, so it is deep-linkable and a reload
 returns to the same estate view with the same origin; **Back** or **Esc** returns to the
 origin board with its scroll and zoom restored. Opened with no origin, Back/Esc falls back
-to the default board. Drill-through from any board, card, attention item or search result
-opens that destination, and **Back** returns to Overview. Board rows open their board, and
-card rows switch project/board and open the card tab in the panel. Overview creates no panel
-tab and leaves the panel's open state, active tab and drafts untouched.
+to the default board. Drill-through from any board, attention item or search result opens
+that destination, and **Back** returns to Overview. Board rows open their board, and
+attention lines switch project/board and open the card tab in the panel. Overview creates no
+panel tab and leaves the panel's open state, active tab and drafts untouched.
 
 Overview is the estate-wide work-area view: one **GET /overview** snapshot rendered through
-links only in v1 (every board, card, seam, attention item and search result is a link; the
-view offers no drag, move, freeze or edit controls). Its top is the **attention rail** across
-every served project — oldest first, awaiting-human or failed cards with their board, title,
-verb, step, attempts and age — followed by the sorted **health strip** (`model_backoff`,
-`pull_failed` and `invalid_config` from the server; a client-synthesised
-`stream_disconnected` item while the stream is down). The estate section carries seat
-capacity (`used` of `agents`, plus served project count), then one pipeline row per board
-grouped by project: columns in declared order with occupancy and WIP (`n / wip`, full
-cue), the board's oldest in-flow card and age, seam labels (`waiting on <board> #<short>`,
-`children open <N>`), and its server activity state; a card's dependency wait prefers its
-required `waiting_reason` (the resolver's cycle path, unknown/ambiguous ref or `failed dependency
-<id>` sentence, escaped) over seam labels and `waiting_on` titles. Each project carries its throughput
-headline (`closed_today`) and a seven-day UTC sparkline from `throughput.days`.
+links only in v1 (every board, attention item and search result is a link; the view offers
+no drag, move, freeze or edit controls). Its top is the **attention rail** across every
+served project — oldest first, awaiting-human or failed cards as one compact link line per
+item carrying the verb (`failed ×N` for failures, `awaiting_human` for humans), title,
+`project/board`, the human step only for awaiting-human items, and age — followed by one
+compact **status line**: the **health strip** (`model_backoff`, `pull_failed` and
+`invalid_config` from the server; a client-synthesised `stream_disconnected` item while the
+stream is down), or a quiet `All healthy` item when none apply, seat capacity (`used` of
+`agents`, plus served project count), and one inline per-project throughput headline
+(`closed_today`, including zero). There is no sparkline, global oldest fact or WIP list.
 
-Board activity is one of five server-classified states — `working`, `needs_you`, `stalled`,
+Below the status line, each project renders one compact occupancy row per active board,
+grouped by project, with the project name printed once in the first visible row of the
+group and the later rows leaving that cell blank and aligned. Each row carries the board
+link, the server activity dot and word, occupancy tokens in declared column order
+(`occupancy` for unlimited columns, `occupancy/wip` for limited columns, with a full cue at
+the limit and zero dimmed), and the board's right-aligned oldest in-flow age or `—`. Board
+activity is one of five server-classified states — `working`, `needs_you`, `stalled`,
 `silent` and `frozen` — with `frozen` winning every other state. Frozen boards are
 deliberately parked and excluded from busy/silent judgement, and `stalled` is distinct from
 `silent`: a board with a card in `doing` and no recent run looks alive but is not.
@@ -1391,25 +1394,34 @@ Thresholds come only from the snapshot's `thresholds` (`moved_seconds` 600 / 10m
 `stalled_seconds` 900 / 15m, `silent_seconds` 3600 / 1h); the browser never hard-codes
 them. Silent boards fold into a quiet `silent (N)` line at the end of their project and
 expand inline without leaving the overview; frozen boards fold into a quiet `frozen:` line
-on that same quiet line, not judged silent. A valid board with no in-flow cards stays
-visible as a thin empty row rather than disappearing, and folds only once it qualifies as
-silent or frozen. Every in-flow card has exactly one server-derived verb: `running`,
-`waiting_on_dependency`, `waiting_for_seat`, `awaiting_human`, `failed` or `delivering`.
-A `running` card shows a step with live elapsed, model and one log tail line;
-`waiting_on_dependency` and `waiting_for_seat` name their wait; a dependency wait prefers the
-card's escaped `waiting_reason` (cycle path, unknown/ambiguous ref or `failed dependency <id>`
-sentence) over seam labels and `waiting_on` titles; `awaiting_human` shows the
-human step with age; `failed` shows attempts and last-run age; `delivering` shows an idea's
-open child count. The row never mixes verbs or recomputes classification in the browser.
+on that same quiet line, not judged silent. When a project has only quiet boards, its quiet
+line carries the project name. A valid board with no in-flow cards stays visible as a thin
+empty row rather than disappearing, showing `—` tokens in its declared columns (no tokens
+when the board declares none) and an `—` age, and folds only once it qualifies as silent or
+frozen.
 
-Hovering or focusing a card shows a **hover peek** built only from the snapshot's summary
-(the card's verb, step, attempts and compact `last_run`: status, elapsed, model and clipped
-log tail line); it never fetches a card, body, run summary or log path and opens no
-subscription. The command palette searches the whole estate — every project, board and card
-— and selecting a result drills through to its board or card. Data updates from the same
-`GET /overview` snapshot and the single **`/ws/overview?since=<seq>`** stream, which sends
-only full snapshots when they change; there is no per-board or per-card subscription and no
-diff protocol.
+Seam chips, per-card verb/step/model/log-tail rows, WIP lists and sparklines are not
+rendered on the overview; per-card detail is one click away on the board. Every in-flow card
+has exactly one server-derived verb: `running`, `waiting_on_dependency`,
+`waiting_for_seat`, `awaiting_human`, `failed` or `delivering`. On the board, a card's
+dependency wait prefers its required `waiting_reason` (the resolver's cycle path,
+unknown/ambiguous ref or `failed dependency <id>` sentence, escaped) over seam labels and
+`waiting_on` titles; `waiting_on_dependency` and `waiting_for_seat` name their wait; a
+dependency wait prefers the card's escaped `waiting_reason` (cycle path, unknown/ambiguous
+ref or `failed dependency <id>` sentence) over seam labels and `waiting_on` titles;
+`awaiting_human` shows the human step with age; `failed` shows attempts and last-run age;
+`delivering` shows an idea's open child count. A `running` card shows a step with live
+elapsed, model and one log tail line on the board, and the overview never mixes verbs or
+recomputes classification in the browser.
+
+Hovering or focusing an attention line shows a **hover peek** built only from the
+snapshot's summary (the card's verb, step, attempts and compact `last_run`: status, elapsed,
+model and clipped log tail line); it never fetches a card, body, run summary or log path
+and opens no subscription. The command palette searches the whole estate — every project,
+board and card — and selecting a result drills through to its board or card. Data updates
+from the same `GET /overview` snapshot and the single **`/ws/overview?since=<seq>`** stream,
+which sends only full snapshots when they change; there is no per-board or per-card
+subscription and no diff protocol.
 
 ### Pi's output (north star)
 
