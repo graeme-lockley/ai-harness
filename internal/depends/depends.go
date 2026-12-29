@@ -15,6 +15,7 @@ import (
 type Card struct {
 	ID, Title, Column, SubColumn string
 	DependsOn                    []string // as declared, ids or unique prefixes
+	Failed                       bool
 }
 
 // Link is one resolved dependency.
@@ -25,6 +26,7 @@ type Link struct {
 	Column string
 	Sub    string
 	Closed bool
+	Failed bool
 }
 
 // State is one card's dependency state.
@@ -96,6 +98,7 @@ func Resolve(all []Card) map[string]State {
 		c := byID[id]
 		var st State
 		var problems []string
+		var failed []string
 		var open []string
 		for _, ref := range c.DependsOn {
 			matches := match(all, ref)
@@ -106,13 +109,18 @@ func Resolve(all []Card) map[string]State {
 				problems = append(problems, `unknown dependency "`+ref+`"`)
 			case 1:
 				m := matches[0]
-				closed := m.Column == "closed"
+				closed := m.Column == "closed" && !m.Failed
 				st.Links = append(st.Links, Link{
-					Ref: ref, ID: m.ID, Title: m.Title, Column: m.Column, Sub: m.SubColumn, Closed: closed,
+					Ref: ref, ID: m.ID, Title: m.Title, Column: m.Column, Sub: m.SubColumn,
+					Closed: closed, Failed: m.Failed,
 				})
 				if !closed {
 					st.WaitingOn = append(st.WaitingOn, m.ID)
-					open = append(open, m.ID)
+					if m.Failed {
+						failed = append(failed, "failed dependency "+m.ID)
+					} else {
+						open = append(open, m.ID)
+					}
 				}
 			default:
 				st.Links = append(st.Links, Link{Ref: ref})
@@ -120,11 +128,12 @@ func Resolve(all []Card) map[string]State {
 				problems = append(problems, `ambiguous dependency "`+ref+`"`)
 			}
 		}
-		switch {
-		case len(problems) > 0:
-			st.Reason = strings.Join(problems, "; ")
-		case len(open) > 0:
-			st.Reason = "waiting on " + strings.Join(open, ", ")
+		parts := append(problems, failed...)
+		if len(problems) == 0 && len(open) > 0 {
+			parts = append(parts, "waiting on "+strings.Join(open, ", "))
+		}
+		if len(parts) > 0 {
+			st.Reason = strings.Join(parts, "; ")
 		}
 		states[id] = st
 	}

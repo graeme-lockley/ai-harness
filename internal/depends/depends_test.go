@@ -78,7 +78,7 @@ func TestResolve_PrefixAmbiguous(t *testing.T) {
 
 func TestResolve_FailedDependencyStillWaits(t *testing.T) {
 	all := []Card{
-		{ID: "aaaa1111", Column: "build"},
+		{ID: "aaaa1111", Column: "build", Failed: true},
 		{ID: "bbbb2222", Column: "deps", DependsOn: []string{"aaaa"}},
 	}
 	st := Resolve(all)["bbbb2222"]
@@ -87,6 +87,53 @@ func TestResolve_FailedDependencyStillWaits(t *testing.T) {
 	}
 	if st.Links[0].Closed {
 		t.Error("failed dependency marked closed")
+	}
+	if !st.Links[0].Failed {
+		t.Error("link did not record the failed dependency")
+	}
+	if st.Reason != "failed dependency aaaa1111" {
+		t.Errorf("reason = %q, want %q", st.Reason, "failed dependency aaaa1111")
+	}
+}
+
+func TestResolve_FailedDependencyReason(t *testing.T) {
+	// A lone failed dependency names itself and no healthy wait.
+	all := []Card{
+		{ID: "aaaa1111", Column: "build", Failed: true},
+		{ID: "bbbb2222", Column: "deps", DependsOn: []string{"aaaa"}},
+	}
+	if got := Resolve(all)["bbbb2222"].Reason; got != "failed dependency aaaa1111" {
+		t.Errorf("failed-only reason = %q", got)
+	}
+
+	// Healthy, failed and cyclic dependencies combine without losing any.
+	all = []Card{
+		{ID: "aaaa1111", Column: "deps", DependsOn: []string{"bbbb2222"}},
+		{ID: "bbbb2222", Column: "deps", DependsOn: []string{"aaaa1111"}},
+		{ID: "cccc3333", Column: "closed"},
+		{ID: "dddd4444", Column: "build", Failed: true},
+		{ID: "eeee5555", Column: "build", Failed: true},
+		{ID: "ffff6666", Column: "deps", DependsOn: []string{"cccc", "dddd", "aaaa", "eeee"}},
+	}
+	st := Resolve(all)["ffff6666"]
+	if len(st.WaitingOn) != 3 || st.WaitingOn[0] != "dddd4444" || st.WaitingOn[1] != "aaaa1111" || st.WaitingOn[2] != "eeee5555" {
+		t.Errorf("waiting = %v", st.WaitingOn)
+	}
+	want := "failed dependency dddd4444; failed dependency eeee5555; waiting on aaaa1111"
+	if st.Reason != want {
+		t.Errorf("mixed reason = %q, want %q", st.Reason, want)
+	}
+
+	// A problem phrase suppresses the healthy wait part but keeps failed dependencies.
+	all = []Card{
+		{ID: "aaaa1111", Column: "build", Failed: true},
+		{ID: "bbbb2222", Column: "deps"},
+		{ID: "cccc3333", Column: "deps", DependsOn: []string{"aaaa", "bbbb", "zzzz"}},
+	}
+	st = Resolve(all)["cccc3333"]
+	want = `unknown dependency "zzzz"; failed dependency aaaa1111`
+	if st.Reason != want {
+		t.Errorf("problem+failed reason = %q, want %q", st.Reason, want)
 	}
 }
 
