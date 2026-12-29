@@ -9,7 +9,7 @@ info:
     The server listens on loopback and only answers a loopback `Host` (or its
     listen address) and an allowed `Origin`; any other request is refused with
     403 and error code `forbidden_origin`.
-  version: 0.2.0
+  version: 0.3.0
 
 servers:
   - url: http://127.0.0.1:8741
@@ -2547,11 +2547,27 @@ components:
         rework:
           $ref: "#/components/schemas/ColumnDefinitionRework"
           x-go-type-skip-optional-pointer: false
+        wait:
+          $ref: "#/components/schemas/ColumnDefinitionWait"
+          x-go-type-skip-optional-pointer: false
         next:
           type: array
           items:
             $ref: "#/components/schemas/ColumnDefinitionNext"
           description: Successor rows in declared order; always an array, `[]` when undeclared
+
+    ColumnDefinitionWait:
+      type: object
+      description: |
+        A column's pre-start wait: a ready card in this column stays in `ready` and takes no
+        agent slot or workspace while a dependency named by a listed field has not published.
+      required: [published]
+      properties:
+        published:
+          type: array
+          items:
+            type: string
+          description: Card list fields whose dependencies must publish before a ready card starts
 
     ColumnDefinitionAction:
       type: object
@@ -2720,7 +2736,7 @@ components:
 
     CardRef:
       type: object
-      required: [id, title, priority, attempts, failed, awaiting, running, facts, depends_on, waiting_on, waiting_reason, parent, children]
+      required: [id, title, priority, attempts, failed, awaiting, running, facts, depends_on, waiting_on, waiting_reason, waiting_to_start, parent, children]
       properties:
         id:
           type: string
@@ -2759,6 +2775,9 @@ components:
         waiting_reason:
           type: string
           description: "Why a waiting card waits: the resolver's cycle path, unknown/ambiguous ref or failed dependency sentence; empty when not waiting"
+        waiting_to_start:
+          type: boolean
+          description: True only for a ready card held by its column's published wait; false otherwise
         parent:
           nullable: true
           x-go-type-skip-optional-pointer: false
@@ -3079,7 +3098,7 @@ components:
 
     Card:
       type: object
-      required: [id, project, board, template, title, priority, created_by, created_at, fields, facts, body, file, position, awaiting, failed, attempts, running, revision, notes, waiting_on, waiting_reason, template_views, parent, children]
+      required: [id, project, board, template, title, priority, created_by, created_at, fields, facts, body, file, position, awaiting, failed, attempts, running, revision, notes, waiting_on, waiting_reason, waiting_to_start, template_views, parent, children]
       properties:
         id:
           type: string
@@ -3145,6 +3164,9 @@ components:
         waiting_reason:
           type: string
           description: "Why a waiting card waits: the resolver's cycle path, unknown/ambiguous ref or failed dependency sentence; empty when not waiting"
+        waiting_to_start:
+          type: boolean
+          description: True only for a ready card held by its column's published wait; false otherwise
         template_views:
           type: array
           items:

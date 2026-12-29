@@ -942,6 +942,80 @@ func TestBoards_DependsOnAndWaitingOn(t *testing.T) {
 	}
 }
 
+func TestBoards_ServesColumnWaitDefinition(t *testing.T) {
+	b, errs := board.ParseBoard("b", []byte(`id: b
+version: 1
+entry: plan
+columns:
+  - id: plan
+    wait: { published: [depends_on, relates_to] }
+  - id: plain
+`))
+	if len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	const id = "6e492a7c-bb12-46a1-bf88-c96427f02a33"
+	cs := &stubCards{positions: map[string]cards.Positions{
+		"b": {{Column: "plan", SubColumn: "ready"}: {
+			{ID: "held", WaitingToStart: true},
+			{ID: "free", WaitingToStart: false},
+		}},
+	}}
+	rec := getBoards(t, stubBoards{pbs: []project.ProjectBoards{{
+		Project: project.Project{ID: id, Name: "acme/tools"},
+		Boards:  []board.Loaded{{Ref: board.BoardRef{ID: "b", Priority: 1}, Board: b}},
+	}}}, cs)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d: %s", rec.Code, rec.Body.String())
+	}
+	var snap api.BoardsSnapshot
+	if err := json.Unmarshal(rec.Body.Bytes(), &snap); err != nil {
+		t.Fatal(err)
+	}
+	plan, plain := snap.Projects[0].Boards[0].Columns[0], snap.Projects[0].Boards[0].Columns[1]
+	wantWait := &api.ColumnDefinitionWait{Published: []string{"depends_on", "relates_to"}}
+	if !reflect.DeepEqual(plan.Definition.Wait, wantWait) {
+		t.Errorf("plan definition wait = %+v, want %+v", plan.Definition.Wait, wantWait)
+	}
+	if plain.Definition.Wait != nil {
+		t.Errorf("plain definition wait = %+v, want nil", plain.Definition.Wait)
+	}
+	if !plan.Ready[0].WaitingToStart || plan.Ready[1].WaitingToStart {
+		t.Errorf("ready waiting_to_start = %v %v", plan.Ready[0].WaitingToStart, plan.Ready[1].WaitingToStart)
+	}
+	var raw struct {
+		Projects []struct {
+			Boards []struct {
+				Columns []struct {
+					Id         string           `json:"id"`
+					Definition map[string]any   `json:"definition"`
+					Ready      []map[string]any `json:"ready"`
+				} `json:"columns"`
+			} `json:"boards"`
+		} `json:"projects"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+		t.Fatal(err)
+	}
+	cols := raw.Projects[0].Boards[0].Columns
+	wait, ok := cols[0].Definition["wait"].(map[string]any)
+	if !ok {
+		t.Fatalf("plan definition has no wait: %v", cols[0].Definition)
+	}
+	if pub, ok := wait["published"].([]any); !ok || len(pub) != 2 || pub[0] != "depends_on" || pub[1] != "relates_to" {
+		t.Errorf("wait.published = %v", wait["published"])
+	}
+	if _, ok := cols[1].Definition["wait"]; ok {
+		t.Errorf("plain definition serialised wait: %v", cols[1].Definition)
+	}
+	if got, ok := cols[0].Ready[0]["waiting_to_start"]; !ok || got != true {
+		t.Errorf("held waiting_to_start = %v (present %v)", got, ok)
+	}
+	if got, ok := cols[0].Ready[1]["waiting_to_start"]; !ok || got != false {
+		t.Errorf("free waiting_to_start = %v (present %v)", got, ok)
+	}
+}
+
 func TestGetBoards_Filters(t *testing.T) {
 	loaded := func(ids ...string) []board.Loaded {
 		var out []board.Loaded
@@ -1475,6 +1549,31 @@ func TestCardWaitingOn(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), `"waiting_reason": ""`) {
 		t.Errorf("body = %s", rec.Body.String())
+	}
+}
+
+func TestCardWaitingToStart(t *testing.T) {
+	for _, held := range []bool{false, true} {
+		card := sampleCard
+		card.WaitingToStart = held
+		rec := do(t, cardServer(&stubCards{card: card}), "GET", "/cards/74b3", "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("held=%v status = %d: %s", held, rec.Code, rec.Body.String())
+		}
+		var c api.Card
+		if err := json.Unmarshal(rec.Body.Bytes(), &c); err != nil {
+			t.Fatal(err)
+		}
+		if c.WaitingToStart != held {
+			t.Errorf("held=%v waiting_to_start = %v", held, c.WaitingToStart)
+		}
+		var raw map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := raw["waiting_to_start"]; !ok || got != held {
+			t.Errorf("held=%v raw waiting_to_start = %v (present %v)", held, got, ok)
+		}
 	}
 }
 

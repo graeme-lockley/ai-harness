@@ -4,7 +4,7 @@ info:
   description: |
     WebSocket streams for ai-harness (board, agents, overview, log follow, session — added per slice).
     Grown incrementally — see docs/api/README.md and ADR-0004.
-  version: 0.2.0
+  version: 0.3.0
 
 servers:
   local:

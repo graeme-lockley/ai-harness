@@ -2091,7 +2091,7 @@ func TestBoardScopedSessionDocs(t *testing.T) {
 func TestBoardSessionDocs(t *testing.T) {
 	openapi := read(t, "docs/api/openapi.yaml")
 	for _, needle := range []string{
-		"  version: 0.2.0",
+		"  version: 0.3.0",
 		"  - name: session\n    description: Board-keyed project sessions",
 		"    SessionBoardParam:",
 		"      name: board",
@@ -2116,7 +2116,7 @@ func TestBoardSessionDocs(t *testing.T) {
 	}
 
 	assertContains(t, "docs/api/asyncapi.yaml",
-		"  version: 0.2.0",
+		"  version: 0.3.0",
 		"`GET /ws/session?project=<owner/repo>&board=<id>`",
 		"400 `invalid_request` when project or board is missing or blank",
 		"404 `unknown_project` or",
@@ -3217,7 +3217,7 @@ func TestTemplateViewsDocumented(t *testing.T) {
 	)
 	assertContains(t, "docs/api/openapi.yaml",
 		"    TemplateView:",
-		"required: [id, project, board, template, title, priority, created_by, created_at, fields, facts, body, file, position, awaiting, failed, attempts, running, revision, notes, waiting_on, waiting_reason, template_views, parent, children]",
+		"required: [id, project, board, template, title, priority, created_by, created_at, fields, facts, body, file, position, awaiting, failed, attempts, running, revision, notes, waiting_on, waiting_reason, waiting_to_start, template_views, parent, children]",
 		`$ref: "#/components/schemas/TemplateView"`,
 	)
 	assertContains(t, "api/api.gen.go",

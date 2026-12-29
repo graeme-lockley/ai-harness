@@ -27,6 +27,9 @@ func toColumnDefinition(c board.Column) api.ColumnDefinition {
 	if to, limit, ok := c.ReworkTarget(); ok {
 		d.Rework = &api.ColumnDefinitionRework{Column: to, Limit: limit}
 	}
+	if len(c.Wait) > 0 {
+		d.Wait = &api.ColumnDefinitionWait{Published: strs(c.Wait)}
+	}
 	for _, n := range c.Next {
 		d.Next = append(d.Next, toNextDefinition(n))
 	}

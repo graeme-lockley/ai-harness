@@ -1058,6 +1058,9 @@ type Card struct {
 
 	// WaitingReason Why a waiting card waits: the resolver's cycle path, unknown/ambiguous ref or failed dependency sentence; empty when not waiting
 	WaitingReason string `json:"waiting_reason"`
+
+	// WaitingToStart True only for a ready card held by its column's published wait; false otherwise
+	WaitingToStart bool `json:"waiting_to_start"`
 }
 
 // CardPriority defines model for Card.Priority.
@@ -1174,6 +1177,9 @@ type CardRef struct {
 
 	// WaitingReason Why a waiting card waits: the resolver's cycle path, unknown/ambiguous ref or failed dependency sentence; empty when not waiting
 	WaitingReason string `json:"waiting_reason"`
+
+	// WaitingToStart True only for a ready card held by its column's published wait; false otherwise
+	WaitingToStart bool `json:"waiting_to_start"`
 }
 
 // CardRefPriority defines model for CardRef.Priority.
@@ -1386,6 +1392,10 @@ type ColumnDefinition struct {
 
 	// Rework Where an exhausted failure goes instead of failing in place.
 	Rework *ColumnDefinitionRework `json:"rework,omitempty"`
+
+	// Wait A column's pre-start wait: a ready card in this column stays in `ready` and takes no
+	// agent slot or workspace while a dependency named by a listed field has not published.
+	Wait *ColumnDefinitionWait `json:"wait,omitempty"`
 }
 
 // ColumnDefinitionAction The work a column performs, as declared in the board file.
@@ -1521,6 +1531,13 @@ type ColumnDefinitionRework struct {
 
 	// Limit Effective retry limit; a missing or zero declared limit defaults to 1
 	Limit int `json:"limit"`
+}
+
+// ColumnDefinitionWait A column's pre-start wait: a ready card in this column stays in `ready` and takes no
+// agent slot or workspace while a dependency named by a listed field has not published.
+type ColumnDefinitionWait struct {
+	// Published Card list fields whose dependencies must publish before a ready card starts
+	Published []string `json:"published"`
 }
 
 // Error defines model for Error.
