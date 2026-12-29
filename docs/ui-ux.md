@@ -619,11 +619,11 @@ cannot unsee.
 10. **The board is one step away at full size.** The project panel is to the
     right of the board, not a second product. It closes in one chord and
     restores exactly, and opening it never compacts the board. The Report is
-    the one work-area view that replaces the board, opened by the command
-    palette's **Open Report** action: it takes the board's full width while the
-    panel stays independently open or closed, creates no tab and leaves the
-    panel's active tab and drafts untouched, so report and board never share
-    width. **Show board**, **Back to board** or Escape returns to the board
+    one work-area view that replaces the board (the Overview is the other; see
+    **Overview**), opened by the command palette's **Open Report** action: it
+    takes the board's full width while the panel stays independently open or
+    closed, creates no tab and leaves the panel's active tab and drafts
+    untouched, so report and board never share width. **Show board**, **Back to board** or Escape returns to the board
     with its scroll and zoom restored exactly. Chrome in the panel recedes the
     same way the header does; live work (Pi speaking, a dirty file) is allowed
     to compete.
@@ -1345,6 +1345,48 @@ when its container resizes, as **Charts** requires. Every visual rule for this p
 palette, marks, ghost compare, direct labels, gridlines, small-n and empty states,
 formatters, interaction, motion and accessibility — is the **Charts** section.
 This page adds no new visual rules; it composes only primitives from `ui/src/charts.js`.
+
+### Overview
+
+The header wordmark is a two-state **Board ⇄ Overview** toggle. It keeps the board picker
+and freeze cues available in both states, and the live glyph (connection and live work)
+stays always visible in both states. Overview has its own URL route that carries the origin
+`project` and `board`, so it is deep-linkable and a reload returns to the same estate view
+with the same origin; **Back** or **Esc** returns to the origin board with its scroll and
+zoom restored. Drill-through from any board, card, attention item or search result opens
+that destination, and **Back** returns to Overview. Overview creates no panel tab and
+leaves the panel's open state, active tab and drafts untouched.
+
+Overview is the estate-wide work-area view: one **GET /overview** snapshot rendered through
+links only in v1 (every board, card, seam, attention item and search result is a link; the
+view offers no drag, move, freeze or edit controls). Its top is the **attention rail** across
+every served project — oldest first, awaiting-human or failed cards with their board, title,
+verb, step, attempts and age — followed by the sorted **health strip** (`model_backoff`,
+`pull_failed` and `invalid_config` from the server; a client-synthesised
+`stream_disconnected` item while the stream is down). The estate section carries seat
+capacity (`used` of `agents`, plus served project count), then one pipeline row per board
+grouped by project: columns in declared order with occupancy and WIP (`n / wip`, full
+cue), the board's oldest in-flow card and age, seam labels (`waiting on <board> #<short>`,
+`children open <N>`), and its server activity state. Each project carries its throughput
+headline (`closed_today`) and a seven-day UTC sparkline from `throughput.days`.
+
+Board activity is one of five server-classified states — `working`, `needs_you`, `stalled`,
+`silent` and `frozen` — with `frozen` winning every other state. Thresholds come only from
+the snapshot's `thresholds` (`moved_seconds` 600 / 10m, `stalled_seconds` 900 / 15m,
+`silent_seconds` 3600 / 1h); the browser never hard-codes them. Silent boards fold into a
+quiet `silent (N)` line at the end of their project and frozen boards fold into a quiet
+`frozen:` line; a valid board with no in-flow cards stays visible as a thin empty row rather
+than disappearing. Every in-flow card has exactly one server-derived verb: `running`,
+`waiting_on_dependency`, `waiting_for_seat`, `awaiting_human`, `failed` or `delivering`.
+
+Hovering or focusing a card shows a **hover peek** built only from the snapshot's summary
+(the card's verb, step, attempts and compact `last_run`: status, elapsed, model and clipped
+log tail line); it never fetches a card, body, run summary or log path and opens no
+subscription. The command palette searches the whole estate — every project, board and card
+— and selecting a result drills through to its board or card. Data updates from the same
+`GET /overview` snapshot and the single **`/ws/overview?since=<seq>`** stream, which sends
+only full snapshots when they change; there is no per-board or per-card subscription and no
+diff protocol.
 
 ### Pi's output (north star)
 
