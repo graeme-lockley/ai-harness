@@ -321,7 +321,8 @@ function progressCardHTML(rawCard, projectName, boardId, { showColumn = false } 
   const columnHTML = showColumn && card.column ? `<span class="ov-progress-column">${esc(displayName(card.column))}</span>` : "";
   const detail = progressDetail(card);
   const detailHTML = detail ? `<span class="ov-progress-detail">${esc(detail)}</span>` : "";
-  return `<a class="ov-progress-card" href="#card/${id}" data-project="${esc(projectName)}" data-board="${esc(boardId)}" data-id="${id}" data-column="${esc(card.column)}"><span class="ov-progress-verb ov-progress-verb-${slug}">${esc(verbText)}</span>${columnHTML}<span class="ov-progress-title">${esc(card.title || card.id)}</span>${detailHTML}<span class="ov-progress-age">${esc(formatElapsed(card.age_seconds * 1000))}</span></a>`;
+  const tailHTML = `<span class="ov-progress-tail">${detailHTML}<span class="ov-progress-age">${esc(formatElapsed(card.age_seconds * 1000))}</span></span>`;
+  return `<a class="ov-progress-card" href="#card/${id}" data-project="${esc(projectName)}" data-board="${esc(boardId)}" data-id="${id}" data-column="${esc(card.column)}"><span class="ov-progress-verb ov-progress-verb-${slug}">${esc(verbText)}</span>${columnHTML}<span class="ov-progress-title">${esc(card.title || card.id)}</span>${tailHTML}</a>`;
 }
 
 // progressGroups nests every populated board's in-flow cards under the owner

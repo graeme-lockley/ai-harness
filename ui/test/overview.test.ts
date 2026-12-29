@@ -856,16 +856,30 @@ describe("overview cards in progress panel", () => {
     };
     const run = row("run");
     expect(run).toContain('href="#card/run" data-project="acme/tools" data-board="build" data-id="run" data-column="build"');
-    const order = ['class="ov-progress-verb', 'class="ov-progress-column">Build<', 'class="ov-progress-title">Card run<', 'class="ov-progress-detail">compile<', 'class="ov-progress-age">1m 01s<'];
+    const order = [
+      'class="ov-progress-verb',
+      'class="ov-progress-column">Build<',
+      'class="ov-progress-title">Card run<',
+      'class="ov-progress-tail"',
+      'class="ov-progress-detail">compile<',
+      'class="ov-progress-age">1m 01s<',
+    ];
     for (let i = 1; i < order.length; i++) expect(run.indexOf(order[i - 1])).toBeLessThan(run.indexOf(order[i]));
+    expect(run).toContain('</span></span></a>');
+    expect(run.slice(run.indexOf('class="ov-progress-tail"'))).toBe(
+      'class="ov-progress-tail"><span class="ov-progress-detail">compile</span><span class="ov-progress-age">1m 01s</span></span></a>',
+    );
     expect(row("lang")).toContain('class="ov-progress-column">Menard Lang<');
-    expect(row("lang")).toContain('class="ov-progress-detail">review<');
+    expect(row("lang")).toContain('<span class="ov-progress-tail"><span class="ov-progress-detail">review</span><span class="ov-progress-age">');
     expect(row("fail")).toContain('class="ov-progress-verb ov-progress-verb-failed">failed ×3<');
     expect(row("fail")).toContain('class="ov-progress-detail">3 attempts<');
     expect(row("dep")).toContain('class="ov-progress-detail">cycle path<');
     expect(row("dep2")).toContain('class="ov-progress-detail">Dep<');
     expect(row("kids")).toContain('class="ov-progress-detail">2 open<');
-    expect(row("seat")).not.toContain("ov-progress-detail");
+    const seatRow = row("seat");
+    expect(seatRow).not.toContain("ov-progress-detail");
+    expect(seatRow).toContain('<span class="ov-progress-tail"><span class="ov-progress-age">1m 01s</span></span></a>');
+    expect(seatRow.indexOf('class="ov-progress-title"')).toBeLessThan(seatRow.indexOf('class="ov-progress-tail"'));
     const one = normalizeOverview({
       projects: [{
         id: "p",
@@ -904,6 +918,9 @@ describe("overview cards in progress panel", () => {
     const pop = columnPopoverHTML(boardWithColumns.projects[0].boards[0], boardWithColumns.projects[0].boards[0].columns[0]);
     expect(pop).toContain("ov-progress-verb");
     expect(pop).toContain("ov-progress-title");
+    expect(pop).toContain('<span class="ov-progress-tail"><span class="ov-progress-detail">');
+    expect(pop.indexOf('class="ov-progress-title"')).toBeLessThan(pop.indexOf('class="ov-progress-tail"'));
+    expect(pop).toContain('<span class="ov-progress-age">');
     expect(pop).not.toContain("ov-progress-column");
   });
 
