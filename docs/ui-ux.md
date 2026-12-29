@@ -76,7 +76,7 @@ card's own diagrams *are* the picture.
 | What the eye should answer | How |
 |---|---|
 | Where is life? | Hero cards in `doing`: pine wash, breath, log ribbon, model |
-| What needs *me*? | Human-awaiting as ochre, with the step name and a Pass within reach |
+| What needs *me*? | Human-awaiting as tide, with the step name and a Pass within reach |
 | What is stuck? | Failed as rust plus the `last_run` summary line, not a `failed` chip |
 | What is the evidence? | Fact vocabulary on the card (`branch`, `sha`, …); never JSON on the face |
 | How is the work shaped? | Task-graph / mermaid thumbnail when the body has one |
@@ -173,7 +173,7 @@ red danger, and the issue-page drawer.
   a doing card whose latest run is `unavailable` stays compact with the ochre
   unplug mark and `Waiting for model` until the coordinator retries it;
   done/published evidence (state icon + fact gems); failed (rust edge,
-  `outcome · step`, `×n` past attempts 1, facts); awaiting (ochre edge, hand
+  `outcome · step`, `×n` past attempts 1, facts); awaiting (tide edge, hand
   icon + step display name). A doing card carries one `.cover` shell under
   its meta line (`ui/src/covers.js`): the body's `## Task graph` mermaid
   thumbnail and `n / m` ticked Tasks, fetched with `GET /cards/{id}` once
@@ -548,8 +548,9 @@ They also record the necessary counterpoint: Josef Frank and Stig Lindberg
 refused monochrome functionalism. Frank's textiles for Svenskt Tenn put
 nature's colours on a calm interior — pattern as life, not as chrome. That
 is the colour *and richness* rule for us: **the work is the pattern**
-(diagrams, evidence, live log, threads); ochre is only the leaf that says a
-human must act. Linen stays the field. A painted dashboard is still wrong.
+(diagrams, evidence, live log, threads); tide is the leaf that says a human
+must act, while ochre stays scarce for waiting and operator attention. Linen
+stays the field. A painted dashboard is still wrong.
 
 Transferable rules:
 
@@ -560,7 +561,7 @@ Transferable rules:
 - **Structure felt, not seen.** Hairlines and whitespace, not boxes in boxes.
   Linear's 2026 phrasing is the same idea from a software house.
 - **Material.** Paper cards in a quieter well. Wood/stone/water as the
-  *metaphor* for tokens (pine, ochre, rust, ink), never as textures.
+  *metaphor* for tokens (pine, tide, ochre, rust, ink), never as textures.
 - **Democratic everyday.** No luxury-for-its-own-sake. Beautiful because it
   is the thing you look at for three hours.
 
@@ -586,9 +587,9 @@ We currently hit most of this list.
 
 ## Direction
 
-Name: **linen and pine.** Light-first, warm grey, one living green, ochre
-only when a human is on the hook. Craft that you notice after a minute, then
-cannot unsee.
+Name: **linen and pine.** Light-first, warm grey, one living green, tide when
+a human is awaiting and ochre only for scarce waiting and operator attention.
+Craft that you notice after a minute, then cannot unsee.
 
 ### Principles
 
@@ -596,7 +597,8 @@ cannot unsee.
    applied here: the board is the stage; the header, tabs, and meta recede.
    Live work is allowed to compete. Chrome is not.
 2. **Colour means pipeline, never decoration.** Agent living = pine. Human
-   needed = ochre. Failed = rust. Command/mechanical = ink. Idle is colourless.
+   awaiting = tide. Waiting / operator attention = ochre. Failed = rust.
+   Command/mechanical = ink. Idle is colourless.
 3. **One *visual* per fact, never a badge pile.** A running card is not a
    blue rail *and* a `▶ build` chip *and* a UUID pill. It is a pine wash, a
    breath, elapsed time, and a log ribbon — one composition. A sha is a
@@ -653,8 +655,10 @@ had to iterate "go too warm and it looks muddy"):
 | `--hairline` | Borders | `#E4DFD6` | Structure felt |
 | `--pine` | Agent living, focus, primary | `#2F5D50` | Deep, not GitHub `#1f883d` |
 | `--pine-soft` | Running wash | `#DCE8E3` | |
-| `--ochre` | Human awaiting | `#B8873A` | The Frank leaf |
-| `--ochre-soft` | Awaiting wash | `#F4E9D2` | |
+| `--ochre` | Waiting / operator attention | `#B8873A` | The Frank leaf |
+| `--ochre-soft` | Waiting wash | `#F4E9D2` | |
+| `--tide` | Awaiting human | `#2E5F7A` | |
+| `--tide-soft` | Awaiting-human wash | `#DDE9EC` | |
 | `--rust` | Failed | `#9C4A32` | Terracotta, not `#cf222e` |
 | `--fjord` | Command / mechanical | `#3D5568` | Quiet blue-grey |
 | `--moss` | Done, passed, live-ok | `#5A7A4E` | Receding success |
@@ -676,12 +680,15 @@ Rules:
   Normal priority is nothing.
 - **WIP full** darkens the well a step and sets the fraction in rust. No
   `full` badge.
+- **Awaiting human** is tide. The high-priority dot, stalled and needs-you
+  cues, warnings and the full-WIP wash stay ochre; the WIP-full fraction
+  itself stays rust.
 
-Josef Frank exception: ochre is scarce (human attention). Diagrams, threads,
-and live logs are allowed to be abundant — they are the pattern on the
-linen, not a second accent. If more than a handful of cards await a human,
-the header grows a count (`3 need you`) and each card keeps a single ochre
-pin.
+Josef Frank exception: tide is for awaiting human, while ochre stays scarce
+for waiting and operator attention. Diagrams, threads, and live logs are
+allowed to be abundant — they are the pattern on the linen, not a second
+accent. If more than a handful of cards await a human, the header grows a
+count (`3 need you`) and each card keeps a single tide pin.
 
 ### Type
 
@@ -718,7 +725,7 @@ follow in the face cards.
 | Meaning | Icon (Lucide name) | Colour |
 |---|---|---|
 | Column action `agent` | `sparkles` | pine when doing, ink otherwise |
-| Column action `human` | `hand` | ochre if any card awaits, ink otherwise |
+| Column action `human` | `hand` | tide if any card awaits, ink otherwise |
 | Column action `command` | `terminal` | fjord / ink |
 | Column gates-only | `gate` / `shield-check` | ink |
 | Publish `land` | `git-merge` | ink |
@@ -727,7 +734,7 @@ follow in the face cards.
 | Sub `done` | `check` | moss |
 | Sub `published` | `upload` | ink |
 | Running (on card) | breath + log ribbon; not `▶ build` | pine |
-| Awaiting human | `bell` or ochre pin | ochre |
+| Awaiting human | `bell` or tide pin | tide |
 | Failed | `x` in a circle, 12px | rust |
 | Fact `branch` | `git-branch` | ink |
 | Fact `sha` | no icon; 7 tabular glyphs | ink |
@@ -836,8 +843,8 @@ light theme only and every colour names a token from **Colour** above.
   Each series is named directly at its right end in its own colour with collision avoidance.
   A legend row is allowed only for a stacked composition with more than five bands; a legend box is never drawn.
   A rare legend is an inline row of label plus an 8px swatch above the plot.
-- **Colour means pipeline** — Colour means pipeline: column series take agent pine, command fjord, human ochre and coordinator-only stone; no purple, no Primer blue, no rainbow categorical palette, and every colour is a CSS custom property, never a hex literal in JS.
-  Human ochre stays scarce (the Josef Frank rule) and coordinator-only series use stone
+- **Colour means pipeline** — Colour means pipeline: column series take agent pine, command fjord, human tide and coordinator-only stone; no purple, no Primer blue, no rainbow categorical palette, and every colour is a CSS custom property, never a hex literal in JS.
+  Human tide stays scarce (the Josef Frank rule) and coordinator-only series use stone
   (`--muted`). Several columns of one type step through a generated OKLCH lightness ramp of
   that hue. Outcomes are moss for closed/passed, rust for agent stuck, rust at 60% for gate
   failure, rust hatched (45°, 1px) for rework and `--faint` for unavailable.
@@ -929,7 +936,7 @@ taller. This is the WOW:
 that tells you *why* (`last_run.summary` / unmet gate lines). Attempts
 as `×2` only when > 1.
 
-**Awaiting human** is the hero face with ochre instead of pine, the step
+**Awaiting human** is the hero face with tide instead of pine, the step
 name (`release`, `review`, a gate id as a display name), and Pass/Fail
 within the peek — not buried behind a dialog until the operator commits.
 
@@ -970,7 +977,7 @@ here is a task graph and a live run. Those belong on the face.
   rust and the well darkens a step; there is no `full` badge.
 - Action type is the Lucide mark from `action.type` (`sparkles` agent, `hand`
   human, `terminal` command, `list-checks` card, `git-merge` land), coloured
-  by pipeline meaning: pine agent, ochre human, fjord command/mechanical, ink
+  by pipeline meaning: pine agent, tide human, fjord command/mechanical, ink
   chrome. The action word, gate count and names (`gates 2: go, ui-test`) and
   publish rule live in a `.cpop` tooltip revealed by hover or focus, not
   printed as a config line.
@@ -987,7 +994,7 @@ here is a task graph and a live run. Those belong on the face.
   scrolls vertically (`max-height: min(70vh, 640px)`, visible `--muted`
   scrollbar thumb on a transparent track) while the head stays put. Everything
   uses linen-and-pine tokens: the header's action/gate icons and words, pine
-  agent, ochre human, fjord command/mechanical, ink chrome, and gate rows with
+  agent, tide human, fjord command/mechanical, ink chrome, and gate rows with
   a 2px per-type left rail. Each gate leads with its description then
   structured facts beneath (`command` run, `card` require lists,
   `human` prompt, `llm` model/prompt) and each gate's timeout sits once in
@@ -1758,7 +1765,7 @@ Out of scope for this document to land; constraints for whoever does:
 - **Token foundation shipped.** `ui/public/style.css` declares the
   linen-and-pine palette and the spacing, radius and shadow tokens on `:root`;
   no colour literal survives outside `:root`, the header sits on the canvas,
-  and colour carries pipeline meaning only (pine/ochre/rust/moss/fjord).
+  and colour carries pipeline meaning only (pine/tide/ochre/rust/moss/fjord).
   Column width is 296px, the header carries the action mark, derived display
   name, `occupied / wip` fraction and occupancy wash, and empty sub-columns
   collapse into the header stepper. **Card faces shipped.** `ui/src/card.js`
@@ -1770,7 +1777,7 @@ Out of scope for this document to land; constraints for whoever does:
   with a live `last_run` is the pine hero with model · step · live elapsed
   (ticked in place, no re-render) and `×n` when `attempt > 1`; done/published
   show the state icon and facts; failed shows rust `outcome · step`, `×n` when
-  `attempts > 1` and facts; awaiting shows ochre hand + step display name.
+  `attempts > 1` and facts; awaiting shows tide hand + step display name.
   The wire has no column attempt budget and no human action `prompt`, so the
   hero shows `×n` rather than `n of m` and awaiting shows the step name rather
   than the question; `CardRefRun` has no summary either, so a failed card

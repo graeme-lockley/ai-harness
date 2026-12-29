@@ -81,7 +81,9 @@ func TestUIUXChartsStatesTheChartLanguage(t *testing.T) {
 		t.Fatalf("### Charts must sit between Fact vocabulary and Card anatomy (vocab=%d charts=%d anatomy=%d)", vocab, charts, anatomy)
 	}
 	assertContains(t, "docs/ui-ux.md",
-		`Colour means pipeline: column series take agent pine, command fjord, human ochre and coordinator-only stone; no purple, no Primer blue, no rainbow categorical palette, and every colour is a CSS custom property, never a hex literal in JS.`,
+		`Colour means pipeline: column series take agent pine, command fjord, human tide and coordinator-only stone; no purple, no Primer blue, no rainbow categorical palette, and every colour is a CSS custom property, never a hex literal in JS.`,
+		"| `--tide` | Awaiting human | `#2E5F7A` | |",
+		"| `--ochre` | Waiting / operator attention | `#B8873A` | The Frank leaf |",
 		`Each series is named directly at its right end in its own colour with collision avoidance.`,
 		`A legend row is allowed only for a stacked composition with more than five bands; a legend box is never drawn.`,
 		`The compare range is a ghost of the current series: same hue at 35% opacity, dashed 4/3 for lines, never a second hue.`,
