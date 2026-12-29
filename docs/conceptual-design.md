@@ -201,7 +201,7 @@ deliberately rejects; using one of them is a defect in the document, not a style
 | **`$SYSTEM_HOME`** | env: harness root (e.g. `~/.ai-harness`) | |
 | **action** | the work performed at a column | step, task |
 | **publish** | the action that turns `done` into `published`; may emit children linked to the card by `cards.parent_id` | post-step, handoff |
-| **land** | the coordinator integrating a card's product commits onto `main` for a `branch` project, run in that card's **workspace** after refusing a branch head whose `.ai-harness/` this server cannot load, then pulling `repos/<project>/` | agent merge; land on the definition clone |
+| **land** | the coordinator integrating a card's product commits onto `main` for a `branch` project, run in that card's **workspace** after parking a land whose branch head's `.ai-harness/` this server cannot load until the operator rebuilds and restarts, refusing it before moving `main` as a backstop, then pulling `repos/<project>/` | agent merge; land on the definition clone |
 | **held emit** | a validated emit recorded on the card until every target has room | retry, partial fill |
 | **materialize** | copy the card from the store into its bound workspace when the card starts, and whenever the store copy changes while bound | checkout |
 | **harvest** | copy that file back into the store at the end of the action, the gates, and publish | commit, sync, push |
@@ -851,9 +851,15 @@ Rules:
   contention. A branch that no longer rebases onto `main` is caught before land: build's first
   step rebases the card branch onto `origin/main` and pushes it with a lease, so the agent
   resolves the conflict with the card's context: a deterministic `rebase` column between `build` and `review` rebases and pushes immediately before review starts; on a conflict it aborts the rebase and sends the card back to `build` through `rework` naming the conflicted files. `review` and `pr` keep a deterministic `conflict-free` gate, so a conflict that appears after the pre-review rebase goes back to `build` through `rework`. Only if a conflict appears after that check does `land` surface it in the run summary: the card fails
-  in `done`, and a human fixes the branch and runs `restart`. Before moving `main`, `land` loads
-  the branch head's `.ai-harness/` (boards and templates) with the running server's own loaders:
-  if any served board or template there would be invalid, `land` refuses — `main` is untouched,
+  in `done`, and a human fixes the branch and runs `restart`. Before a land is dispatched, the
+  coordinator checks the branch head's `.ai-harness/` (boards and templates) with the running
+  server's own loaders: if any served board or template there would be invalid, the card stays
+  parked in `done` of its land column — not `failed`, with no run, attempt or event, `main`
+  untouched, the coordinator logging `INFO card waiting` with `reason: "config_unloadable"` —
+  re-checked every pass while other cards keep moving. After the operator rebuilds and restarts
+  the server with the new code from that branch, the first pass dispatches the land normally.
+  As a backstop, before moving `main`, `land` loads the branch head's `.ai-harness/` again: if
+  any served board or template there would be invalid, `land` refuses — `main` is untouched,
   the card fails in `land`, and the reason names the file, the error, and that the server must be
   rebuilt and restarted with the new code from that branch before retrying. Once `main` has moved,
   the land has happened: a post-land board reload that turns invalid or loses the card's column
@@ -1517,7 +1523,7 @@ space cannot take every child, the emit is held until it can. It is not applied 
 | `llm` gate returns `fail` | Retry the action, with the verdict and reasons appended |
 | `human` gate returns `fail` | Retry the action, with the human's note appended |
 | Publish fails | Mark the card `failed` in `done`, keeping its workspace and branch (its agent slot was released on entering `done`). `restart` retries only the publish, or `--to-action` sends the card back to the column's action; `land` surfaces a git conflict by naming the conflicted files in the run summary — rare, since review and pr already refused a branch that conflicts |
-| `land` cannot load the branch head's harness config | Refuse before moving `main`: `main` is untouched, the card fails in `land`, and the reason names the file, the error, and that the server must be rebuilt and restarted with the new code from that branch (`harness restart <card>`) before retrying |
+| `land` cannot load the branch head's harness config | The coordinator checks the branch head's `.ai-harness/` with the running server's loaders before dispatching the land. While it is unloadable the card stays parked in `done` of its land column — not `failed`, no run, attempt or event, `main` untouched — logging `INFO card waiting` (`reason: "config_unloadable"`) once and re-checking each pass while other cards keep moving; the first pass after the operator rebuilds and restarts the server with the new code dispatches the land normally. As a backstop, if a land is dispatched anyway it refuses before moving `main`: `main` is untouched, the card fails in `land`, and the reason names the file, the error, and that the server must be rebuilt and restarted with the new code from that branch (`harness restart <card>`) before retrying |
 | Board reload invalid after a land moved `main` | The land stands: the card closes, keeping its `facts.sha` and releasing its workspace; the invalid board is logged, never used to fail a landed card |
 | Interrupted command publish or land | Leave the card in `done` with its workspace and mark the run `interrupted` with summary `server stopped before the run reported`; the coordinator dispatches the publish again (a publish command must be replayable; `land` already is) |
 | Emit does not currently fit | Hold the emit. The action is not retried |

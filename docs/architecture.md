@@ -461,9 +461,15 @@ released when it reached `done`), and is retried only by `restart` after a human
 branch, or sent back to the column's action with `restart --to-action` (Conceptual failure
 table), not as a silent coordinator guess.
 
-Before touching `main`, `land` refuses a branch head whose `.ai-harness/` the running server
-cannot load, naming the file, the error, and that the server must be rebuilt and restarted with
-the new code from that branch first (Conceptual failure table). A land that did move `main` is
+Before dispatching a land, the coordinator checks the branch head's `.ai-harness/` with the
+running server's loaders. If it cannot be loaded, the card stays parked in `done` of its land
+column — not `failed`, with no run, attempt or event, and `main` untouched — logging
+`INFO card waiting` with `reason: "config_unloadable"` once and re-checking it on later passes
+while other cards keep moving. The first pass after the operator rebuilds and restarts the
+server with the new code from that branch dispatches the land normally. As a backstop, before
+touching `main`, `land` refuses a branch head whose `.ai-harness/` the running server cannot
+load, naming the file, the error, and that the server must be rebuilt and restarted with the
+new code from that branch first (Conceptual failure table). A land that did move `main` is
 never failed by the post-land reload.
 
 ## Card history (event kinds)
