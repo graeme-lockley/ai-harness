@@ -1434,17 +1434,20 @@ rows drill through to the card on click or Enter with Back returning to the over
 they never open a stacked hover peek.
 
 Below the board strips, when any board has in-flow cards, a **Cards in progress** panel
-renders as a distinct card-surface section (hairline border, card radius, padding and a
-header row carrying the heading and the total in-flow card count, `1 card` / `N cards`);
-cards group owner → project → board with the owner as a muted uppercase eyebrow heading only
-when non-empty, the project as an ink `h4`, each populated board as a bordered block whose
-`--well` header band carries the board link and a right-aligned card count, followed by
-full-width hairline-divided rows on card tokens; each row orders the verb/state chip, the
-card's column display name from `displayName(card.column)` (`build` → `Build`, `menard-lang`
-→ `Menard Lang`) as a neutral metadata chip, the title link, the optional per-verb detail
-and the right-aligned age, and a card with no column omits the column chip; no card ids,
-model/log-tail/seam tiles, action buttons, WIP lists or sparklines are rendered in the
-panel and no new fetch is added.
+renders as a distinct card-surface section (hairline border, card radius and padding) with
+no heading row and no total count — only `aria-label="Cards in progress"` on the section
+for assistive technology; cards group owner → project → board with the owner in normal
+case (as served) styled like the strip owner heading only when non-empty, the project as an
+ink `h4`, each populated board as a bordered block whose `--well` header band carries the
+board link and a right-aligned card count, followed by full-width hairline-divided rows on
+card tokens; each row orders the verb/state chip, the card's column display name from
+`displayName(card.column)` (`build` → `Build`, `menard-lang` → `Menard Lang`) as a neutral
+metadata chip, the title link taking all remaining horizontal space and ellipsizing only
+when exhausted, and a right-aligned nowrap tail grouping the optional per-verb detail
+(which ellipsizes before the timing) and the age so the age stays fully visible at the far
+right; a card with no column omits the column chip; no card ids, model/log-tail/seam tiles,
+action buttons, WIP lists or sparklines are rendered in the panel and no new fetch is
+added.
 
 The attention rail keeps its **hover peek** built only from the snapshot's summary (the
 card's verb, step, attempts and compact `last_run`: status, elapsed, model and clipped log
@@ -1460,8 +1463,19 @@ unknown/ambiguous ref or `failed dependency <id>` sentence) over seam labels and
 and last-run age; `delivering` shows an idea's open child count. A `running` card shows a
 step with live elapsed, model and one log tail line on the board, and the overview never
 mixes verbs or recomputes classification in the browser. Persistent **Cards in progress**
-rows share that hover peek and drill through to the card on click or Enter with Back
-returning to the overview; column popover rows never open a stacked hover peek.
+rows drill through to the card on click or Enter with Back returning to the overview. A
+persistent row whose snapshot verb is `running` shows the same rich `#seat-detail`
+agent-slot popover as a held board seat on hover or focus — loading then ready with title,
+short id, project/board and position, live seat Pi status or `—` when unmatched, Step, Run,
+and card stage history, card-fetch failure `Details unavailable` keeping the row title, and
+report failure keeping card details with the history note — using only the existing card
+and report fetch/cache and never passing the summary as a known card; it is placed under
+the row with `aria-describedby="seat-detail"`, closes on leave, focusout, switching rows,
+outside click, column popover, Escape (before leaving the overview), route change, Back and
+stream repaint, and an agents repaint re-anchors and refreshes it. Non-running persistent
+rows and the attention rail keep the compact snapshot hover peek; a running row never opens
+both, column popover rows never open a stacked peek, and the rich detail and compact peek
+are mutually exclusive.
 
 The command palette searches the whole estate — every project,
 board and card — and selecting a result drills through to its board or card. Data updates
