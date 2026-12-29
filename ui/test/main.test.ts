@@ -5019,6 +5019,10 @@ describe("Overview surface wiring", () => {
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     await settle();
   };
+  const pushOverviewSnapshot = async (seq: number, data: unknown) => {
+    overviewSockets()[0].push({ type: "overview", ts: "2026-12-20T09:00:00Z", seq, data });
+    await settle();
+  };
   const openReport = async () => clickPaletteAction("report", "open-report");
   const tabIds = () => [...document.querySelectorAll("#tabstrip .tab-item")].map((t) => (t as HTMLElement).dataset.id);
 
@@ -5132,6 +5136,120 @@ describe("Overview surface wiring", () => {
         data: overviewFixture(),
       });
       await settle();
+      history.replaceState(null, "", location.pathname + location.search);
+      await chooseBoard(PROJECT, "build");
+    }
+  });
+
+  test("overview renders grouped pipeline rows from the snapshot and live push stream", async () => {
+    const pipelinePayload = (seq: number, title: string) => overviewFixture({
+      seq,
+      seats: { used: 2, agents: 4, projects: 1 },
+      health: [{ kind: "pull_failed", project: PROJECT, board: "build", message: "pull failed" }],
+      projects: [{
+        id: "proj",
+        name: PROJECT,
+        url: "https://github.com/acme/tools",
+        throughput: { closed_today: 4, days: [{ date: "2026-12-20", closed: 4 }] },
+        boards: [{
+          id: "build",
+          name: "build",
+          project: PROJECT,
+          frozen: false,
+          empty: false,
+          activity: "working",
+          last_activity_at: "2026-12-20T09:00:00Z",
+          oldest_in_flow: { card: "c1", title: title, since: "2026-12-20T08:59:00Z", age_seconds: 60 },
+          columns: [
+            { id: "review", name: "review", wip: null, full: false, ready: 0, doing: 1, done: 0, published: 0 },
+            { id: "build", name: "build", wip: 1, full: true, ready: 1, doing: 0, done: 0, published: 0 },
+          ],
+          cards: [
+            { id: "c1", title, kind: "story", column: "review", sub_column: "doing", step: "1", verb: "awaiting_human", attempts: 1, failed: false, waiting_on: [], children_open: 0, since: "2026-12-20T08:59:00Z", age_seconds: 60, last_run: null },
+            { id: "c2", title: "Seat card", kind: "story", column: "build", sub_column: "ready", step: "", verb: "waiting_for_seat", attempts: 1, failed: false, waiting_on: [], children_open: 0, since: "2026-12-20T08:58:00Z", age_seconds: 120, last_run: null },
+          ],
+          seams: [],
+        }],
+      }],
+    });
+    await chooseBoard(PROJECT, "build");
+    try {
+      await pushOverviewSnapshot(20, pipelinePayload(20, "First card"));
+      await pushOverviewRoute({ project: PROJECT, board: "build" });
+      const view = $("overview-content");
+      expect(view.querySelectorAll(".ov-board-row")).toHaveLength(1);
+      expect([...view.querySelectorAll(".ov-column")].map((c) => (c as HTMLElement).dataset.column)).toEqual(["review", "build"]);
+      expect(view.querySelectorAll(".ov-card-link")).toHaveLength(2);
+      expect(view.querySelector(".ov-card-verbs")?.querySelectorAll(".ov-verb")).toHaveLength(1);
+      expect(view.querySelector(".ov-summary")?.textContent).toContain("2 / 4 × 1 projects");
+      expect(view.querySelector(".ov-summary")?.textContent).toContain("Pull failed");
+      expect(view.querySelector(".ov-summary")?.textContent).toContain("4 closed today");
+      expect(view.querySelector(".ov-summary")?.textContent).toContain("build 1/1 full");
+      expect(view.querySelector(".ov-seam")).toBeNull();
+      await pushOverviewSnapshot(21, pipelinePayload(21, "Second card"));
+      expect(view.querySelector(".ov-estate")?.getAttribute("data-seq")).toBe("21");
+      expect(view.querySelector(".ov-card-link .ov-card-title")?.textContent).toBe("Second card");
+      await closeOverview();
+    } finally {
+      await pushOverviewSnapshot(1, overviewFixture());
+      history.replaceState(null, "", location.pathname + location.search);
+      await chooseBoard(PROJECT, "build");
+    }
+  });
+
+  test("overview live elapsed ticks from data-started-at", async () => {
+    await chooseBoard(PROJECT, "build");
+    try {
+      const started = new Date(Date.now() - 61500).toISOString();
+      await pushOverviewSnapshot(30, overviewFixture({
+        seq: 30,
+        projects: [{
+          id: "proj",
+          name: PROJECT,
+          boards: [{
+            id: "build",
+            name: "build",
+            project: PROJECT,
+            frozen: false,
+            empty: false,
+            activity: "working",
+            last_activity_at: started,
+            oldest_in_flow: null,
+            columns: [{ id: "build", name: "build", wip: null, full: false, ready: 0, doing: 1, done: 0, published: 0 }],
+            cards: [{
+              id: "r1",
+              title: "Running card",
+              kind: "story",
+              column: "build",
+              sub_column: "doing",
+              step: "1",
+              verb: "running",
+              attempts: 1,
+              failed: false,
+              waiting_on: [],
+              children_open: 0,
+              since: started,
+              age_seconds: 61,
+              last_run: { step: "action", status: "running", elapsed_seconds: 61, model: "fast", log_tail: "one line" },
+            }],
+            seams: [],
+          }],
+        }],
+      }));
+      await pushOverviewRoute({ project: PROJECT, board: "build" });
+      const elapsed = $("overview-content").querySelector(".ov-card-link .elapsed") as HTMLElement;
+      expect(elapsed).not.toBeNull();
+      expect(elapsed.getAttribute("data-started-at")).toBe(started);
+      expect(elapsed.textContent).toBe("1m 01s");
+      expect($("overview-content").querySelector(".ov-model")?.textContent).toBe("fast");
+      expect($("overview-content").querySelector(".ov-log-tail")?.textContent).toBe("one line");
+      const before = elapsed.textContent;
+      await new Promise((r) => setTimeout(r, 1200));
+      expect($("overview-content").querySelector(".ov-card-link .elapsed")).toBe(elapsed);
+      expect(elapsed.textContent).not.toBe(before);
+      await closeOverview();
+    } finally {
+      await pushOverviewSnapshot(1, overviewFixture());
       history.replaceState(null, "", location.pathname + location.search);
       await chooseBoard(PROJECT, "build");
     }

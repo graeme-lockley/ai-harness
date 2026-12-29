@@ -1445,6 +1445,12 @@ function paintCardElapsed() {
   }
 }
 
+function paintOverviewElapsed() {
+  for (const el of document.querySelectorAll("#overview-view .elapsed[data-started-at]")) {
+    el.textContent = elapsedText({ started_at: el.dataset.startedAt }, Date.now());
+  }
+}
+
 function paintLogTail() {
   const el = $("d-now").querySelector(".now-log");
   if (el) el.textContent = tailLines(activeState()?.logText ?? "", 3);
@@ -1590,6 +1596,9 @@ function renderOverview() {
     snapshot: state.overview.snapshot,
     loading: state.overview.loading,
     error: state.overview.error,
+    now: Date.now(),
+    streamDisconnected: Boolean(state.overview.snapshot) && !state.overview.connected,
+    quietOpen: state.overview.quietOpen,
   });
 }
 
@@ -6014,7 +6023,7 @@ function paintLogElapsed() {
 }
 
 window.addEventListener("popstate", onOverviewPopState);
-state.tickTimer = setInterval(() => { paintSeatElapsed(); paintSeatHoverTick(); paintCardProgressTick(); paintCardElapsed(); paintRunElapsed(); paintLogElapsed(); paintChatElapsed(); }, 1000);
+state.tickTimer = setInterval(() => { paintSeatElapsed(); paintSeatHoverTick(); paintCardProgressTick(); paintCardElapsed(); paintOverviewElapsed(); paintRunElapsed(); paintLogElapsed(); paintChatElapsed(); }, 1000);
 loadBoards().catch((e) => { setConn(false, e.message); $("board-canvas").innerHTML = `<p class="message err">${esc(e.message)}</p>`; });
 loadOverview();
 connectAgents();

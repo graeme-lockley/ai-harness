@@ -80,6 +80,32 @@ describe("overview wordmark", () => {
   });
 });
 
+describe("overview pipeline and summary", () => {
+  test("pipeline rows and summary strip use tokens without literal colours", () => {
+    expect(decl(".ov-summary", "background")).toBe("var(--card)");
+    expect(decl(".ov-summary", "border")).toBe("1px solid var(--hairline)");
+    expect(decl(".ov-health-item", "background")).toBe("var(--ochre-soft)");
+    expect(decl(".ov-health-item", "color")).toBe("var(--rust)");
+    expect(decl(".ov-throughput-project", "background")).toBe("var(--well)");
+    expect(decl(".ov-spark-bar", "background")).toBe("var(--pine)");
+    expect(decl(".ov-wip-item", "background")).toBe("var(--well)");
+    expect(decl('.ov-wip-item[data-full="true"]', "color")).toBe("var(--rust)");
+    expect(decl(".ov-board-row", "background")).toBe("var(--card)");
+    expect(decl(".ov-board-row", "border")).toBe("1px solid var(--hairline)");
+    expect(decl(".ov-column", "background")).toBe("var(--well)");
+    expect(decl('.ov-column[data-full="true"]', "border-color")).toBe("var(--ochre)");
+    expect(decl(".ov-card-link", "background")).toBe("var(--card)");
+    expect(decl(".ov-card-link", "color")).toBe("var(--ink)");
+    expect(decl(".ov-verb-running", "background")).toBe("var(--pine-soft)");
+    expect(decl(".ov-verb-running", "color")).toBe("var(--pine)");
+    expect(decl(".ov-verb-failed", "background")).toBe("var(--ochre-soft)");
+    expect(decl(".ov-verb-failed", "color")).toBe("var(--rust)");
+    expect(decl(".ov-log-tail", "white-space")).toBe("nowrap");
+    expect(decl(".ov-log-tail", "text-overflow")).toBe("ellipsis");
+    expect(withoutRoot(raw).match(/\brgba?\(/g)).toBeNull();
+  });
+});
+
 describe("overview shell", () => {
   test("overview view occupies the work area on canvas with token surfaces", () => {
     expect(decl(".overview-view", "background")).toBe("var(--canvas)");

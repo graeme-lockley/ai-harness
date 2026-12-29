@@ -1,10 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import {
+  boardRowModel,
   normalizeOverview,
   overviewGlyph,
   overviewHash,
   overviewShellHTML,
+  overviewSummaryHTML,
   parseOverviewHash,
+  pipelineGroupHTML,
+  pipelineGroups,
   resolveOverviewOrigin,
   wordmarkGlyphHTML,
   wordmarkModel,
@@ -242,5 +246,178 @@ describe("overview wordmark", () => {
     expect(quiet).toContain('data-warning="false"');
     expect(quiet).toContain('aria-hidden="true"');
     expect(quiet.match(/class="wm-/g)?.length).toBe(3);
+  });
+});
+
+
+describe("overview pipeline rows and summary", () => {
+  const card = (id: string, column: string, verb: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    title: `Card ${id}`,
+    kind: "story",
+    column,
+    sub_column: "doing",
+    step: "1",
+    verb,
+    attempts: 2,
+    failed: verb === "failed",
+    waiting_on: [],
+    children_open: 0,
+    since: "2026-01-01T00:00:00Z",
+    age_seconds: 61,
+    last_run: null,
+    ...extra,
+  });
+  const snapshotWith = (overrides: Record<string, unknown> = {}) => normalizeOverview({
+    seq: 3,
+    thresholds: { moved_seconds: 600, stalled_seconds: 900, silent_seconds: 3600 },
+    seats: { used: 2, agents: 4, projects: 3 },
+    health: [
+      { kind: "model_backoff", project: "acme/tools", board: "build", message: "backoff", until: "2026-01-01T00:10:00Z" },
+      { kind: "pull_failed", project: "acme/tools", board: "review", message: "pull boom" },
+      { kind: "invalid_config", project: "acme/tools", board: "bad", message: "bad yaml" },
+    ],
+    attention: [],
+    projects: [
+      {
+        id: "p1",
+        name: "acme/tools",
+        url: "https://github.com/acme/tools",
+        throughput: { closed_today: 5, days: [
+          { date: "2026-01-01", closed: 1 }, { date: "2026-01-02", closed: 2 },
+          { date: "2026-01-03", closed: 0 }, { date: "2026-01-04", closed: 3 },
+          { date: "2026-01-05", closed: 1 }, { date: "2026-01-06", closed: 4 },
+          { date: "2026-01-07", closed: 5 },
+        ] },
+        boards: [
+          {
+            id: "build",
+            name: "build",
+            project: "acme/tools",
+            frozen: false,
+            empty: false,
+            activity: "working",
+            last_activity_at: "2026-01-01T00:00:00Z",
+            oldest_in_flow: { card: "r", title: "Run", since: "2026-01-01T00:00:00Z", age_seconds: 125 },
+            columns: [
+              { id: "review", name: "review", wip: null, full: false, ready: 0, doing: 1, done: 0, published: 0 },
+              { id: "build", name: "build", wip: 2, full: true, ready: 1, doing: 1, done: 0, published: 0 },
+            ],
+            cards: [
+              card("r", "review", "running", { since: "2026-01-01T00:00:00Z", age_seconds: 61, last_run: { step: "action", status: "running", elapsed_seconds: 60, model: "fast", log_tail: "line one\nline two" } }),
+              card("dep", "review", "waiting_on_dependency", { waiting_on: [{ project: "acme/tools", board: "build", id: "d1", title: "Dep" }] }),
+              card("seat", "build", "waiting_for_seat"),
+              card("human", "build", "awaiting_human"),
+              card("fail", "build", "failed"),
+              card("kids", "build", "delivering", { children_open: 2 }),
+            ],
+            seams: [
+              { kind: "waiting_on_dependency", card: "dep", target_project: "acme/tools", target_board: "build", target_card: "d1", count: 1, label: "waiting on build #d1" },
+              { kind: "children_open", card: "kids", target_project: "", target_board: "", target_card: "", count: 2, label: "children open 2" },
+            ],
+          },
+        ],
+      },
+    ],
+    ...overrides,
+  });
+
+  test("pipeline rows keep server column order and carry exactly one server verb per card", () => {
+    const snapshot = snapshotWith();
+    const groups = pipelineGroups(snapshot);
+    expect(groups).toHaveLength(1);
+    expect(groups[0].project.name).toBe("acme/tools");
+    expect(groups[0].boards).toHaveLength(1);
+    const row = groups[0].boards[0];
+    expect(row.columns.map((c: any) => c.id)).toEqual(["review", "build"]);
+    expect(row.columns[0].cards.map((c: any) => c.id)).toEqual(["r", "dep"]);
+    expect(row.columns[1].cards.map((c: any) => c.id)).toEqual(["seat", "human", "fail", "kids"]);
+    expect(boardRowModel(snapshot.projects[0].boards[0]).columns.map((c: any) => c.id)).toEqual(["review", "build"]);
+    const html = pipelineGroupHTML(groups[0]);
+    expect(html.indexOf('data-column="review"')).toBeLessThan(html.indexOf('data-column="build"'));
+    expect(html.match(/class="ov-verb /g)).toHaveLength(6);
+    for (const id of ["r", "dep", "seat", "human", "fail", "kids"]) {
+      const link = html.split('data-id="' + id + '"')[1] || "";
+      const untilNext = link.split('class="ov-card-link"')[0];
+      expect(untilNext.match(/class="ov-verb /g)).toHaveLength(1);
+    }
+    expect(html).toContain('data-project="acme/tools"');
+    expect(html).toContain('data-board="build"');
+    expect(html).toContain('data-activity="working"');
+    expect(html).toContain("waiting on build #d1");
+    expect(html).toContain("children open 2");
+    expect(html).toContain("2 / 2");
+    expect(html).toContain("full");
+    expect(html).toContain("oldest Run 2m 05s");
+    const fallback = snapshotWith();
+    fallback.projects[0].boards[0].seams = [];
+    expect(pipelineGroupHTML(pipelineGroups(fallback)[0])).toContain('class="ov-wait">Dep</span>');
+  });
+
+  test("running verbs show live elapsed, model and one log tail line", () => {
+    const snap = snapshotWith();
+    const html = pipelineGroupHTML(pipelineGroups(snap)[0]);
+    const running = html.slice(html.indexOf('data-id="r"'));
+    expect(running).toContain('class="ov-verb ov-verb-running"');
+    expect(running).toContain('class="elapsed" data-started-at="2026-01-01T00:00:00Z">1m 01s</span>');
+    expect(running).toContain('class="ov-model">fast</span>');
+    expect(running).toContain('class="ov-log-tail">line one</span>');
+    expect(running).not.toContain("line two");
+  });
+
+  test("summary strip surfaces health, seat capacity, throughput, oldest age and WIP limits without thresholds", () => {
+    const html = overviewSummaryHTML(snapshotWith(), 0, { streamDisconnected: true });
+    expect(html).toContain("Gateway backoff");
+    expect(html).toContain("Pull failed");
+    expect(html).toContain("Invalid board config");
+    expect(html).toContain("Stream disconnected");
+    expect(html).toContain("2 / 4 × 3 projects");
+    expect(html).toContain("acme/tools: 5 closed today");
+    expect(html.match(/class="ov-spark-bar"/g)).toHaveLength(7);
+    expect(html).toContain("oldest in flow 2m 05s");
+    expect(html).toContain("acme/tools/build build 2/2 full");
+    expect(html).not.toContain("moved_seconds");
+    expect(html).not.toContain("stalled_seconds");
+    expect(html).not.toContain("silent_seconds");
+    expect(html).not.toContain(">600<");
+    expect(html).not.toContain(">900<");
+    expect(html).not.toContain(">3600<");
+    const empty = overviewSummaryHTML(normalizeOverview({}), 0);
+    expect(empty).toContain("All healthy");
+    expect(empty).toContain("No served projects");
+    expect(empty).toContain("oldest in flow —");
+    expect(empty).toContain("No WIP limits");
+  });
+
+  test("overview markup escapes card, board and verb text", () => {
+    const evil = normalizeOverview({
+      seats: { used: 1, agents: 2, projects: 1 },
+      health: [{ kind: "pull_failed", project: "<proj>", board: "<board>", message: "<boom>" }],
+      projects: [{
+        id: "p",
+        name: "<proj>",
+        throughput: { closed_today: 1, days: [] },
+        boards: [{
+          id: "<board>",
+          name: "<board>",
+          project: "<proj>",
+          activity: "working",
+          oldest_in_flow: { card: "<c>", title: "<old>", since: "", age_seconds: 1 },
+          columns: [{ id: "<col>", name: "<col>", wip: 1, full: true, ready: 1, doing: 0, done: 0, published: 0 }],
+          cards: [card("<card>", "<col>", "<verb>", { title: "<title>", last_run: { step: "<step>", status: "running", elapsed_seconds: 1, model: "<model>", log_tail: "<tail>" }, waiting_on: [] })],
+          seams: [{ kind: "children_open", card: "<card>", target_project: "", target_board: "", target_card: "", count: 1, label: "<seam>" }],
+        }],
+      }],
+    });
+    const html = overviewShellHTML({ snapshot: evil, now: 0, streamDisconnected: true });
+    for (const raw of ["<proj>", "<board>", "<card>", "<verb>", "<title>", "<seam>", "<boom>", "<col>", "<step>", "<model>", "<tail>"]) {
+      expect(html).not.toContain(raw);
+    }
+    expect(html).toContain("&lt;proj&gt;");
+    expect(html).toContain("&lt;board&gt;");
+    expect(html).toContain("&lt;card&gt;");
+    expect(html).toContain("&lt;verb&gt;");
+    expect(html).toContain("&lt;seam&gt;");
+    expect(html).toContain("&lt;boom&gt;");
   });
 });
