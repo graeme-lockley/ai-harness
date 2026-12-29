@@ -450,7 +450,7 @@ What each window resolves to:
 | After a product push or land, before the store write | Remote `main` has the work; after pull, `repos/<project>/` shows it — complete the transition in the store. |
 | After a store write that did not finish | Re-read `seq` and replay; refuse if `seq` moved elsewhere. |
 | After the store write, before the git effect | The intent is open; re-run the effect. |
-| While a command or agent run was in flight | The run is marked `interrupted`; the card goes back to the bottom of its column's `ready` with its attempts cleared, and its workspace returns to the pool. The step runs again from the column's action on the next start. |
+| While a command or agent run was in flight | The run is marked `interrupted` with the run summary `server stopped before the run reported`; the card goes back to the bottom of its column's `ready` with its attempts cleared, and its workspace returns to the pool. The step runs again from the column's action on the next start. |
 
 None of this is correct unless every effect is idempotent. That is the property to enforce in
 code, and it is worth more than any amount of store-file structure.
@@ -1273,7 +1273,10 @@ within that sub-column afterwards.
   flag, not a location.
 - `draft` cards sit outside the flow and are not counted against WIP. They have no allocation
   and no workspace, so `card edit` is always allowed. `harness card submit` is the only way
-  out: it appends the card to the entry column's `ready`.
+  out: it appends the card to the entry column's `ready`. A stored draft that never transitioned
+  and predates the report window's end is counted separately as `draft_count` in the board's
+  redacted report evidence, without entering the cards or charts; answers show their redacted
+  note and runs their redacted summary (an interrupted run's is the fixed stop reason).
 - `closed` cards sit outside the flow and are not counted against WIP.
 - `stranded` cards sit outside the flow and are not counted against WIP. The agent slot is
   released; the workspace returns to the pool; pushed branches remain on the remote.
@@ -1514,7 +1517,7 @@ space cannot take every child, the emit is held until it can. It is not applied 
 | Publish fails | Mark the card `failed` in `done`, keeping its workspace and branch (its agent slot was released on entering `done`). `restart` retries only the publish, or `--to-action` sends the card back to the column's action; `land` surfaces a git conflict by naming the conflicted files in the run summary — rare, since review and pr already refused a branch that conflicts |
 | `land` cannot load the branch head's harness config | Refuse before moving `main`: `main` is untouched, the card fails in `land`, and the reason names the file, the error, and that the server must be rebuilt and restarted with the new code from that branch (`harness restart <card>`) before retrying |
 | Board reload invalid after a land moved `main` | The land stands: the card closes, keeping its `facts.sha` and releasing its workspace; the invalid board is logged, never used to fail a landed card |
-| Interrupted command publish or land | Leave the card in `done` with its workspace and mark the run `interrupted`; the coordinator dispatches the publish again (a publish command must be replayable; `land` already is) |
+| Interrupted command publish or land | Leave the card in `done` with its workspace and mark the run `interrupted` with summary `server stopped before the run reported`; the coordinator dispatches the publish again (a publish command must be replayable; `land` already is) |
 | Emit does not currently fit | Hold the emit. The action is not retried |
 | Emit larger than the target `wip` | Mark the card `failed`. It can never be applied |
 | Attempt budget exceeded | Kill the agent run, count a failed attempt, retry in the same allocation |
