@@ -63,7 +63,8 @@ Entry is `plan`. The `release` column auto-approves: a planned card passes strai
 to `deps` with no human action. Keep-publish **releases the workspace and slot**, so anything
 a later column needs from git must already be on `origin/<facts.branch>`. A card in `deps` waits
 until every card named in its `depends_on` list is `closed`; unknown, ambiguous, cyclic or
-failed dependencies keep it waiting with the reason shown on the card.
+failed dependencies keep it waiting with the reason shown on the card — the resolver's cycle path,
+unknown/ambiguous ref or `failed dependency <id>` sentence.
 
 | Column | Who | Model | What | After |
 |---|---|---|---|---|

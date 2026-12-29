@@ -4157,3 +4157,90 @@ func TestOverviewVocabularyConsistency(t *testing.T) {
 		"enum: [running, waiting_on_dependency, waiting_for_seat, awaiting_human, failed, delivering]",
 	)
 }
+
+func TestDesignDocsDescribeWaitingReason(t *testing.T) {
+	flat := func(rel string) string {
+		t.Helper()
+		return strings.Join(strings.Fields(read(t, rel)), " ")
+	}
+	checks := []struct {
+		rel     string
+		needles []string
+	}{
+		{
+			rel: "docs/conceptual-design.md",
+			needles: []string{
+				"A failed dependency also keeps it waiting and is named in the resolver's required `waiting_reason` as `failed dependency <id>`",
+				"cycle path or unknown/ambiguous ref",
+				"an unknown, ambiguous or cyclic dependency is shown as the waiting reason, and a failed dependency is named `failed dependency <id>` in the required `waiting_reason` (which carries the resolver's cycle path or unknown/ambiguous ref and is empty when not waiting)",
+			},
+		},
+		{
+			rel: "docs/technical-design.md",
+			needles: []string{
+				"required `waiting_reason` (the resolver's cycle path, unknown or ambiguous ref, or `failed dependency <id>` sentence; empty when not waiting)",
+				"Only a resolved card in `closed` that is not `failed` satisfies a reference",
+				"a cycle in the dependency graph or a failed dependency adds a `reason` (naming `failed dependency <id>`) and keeps it waiting",
+				"a hover-peek `last_run` summary plus required `waiting_reason` (the resolver's cycle path, unknown or ambiguous ref or `failed dependency <id>` sentence; empty when not waiting)",
+			},
+		},
+		{
+			rel: "docs/board-reference.md",
+			needles: []string{
+				"A resolved dependency whose card is `failed` keeps the card waiting too and is named `failed dependency <id>` in the required `waiting_reason` (the resolver's cycle path, unknown/ambiguous ref or failed-dependency sentence; empty when not waiting)",
+				"which the card, `harness card show` and `harness status` show.",
+			},
+		},
+		{
+			rel: "docs/ui-ux.md",
+			needles: []string{
+				"Card chrome comes from `facts`, `running`, `awaiting`, `last_run`, `depends_on`, `waiting_on`, `waiting_reason`, and the card body",
+				"with the escaped required `waiting_reason` above the Waiting on list when non-empty, and the resolver's cycle path, unknown/ambiguous ref or `failed dependency <id>` sentence; empty when not waiting",
+				"`CardRef` carries `facts`, `depends_on`, `waiting_on`, `waiting_reason`, `running`, `awaiting`.",
+				"a card's dependency wait prefers its required `waiting_reason` (the resolver's cycle path, unknown/ambiguous ref or `failed dependency <id>` sentence, escaped) over seam labels and `waiting_on` titles",
+				"a dependency wait prefers the card's escaped `waiting_reason` (cycle path, unknown/ambiguous ref or `failed dependency <id>` sentence) over seam labels and `waiting_on` titles",
+			},
+		},
+		{
+			rel: "docs/api/README.md",
+			needles: []string{
+				"unresolved, ambiguous or cyclic), required `waiting_reason` (the resolver's cycle path, unknown or ambiguous ref, or `failed dependency <id>` sentence; empty when not waiting), required nullable `parent`",
+				"step it is running, `waiting_on`, required `waiting_reason` (the resolver's cycle path, unknown or ambiguous ref, or `failed dependency <id>` sentence; empty when not waiting), required nullable `parent`",
+				"required `waiting_reason` (the resolver's cycle path, unknown or ambiguous ref, or `failed dependency <id>` sentence; empty when not waiting) and a summary-only hover-peek `last_run`",
+			},
+		},
+		{
+			rel: "docs/api/asyncapi.yaml",
+			needles: []string{
+				"Its CardRef entries carry depends_on, waiting_on, waiting_reason and an optional last_run summary.",
+			},
+		},
+		{
+			rel: ".ai-harness/README.md",
+			needles: []string{
+				"failed dependencies keep it waiting with the reason shown on the card — the resolver's cycle path, unknown/ambiguous ref or `failed dependency <id>` sentence.",
+			},
+		},
+		{
+			rel: "docs/codebase-map.md",
+			needles: []string{
+				"`Card`, `CardRef` and `OverviewCard` carry required `waiting_reason`",
+				"failed deps add `failed dependency <id>` to `waiting_reason`",
+				"`hasLandRun` is the test seam for land-history lookup failure; `Card` and `Ref` carry required `WaitingReason` from the one resolver state",
+				"`toCard` and `boards.refs` pass `WaitingReason` through as required `waiting_reason`",
+				"`card show` and `status` print `waiting_reason` verbatim when it adds detail beyond `waiting on <ids>`",
+				"snapshot cards carry required `waiting_reason` from the resolver's `State.Reason` (cycle path, unknown/ambiguous ref or `failed dependency <id>`",
+				"`waitingHTML` renders escaped `waiting_reason` as `.dep-reason` above the Waiting on list",
+				"`normalizeOverview` reads `waiting_reason` as a string and `waiting_on_dependency` rows prefer the escaped card `waiting_reason` over seam labels",
+			},
+		},
+	}
+	for _, check := range checks {
+		text := flat(check.rel)
+		for _, needle := range check.needles {
+			if !strings.Contains(text, needle) {
+				t.Errorf("%s: missing %q", check.rel, needle)
+			}
+		}
+	}
+}

@@ -310,8 +310,8 @@ components:
             board:
               description: |
                 Same shape as a board in GET /boards (Board in openapi.yaml), including required
-                `frozen`. Its CardRef entries carry depends_on, waiting_on and an optional
-                last_run summary.
+                `frozen`. Its CardRef entries carry depends_on, waiting_on, waiting_reason and an
+                optional last_run summary.
               type: object
 
     OverviewMessage:

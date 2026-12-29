@@ -37,7 +37,7 @@ header, no Primer, no Monday rainbow.
 **Data-driven.** The view is a function of the board snapshot and the card.
 Column chrome comes from `action.type`, `wip`, gate count, `full` — never from
 a hardcoded "plan is blue". Card chrome comes from `facts`, `running`,
-`awaiting`, `last_run`, `depends_on`, `waiting_on`, and the card body (task
+`awaiting`, `last_run`, `depends_on`, `waiting_on`, `waiting_reason`, and the card body (task
 graph, checklists). Unknown fact keys still render, as a generic chip; known
 shapes (`branch`, `sha`, a URL) have a visual. Configuration text (`publish:
 keep`, the gate id list) is not standing copy. If the snapshot does not carry
@@ -219,7 +219,9 @@ red danger, and the issue-page drawer.
   name, Pass/Fail that open the answer dialog; failed cards leave it to
   Evidence), Evidence (fact vocabulary with full values and copy for
   branch/sha, last-run outcome and `×N` attempts), the dependency/family block
-  `#d-deps` above the sub-tab strip, and content sub-tabs derived from the
+  `#d-deps` above the sub-tab strip (with the escaped required `waiting_reason` above the Waiting on
+  list when non-empty, and the resolver's cycle path, unknown/ambiguous ref or `failed dependency
+  <id>` sentence; empty when not waiting), and content sub-tabs derived from the
   card's `template_views`: one tab per declared view labelled from `view.label`,
   each rendering only the `##` body sections that view names, in view order,
   through the existing markdown/Mermaid path with escaped labels and headings,
@@ -391,7 +393,7 @@ red danger, and the issue-page drawer.
 
 The information architecture is honest, and some of the *data* is already
 on the wire: `CardRef` carries `facts`, `depends_on`, `waiting_on`,
-`running`, `awaiting`. The drawer renders each view pane's Mermaid when its
+`waiting_reason`, `running`, `awaiting`. The drawer renders each view pane's Mermaid when its
 pane is shown and follows the log over WebSocket. Sub-column icons are not colour-only.
 Elapsed time on a running slot is the one number that matters. None of
 that should be thrown away — it is currently labelled (chips, JSON, a
@@ -1370,7 +1372,9 @@ verb, step, attempts and age — followed by the sorted **health strip** (`model
 capacity (`used` of `agents`, plus served project count), then one pipeline row per board
 grouped by project: columns in declared order with occupancy and WIP (`n / wip`, full
 cue), the board's oldest in-flow card and age, seam labels (`waiting on <board> #<short>`,
-`children open <N>`), and its server activity state. Each project carries its throughput
+`children open <N>`), and its server activity state; a card's dependency wait prefers its
+required `waiting_reason` (the resolver's cycle path, unknown/ambiguous ref or `failed dependency
+<id>` sentence, escaped) over seam labels and `waiting_on` titles. Each project carries its throughput
 headline (`closed_today`) and a seven-day UTC sparkline from `throughput.days`.
 
 Board activity is one of five server-classified states — `working`, `needs_you`, `stalled`,
@@ -1386,7 +1390,9 @@ visible as a thin empty row rather than disappearing, and folds only once it qua
 silent or frozen. Every in-flow card has exactly one server-derived verb: `running`,
 `waiting_on_dependency`, `waiting_for_seat`, `awaiting_human`, `failed` or `delivering`.
 A `running` card shows a step with live elapsed, model and one log tail line;
-`waiting_on_dependency` and `waiting_for_seat` name their wait; `awaiting_human` shows the
+`waiting_on_dependency` and `waiting_for_seat` name their wait; a dependency wait prefers the
+card's escaped `waiting_reason` (cycle path, unknown/ambiguous ref or `failed dependency <id>`
+sentence) over seam labels and `waiting_on` titles; `awaiting_human` shows the
 human step with age; `failed` shows attempts and last-run age; `delivering` shows an idea's
 open child count. The row never mixes verbs or recomputes classification in the browser.
 
@@ -1710,7 +1716,7 @@ file slice: `⌘P` / `Ctrl-P` quick-open a file and palette rows for open file.
 Out of scope for this document to land; constraints for whoever does:
 
 - **Presentation needs snapshot fields the board face visualises.**
-  `CardRef` carries `facts`, `depends_on`, `waiting_on`, `running`,
+  `CardRef` carries `facts`, `depends_on`, `waiting_on`, `waiting_reason`, `running`,
   `awaiting`, `failed`, `attempts` and an optional compact `last_run` (`id`,
   `column`, `step`, `kind`, `attempt`, `started_at`, `ended_at`, `outcome`,
   `model`; absent when the card has never run, and no `summary`, `log` or

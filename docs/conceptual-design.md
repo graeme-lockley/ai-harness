@@ -816,7 +816,9 @@ Rules:
   once every dependency is `closed`. `closed` is the only column that satisfies the dependency;
   `failed`, `stranded`, `draft` and every flow column keep it waiting. An entry that matches no
   card or more than one, and a dependency cycle, keep the card waiting with that reason visible
-  on the card. Waiting never bypasses WIP.
+  on the card. A failed dependency also keeps it waiting and is named in the resolver's required
+  `waiting_reason` as `failed dependency <id>`, alongside a cycle path or unknown/ambiguous ref;
+  `waiting_reason` is empty when the card is not waiting and is shown on the card. Waiting never bypasses WIP.
 - A `card` gate may instead require that every entry of a list field —
   `require: { resolved: [<field>] }` — *resolves* to exactly one existing card on the board, in
   any column, `closed` included. An entry naming no card, several, or the card itself is an
@@ -1509,7 +1511,7 @@ space cannot take every child, the emit is held until it can. It is not applied 
 | Action returns `stuck` | The action stopped short of `ok`. Count a failed attempt, harvest, retry the action with the summary appended, same allocation |
 | Model gateway could not serve an agent run | The run is `unavailable`, not `stuck`: transport failure, HTTP 402/429/502/503/504/529, or provider billing/quota refusal (`insufficient_balance`, exceeded monthly quota). The card stays in `doing` at the same step keeping its workspace and agent slot, no attempt is counted, it is not `failed` and it does not climb the escalation ladder. The coordinator logs `WARN model unavailable` and retries that project's agent work after its backoff (30s, doubling to 5m, reset by any run that reaches the model) |
 | `card` gate fails | Retry the action, with the list of unmet requirements appended |
-| `card` gate waits on `closed` dependencies | The card stays in place: no attempt is counted, it is not `failed`, and it binds no workspace or agent slot. Dependencies hold a card only at this gate, nowhere else on the board. The coordinator re-checks it on later passes and it moves on once every dependency is `closed`; an unknown, ambiguous or cyclic dependency is shown as the waiting reason |
+| `card` gate waits on `closed` dependencies | The card stays in place: no attempt is counted, it is not `failed`, and it binds no workspace or agent slot. Dependencies hold a card only at this gate, nowhere else on the board. The coordinator re-checks it on later passes and it moves on once every dependency is `closed`; an unknown, ambiguous or cyclic dependency is shown as the waiting reason, and a failed dependency is named `failed dependency <id>` in the required `waiting_reason` (which carries the resolver's cycle path or unknown/ambiguous ref and is empty when not waiting) |
 | `command` gate fails | Retry the action, with the gate output appended to the prompt |
 | Branch no longer rebases onto `main` | Build's first step rebases the card branch onto `origin/main` and pushes it with a lease, so the agent resolves the conflict with the card's context. A deterministic `rebase` column between `build` and `review` rebases and pushes immediately before review starts; on a conflict it aborts the rebase and sends the card back to `build` through `rework` naming the conflicted files. `review` and `pr` keep `conflict-free` as a deterministic gate, so a later conflict fails there and goes back to `build` through `rework` instead of failing the card in `done` |
 | `llm` gate returns `fail` | Retry the action, with the verdict and reasons appended |
