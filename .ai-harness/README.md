@@ -75,7 +75,7 @@ unknown/ambiguous ref or `failed dependency <id>` sentence.
 | `build` | agent | `fast`, then one `reasoning` retry | Walk the Task graph; small conventional commits; do not push | `not-main`, `has-commits`, `fixup`, `clean-tree`, `gofmt`, `govet`, `generated`, `coverage`, `runner-test`, `ui-test`, `card-commits`, `facts-sha`, `push-branch`, `done` gates |
 | `rebase` | command | — | Rebase and push the card branch onto `origin/main` before review starts (`rebase-before-review.sh`); abort a conflict and rework to `build` | no gates; rework `rebase → build` |
 | `review` | agent | `fast` | Qualitative report; tick Quality honestly | `conflict-free`, `quality` gates; rework `review → build` |
-| `pr` | command | — | `gh pr create` titled with the card's Conventional `pr_title`; `facts.pr` | `conflict-free`, `pr-open` gates |
+| `pr` | command | — | `gh pr create` titled with the card's Conventional `pr_title`; `facts.pr` | `conflict-free`, `pr-open` gates; rework `pr → build` |
 | `land` | coordinator | — | `publish: land` onto `main`; GitHub then marks the PR merged | — |
 
 Do not merge a card's PR on GitHub: `land` does it, and a hand merge duplicates history.

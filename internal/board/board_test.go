@@ -156,7 +156,7 @@ func TestParseBoard_ThisRepo(t *testing.T) {
 			to    string
 			limit int
 			ok    bool
-		}{"rebase": {"build", 2, true}, "review": {"build", 2, true}}[c.ID]
+		}{"rebase": {"build", 2, true}, "review": {"build", 2, true}, "pr": {"build", 2, true}}[c.ID]
 		if to != want.to || limit != want.limit || ok != want.ok {
 			t.Errorf("column %q rework = %q %d %v, want %+v", c.ID, to, limit, ok, want)
 		}
@@ -216,6 +216,34 @@ func TestBuildBoardPutsRebaseBeforeReview(t *testing.T) {
 			!strings.Contains(c.Gates[0].Run, "conflict-free.sh") {
 			t.Errorf("%s first gate = %+v, want conflict-free with conflict-free.sh", id, c.Gates)
 		}
+	}
+}
+
+func TestBuildBoardReworksPRConflictToBuild(t *testing.T) {
+	b, errs := ParseBoard("build", []byte(readBoard(t)))
+	if len(errs) != 0 {
+		t.Fatalf("this repo's build board is invalid: %v", errs)
+	}
+	var pr *Column
+	for i := range b.Columns {
+		if b.Columns[i].ID == "pr" {
+			pr = &b.Columns[i]
+			break
+		}
+	}
+	if pr == nil {
+		t.Fatal("pr column missing")
+	}
+	if to, limit, ok := pr.ReworkTarget(); !ok || to != "build" || limit != 2 {
+		t.Errorf("pr rework = %q %d %v, want build 2 true", to, limit, ok)
+	}
+	if len(pr.Gates) == 0 || pr.Gates[0].ID != "conflict-free" {
+		t.Fatalf("pr first gate = %+v, want conflict-free", pr.Gates)
+	}
+	description := pr.Gates[0].Description
+	if !strings.Contains(description, "no longer rebases onto `origin/main`") ||
+		!strings.Contains(description, "reworks the card to `build`") {
+		t.Errorf("pr conflict-free description = %q, want it to say a conflict no longer rebases onto origin/main and reworks the card to build", description)
 	}
 }
 

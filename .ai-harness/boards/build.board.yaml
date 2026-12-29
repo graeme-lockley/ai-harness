@@ -219,10 +219,11 @@ columns:
       description: "The PR command opens the pull request for the card branch."
       run: bash .ai-harness/gates/open-pr.sh
       timeout: 2m
+    rework: { column: build, limit: 2 }
     gates:
       - id: conflict-free
         type: command
-        description: "The branch still rebases cleanly onto `origin/main` before the PR is opened."
+        description: "The branch still rebases cleanly onto `origin/main` before the PR is opened; a conflict means the branch no longer rebases onto `origin/main` and reworks the card to `build` naming the conflicted paths."
         run: bash .ai-harness/gates/conflict-free.sh
         timeout: 2m
       - id: pr-open
