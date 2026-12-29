@@ -3275,68 +3275,6 @@ describe("board navigator wiring", () => {
     }
   });
 
-  test("board growth in overview view does not reveal the navigator", async () => {
-    const fake = fakeResizeObservers();
-    const savedPanel = localStorage.getItem(`harness:panel:${PROJECT}`);
-    try {
-      setZoomRecord({ zoom: 1.25, navigator: { visible: true, pinned: true } });
-      measure(1000, 500, 300, 200);
-      await reselect();
-      expect($("navigator").hidden).toBe(false);
-      expect($("navigator").querySelector(".nav-map")).not.toBeNull();
-      const boardObserver = fake.instances.find((inst) => inst.observed.includes($("board-canvas")));
-      expect(boardObserver).toBeDefined();
-
-      ($("wordmark") as HTMLElement).click();
-      await settle();
-      expect($("overview-view").hidden).toBe(false);
-      expect($("board").hidden).toBe(true);
-      expect($("navigator").hidden).toBe(true);
-      expect($("zoom").hidden).toBe(true);
-
-      const expectHidden = () => {
-        expect($("navigator").hidden).toBe(true);
-        expect($("navigator").innerHTML).toBe("");
-      };
-
-      measure(1400, 900, 300, 200);
-      boardObserver!.cb([]);
-      await settle();
-      expectHidden();
-
-      window.dispatchEvent(new Event("resize"));
-      await settle();
-      expectHidden();
-
-      $("panel-resize").dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 900 }));
-      window.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 900 }));
-      window.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 900 }));
-      await settle();
-      expectHidden();
-
-      await clickPaletteAction("zoom", "zoom-in");
-      expectHidden();
-
-      ($("wordmark") as HTMLElement).click();
-      await settle();
-      expect($("overview-view").hidden).toBe(true);
-      expect($("board").hidden).toBe(false);
-      expect($("zoom").hidden).toBe(false);
-      expect($("navigator").hidden).toBe(false);
-      expect($("navigator").querySelector(".nav-map")).not.toBeNull();
-    } finally {
-      if (!$("overview-view").hidden) {
-        ($("wordmark") as HTMLElement).click();
-        await settle();
-      }
-      fake.restore();
-      setZoomRecord({ zoom: 1.25 });
-      if (savedPanel === null) localStorage.removeItem(`harness:panel:${PROJECT}`);
-      else localStorage.setItem(`harness:panel:${PROJECT}`, savedPanel);
-      await reselect();
-    }
-  });
-
   test("board growth in report view does not reveal the navigator", async () => {
     const fake = fakeResizeObservers();
     try {
@@ -5034,6 +4972,117 @@ describe("Overview wordmark wiring", () => {
     overviewSockets()[0].push({ type: "overview", ts: "2026-12-20T09:00:00Z", seq, data });
     await settle();
   };
+  const reselect = async () => {
+    await chooseBoard(PROJECT, "build");
+  };
+  const measure = (contentWidth: number, contentHeight: number, clientWidth: number, clientHeight: number) => {
+    const board = $("board");
+    const canvas = $("board-canvas");
+    for (const [key, value] of Object.entries({ scrollWidth: contentWidth, scrollHeight: contentHeight, clientWidth, clientHeight })) {
+      Object.defineProperty(board, key, { value, configurable: true });
+    }
+    const zoom = () => Number(board.style.getPropertyValue("--board-zoom")) || 1;
+    Object.defineProperty(canvas, "offsetWidth", { configurable: true, get: () => contentWidth / zoom() });
+    Object.defineProperty(canvas, "offsetHeight", { configurable: true, get: () => contentHeight / zoom() });
+  };
+  type FakeObserver = {
+    cb: (entries: unknown[]) => void;
+    observed: Element[];
+    disconnected: number;
+    observe(el: Element): void;
+    disconnect(): void;
+  };
+  const fakeResizeObservers = () => {
+    const saved = (globalThis as any).ResizeObserver;
+    const instances: FakeObserver[] = [];
+    class FakeResizeObserver {
+      cb: (entries: unknown[]) => void;
+      observed: Element[] = [];
+      disconnected = 0;
+      constructor(cb: (entries: unknown[]) => void) {
+        this.cb = cb;
+        instances.push(this);
+      }
+      observe(el: Element) {
+        this.observed.push(el);
+      }
+      disconnect() {
+        this.disconnected++;
+      }
+    }
+    (globalThis as any).ResizeObserver = FakeResizeObserver;
+    return {
+      instances,
+      restore: () => {
+        if (saved === undefined) delete (globalThis as any).ResizeObserver;
+        else (globalThis as any).ResizeObserver = saved;
+      },
+    };
+  };
+  const setZoomRecord = (record: unknown) => localStorage.setItem(`harness:zoom:${PROJECT}`, JSON.stringify(record));
+
+  test("board growth in overview view does not reveal the navigator", async () => {
+    const fake = fakeResizeObservers();
+    const savedPanel = localStorage.getItem(`harness:panel:${PROJECT}`);
+    try {
+      setZoomRecord({ zoom: 1.25, navigator: { visible: true, pinned: true } });
+      measure(1000, 500, 300, 200);
+      await reselect();
+      expect($("navigator").hidden).toBe(false);
+      expect($("navigator").querySelector(".nav-map")).not.toBeNull();
+      const boardObserver = fake.instances.find((inst) => inst.observed.includes($("board-canvas")));
+      expect(boardObserver).toBeDefined();
+
+      ($("wordmark") as HTMLElement).click();
+      await settle();
+      expect($("overview-view").hidden).toBe(false);
+      expect($("board").hidden).toBe(true);
+      expect($("navigator").hidden).toBe(true);
+      expect($("zoom").hidden).toBe(true);
+
+      const expectHidden = () => {
+        expect($("navigator").hidden).toBe(true);
+        expect($("navigator").innerHTML).toBe("");
+      };
+
+      measure(1400, 900, 300, 200);
+      boardObserver!.cb([]);
+      await settle();
+      expectHidden();
+
+      window.dispatchEvent(new Event("resize"));
+      await settle();
+      expectHidden();
+
+      $("panel-resize").dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: 900 }));
+      window.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 900 }));
+      window.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 900 }));
+      await settle();
+      expectHidden();
+
+      await clickPaletteAction("zoom", "zoom-in");
+      expectHidden();
+
+      ($("wordmark") as HTMLElement).click();
+      await settle();
+      expect($("overview-view").hidden).toBe(true);
+      expect($("board").hidden).toBe(false);
+      expect($("zoom").hidden).toBe(false);
+      expect($("navigator").hidden).toBe(false);
+      expect($("navigator").querySelector(".nav-map")).not.toBeNull();
+    } finally {
+      if (!$("overview-view").hidden) {
+        ($("wordmark") as HTMLElement).click();
+        await settle();
+      }
+      fake.restore();
+      setZoomRecord({ zoom: 1.25 });
+      if (savedPanel === null) localStorage.removeItem(`harness:panel:${PROJECT}`);
+      else localStorage.setItem(`harness:panel:${PROJECT}`, savedPanel);
+      await reselect();
+    }
+  });
+
 
   test("the wordmark toggles between board and overview and its live glyph follows the push stream", async () => {
     await chooseBoard(PROJECT, "build");
