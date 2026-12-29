@@ -300,6 +300,99 @@ describe("report query and history adaptation", () => {
     expect(reworkFirst.events).toEqual([{ at: "x", card: "a", from: "", to: "plan", kind: "rework" }]);
   });
 
+  test("adaptReport ignores run summaries, answer notes and draft_count", () => {
+    const board = {
+      columns: [
+        { id: "plan", action: "human" },
+        { id: "build", action: "agent" },
+      ],
+    };
+    const plain = {
+      from: "2026-03-01T00:00:00Z",
+      to: "2026-03-08T00:00:00Z",
+      columns: ["plan", "build"],
+      markers: [],
+      cards: [
+        {
+          id: "c1",
+          opening_column: "plan",
+          events: [
+            { kind: "transition", at: "2026-03-02T00:00:00Z", from: "plan", to: "build" },
+            { kind: "transition", at: "2026-03-04T00:00:00Z", from: "build", to: "closed" },
+          ],
+        },
+      ],
+    };
+    const payload = {
+      ...plain,
+      draft_count: 7,
+      cards: [
+        {
+          id: "c1",
+          opening_column: "plan",
+          events: [
+            { kind: "transition", at: "2026-03-02T00:00:00Z", from: "plan", to: "build" },
+            { kind: "answer", at: "2026-03-03T00:00:00Z", column: "build", pass: true, note: "secret note" },
+            { kind: "failed", at: "2026-03-03T12:00:00Z", column: "build", note: "ignored note" },
+            { kind: "transition", at: "2026-03-04T00:00:00Z", from: "build", to: "closed" },
+          ],
+          runs: [
+            {
+              column: "build",
+              step: "action",
+              kind: "action",
+              attempt: 1,
+              outcome: "interrupted",
+              model: "p/m",
+              started_at: "2026-03-02T01:00:00Z",
+              ended_at: "2026-03-02T01:01:00Z",
+              summary: "server stopped before the run reported",
+            },
+            {
+              column: "build",
+              step: "gate",
+              kind: "gate",
+              attempt: 2,
+              outcome: "stuck",
+              model: "",
+              started_at: "2026-03-03T01:00:00Z",
+              ended_at: "2026-03-03T01:01:00Z",
+              summary: "failed summary",
+            },
+          ],
+        },
+      ],
+    };
+    const history = adaptReport(payload, board);
+    const oldHistory = adaptReport(plain, board);
+    expect(history).toEqual(oldHistory);
+    expect(history).toEqual({
+      from: "2026-03-01T00:00:00Z",
+      to: "2026-03-08T00:00:00Z",
+      columns: [
+        { id: "plan", label: "Plan", action: "human" },
+        { id: "build", label: "Build", action: "agent" },
+        { id: "closed", label: "Closed", action: null },
+      ],
+      opening: { c1: "plan" },
+      events: [
+        { at: "2026-03-02T00:00:00Z", card: "c1", from: "plan", to: "build", kind: "transition" },
+        { at: "2026-03-04T00:00:00Z", card: "c1", from: "build", to: "closed", kind: "transition" },
+      ],
+      markers: [],
+    });
+    expect(Object.keys(history).sort()).toEqual(["columns", "events", "from", "markers", "opening", "to"]);
+    expect(JSON.stringify(history)).not.toContain("server stopped before the run reported");
+    expect(JSON.stringify(history)).not.toContain("secret note");
+    expect(JSON.stringify(history)).not.toContain("failed summary");
+    const range = rangeFor({ range: "7d" }, local(2026, 3, 5, 12));
+    expect(throughputSeries(history, range)).toEqual(throughputSeries(oldHistory, range));
+    expect(cfdSeries(history, range)).toEqual(cfdSeries(oldHistory, range));
+    expect(flowModel({ columns: history.columns, events: history.events })).toEqual(
+      flowModel({ columns: oldHistory.columns, events: oldHistory.events }),
+    );
+  });
+
   test("adaptReport rejects malformed payloads and missing opening_column", () => {
     expect(() => adaptReport(null)).toThrow(/malformed report/);
     expect(() => adaptReport({})).toThrow(/malformed report/);
