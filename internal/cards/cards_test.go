@@ -454,8 +454,8 @@ sections:
 	if !strings.Contains(c.File, `"18360400"`) || !strings.Contains(c.File, `"00123456"`) {
 		t.Errorf("file = %q", c.File)
 	}
-	if !reflect.DeepEqual(c.WaitingOn, []string{dep.ID}) {
-		t.Errorf("waiting on = %v, want [%s]", c.WaitingOn, dep.ID)
+	if !reflect.DeepEqual(c.WaitingOn, []string{dep.ID}) || c.WaitingReason != "waiting on "+dep.ID {
+		t.Errorf("waiting on = %v reason %q, want [%s]", c.WaitingOn, c.WaitingReason, dep.ID)
 	}
 
 	// The rendered file re-parses to the same text.
@@ -806,7 +806,7 @@ func TestPositions_DependsOnAndWaitingOn(t *testing.T) {
 	if len(refs) != 2 {
 		t.Fatalf("refs = %+v", refs)
 	}
-	if len(refs[0].DependsOn) != 0 || len(refs[0].WaitingOn) != 0 {
+	if len(refs[0].DependsOn) != 0 || len(refs[0].WaitingOn) != 0 || refs[0].WaitingReason != "" {
 		t.Errorf("a = %+v", refs[0])
 	}
 	if len(refs[1].DependsOn) != 1 || refs[1].DependsOn[0] != a.ID[:8] {
@@ -815,13 +815,25 @@ func TestPositions_DependsOnAndWaitingOn(t *testing.T) {
 	if len(refs[1].WaitingOn) != 1 || refs[1].WaitingOn[0] != a.ID {
 		t.Errorf("b waiting_on = %v", refs[1].WaitingOn)
 	}
-	f.exec(t, `UPDATE cards SET column_id = 'closed', sub_column = NULL WHERE id = ?`, a.ID)
+	if refs[1].WaitingReason != "waiting on "+a.ID {
+		t.Errorf("b waiting_reason = %q", refs[1].WaitingReason)
+	}
+	f.exec(t, `UPDATE cards SET failed = 1 WHERE id = ?`, a.ID)
 	pos, err = f.svc.Positions(ctx, projectID, "build")
 	if err != nil {
 		t.Fatal(err)
 	}
 	refs = pos[Position{"intake", Ready}]
-	if len(refs) != 1 || refs[0].ID != b.ID || len(refs[0].WaitingOn) != 0 {
+	if len(refs) != 2 || len(refs[1].WaitingOn) != 1 || refs[1].WaitingReason != "failed dependency "+a.ID {
+		t.Errorf("failed dependency = %+v", refs)
+	}
+	f.exec(t, `UPDATE cards SET failed = 0, column_id = 'closed', sub_column = NULL WHERE id = ?`, a.ID)
+	pos, err = f.svc.Positions(ctx, projectID, "build")
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs = pos[Position{"intake", Ready}]
+	if len(refs) != 1 || refs[0].ID != b.ID || len(refs[0].WaitingOn) != 0 || refs[0].WaitingReason != "" {
 		t.Errorf("after close = %+v", refs)
 	}
 }
@@ -848,8 +860,8 @@ func TestWaitingOn_ErrorPaths(t *testing.T) {
 	}
 	// A row whose fields are not JSON cannot be resolved.
 	f.exec(t, `UPDATE cards SET fields = 'nope' WHERE id = ?`, c.ID)
-	if got := f.svc.waitingOn(ctx, c); got != nil {
-		t.Errorf("bad fields = %v, want nil", got)
+	if got, reason := f.svc.waitingOn(ctx, c); got != nil || reason != "" {
+		t.Errorf("bad fields = %v %q, want nil empty", got, reason)
 	}
 	f.exec(t, `UPDATE cards SET fields = '{}' WHERE id = ?`, c.ID)
 
@@ -861,13 +873,45 @@ func TestWaitingOn_ErrorPaths(t *testing.T) {
 		VALUES (NULL, ?, 'build', 'story', '', 'normal', 'human', 't', '{}', '', 'draft', 0, 1)`, projectID); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.svc.waitingOn(ctx, c); got != nil {
-		t.Errorf("bad scan = %v, want nil", got)
+	if got, reason := f.svc.waitingOn(ctx, c); got != nil || reason != "" {
+		t.Errorf("bad scan = %v %q, want nil empty", got, reason)
 	}
 
 	f.st.Close()
-	if got := f.svc.waitingOn(ctx, c); got != nil {
-		t.Errorf("closed store = %v, want nil", got)
+	if got, reason := f.svc.waitingOn(ctx, c); got != nil || reason != "" {
+		t.Errorf("closed store = %v %q, want nil empty", got, reason)
+	}
+}
+
+func TestGet_WaitingReason(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	a := f.submitted(t)
+	b, err := f.svc.New(ctx, NewRequest{Board: "build", Template: "story", Submit: true,
+		Content: withTitle("---\ndepends_on: [\"" + a[:8] + "\"]\n---\nbody\n")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed := f.submitted(t)
+	f.exec(t, `UPDATE cards SET failed = 1 WHERE id = ?`, failed)
+	f.exec(t, `UPDATE cards SET fields = ? WHERE id = ?`,
+		`{"depends_on":["`+b.ID[:8]+`","zzzz","`+failed[:8]+`"]}`, a)
+
+	got, err := f.svc.Get(ctx, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf(`dependency cycle: %s → %s → %s; unknown dependency "zzzz"; failed dependency %s`, a, b.ID, a, failed)
+	if got.WaitingReason != want || len(got.WaitingOn) != 3 || got.WaitingOn[0] != b.ID || got.WaitingOn[1] != "zzzz" || got.WaitingOn[2] != failed {
+		t.Errorf("waiting reason = %q waiting_on = %v, want %q", got.WaitingReason, got.WaitingOn, want)
+	}
+
+	plain, err := f.svc.Get(ctx, failed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain.WaitingReason != "" {
+		t.Errorf("no-dependency reason = %q, want empty", plain.WaitingReason)
 	}
 }
 

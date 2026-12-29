@@ -609,7 +609,15 @@ func TestFlow_ReportsDependencyState(t *testing.T) {
 	if got[1].DepsOpen != 1 || got[1].DepsReason != "waiting on "+a {
 		t.Errorf("dependent = %+v", got[1])
 	}
-	f.exec(t, `UPDATE cards SET column_id = 'closed', sub_column = NULL WHERE id = ?`, a)
+	f.exec(t, `UPDATE cards SET failed = 1 WHERE id = ?`, a)
+	got, err = f.svc.Flow(ctx, projectID, "build")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[1].DepsOpen != 1 || got[1].DepsReason != "failed dependency "+a {
+		t.Errorf("failed dependent = %+v", got)
+	}
+	f.exec(t, `UPDATE cards SET failed = 0, column_id = 'closed', sub_column = NULL WHERE id = ?`, a)
 	got, err = f.svc.Flow(ctx, projectID, "build")
 	if err != nil {
 		t.Fatal(err)

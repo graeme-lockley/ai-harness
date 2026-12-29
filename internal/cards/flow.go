@@ -90,7 +90,7 @@ func (s *Service) Flow(ctx context.Context, projectID, boardID string) ([]FlowCa
 		}
 		c.Position = Position{Column: column, SubColumn: sub}
 		all = append(all, depends.Card{ID: c.ID, Title: title, Column: column, SubColumn: sub,
-			DependsOn: depends.Declared(f)})
+			DependsOn: depends.Declared(f), Failed: c.Failed})
 		rowsOut = append(rowsOut, row{card: c, inFlow: sub != ""})
 	}
 	childErr := rows.Err()

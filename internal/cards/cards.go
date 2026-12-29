@@ -148,8 +148,10 @@ type Card struct {
 	LastRun *Run
 	// Slot is the agent slot the card holds, if any.
 	Slot *int
-	// WaitingOn is the dependencies of the card that are not yet closed.
-	WaitingOn []string
+	// WaitingOn is the dependencies of the card that are not yet closed; WaitingReason is the
+	// resolver's sentence explaining the wait, empty when not waiting.
+	WaitingOn     []string
+	WaitingReason string
 	// TemplateViews is the card's resolved template views; nil when the template is unknown,
 	// invalid, viewless or no longer served.
 	TemplateViews []template.View
@@ -208,17 +210,18 @@ type RefRun struct {
 // Ref is a card as a board lists it. Awaiting and Running are as on Card; Awaiting is empty
 // when the board is not served. LastRun is nil when the card has never run.
 type Ref struct {
-	ID        string
-	Title     string
-	Priority  string
-	Attempts  int
-	Failed    bool
-	Awaiting  string
-	Running   string
-	Facts     map[string]any
-	DependsOn []string
-	WaitingOn []string
-	LastRun   *RefRun
+	ID            string
+	Title         string
+	Priority      string
+	Attempts      int
+	Failed        bool
+	Awaiting      string
+	Running       string
+	Facts         map[string]any
+	DependsOn     []string
+	WaitingOn     []string
+	WaitingReason string
+	LastRun       *RefRun
 	// Parent is the structural parent summary, nil when the card has none.
 	Parent *Family
 	// Children are summarized children; non-nil, ordered by created_at then id.
@@ -814,7 +817,7 @@ func (s *Service) Positions(ctx context.Context, projectID, boardID string) (Pos
 			r.Awaiting = awaiting(d.Board.Board, c)
 		}
 		all = append(all, depends.Card{ID: r.ID, Title: r.Title, Column: c.Position.Column,
-			SubColumn: c.Position.SubColumn, DependsOn: r.DependsOn})
+			SubColumn: c.Position.SubColumn, DependsOn: r.DependsOn, Failed: r.Failed})
 		items = append(items, item{pos: c.Position, ref: r})
 	}
 	rows.Close()
@@ -826,6 +829,7 @@ func (s *Service) Positions(ctx context.Context, projectID, boardID string) (Pos
 	out := Positions{}
 	for _, it := range items {
 		it.ref.WaitingOn = states[it.ref.ID].WaitingOn
+		it.ref.WaitingReason = states[it.ref.ID].Reason
 		it.ref.Parent, it.ref.Children = idx.attach(it.ref.ID)
 		out[it.pos] = append(out[it.pos], it.ref)
 	}
@@ -917,25 +921,25 @@ func (s *Service) decorateCard(ctx context.Context, c *Card) error {
 	} else {
 		c.Parent, c.Children = idx.attach(c.ID)
 	}
-	c.WaitingOn = s.waitingOn(ctx, *c)
+	c.WaitingOn, c.WaitingReason = s.waitingOn(ctx, *c)
 	c.File = string(cardfile.Render(c.Card, order))
 	return familyErr
 }
 
 // waitingOn resolves c's dependencies against every card on its board, including holding
-// cards, so prefixes resolve. A read failure leaves the list empty.
-func (s *Service) waitingOn(ctx context.Context, c Card) []string {
+// cards, so prefixes resolve. A read failure leaves the waiting ids and reason empty.
+func (s *Service) waitingOn(ctx context.Context, c Card) ([]string, string) {
 	st, err := s.depState(ctx, c)
 	if err != nil {
-		return nil
+		return nil, ""
 	}
-	return st.WaitingOn
+	return st.WaitingOn, st.Reason
 }
 
 // boardCards reads every card on a board, holding columns included, so prefixes resolve.
 func (s *Service) boardCards(ctx context.Context, projectID, board string) ([]depends.Card, error) {
 	rows, err := s.store.DB().QueryContext(ctx,
-		`SELECT id, title, column_id, COALESCE(sub_column, ''), fields FROM cards
+		`SELECT id, title, column_id, COALESCE(sub_column, ''), failed, fields FROM cards
 		 WHERE project_id = ? AND board = ?`, projectID, board)
 	if err != nil {
 		return nil, err
@@ -945,7 +949,7 @@ func (s *Service) boardCards(ctx context.Context, projectID, board string) ([]de
 	for rows.Next() {
 		var d depends.Card
 		var fields string
-		if err := rows.Scan(&d.ID, &d.Title, &d.Column, &d.SubColumn, &fields); err != nil {
+		if err := rows.Scan(&d.ID, &d.Title, &d.Column, &d.SubColumn, &d.Failed, &fields); err != nil {
 			return nil, err
 		}
 		var f map[string]any
