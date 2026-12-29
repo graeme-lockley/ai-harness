@@ -982,15 +982,49 @@ describe("seatsHTML", () => {
     expect(html).not.toContain(`title="Make the web UI testable`);
   });
 
-  test("a held seat truncates a long title and omits an ended elapsed span", () => {
-    const long = new Map([[ID, { title: "A very long card title that will not fit on a seat", column: "build", sub_column: null, last_run: null }]]);
+  test("a held seat truncates a long title and shows a static ended elapsed without a live stamp", () => {
+    const long = new Map([
+      [
+        ID,
+        {
+          title: "A very long card title that will not fit on a seat",
+          column: "build",
+          sub_column: null,
+          last_run: { ...run, ended_at: "2026-12-21T19:49:00Z" },
+        },
+      ],
+    ]);
     const html = seatsHTML(
       { held: 1, slots: 1, running: [{ slot: 0, cardId: ID, piStatus: "idle" }] },
       { index: long, now },
     );
     expect(html).toContain(`<span class="seat-title">${"A very long card title that will not fit on a seat".slice(0, 28)}…</span>`);
     expect(html).toContain(`<span class="seat-where">build</span>`);
+    expect(html).toContain(`<span class="elapsed">1m 14s</span>`);
+    expect(html).not.toContain("data-started-at");
+    expect(html).toContain(`aria-label="${"A very long card title that will not fit on a seat".slice(0, 28)}… · build · 1m 14s"`);
+  });
+
+  test("a held seat omits elapsed when the card has no last run", () => {
+    const plain = new Map([[ID, { title: "No run", column: "build", sub_column: null, last_run: null }]]);
+    const html = seatsHTML(
+      { held: 1, slots: 1, running: [{ slot: 0, cardId: ID, piStatus: "idle" }] },
+      { index: plain, now },
+    );
+    expect(html).toContain(`<span class="seat-title">No run</span>`);
+    expect(html).toContain(`<span class="seat-where">build</span>`);
     expect(html).not.toContain("elapsed");
+  });
+
+  test("a compact held off-board seat shows its duration in the seat and aria-label", () => {
+    const folded = new Map([[ID, { title: "Off-board card", column: "review", sub_column: null, last_run: run }]]);
+    const html = seatsHTML(
+      { held: 1, slots: 5, running: [{ slot: 0, cardId: ID, piStatus: "running" }] },
+      { index: folded, now },
+    );
+    expect(html).not.toContain(`data-wide="1"`);
+    expect(html).toContain(`<span class="elapsed" data-started-at="2026-12-21T19:47:46Z">12m 04s</span>`);
+    expect(html).toContain(`aria-label="Off-board card · review · 12m 04s"`);
   });
 
   test("the pool count reads held / slots and the stepper carries its deltas", () => {

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { elapsedText, formatElapsed, runTitle, timedRun } from "../src/elapsed";
+import { elapsedText, formatElapsed, runElapsedText, runTitle, timedRun } from "../src/elapsed";
 
 const ID = "9b41c6e2-336a-4f5a-911d-4df84063e656";
 const run = (over: Record<string, unknown> = {}) => ({
@@ -45,6 +45,21 @@ describe("elapsedText", () => {
     expect(elapsedText(run({ started_at: "" }), now)).toBeNull();
     expect(elapsedText(run({ started_at: "not a date" }), now)).toBeNull();
     expect(elapsedText(run({ started_at: "2026-12-21T19:47:46Z" }), Date.parse("2026-12-21T19:59:50Z"))).toBe("12m 04s");
+  });
+});
+
+describe("runElapsedText", () => {
+  test("runElapsedText renders live open runs, static ended runs and null for invalid or missing timestamps", () => {
+    const now = Date.parse("2026-12-21T19:59:50Z");
+    expect(runElapsedText(null, now)).toBeNull();
+    expect(runElapsedText({}, now)).toBeNull();
+    expect(runElapsedText(run({ started_at: "" }), now)).toBeNull();
+    expect(runElapsedText(run({ started_at: "not a date" }), now)).toBeNull();
+    expect(runElapsedText(run(), now)).toBe("12m 04s");
+    expect(runElapsedText(run({ ended_at: "2026-12-21T19:49:00Z" }), now)).toBe("1m 14s");
+    expect(runElapsedText(run({ ended_at: "not a date" }), now)).toBeNull();
+    expect(runElapsedText(run({ ended_at: "2026-12-21T19:00:00Z" }), now)).toBe("0s");
+    expect(runElapsedText({ started_at: "2026-12-21T19:47:46Z" }, now)).toBe("12m 04s");
   });
 });
 

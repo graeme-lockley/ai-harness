@@ -25,6 +25,20 @@ export function elapsedText(run, now) {
   return formatElapsed(now - started);
 }
 
+export function runElapsedText(run, now) {
+  if (!run) return null;
+  const started = Date.parse(run.started_at);
+  if (Number.isNaN(started)) return null;
+  const rawEnd = run.ended_at;
+  const hasEnd = rawEnd !== undefined && rawEnd !== null && rawEnd !== "";
+  if (hasEnd) {
+    const ended = Date.parse(rawEnd);
+    if (Number.isNaN(ended)) return null;
+    return formatElapsed(Math.max(0, ended - started));
+  }
+  return formatElapsed(now - started);
+}
+
 export function runTitle(cardId, run) {
   if (!run) return short(cardId);
   const where = [run.column, run.step].filter(Boolean).join(" / ");

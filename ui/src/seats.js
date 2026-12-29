@@ -1,7 +1,7 @@
 // Agent pool rules: which seat holds which card, what a seat says and how the stepper moves.
 // Pure functions with an explicit clock and board index so `bun test` drives the header
-// without a DOM or per-card fetches.
-import { elapsedText, timedRun } from "./elapsed";
+// without a DOM.
+import { runElapsedText } from "./elapsed";
 
 const shortId = (id) => String(id ?? "").slice(0, 8);
 
@@ -26,6 +26,21 @@ export function cardIndex(board) {
   return index;
 }
 
+export function seatCardSummary(card) {
+  return {
+    title: card?.title || "",
+    column: card?.position?.column || "",
+    sub_column: card?.position?.sub_column ?? null,
+    last_run: card?.last_run ?? null,
+  };
+}
+
+export function mergeSeatIndex(index = new Map(), summaries = new Map()) {
+  const merged = new Map(index);
+  for (const [id, summary] of summaries) if (!merged.has(id)) merged.set(id, summary);
+  return merged;
+}
+
 export function seatModel(agents, { index = new Map(), now = Date.now() } = {}) {
   const a = agents || {};
   const byslot = new Map((a.running || []).map((r) => [r.slot, r]));
@@ -42,7 +57,7 @@ export function seatModel(agents, { index = new Map(), now = Date.now() } = {}) 
     const d = index.get(r.cardId);
     const title = d?.title || shortId(r.cardId);
     const column = d ? (d.sub_column ? `${d.column} / ${d.sub_column}` : d.column) : "";
-    const elapsed = elapsedText(timedRun({ last_run: d?.last_run }), now);
+    const elapsed = runElapsedText(d?.last_run, now);
     seats.push({ i, cardId: r.cardId, piStatus: r.piStatus, title, column, elapsed, held: true });
   }
   return { held: a.held ?? heldCount, slots, seats };

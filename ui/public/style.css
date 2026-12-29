@@ -97,13 +97,14 @@ button:disabled { opacity: .5; cursor: default; }
 .seats-count { display: none; align-items: center; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted); }
 .seat { display: inline-flex; align-items: center; justify-content: center; line-height: 18px; width: 28px; height: 28px; padding: 0; border: 1px solid var(--hairline); border-radius: var(--r-ctl); background: var(--canvas); color: var(--faint); cursor: pointer; font-variant-numeric: tabular-nums; }
 .seat.free { background: var(--canvas); }
-.seat.held { justify-content: flex-start; gap: 4px; width: auto; min-width: 28px; padding: 0 6px; background: var(--pine); color: var(--card); border-color: var(--pine); }
+.seat.held { justify-content: flex-start; gap: 4px; width: auto; min-width: 28px; padding: 0 6px; background: var(--pine); color: var(--card); border-color: var(--pine); white-space: nowrap; }
 .seat.held.starting { background: var(--pine-soft); color: var(--pine); }
 .seat-title, .seat-where { display: none; }
 .seats[data-wide="1"] .seat.held { max-width: 220px; }
 .seats[data-wide="1"] .seat.held .seat-title { display: inline-block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 120px; font-size: 12px; }
 .seats[data-wide="1"] .seat.held .seat-where { display: inline-block; font-size: 11px; opacity: .8; white-space: nowrap; }
 .elapsed { font-variant-numeric: tabular-nums; opacity: .85; margin-left: 4px; }
+.seat .elapsed { margin-left: 0; white-space: nowrap; }
 .notice { font-size: 12px; color: var(--rust); white-space: nowrap; }
 .notice[hidden] { display: none; }
 .pool-step { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 28px; padding: 0; border: 1px solid var(--hairline); border-radius: var(--r-ctl); background: var(--canvas); color: var(--muted); }

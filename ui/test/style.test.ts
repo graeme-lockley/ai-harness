@@ -1239,6 +1239,17 @@ describe("seats", () => {
     expect(decl(".elapsed", "font-variant-numeric")).toBe("tabular-nums");
   });
 
+  test("a compact held seat shows its duration nowrap with no extra margin", () => {
+    expect(decl(".seat.held", "width")).toBe("auto");
+    expect(decl(".seat.held", "white-space")).toBe("nowrap");
+    expect(decl(".seat.held", "background")).toBe("var(--pine)");
+    expect(decl(".seat.held.starting", "background")).toBe("var(--pine-soft)");
+    expect(decl(".seat .elapsed", "margin-left")).toBe("0");
+    expect(decl(".seat .elapsed", "white-space")).toBe("nowrap");
+    expect(decl(".elapsed", "font-variant-numeric")).toBe("tabular-nums");
+    expect(decl('.seats[data-wide="1"] .seat.held', "max-width")).toBe("220px");
+  });
+
   test("atRule returns the block body for a media query", () => {
     const body = atRule(raw, "@media (max-width: 900px)");
     expect(body).toContain(".seats .seat");

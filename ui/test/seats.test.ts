@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { cardIndex, poolStep, seatModel, seatTarget, truncate } from "../src/seats";
+import { cardIndex, mergeSeatIndex, poolStep, seatCardSummary, seatModel, seatTarget, truncate } from "../src/seats";
 
 const ID = "386573dd-aaaa-bbbb-cccc-000000000001";
 const OTHER = "11111111-aaaa-bbbb-cccc-000000000002";
@@ -92,13 +92,50 @@ describe("seatModel", () => {
     expect(model.seats[0].elapsed).toBeNull();
   });
 
-  test("seatModel leaves elapsed null when the last run has ended", () => {
+  test("seatModel shows a live elapsed for an open run and a static duration for an ended run", () => {
+    const open = new Map([[ID, { title: "Open", column: "build", sub_column: "ready", last_run: run() }]]);
+    const openModel = seatModel(
+      { held: 1, slots: 1, running: [{ slot: 0, cardId: ID, piStatus: "running" }] },
+      { index: open, now: Date.parse("2026-12-21T19:59:50Z") },
+    );
+    expect(openModel.seats[0].elapsed).toBe("12m 04s");
     const ended = new Map([[ID, { title: "Ended", column: "build", sub_column: "ready", last_run: run({ ended_at: "2026-12-21T19:49:00Z" }) }]]);
     const endedModel = seatModel(
       { held: 1, slots: 1, running: [{ slot: 0, cardId: ID, piStatus: "idle" }] },
       { index: ended, now: Date.parse("2026-12-21T19:59:50Z") },
     );
-    expect(endedModel.seats[0].elapsed).toBeNull();
+    expect(endedModel.seats[0].elapsed).toBe("1m 14s");
+  });
+
+  test("seatModel merges off-board card summaries and keeps the short-id fallback", () => {
+    const base = new Map([[ID, { title: "On board", column: "build", sub_column: "ready", last_run: null }]]);
+    const summaries = new Map([
+      [ID, { title: "Ignored off-board", column: "other", sub_column: null, last_run: run() }],
+      [OTHER, { title: "Off-board card", column: "review", sub_column: "doing", last_run: run({ ended_at: "2026-12-21T19:49:00Z" }) }],
+    ]);
+    const index = mergeSeatIndex(base, summaries);
+    const model = seatModel(
+      {
+        held: 2,
+        slots: 2,
+        running: [
+          { slot: 0, cardId: ID, piStatus: "running" },
+          { slot: 1, cardId: OTHER, piStatus: "idle" },
+        ],
+      },
+      { index, now: Date.parse("2026-12-21T19:59:50Z") },
+    );
+    expect(model.seats[0].title).toBe("On board");
+    expect(model.seats[0].elapsed).toBeNull();
+    expect(model.seats[1].title).toBe("Off-board card");
+    expect(model.seats[1].column).toBe("review / doing");
+    expect(model.seats[1].elapsed).toBe("1m 14s");
+    const missing = seatModel(
+      { held: 1, slots: 1, running: [{ slot: 0, cardId: "99999999-aaaa-bbbb-cccc-000000000009", piStatus: "running" }] },
+      { index: new Map(), now: 0 },
+    );
+    expect(missing.seats[0].title).toBe("99999999");
+    expect(missing.seats[0].elapsed).toBeNull();
   });
 
   test("seatModel leaves elapsed null when started_at is unparseable", () => {
@@ -119,6 +156,37 @@ describe("seatModel", () => {
   test("seatModel defaults to an empty index and clock", () => {
     const model = seatModel({ held: 0, slots: 1 });
     expect(model.seats).toEqual([{ i: 0, cardId: null, piStatus: null, title: "", column: "", elapsed: null, held: false }]);
+  });
+});
+
+describe("seatCardSummary", () => {
+  test("seatCardSummary maps a full card and tolerates partial cards", () => {
+    expect(
+      seatCardSummary({
+        title: "Card",
+        position: { column: "build", sub_column: "doing" },
+        last_run: run(),
+      }),
+    ).toEqual({ title: "Card", column: "build", sub_column: "doing", last_run: run() });
+    expect(seatCardSummary({ title: "Partial" })).toEqual({ title: "Partial", column: "", sub_column: null, last_run: null });
+    expect(seatCardSummary({})).toEqual({ title: "", column: "", sub_column: null, last_run: null });
+    expect(seatCardSummary(null)).toEqual({ title: "", column: "", sub_column: null, last_run: null });
+  });
+});
+
+describe("mergeSeatIndex", () => {
+  test("mergeSeatIndex lets the selected board win and adds off-board summaries", () => {
+    const base = new Map([[ID, { title: "Base", column: "build", sub_column: "ready", last_run: null }]]);
+    const summaries = new Map([
+      [ID, { title: "Off-board", column: "other", sub_column: null, last_run: run() }],
+      [OTHER, { title: "Fetched", column: "review", sub_column: null, last_run: null }],
+    ]);
+    const merged = mergeSeatIndex(base, summaries);
+    expect(merged.get(ID)?.title).toBe("Base");
+    expect(merged.get(OTHER)?.title).toBe("Fetched");
+    expect(base.has(OTHER)).toBe(false);
+    expect(mergeSeatIndex().size).toBe(0);
+    expect(mergeSeatIndex(undefined, summaries).get(OTHER)?.title).toBe("Fetched");
   });
 });
 
