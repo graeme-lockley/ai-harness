@@ -1055,6 +1055,9 @@ type Card struct {
 
 	// WaitingOn Dependencies not yet `closed`, unresolved, ambiguous or cyclic; empty when none
 	WaitingOn []string `json:"waiting_on"`
+
+	// WaitingReason Why a waiting card waits: the resolver's cycle path, unknown/ambiguous ref or failed dependency sentence; empty when not waiting
+	WaitingReason string `json:"waiting_reason"`
 }
 
 // CardPriority defines model for Card.Priority.
@@ -1168,6 +1171,9 @@ type CardRef struct {
 
 	// WaitingOn Dependencies not yet `closed`, unresolved, ambiguous or cyclic; empty when none
 	WaitingOn []string `json:"waiting_on"`
+
+	// WaitingReason Why a waiting card waits: the resolver's cycle path, unknown/ambiguous ref or failed dependency sentence; empty when not waiting
+	WaitingReason string `json:"waiting_reason"`
 }
 
 // CardRefPriority defines model for CardRef.Priority.

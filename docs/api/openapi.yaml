@@ -2720,7 +2720,7 @@ components:
 
     CardRef:
       type: object
-      required: [id, title, priority, attempts, failed, awaiting, running, facts, depends_on, waiting_on, parent, children]
+      required: [id, title, priority, attempts, failed, awaiting, running, facts, depends_on, waiting_on, waiting_reason, parent, children]
       properties:
         id:
           type: string
@@ -2756,6 +2756,9 @@ components:
           items:
             type: string
           description: "Dependencies not yet `closed`, unresolved, ambiguous or cyclic; empty when none"
+        waiting_reason:
+          type: string
+          description: "Why a waiting card waits: the resolver's cycle path, unknown/ambiguous ref or failed dependency sentence; empty when not waiting"
         parent:
           nullable: true
           x-go-type-skip-optional-pointer: false
@@ -3076,7 +3079,7 @@ components:
 
     Card:
       type: object
-      required: [id, project, board, template, title, priority, created_by, created_at, fields, facts, body, file, position, awaiting, failed, attempts, running, revision, notes, waiting_on, template_views, parent, children]
+      required: [id, project, board, template, title, priority, created_by, created_at, fields, facts, body, file, position, awaiting, failed, attempts, running, revision, notes, waiting_on, waiting_reason, template_views, parent, children]
       properties:
         id:
           type: string
@@ -3139,6 +3142,9 @@ components:
           items:
             type: string
           description: "Dependencies not yet `closed`, unresolved, ambiguous or cyclic; empty when none"
+        waiting_reason:
+          type: string
+          description: "Why a waiting card waits: the resolver's cycle path, unknown/ambiguous ref or failed dependency sentence; empty when not waiting"
         template_views:
           type: array
           items:

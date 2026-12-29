@@ -3205,7 +3205,7 @@ func TestTemplateViewsDocumented(t *testing.T) {
 	)
 	assertContains(t, "docs/api/openapi.yaml",
 		"    TemplateView:",
-		"required: [id, project, board, template, title, priority, created_by, created_at, fields, facts, body, file, position, awaiting, failed, attempts, running, revision, notes, waiting_on, template_views, parent, children]",
+		"required: [id, project, board, template, title, priority, created_by, created_at, fields, facts, body, file, position, awaiting, failed, attempts, running, revision, notes, waiting_on, waiting_reason, template_views, parent, children]",
 		`$ref: "#/components/schemas/TemplateView"`,
 	)
 	assertContains(t, "api/api.gen.go",
