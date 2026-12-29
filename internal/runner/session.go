@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -115,6 +116,9 @@ func (h *Hub) Session(ctx context.Context, spec SessionSpec) (*Session, error) {
 	}
 	if !info.IsDir() {
 		return nil, fmt.Errorf("session workspace %s is not a directory", spec.Dir)
+	}
+	if _, err := os.Lstat(filepath.Join(spec.Dir, ".git")); err != nil {
+		return nil, fmt.Errorf("session workspace %s is not a clone", spec.Dir)
 	}
 	tr := newTranscript(spec.Transcript, h.now)
 	events, err := os.OpenFile(spec.Events, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)

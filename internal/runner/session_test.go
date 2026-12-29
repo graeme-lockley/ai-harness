@@ -18,6 +18,12 @@ func sessionSpec(t *testing.T, script string) SessionSpec {
 	t.Helper()
 	t.Setenv("FAKE_RUNNER", script)
 	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	harness := filepath.Join(dir, ".harness")
 	if err := os.MkdirAll(harness, 0o755); err != nil {
 		t.Fatal(err)
@@ -374,6 +380,36 @@ func TestSession_WorkspaceDirValidation(t *testing.T) {
 		}
 		if _, err := os.Stat(events); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("Session created the events file: %v", err)
+		}
+	})
+	t.Run("not a clone", func(t *testing.T) {
+		dir := t.TempDir()
+		marker := filepath.Join(t.TempDir(), "started")
+		runner := filepath.Join(t.TempDir(), "runner")
+		if err := os.WriteFile(runner, []byte("#!/bin/sh\ntouch '"+marker+"'\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		h, _ := newHub(t, runner)
+		spec := sessionSpec(t, "sess-ok")
+		events := filepath.Join(t.TempDir(), "events.jsonl")
+		spec.Dir = dir
+		spec.Events = events
+		_, err := h.Session(context.Background(), spec)
+		if err == nil || err.Error() != "session workspace "+dir+" is not a clone" {
+			t.Fatalf("err = %v, want not a clone error", err)
+		}
+		if _, err := os.Stat(events); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("Session created the events file: %v", err)
+		}
+		if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("Session started the runner: %v", err)
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(entries) != 0 {
+			t.Errorf("Session left entries in the empty workspace: %v", entries)
 		}
 	})
 }

@@ -806,9 +806,13 @@ func TestSeamAdapters(t *testing.T) {
 		t.Errorf("ManagerWorkspaces.Ensure = %v, want ErrNotServed", err)
 	}
 	hub := runner.New("/no/such/harness-runner", nil)
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	spec := runner.SessionSpec{
 		Project: "acme/tools",
-		Dir:     t.TempDir(),
+		Dir:     dir,
 		Events:  filepath.Join(t.TempDir(), "events.jsonl"),
 	}
 	if _, err := HubRunner(hub).Session(ctx, spec); err == nil || !strings.Contains(err.Error(), "runner did not start") {
