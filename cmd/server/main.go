@@ -307,6 +307,8 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 		pool.SetSlots(svc, agentHub.Status)
 		loop := coordinator.New(svc, reg, executor, log)
 		loop.SetMirror(reg)
+		loop.SetLandWait(svc)
+		svc.SetLandConfig(executor)
 		pool.SetHooks(svc.SetAgents, loop.WakeAll, hub.Changed)
 		agentHub.SetOnStatus(hub.Changed)
 		svc.SetNotifier(loop.Wake)
