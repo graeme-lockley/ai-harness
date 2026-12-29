@@ -8,12 +8,43 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/graeme-lockley/ai-harness/api"
 	"github.com/graeme-lockley/ai-harness/internal/board"
+	"github.com/graeme-lockley/ai-harness/internal/boardstate"
 	"github.com/graeme-lockley/ai-harness/internal/depends"
 	"github.com/graeme-lockley/ai-harness/internal/project"
 	"github.com/graeme-lockley/ai-harness/internal/store"
 )
+
+type stubFreezes struct {
+	states map[boardstate.Key]bool
+	err    error
+}
+
+func (s *stubFreezes) States(context.Context) (map[boardstate.Key]bool, error) {
+	if s.err != nil {
+		return nil, s.err
+	}
+	return s.states, nil
+}
+
+type stubAgents struct {
+	a   api.HealthAgents
+	err error
+}
+
+func (s *stubAgents) Agents(context.Context) (api.HealthAgents, error) {
+	if s.err != nil {
+		return api.HealthAgents{}, s.err
+	}
+	return s.a, nil
+}
+
+type stubBackoffs struct{ m map[string]time.Time }
+
+func (s *stubBackoffs) ModelBackoffs() map[string]time.Time { return s.m }
 
 type stubProjects struct {
 	list []project.ProjectBoards
@@ -249,7 +280,7 @@ func TestSnapshot_FullWIPAndEmptyBoards(t *testing.T) {
 	}
 }
 
-func TestSnapshot_Errors(t *testing.T) {
+func TestSnapshot_QueryErrors(t *testing.T) {
 	ctx := context.Background()
 	t.Run("seq error", func(t *testing.T) {
 		f := newFixture(t)
@@ -263,6 +294,20 @@ func TestSnapshot_Errors(t *testing.T) {
 		f := newFixture(t)
 		svc := New(f.st, &stubProjects{err: errors.New("boards down")}, nil, nil, nil, nil)
 		if _, err := svc.Snapshot(ctx); err == nil || !strings.Contains(err.Error(), "boards down") {
+			t.Errorf("err = %v", err)
+		}
+	})
+	t.Run("freezes error", func(t *testing.T) {
+		f := newFixture(t)
+		svc := New(f.st, &stubProjects{}, &stubFreezes{err: errors.New("freeze down")}, nil, nil, nil)
+		if _, err := svc.Snapshot(ctx); err == nil || !strings.Contains(err.Error(), "freeze down") {
+			t.Errorf("err = %v", err)
+		}
+	})
+	t.Run("agents error", func(t *testing.T) {
+		f := newFixture(t)
+		svc := New(f.st, &stubProjects{}, nil, &stubAgents{err: errors.New("agents down")}, nil, nil)
+		if _, err := svc.Snapshot(ctx); err == nil || !strings.Contains(err.Error(), "agents down") {
 			t.Errorf("err = %v", err)
 		}
 	})
