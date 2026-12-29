@@ -55,7 +55,7 @@ Entry is `capture`. An idea card uses template `idea`. Chat stays the conversati
 | `refine` | agent, then **human** | Exact children; a human accepts the set | `children`, `children-ready`, `accept-children`; publish creates the children on `build` `plan` and links them to the idea |
 | `delivering` | coordinator | — | Wait until every emitted child is `closed`; no action, workspace or agent slot | `children-closed` gate |
 
-The questions gate checks that each answer is present. It does not judge sufficiency. When Documents is not `None.`, refine writes one docs child and the other children depend on it. Publish links each child through the card parent relation; the idea waits in `delivering` until its `children-closed` gate sees every child `closed`, then closes.
+The questions gate checks that each answer is present. It does not judge sufficiency. When Documents is not `None.`, refine writes one docs child with `depends_on: none` and the other children depend on it. Publish links each child through the card parent relation; the idea waits in `delivering` until its `children-closed` gate sees every child `closed`, then closes.
 
 ## Delivery path
 

@@ -52,7 +52,9 @@ Do **not** tick Tasks or Quality — those gates run later.
    before”. Quote every label, `A["type(scope): summary"]` — an unquoted `(scope)` breaks the
    diagram, and the `task-graph` gate fails it. No node does two things (code+docs of different packages is two nodes).
    More than eight nodes **fails** the `task-graph` gate; split the work instead of only noting it in Risks.
-5. **Declare dependencies.** If Solution touches a spine file (`docs/conceptual-design.md`, `docs/architecture.md`, `docs/technical-design.md`, `docs/ui-ux.md`, `docs/codebase-map.md`, `ui/src/main.js`), add `depends_on` on any open card from `## Other open cards` whose title claims it; do not run `harness status` or `harness card show`.
+5. **Declare dependencies.** If Solution touches a spine file (`docs/conceptual-design.md`, `docs/architecture.md`, `docs/technical-design.md`, `docs/ui-ux.md`, `docs/codebase-map.md`, `ui/src/main.js`), add `depends_on` on any open card from `## Other open cards` whose title claims it; do not run `harness status` or `harness card show`; a docs child keeps its author's empty `depends_on` and never depends on siblings of its own idea.
+
+   A docs child emitted by refine keeps the author's empty `depends_on`: the spine-file rule does not make it depend on siblings of its own idea, because those siblings depend on it.
 
    The frontmatter `depends_on` list holds
    **card ids or unique id prefixes only** — never commit shas, branch names, PR numbers or

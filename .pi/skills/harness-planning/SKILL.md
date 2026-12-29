@@ -69,7 +69,9 @@ A card with a parent gets a one-line Parent pointer in its appendix: the parent'
 
 ## Dependencies
 
-If Solution touches a spine file (`docs/conceptual-design.md`, `docs/architecture.md`, `docs/technical-design.md`, `docs/ui-ux.md`, `docs/codebase-map.md`, `ui/src/main.js`), add `depends_on` on any open card from `## Other open cards` whose title claims it; do not run `harness status` or `harness card show`.
+If Solution touches a spine file (`docs/conceptual-design.md`, `docs/architecture.md`, `docs/technical-design.md`, `docs/ui-ux.md`, `docs/codebase-map.md`, `ui/src/main.js`), add `depends_on` on any open card from `## Other open cards` whose title claims it; do not run `harness status` or `harness card show`; a docs child keeps its author's empty `depends_on` and never depends on siblings of its own idea.
+
+A docs child emitted by refine keeps the author's empty `depends_on`: the spine-file rule does not make it depend on siblings of its own idea, because those siblings depend on it.
 
 Fill `depends_on` as a frontmatter list of **card ids or unique id prefixes only** —
 never commit shas, branch names, PR numbers or issue numbers. A `Builds on:` line that names a commit
