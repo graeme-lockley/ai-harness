@@ -217,11 +217,16 @@ describe("overview board strips and summary", () => {
     expect(decl(".ov-progress-owner-group", "flex-direction")).toBe("column");
     expect(decl(".ov-progress-owner-group", "gap")).toBe("var(--space-3)");
     expect(decl(".ov-progress-owner", "margin")).toBe("0");
-    expect(decl(".ov-progress-owner", "color")).toBe("var(--muted)");
-    expect(decl(".ov-progress-owner", "font-size")).toBe("11px");
-    expect(decl(".ov-progress-owner", "font-weight")).toBe("600");
-    expect(decl(".ov-progress-owner", "letter-spacing")).toBe(".04em");
-    expect(decl(".ov-progress-owner", "text-transform")).toBe("uppercase");
+    expect(decl(".ov-progress-owner", "padding-bottom")).toBe("var(--space-1)");
+    expect(decl(".ov-progress-owner", "border-bottom")).toBe("1px solid var(--hairline)");
+    expect(decl(".ov-progress-owner", "color")).toBe("var(--ink)");
+    expect(decl(".ov-progress-owner", "font-size")).toBe("13px");
+    expect(decl(".ov-progress-owner", "text-transform")).toBeUndefined();
+    expect(decl(".ov-progress-owner", "letter-spacing")).toBeUndefined();
+    expect(decl(".ov-progress-owner", "font-weight")).not.toBe("600");
+    for (const prop of ["margin", "padding-bottom", "border-bottom", "color", "font-size"]) {
+      expect(decl(".ov-progress-owner", prop)).toBe(decl(".ov-strip-owner-name", prop));
+    }
     expect(decl(".ov-progress-project-group", "display")).toBe("flex");
     expect(decl(".ov-progress-project-group", "flex-direction")).toBe("column");
     expect(decl(".ov-progress-project-group", "gap")).toBe("var(--space-2)");
