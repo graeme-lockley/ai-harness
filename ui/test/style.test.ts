@@ -530,7 +530,7 @@ describe("header", () => {
     expect(decl(":root", "--header-h")).toBe("44px");
     expect(decl("header", "height")).toBe("var(--header-h)");
     expect(decl("header", "flex-wrap")).toBe("nowrap");
-    expect(decl("header strong", "flex-shrink")).toBe("0");
+    expect(decl("header .wordmark", "flex-shrink")).toBe("0");
     expect(rules.has("header select")).toBe(false);
     expect(decl(".board-picker", "flex")).toBe("0 0 auto");
     expect(decl(".agents", "flex-wrap")).toBe("nowrap");
