@@ -22,6 +22,8 @@ tags:
     description: Project registration
   - name: boards
     description: Board snapshots
+  - name: overview
+    description: Estate-wide overview snapshot — boards, cards, attention, seats, health and throughput
   - name: reports
     description: Board card history reports
   - name: cards
@@ -599,6 +601,46 @@ paths:
                 $ref: "#/components/schemas/Error"
         "503":
           description: "`store_unavailable`"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        default:
+          description: Error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /overview:
+    get:
+      tags: [overview]
+      operationId: getOverview
+      summary: Estate-wide overview snapshot
+      description: |
+        One estate-wide aggregate over every served project in registry serving order: each
+        board with its declared column order and occupancy, `frozen`, `empty`, the server's
+        single `activity` classification, in-flow cards with exactly one server-derived `verb`,
+        cross-board seams, the oldest in-flow card, the attention rail across projects, seat
+        capacity, the health strip and each project's throughput headline and seven-day UTC
+        series. `seq` is the store seq read before the snapshot, so a client can subscribe to
+        `/ws/overview?since=<seq>` without missing a change. `thresholds` is the server's one
+        classification table in seconds (`moved_seconds`, `stalled_seconds`, `silent_seconds`).
+        Card bodies, run summaries and log paths never appear; a card's `last_run` is only the
+        compact hover-peek summary with at most one clipped log tail line. Invalid boards are
+        omitted from `boards` and reported as `invalid_config` health items. Errors use the
+        standard envelope; there is no project/board filter on this estate-wide resource.
+      responses:
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OverviewSnapshot"
+        "503":
+          description: "`store_unavailable` — the overview source is unavailable or a store read failed"
           content:
             application/json:
               schema:
@@ -4061,6 +4103,349 @@ components:
           format: date-time
           description: When the session last saw a message or Pi event
 
+
+    OverviewSnapshot:
+      type: object
+      description: |
+        The complete estate-wide overview snapshot. No card body, run summary or log path is
+        present; `thresholds` is the server's single classification table and every in-flow
+        card carries exactly one `verb`.
+      required: [seq, thresholds, projects, attention, seats, health]
+      properties:
+        seq:
+          type: integer
+          format: int64
+          description: Store seq read before the snapshot; usable as the stream's `since`
+        thresholds:
+          $ref: "#/components/schemas/OverviewThresholds"
+        projects:
+          type: array
+          items:
+            $ref: "#/components/schemas/OverviewProject"
+          description: Served projects in registry serving order
+        attention:
+          type: array
+          items:
+            $ref: "#/components/schemas/OverviewAttentionItem"
+          description: Awaiting-human or failed in-flow cards across projects, oldest first
+        seats:
+          $ref: "#/components/schemas/OverviewSeats"
+        health:
+          type: array
+          items:
+            $ref: "#/components/schemas/OverviewHealthItem"
+          description: Estate health strip, sorted deterministically
+
+    OverviewThresholds:
+      type: object
+      description: The server's one classification threshold table, in seconds.
+      required: [moved_seconds, stalled_seconds, silent_seconds]
+      properties:
+        moved_seconds:
+          type: integer
+          description: Age below which recent activity counts as working (600)
+        stalled_seconds:
+          type: integer
+          description: Age at which a board without a doing card qualifies as stalled (900)
+        silent_seconds:
+          type: integer
+          description: Age at which a board with no doing card qualifies as silent (3600)
+
+    OverviewProject:
+      type: object
+      required: [id, name, url, throughput, boards]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          description: GitHub owner/repo
+        url:
+          type: string
+          description: Canonical project URL
+        throughput:
+          $ref: "#/components/schemas/OverviewThroughput"
+        boards:
+          type: array
+          items:
+            $ref: "#/components/schemas/OverviewBoard"
+          description: Served boards in board priority order
+
+    OverviewBoard:
+      type: object
+      required: [id, name, project, frozen, empty, activity, last_activity_at, oldest_in_flow, columns, cards, seams]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        project:
+          type: string
+          description: Project name, owner/repo
+        frozen:
+          type: boolean
+          description: Server-owned freeze state
+        empty:
+          type: boolean
+          description: Valid board with no in-flow cards
+        activity:
+          type: string
+          enum: [working, needs_you, stalled, silent, frozen]
+          description: Server-classified board activity; frozen wins every other state
+        last_activity_at:
+          type: string
+          description: RFC 3339 latest board activity, or empty when none was recorded
+        oldest_in_flow:
+          nullable: true
+          x-go-type-skip-optional-pointer: false
+          allOf:
+            - $ref: "#/components/schemas/OverviewOldestInFlow"
+          description: Oldest in-flow card, or null when the board has none
+        columns:
+          type: array
+          items:
+            $ref: "#/components/schemas/OverviewColumn"
+          description: Declared columns in the board's order
+        cards:
+          type: array
+          items:
+            $ref: "#/components/schemas/OverviewCard"
+          description: In-flow cards in declared columns with a non-empty sub-column
+        seams:
+          type: array
+          items:
+            $ref: "#/components/schemas/OverviewSeam"
+          description: Cross-board dependency and open-children seams on the row
+
+    OverviewOldestInFlow:
+      type: object
+      required: [card, title, since, age_seconds]
+      properties:
+        card:
+          type: string
+        title:
+          type: string
+        since:
+          type: string
+          description: RFC 3339
+        age_seconds:
+          type: integer
+          format: int64
+
+    OverviewColumn:
+      type: object
+      required: [id, name, wip, full, ready, doing, done, published]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        wip:
+          type: integer
+          minimum: 1
+          nullable: true
+          x-go-type-skip-optional-pointer: false
+          description: WIP limit; null when unlimited or unset
+        full:
+          type: boolean
+          description: "`!col.Open(total)` — the column cannot accept another card"
+        ready:
+          type: integer
+        doing:
+          type: integer
+        done:
+          type: integer
+        published:
+          type: integer
+
+    OverviewCard:
+      type: object
+      required: [id, title, kind, column, sub_column, step, verb, attempts, failed, waiting_on, children_open, since, age_seconds, last_run]
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        kind:
+          type: string
+          description: Card kind parsed from its fields
+        column:
+          type: string
+        sub_column:
+          type: string
+        step:
+          type: string
+          description: Active run step, awaited human step, or column step index
+        verb:
+          type: string
+          enum: [running, waiting_on_dependency, waiting_for_seat, awaiting_human, failed, delivering]
+          description: Exactly one server-derived verb for every in-flow card
+        attempts:
+          type: integer
+        failed:
+          type: boolean
+        waiting_on:
+          type: array
+          items:
+            $ref: "#/components/schemas/OverviewCardRef"
+          description: "Dependencies not yet closed or unresolved; unresolved refs keep the raw ref as `id`; always an array"
+        children_open:
+          type: integer
+          description: Direct open children across every board of the project
+        since:
+          type: string
+          description: RFC 3339 latest event or creation time
+        age_seconds:
+          type: integer
+          format: int64
+          description: Age of `since`, clamped at zero
+        last_run:
+          nullable: true
+          x-go-type-skip-optional-pointer: false
+          allOf:
+            - $ref: "#/components/schemas/OverviewRun"
+          description: Compact hover-peek summary of the card's newest run, or null when never run
+
+    OverviewRun:
+      type: object
+      description: |
+        The hover-peek summary of a card's latest run. Carries no log path, run summary or
+        card body; `log_tail` is at most the last non-empty line clipped to 200 runes.
+      required: [step, status, elapsed_seconds, model, log_tail]
+      properties:
+        step:
+          type: string
+        status:
+          type: string
+          enum: [running, ok, stuck, interrupted, unavailable]
+          description: "`running` while in flight, otherwise the stored run outcome"
+        elapsed_seconds:
+          type: integer
+          format: int64
+          description: Seconds from start to end, or now while running, clamped at zero
+        model:
+          type: string
+        log_tail:
+          type: string
+          description: Last non-empty trimmed log line clipped to 200 runes; empty when unreadable
+
+    OverviewCardRef:
+      type: object
+      required: [project, board, id, title]
+      properties:
+        project:
+          type: string
+        board:
+          type: string
+        id:
+          type: string
+        title:
+          type: string
+
+    OverviewSeam:
+      type: object
+      required: [kind, card, target_project, target_board, target_card, count, label]
+      properties:
+        kind:
+          type: string
+          enum: [waiting_on_dependency, children_open]
+        card:
+          type: string
+        target_project:
+          type: string
+        target_board:
+          type: string
+        target_card:
+          type: string
+        count:
+          type: integer
+        label:
+          type: string
+          description: "Server-built label, e.g. `waiting on <board> #<short-id>` or `children open <N>`"
+
+    OverviewAttentionItem:
+      type: object
+      required: [project, board, card, title, verb, step, attempts, since, age_seconds]
+      properties:
+        project:
+          type: string
+        board:
+          type: string
+        card:
+          type: string
+        title:
+          type: string
+        verb:
+          type: string
+          enum: [awaiting_human, failed]
+        step:
+          type: string
+        attempts:
+          type: integer
+        since:
+          type: string
+          description: RFC 3339
+        age_seconds:
+          type: integer
+          format: int64
+
+    OverviewSeats:
+      type: object
+      required: [used, agents, projects]
+      properties:
+        used:
+          type: integer
+          description: Held agent slots (`HealthAgents.Held`)
+        agents:
+          type: integer
+          description: Agent pool size (`HealthAgents.Slots`)
+        projects:
+          type: integer
+          description: Number of served projects
+
+    OverviewHealthItem:
+      type: object
+      required: [kind, project, board, message, until]
+      properties:
+        kind:
+          type: string
+          enum: [model_backoff, pull_failed, invalid_config, stream_disconnected]
+          description: |
+            Estate health strip kind. `stream_disconnected` is reserved for a client-synthesised
+            strip item; the server never emits it.
+        project:
+          type: string
+        board:
+          type: string
+        message:
+          type: string
+        until:
+          type: string
+          description: RFC 3339 deadline for `model_backoff`, otherwise empty
+
+    OverviewThroughput:
+      type: object
+      required: [closed_today, days]
+      properties:
+        closed_today:
+          type: integer
+          description: Cards closed today (UTC)
+        days:
+          type: array
+          items:
+            $ref: "#/components/schemas/OverviewThroughputDay"
+          description: Seven UTC days ending today, oldest first
+
+    OverviewThroughputDay:
+      type: object
+      required: [date, closed]
+      properties:
+        date:
+          type: string
+          description: UTC date, YYYY-MM-DD
+        closed:
+          type: integer
 
     Error:
       type: object

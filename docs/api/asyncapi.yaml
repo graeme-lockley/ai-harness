@@ -2,7 +2,7 @@ asyncapi: 3.0.0
 info:
   title: ai-harness async API
   description: |
-    WebSocket streams for ai-harness (board, agents, log follow, session — added per slice).
+    WebSocket streams for ai-harness (board, agents, overview, log follow, session — added per slice).
     Grown incrementally — see docs/api/README.md and ADR-0004.
   version: 0.2.0
 
@@ -45,6 +45,35 @@ channels:
     messages:
       board:
         $ref: "#/components/messages/board"
+
+  overviewStream:
+    address: /overview
+    title: Overview stream
+    description: |
+      `GET /ws/overview?since=<seq>` streams the one estate-wide overview snapshot. Take a
+      snapshot with `GET /overview` first, then open the socket with its `seq` as `since`. If
+      the store has moved past `since`, the current full snapshot is sent at once; otherwise
+      it becomes the baseline and the first message is the next change. After that a full
+      snapshot is sent only when it differs from the last one sent — never a diff, never a
+      per-board or per-card message, and there is no second overview subscription. The hub
+      polls the snapshot every 15s in addition to waking on changes, so silent/frozen threshold
+      transitions are emitted without a store change.
+
+      The request is checked before the upgrade, with the HTTP error envelope of the REST API:
+      400 `invalid_request` when `since` is missing, not an integer or negative, and 503
+      `store_unavailable` when the overview source is nil or the first snapshot read fails.
+
+      The server pings every 30s and drops a subscriber that does not answer. It closes the
+      socket with: 1001 going away (server stopping, or no pong), 1011 internal error (a
+      snapshot read failed), 1013 try again later (16 messages queued unread: the subscriber is
+      too slow). There is no `board_gone`, because the snapshot is estate-wide. A client
+      reconnects with a fresh snapshot.
+    parameters:
+      since:
+        description: Store seq of the client's `GET /overview` snapshot (query parameter)
+    messages:
+      overview:
+        $ref: "#/components/messages/overview"
 
   agentsStream:
     address: /agents
@@ -144,6 +173,13 @@ operations:
     summary: Receive a board snapshot whenever the board changes
     messages:
       - $ref: "#/channels/boardStream/messages/board"
+  receiveOverview:
+    action: receive
+    channel:
+      $ref: "#/channels/overviewStream"
+    summary: Receive the full estate overview snapshot whenever it changes
+    messages:
+      - $ref: "#/channels/overviewStream/messages/overview"
   receiveAgents:
     action: receive
     channel:
@@ -183,6 +219,12 @@ components:
       summary: The subscribed board after a change
       payload:
         $ref: "#/components/schemas/BoardMessage"
+    overview:
+      name: overview
+      title: Estate overview snapshot
+      summary: The full overview snapshot after a change or threshold transition
+      payload:
+        $ref: "#/components/schemas/OverviewMessage"
     agents:
       name: agents
       title: Agent slot pool
@@ -271,6 +313,26 @@ components:
                 `frozen`. Its CardRef entries carry depends_on, waiting_on and an optional
                 last_run summary.
               type: object
+
+    OverviewMessage:
+      type: object
+      required: [type, ts, seq, data]
+      properties:
+        type:
+          type: string
+          const: overview
+        ts:
+          type: string
+          format: date-time
+        seq:
+          type: integer
+          format: int64
+          description: Store seq the snapshot was read at
+        data:
+          type: object
+          description: |
+            Same shape as OverviewSnapshot in openapi.yaml (`GET /overview`): seq, thresholds,
+            projects, attention, seats and health. Never a diff or partial board/card payload.
 
     AgentsMessage:
       type: object

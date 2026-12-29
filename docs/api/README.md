@@ -120,6 +120,15 @@ invalid boards carry their
 errors; each board carries required `frozen` (server-owned freeze state, not board YAML, default
 `true` when no state is stored), optional `project` and `board` filters, 404 when one matches
 nothing; `seq` is the store seq the snapshot was read at),
+**`GET /overview`** (the estate-wide aggregate snapshot: `seq`, the server's `thresholds`
+(`moved_seconds`, `stalled_seconds`, `silent_seconds`), served `projects` in registry order
+with each board's `columns`, `cards`, `seams`, `frozen`, `empty`, server-classified `activity`
+enum (`working | needs_you | stalled | silent | frozen`), `last_activity_at` and
+`oldest_in_flow`, cards with exactly one server-derived `verb` (`running |
+waiting_on_dependency | waiting_for_seat | awaiting_human | failed | delivering`) and a
+summary-only hover-peek `last_run` (never a card body, run summary or log path), the
+oldest-first `attention` rail, estate `seats`, the sorted `health` strip and each project's
+`throughput` closed-today plus seven-day series; 503 `store_unavailable`),
 **`POST /boards/freeze`** and **`POST /boards/resume`** (set board freeze state from optional
 `BoardFreezeRequest{project?, board?}`; both fields target one served board, neither targets every
 currently served board, and a partial pair is 400 `invalid_request`; the body is at most 64 KiB,
@@ -243,3 +252,10 @@ query parameters with 400 `invalid_request` when missing and 404 `unknown_projec
 before upgrade; `status`, the bounded transcript as `entry` messages with `truncated` on the
 first when older entries were dropped, then live `status` and `entry` updates; pinged every 30s;
 closed with 1000, 1001, 1008 `board_gone`, 1011 or 1013 as `asyncapi.yaml` describes).
+
+Also shipped: **`/ws/overview?since=`** (one estate-wide stream: a full `overview` snapshot
+with required `seq` when it differs from the last one sent, or at once on connect when the
+store has moved past `since`, never a diff or per-board/per-card message; checked before the
+upgrade with 400 `invalid_request` for a missing or negative `since` and 503
+`store_unavailable` when the first snapshot cannot be read; pinged every 30s and closed with
+1001, 1011 or 1013, with no `board_gone` because the snapshot is estate-wide).

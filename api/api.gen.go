@@ -439,6 +439,150 @@ func (e HealthStoreState) Valid() bool {
 	}
 }
 
+// Defines values for OverviewAttentionItemVerb.
+const (
+	OverviewAttentionItemVerbAwaitingHuman OverviewAttentionItemVerb = "awaiting_human"
+	OverviewAttentionItemVerbFailed        OverviewAttentionItemVerb = "failed"
+)
+
+// Valid indicates whether the value is a known member of the OverviewAttentionItemVerb enum.
+func (e OverviewAttentionItemVerb) Valid() bool {
+	switch e {
+	case OverviewAttentionItemVerbAwaitingHuman:
+		return true
+	case OverviewAttentionItemVerbFailed:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OverviewBoardActivity.
+const (
+	OverviewBoardActivityFrozen   OverviewBoardActivity = "frozen"
+	OverviewBoardActivityNeedsYou OverviewBoardActivity = "needs_you"
+	OverviewBoardActivitySilent   OverviewBoardActivity = "silent"
+	OverviewBoardActivityStalled  OverviewBoardActivity = "stalled"
+	OverviewBoardActivityWorking  OverviewBoardActivity = "working"
+)
+
+// Valid indicates whether the value is a known member of the OverviewBoardActivity enum.
+func (e OverviewBoardActivity) Valid() bool {
+	switch e {
+	case OverviewBoardActivityFrozen:
+		return true
+	case OverviewBoardActivityNeedsYou:
+		return true
+	case OverviewBoardActivitySilent:
+		return true
+	case OverviewBoardActivityStalled:
+		return true
+	case OverviewBoardActivityWorking:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OverviewCardVerb.
+const (
+	OverviewCardVerbAwaitingHuman       OverviewCardVerb = "awaiting_human"
+	OverviewCardVerbDelivering          OverviewCardVerb = "delivering"
+	OverviewCardVerbFailed              OverviewCardVerb = "failed"
+	OverviewCardVerbRunning             OverviewCardVerb = "running"
+	OverviewCardVerbWaitingForSeat      OverviewCardVerb = "waiting_for_seat"
+	OverviewCardVerbWaitingOnDependency OverviewCardVerb = "waiting_on_dependency"
+)
+
+// Valid indicates whether the value is a known member of the OverviewCardVerb enum.
+func (e OverviewCardVerb) Valid() bool {
+	switch e {
+	case OverviewCardVerbAwaitingHuman:
+		return true
+	case OverviewCardVerbDelivering:
+		return true
+	case OverviewCardVerbFailed:
+		return true
+	case OverviewCardVerbRunning:
+		return true
+	case OverviewCardVerbWaitingForSeat:
+		return true
+	case OverviewCardVerbWaitingOnDependency:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OverviewHealthItemKind.
+const (
+	OverviewHealthItemKindInvalidConfig      OverviewHealthItemKind = "invalid_config"
+	OverviewHealthItemKindModelBackoff       OverviewHealthItemKind = "model_backoff"
+	OverviewHealthItemKindPullFailed         OverviewHealthItemKind = "pull_failed"
+	OverviewHealthItemKindStreamDisconnected OverviewHealthItemKind = "stream_disconnected"
+)
+
+// Valid indicates whether the value is a known member of the OverviewHealthItemKind enum.
+func (e OverviewHealthItemKind) Valid() bool {
+	switch e {
+	case OverviewHealthItemKindInvalidConfig:
+		return true
+	case OverviewHealthItemKindModelBackoff:
+		return true
+	case OverviewHealthItemKindPullFailed:
+		return true
+	case OverviewHealthItemKindStreamDisconnected:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OverviewRunStatus.
+const (
+	OverviewRunStatusInterrupted OverviewRunStatus = "interrupted"
+	OverviewRunStatusOk          OverviewRunStatus = "ok"
+	OverviewRunStatusRunning     OverviewRunStatus = "running"
+	OverviewRunStatusStuck       OverviewRunStatus = "stuck"
+	OverviewRunStatusUnavailable OverviewRunStatus = "unavailable"
+)
+
+// Valid indicates whether the value is a known member of the OverviewRunStatus enum.
+func (e OverviewRunStatus) Valid() bool {
+	switch e {
+	case OverviewRunStatusInterrupted:
+		return true
+	case OverviewRunStatusOk:
+		return true
+	case OverviewRunStatusRunning:
+		return true
+	case OverviewRunStatusStuck:
+		return true
+	case OverviewRunStatusUnavailable:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for OverviewSeamKind.
+const (
+	OverviewSeamKindChildrenOpen        OverviewSeamKind = "children_open"
+	OverviewSeamKindWaitingOnDependency OverviewSeamKind = "waiting_on_dependency"
+)
+
+// Valid indicates whether the value is a known member of the OverviewSeamKind enum.
+func (e OverviewSeamKind) Valid() bool {
+	switch e {
+	case OverviewSeamKindChildrenOpen:
+		return true
+	case OverviewSeamKindWaitingOnDependency:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ProjectState.
 const (
 	ProjectStateError   ProjectState = "error"
@@ -1544,6 +1688,257 @@ type HealthStore struct {
 
 // HealthStoreState defines model for HealthStore.State.
 type HealthStoreState string
+
+// OverviewAttentionItem defines model for OverviewAttentionItem.
+type OverviewAttentionItem struct {
+	AgeSeconds int64  `json:"age_seconds"`
+	Attempts   int    `json:"attempts"`
+	Board      string `json:"board"`
+	Card       string `json:"card"`
+	Project    string `json:"project"`
+
+	// Since RFC 3339
+	Since string                    `json:"since"`
+	Step  string                    `json:"step"`
+	Title string                    `json:"title"`
+	Verb  OverviewAttentionItemVerb `json:"verb"`
+}
+
+// OverviewAttentionItemVerb defines model for OverviewAttentionItem.Verb.
+type OverviewAttentionItemVerb string
+
+// OverviewBoard defines model for OverviewBoard.
+type OverviewBoard struct {
+	// Activity Server-classified board activity; frozen wins every other state
+	Activity OverviewBoardActivity `json:"activity"`
+
+	// Cards In-flow cards in declared columns with a non-empty sub-column
+	Cards []OverviewCard `json:"cards"`
+
+	// Columns Declared columns in the board's order
+	Columns []OverviewColumn `json:"columns"`
+
+	// Empty Valid board with no in-flow cards
+	Empty bool `json:"empty"`
+
+	// Frozen Server-owned freeze state
+	Frozen bool   `json:"frozen"`
+	Id     string `json:"id"`
+
+	// LastActivityAt RFC 3339 latest board activity, or empty when none was recorded
+	LastActivityAt string `json:"last_activity_at"`
+	Name           string `json:"name"`
+
+	// OldestInFlow Oldest in-flow card, or null when the board has none
+	OldestInFlow *OverviewOldestInFlow `json:"oldest_in_flow"`
+
+	// Project Project name, owner/repo
+	Project string `json:"project"`
+
+	// Seams Cross-board dependency and open-children seams on the row
+	Seams []OverviewSeam `json:"seams"`
+}
+
+// OverviewBoardActivity Server-classified board activity; frozen wins every other state
+type OverviewBoardActivity string
+
+// OverviewCard defines model for OverviewCard.
+type OverviewCard struct {
+	// AgeSeconds Age of `since`, clamped at zero
+	AgeSeconds int64 `json:"age_seconds"`
+	Attempts   int   `json:"attempts"`
+
+	// ChildrenOpen Direct open children across every board of the project
+	ChildrenOpen int    `json:"children_open"`
+	Column       string `json:"column"`
+	Failed       bool   `json:"failed"`
+	Id           string `json:"id"`
+
+	// Kind Card kind parsed from its fields
+	Kind string `json:"kind"`
+
+	// LastRun Compact hover-peek summary of the card's newest run, or null when never run
+	LastRun *OverviewRun `json:"last_run"`
+
+	// Since RFC 3339 latest event or creation time
+	Since string `json:"since"`
+
+	// Step Active run step, awaited human step, or column step index
+	Step      string `json:"step"`
+	SubColumn string `json:"sub_column"`
+	Title     string `json:"title"`
+
+	// Verb Exactly one server-derived verb for every in-flow card
+	Verb OverviewCardVerb `json:"verb"`
+
+	// WaitingOn Dependencies not yet closed or unresolved; unresolved refs keep the raw ref as `id`; always an array
+	WaitingOn []OverviewCardRef `json:"waiting_on"`
+}
+
+// OverviewCardVerb Exactly one server-derived verb for every in-flow card
+type OverviewCardVerb string
+
+// OverviewCardRef defines model for OverviewCardRef.
+type OverviewCardRef struct {
+	Board   string `json:"board"`
+	Id      string `json:"id"`
+	Project string `json:"project"`
+	Title   string `json:"title"`
+}
+
+// OverviewColumn defines model for OverviewColumn.
+type OverviewColumn struct {
+	Doing int `json:"doing"`
+	Done  int `json:"done"`
+
+	// Full `!col.Open(total)` — the column cannot accept another card
+	Full      bool   `json:"full"`
+	Id        string `json:"id"`
+	Name      string `json:"name"`
+	Published int    `json:"published"`
+	Ready     int    `json:"ready"`
+
+	// Wip WIP limit; null when unlimited or unset
+	Wip *int `json:"wip"`
+}
+
+// OverviewHealthItem defines model for OverviewHealthItem.
+type OverviewHealthItem struct {
+	Board string `json:"board"`
+
+	// Kind Estate health strip kind. `stream_disconnected` is reserved for a client-synthesised
+	// strip item; the server never emits it.
+	Kind    OverviewHealthItemKind `json:"kind"`
+	Message string                 `json:"message"`
+	Project string                 `json:"project"`
+
+	// Until RFC 3339 deadline for `model_backoff`, otherwise empty
+	Until string `json:"until"`
+}
+
+// OverviewHealthItemKind Estate health strip kind. `stream_disconnected` is reserved for a client-synthesised
+// strip item; the server never emits it.
+type OverviewHealthItemKind string
+
+// OverviewOldestInFlow defines model for OverviewOldestInFlow.
+type OverviewOldestInFlow struct {
+	AgeSeconds int64  `json:"age_seconds"`
+	Card       string `json:"card"`
+
+	// Since RFC 3339
+	Since string `json:"since"`
+	Title string `json:"title"`
+}
+
+// OverviewProject defines model for OverviewProject.
+type OverviewProject struct {
+	// Boards Served boards in board priority order
+	Boards []OverviewBoard    `json:"boards"`
+	Id     openapi_types.UUID `json:"id"`
+
+	// Name GitHub owner/repo
+	Name       string             `json:"name"`
+	Throughput OverviewThroughput `json:"throughput"`
+
+	// Url Canonical project URL
+	Url string `json:"url"`
+}
+
+// OverviewRun The hover-peek summary of a card's latest run. Carries no log path, run summary or
+// card body; `log_tail` is at most the last non-empty line clipped to 200 runes.
+type OverviewRun struct {
+	// ElapsedSeconds Seconds from start to end, or now while running, clamped at zero
+	ElapsedSeconds int64 `json:"elapsed_seconds"`
+
+	// LogTail Last non-empty trimmed log line clipped to 200 runes; empty when unreadable
+	LogTail string `json:"log_tail"`
+	Model   string `json:"model"`
+
+	// Status `running` while in flight, otherwise the stored run outcome
+	Status OverviewRunStatus `json:"status"`
+	Step   string            `json:"step"`
+}
+
+// OverviewRunStatus `running` while in flight, otherwise the stored run outcome
+type OverviewRunStatus string
+
+// OverviewSeam defines model for OverviewSeam.
+type OverviewSeam struct {
+	Card  string           `json:"card"`
+	Count int              `json:"count"`
+	Kind  OverviewSeamKind `json:"kind"`
+
+	// Label Server-built label, e.g. `waiting on <board> #<short-id>` or `children open <N>`
+	Label         string `json:"label"`
+	TargetBoard   string `json:"target_board"`
+	TargetCard    string `json:"target_card"`
+	TargetProject string `json:"target_project"`
+}
+
+// OverviewSeamKind defines model for OverviewSeam.Kind.
+type OverviewSeamKind string
+
+// OverviewSeats defines model for OverviewSeats.
+type OverviewSeats struct {
+	// Agents Agent pool size (`HealthAgents.Slots`)
+	Agents int `json:"agents"`
+
+	// Projects Number of served projects
+	Projects int `json:"projects"`
+
+	// Used Held agent slots (`HealthAgents.Held`)
+	Used int `json:"used"`
+}
+
+// OverviewSnapshot The complete estate-wide overview snapshot. No card body, run summary or log path is
+// present; `thresholds` is the server's single classification table and every in-flow
+// card carries exactly one `verb`.
+type OverviewSnapshot struct {
+	// Attention Awaiting-human or failed in-flow cards across projects, oldest first
+	Attention []OverviewAttentionItem `json:"attention"`
+
+	// Health Estate health strip, sorted deterministically
+	Health []OverviewHealthItem `json:"health"`
+
+	// Projects Served projects in registry serving order
+	Projects []OverviewProject `json:"projects"`
+	Seats    OverviewSeats     `json:"seats"`
+
+	// Seq Store seq read before the snapshot; usable as the stream's `since`
+	Seq int64 `json:"seq"`
+
+	// Thresholds The server's one classification threshold table, in seconds.
+	Thresholds OverviewThresholds `json:"thresholds"`
+}
+
+// OverviewThresholds The server's one classification threshold table, in seconds.
+type OverviewThresholds struct {
+	// MovedSeconds Age below which recent activity counts as working (600)
+	MovedSeconds int `json:"moved_seconds"`
+
+	// SilentSeconds Age at which a board with no doing card qualifies as silent (3600)
+	SilentSeconds int `json:"silent_seconds"`
+
+	// StalledSeconds Age at which a board without a doing card qualifies as stalled (900)
+	StalledSeconds int `json:"stalled_seconds"`
+}
+
+// OverviewThroughput defines model for OverviewThroughput.
+type OverviewThroughput struct {
+	// ClosedToday Cards closed today (UTC)
+	ClosedToday int `json:"closed_today"`
+
+	// Days Seven UTC days ending today, oldest first
+	Days []OverviewThroughputDay `json:"days"`
+}
+
+// OverviewThroughputDay defines model for OverviewThroughputDay.
+type OverviewThroughputDay struct {
+	Closed int `json:"closed"`
+
+	// Date UTC date, YYYY-MM-DD
+	Date string `json:"date"`
+}
 
 // Project defines model for Project.
 type Project struct {
@@ -2882,6 +3277,24 @@ type ClientInterface interface {
 	// Corresponds with GET /logs (the `ReadRunLog` operationId).
 	ReadRunLog(ctx context.Context, params *ReadRunLogParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetOverview Estate-wide overview snapshot
+	//
+	// One estate-wide aggregate over every served project in registry serving order: each
+	// board with its declared column order and occupancy, `frozen`, `empty`, the server's
+	// single `activity` classification, in-flow cards with exactly one server-derived `verb`,
+	// cross-board seams, the oldest in-flow card, the attention rail across projects, seat
+	// capacity, the health strip and each project's throughput headline and seven-day UTC
+	// series. `seq` is the store seq read before the snapshot, so a client can subscribe to
+	// `/ws/overview?since=<seq>` without missing a change. `thresholds` is the server's one
+	// classification table in seconds (`moved_seconds`, `stalled_seconds`, `silent_seconds`).
+	// Card bodies, run summaries and log paths never appear; a card's `last_run` is only the
+	// compact hover-peek summary with at most one clipped log tail line. Invalid boards are
+	// omitted from `boards` and reported as `invalid_config` health items. Errors use the
+	// standard envelope; there is no project/board filter on this estate-wide resource.
+	//
+	// Corresponds with GET /overview (the `GetOverview` operationId).
+	GetOverview(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// AddProjectWithBody Register a project from its GitHub URL
 	//
 	// Clones (or pulls) the repository's `main` into `repos/<owner>/<repo>/`, checks it
@@ -3897,6 +4310,34 @@ func (c *Client) GetHealth(ctx context.Context, reqEditors ...RequestEditorFn) (
 // Corresponds with GET /logs (the `ReadRunLog` operationId).
 func (c *Client) ReadRunLog(ctx context.Context, params *ReadRunLogParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewReadRunLogRequest(c.Server, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetOverview Estate-wide overview snapshot
+//
+// One estate-wide aggregate over every served project in registry serving order: each
+// board with its declared column order and occupancy, `frozen`, `empty`, the server's
+// single `activity` classification, in-flow cards with exactly one server-derived `verb`,
+// cross-board seams, the oldest in-flow card, the attention rail across projects, seat
+// capacity, the health strip and each project's throughput headline and seven-day UTC
+// series. `seq` is the store seq read before the snapshot, so a client can subscribe to
+// `/ws/overview?since=<seq>` without missing a change. `thresholds` is the server's one
+// classification table in seconds (`moved_seconds`, `stalled_seconds`, `silent_seconds`).
+// Card bodies, run summaries and log paths never appear; a card's `last_run` is only the
+// compact hover-peek summary with at most one clipped log tail line. Invalid boards are
+// omitted from `boards` and reported as `invalid_config` health items. Errors use the
+// standard envelope; there is no project/board filter on this estate-wide resource.
+//
+// Corresponds with GET /overview (the `GetOverview` operationId).
+func (c *Client) GetOverview(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetOverviewRequest(c.Server)
 	if err != nil {
 		return nil, err
 	}
@@ -5337,6 +5778,33 @@ func NewReadRunLogRequest(server string, params *ReadRunLogParams) (*http.Reques
 			rawQueryFragments = append(rawQueryFragments, encoded)
 		}
 		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetOverviewRequest constructs an http.Request for the GetOverview method
+func NewGetOverviewRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/overview"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
 	}
 
 	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
@@ -6999,6 +7467,26 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with GET /logs (the `ReadRunLog` operationId).
 	ReadRunLogWithResponse(ctx context.Context, params *ReadRunLogParams, reqEditors ...RequestEditorFn) (*ReadRunLogResponse, error)
+
+	// GetOverviewWithResponse Estate-wide overview snapshot
+	//
+	// One estate-wide aggregate over every served project in registry serving order: each
+	// board with its declared column order and occupancy, `frozen`, `empty`, the server's
+	// single `activity` classification, in-flow cards with exactly one server-derived `verb`,
+	// cross-board seams, the oldest in-flow card, the attention rail across projects, seat
+	// capacity, the health strip and each project's throughput headline and seven-day UTC
+	// series. `seq` is the store seq read before the snapshot, so a client can subscribe to
+	// `/ws/overview?since=<seq>` without missing a change. `thresholds` is the server's one
+	// classification table in seconds (`moved_seconds`, `stalled_seconds`, `silent_seconds`).
+	// Card bodies, run summaries and log paths never appear; a card's `last_run` is only the
+	// compact hover-peek summary with at most one clipped log tail line. Invalid boards are
+	// omitted from `boards` and reported as `invalid_config` health items. Errors use the
+	// standard envelope; there is no project/board filter on this estate-wide resource.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /overview (the `GetOverview` operationId).
+	GetOverviewWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetOverviewResponse, error)
 
 	// AddProjectWithBodyWithResponse Register a project from its GitHub URL
 	//
@@ -8779,6 +9267,68 @@ func (r ReadRunLogResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r ReadRunLogResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetOverviewResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *OverviewSnapshot
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Forbidden
+	// JSON503 the response for an HTTP 503 `application/json` response
+	JSON503 *Error
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetOverviewResponse) GetJSON200() *OverviewSnapshot {
+	return r.JSON200
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetOverviewResponse) GetJSON403() *Forbidden {
+	return r.JSON403
+}
+
+// GetJSON503 returns the response for an HTTP 503 `application/json` response
+func (r GetOverviewResponse) GetJSON503() *Error {
+	return r.JSON503
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r GetOverviewResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetOverviewResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetOverviewResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetOverviewResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetOverviewResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -11125,6 +11675,32 @@ func (c *ClientWithResponses) ReadRunLogWithResponse(ctx context.Context, params
 	return ParseReadRunLogResponse(rsp)
 }
 
+// GetOverviewWithResponse Estate-wide overview snapshot
+//
+// One estate-wide aggregate over every served project in registry serving order: each
+// board with its declared column order and occupancy, `frozen`, `empty`, the server's
+// single `activity` classification, in-flow cards with exactly one server-derived `verb`,
+// cross-board seams, the oldest in-flow card, the attention rail across projects, seat
+// capacity, the health strip and each project's throughput headline and seven-day UTC
+// series. `seq` is the store seq read before the snapshot, so a client can subscribe to
+// `/ws/overview?since=<seq>` without missing a change. `thresholds` is the server's one
+// classification table in seconds (`moved_seconds`, `stalled_seconds`, `silent_seconds`).
+// Card bodies, run summaries and log paths never appear; a card's `last_run` is only the
+// compact hover-peek summary with at most one clipped log tail line. Invalid boards are
+// omitted from `boards` and reported as `invalid_config` health items. Errors use the
+// standard envelope; there is no project/board filter on this estate-wide resource.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /overview (the `GetOverview` operationId).
+func (c *ClientWithResponses) GetOverviewWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetOverviewResponse, error) {
+	rsp, err := c.GetOverview(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetOverviewResponse(rsp)
+}
+
 // AddProjectWithBodyWithResponse Register a project from its GitHub URL
 //
 // Clones (or pulls) the repository's `main` into `repos/<owner>/<repo>/`, checks it
@@ -12796,6 +13372,53 @@ func ParseReadRunLogResponse(rsp *http.Response) (*ReadRunLogResponse, error) {
 			return nil, err
 		}
 		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON503 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetOverviewResponse parses an HTTP response from a GetOverviewWithResponse call
+func ParseGetOverviewResponse(rsp *http.Response) (*GetOverviewResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetOverviewResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest OverviewSnapshot
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Forbidden
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
 		var dest Error
