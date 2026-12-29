@@ -126,6 +126,7 @@ describe("overview snapshot normalization", () => {
                   attempts: 2,
                   failed: true,
                   waiting_on: [{ project: "acme/tools", board: "build", id: "d1", title: "Dep" }],
+                  waiting_reason: "dependency cycle: c1 → d1 → c1; waiting on d1",
                   children_open: 1,
                   since: "2026-01-01T00:00:00Z",
                   age_seconds: 90,
@@ -151,6 +152,7 @@ describe("overview snapshot normalization", () => {
     expect(board.columns[0].wip).toBe(2);
     expect(board.cards[0].verb).toBe("awaiting_human");
     expect(board.cards[0].waiting_on[0].id).toBe("d1");
+    expect(board.cards[0].waiting_reason).toBe("dependency cycle: c1 → d1 → c1; waiting on d1");
     expect(board.cards[0].last_run?.log_tail).toBe("hello");
     expect(board.seams[0].label).toBe("waiting on build #d1");
   });
@@ -174,6 +176,7 @@ describe("overview snapshot normalization", () => {
     expect(weird.projects[0].boards).toEqual([]);
     expect(weird.projects[1].boards[1].columns[1].wip).toBeNull();
     expect(weird.projects[1].boards[1].cards[0].last_run).toBeNull();
+    expect(weird.projects[1].boards[1].cards[0].waiting_reason).toBe("");
     expect(normalizeOverview({ seq: 7 }).seq).toBe(7);
   });
 });
@@ -361,6 +364,22 @@ describe("overview pipeline rows and summary", () => {
     const fallback = snapshotWith();
     fallback.projects[0].boards[0].seams = [];
     expect(pipelineGroupHTML(pipelineGroups(fallback)[0])).toContain('class="ov-wait">Dep</span>');
+  });
+
+  test("pipeline rows prefer a card waiting_reason over seam labels", () => {
+    const snap = snapshotWith();
+    const dep = snap.projects[0].boards[0].cards.find((c: any) => c.id === "dep");
+    dep.waiting_reason = "failed dependency d1";
+    const html = pipelineGroupHTML(pipelineGroups(snap)[0]);
+    const cardHTML = html.slice(html.indexOf('data-id="dep"'), html.indexOf('data-id="seat"'));
+    expect(cardHTML).toContain('<span class="ov-wait">failed dependency d1</span>');
+    expect(cardHTML).not.toContain("waiting on build #d1");
+    expect(html).toContain("waiting on build #d1");
+    const fallback = snapshotWith();
+    fallback.projects[0].boards[0].cards = fallback.projects[0].boards[0].cards.map((c: any) =>
+      c.id === "dep" ? { ...c, waiting_reason: "" } : c,
+    );
+    expect(pipelineGroupHTML(pipelineGroups(fallback)[0])).toContain('<span class="ov-wait">waiting on build #d1</span>');
   });
 
   test("running verbs show live elapsed, model and one log tail line", () => {

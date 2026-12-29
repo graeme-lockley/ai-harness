@@ -104,12 +104,15 @@ export function waitingReasons(card, index) {
 
 export function waitingHTML(card, index) {
   const reasons = waitingReasons(card, index);
-  if (!reasons.length) return "";
+  const reason = card?.waiting_reason || "";
+  if (!reasons.length && !reason) return "";
   const items = reasons.map((r) => {
     if (!r.known) return `<li class="dep wait" data-id="${esc(r.ref)}"><span class="unresolved">${esc(r.label)}</span></li>`;
     return `<li class="dep wait" data-id="${esc(r.id)}" title="${esc(r.label)} · ${esc(r.position)}">${esc(short(r.ref))} ${esc(r.label)} <small>${esc(r.position)}</small></li>`;
   }).join("");
-  return `<div class="deps"><strong>Waiting on</strong><ul>${items}</ul></div>`;
+  const reasonHTML = reason ? `<p class="dep-reason">${esc(reason)}</p>` : "";
+  const listHTML = reasons.length ? `<strong>Waiting on</strong><ul>${items}</ul>` : "";
+  return `<div class="deps">${reasonHTML}${listHTML}</div>`;
 }
 
 export function dependsHTML(card, index) {

@@ -786,6 +786,20 @@ describe("dependency chips, index and drawer lists", () => {
     expect(waitingReasons(card({ waiting_on: [] }), index)).toEqual([]);
   });
 
+  test("waitingHTML shows and escapes the resolver waiting_reason", () => {
+    const board = depBoard();
+    const index = depIndex(board);
+    const waiting = card({ waiting_on: [B], waiting_reason: "dependency cycle: a → <b> → a; waiting on b" });
+    const html = waitingHTML(waiting, index);
+    expect(html).toContain(`<p class="dep-reason">dependency cycle: a → &lt;b&gt; → a; waiting on b</p>`);
+    expect(html).not.toContain("<b>");
+    expect(html.indexOf('<p class="dep-reason">')).toBeLessThan(html.indexOf("<ul>"));
+    expect(html).toContain("<strong>Waiting on</strong>");
+    const reasonOnly = waitingHTML(card({ waiting_reason: "failed dependency d1" }), index);
+    expect(reasonOnly).toBe('<div class="deps"><p class="dep-reason">failed dependency d1</p></div>');
+    expect(waitingHTML(card({ waiting_reason: "" }), index)).toBe("");
+  });
+
   test("waitingHTML lists every waiting entry with its position, and is empty when none", () => {
     const board = depBoard();
     const index = depIndex(board);

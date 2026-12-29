@@ -95,6 +95,7 @@ function normalizeCard(v) {
     attempts: num(o.attempts),
     failed: bool(o.failed),
     waiting_on: listOf(o.waiting_on).map(normalizeCardRef),
+    waiting_reason: str(o.waiting_reason),
     children_open: num(o.children_open),
     since: str(o.since),
     age_seconds: num(o.age_seconds),
@@ -351,9 +352,11 @@ function cardVerbHTML(card, board) {
     meta = `<span class="ov-step">${esc(card.step)}</span><span class="elapsed" data-started-at="${esc(card.since)}">${esc(elapsed)}</span>${model}${tail}`;
   } else if (verb === "waiting_on_dependency") {
     const labels = seamLabels(board, card.id, "waiting_on_dependency");
-    const wait = labels.length
-      ? labels.join(", ")
-      : card.waiting_on.map((r) => r.title || r.id).filter(Boolean).join(", ");
+    const wait = card.waiting_reason
+      ? card.waiting_reason
+      : labels.length
+        ? labels.join(", ")
+        : card.waiting_on.map((r) => r.title || r.id).filter(Boolean).join(", ");
     meta = wait ? `<span class="ov-wait">${esc(wait)}</span>` : "";
   } else if (verb === "waiting_for_seat") {
     meta = card.step ? `<span class="ov-step">${esc(card.step)}</span>` : "";
