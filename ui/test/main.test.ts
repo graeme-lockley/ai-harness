@@ -7612,6 +7612,320 @@ describe("agent seat hover detail wiring", () => {
   });
 });
 
+describe("agent seat duration wiring", () => {
+  const boardWS = () => live.filter((s) => s.path === "/ws/board" && !s.closed).at(-1)!;
+  const agentsWS = () => live.find((s) => s.path === "/ws/agents")!;
+  const seatFor = (id: string) => document.querySelector(`.seat.held[data-id="${id}"]`) as HTMLElement | null;
+  const cardCalls = (id: string) => requests.filter((r) => r === `/api/cards/${id}`).length;
+  const openRun = { started_at: "2026-12-21T19:47:46Z", ended_at: "" };
+  const endedRun = { started_at: "2026-12-21T19:47:46Z", ended_at: "2026-12-21T19:49:00Z" };
+  const BOARD_WITH_RUN = {
+    ...BOARD,
+    columns: [
+      {
+        ...BOARD.columns[0],
+        ready: [{ ...ACTIVE_REF, title: ACTIVE_CARD.title, last_run: openRun }],
+      },
+      BOARD.columns[1],
+    ],
+  };
+  const EMPTY_BOARD = {
+    ...BOARD,
+    columns: BOARD.columns.map((c) => ({ ...c, ready: [], doing: [], done: [], published: [] })),
+    closed: [],
+  };
+  const activeWithRun = () => ({
+    ...ACTIVE_CARD,
+    created_at: "2026-12-21T19:47:00Z",
+    project: { name: PROJECT },
+    last_run: openRun,
+  });
+  const offCard = (over: Record<string, unknown> = {}) => ({
+    ...baseCrossCard(),
+    title: "Off-board seat card",
+    position: { column: "review", sub_column: "working" },
+    project: { name: PROJECT },
+    board: "review",
+    created_at: "2026-12-21T19:47:00Z",
+    last_run: openRun,
+    ...over,
+  });
+  const runningCross = (over: Record<string, unknown> = {}) => ({ slot: 0, cardId: CROSS, piStatus: "running", ...over });
+  const runningActive = [{ slot: 0, cardId: ACTIVE, piStatus: "running" }];
+  let seq = 10400;
+  const pushBoard = async (board: unknown) => {
+    boardWS().push({ type: "board", seq: seq++, data: { board } });
+    await settle();
+  };
+  const pushAgents = async (running: unknown[], slots = running.length) => {
+    agentsWS().push({ type: "agents", data: { slots, held: running.length, running } });
+    await settle();
+  };
+  const setup = async () => {
+    crossCardFailure = null;
+    crossCardGate = null;
+    crossCard = offCard();
+    activeCard = activeWithRun();
+    reportFailure = null;
+    reportPayload = null;
+    await pushBoard(EMPTY_BOARD);
+    await pushAgents([]);
+    requests.length = 0;
+    reportRequests.length = 0;
+  };
+  const cleanup = async () => {
+    crossCardFailure = null;
+    crossCardGate = null;
+    crossCard = baseCrossCard();
+    activeCard = ACTIVE_CARD;
+    reportFailure = null;
+    reportPayload = null;
+    const active = document.activeElement as HTMLElement | null;
+    if (active && typeof active.blur === "function") active.blur();
+    await pushAgents([]);
+    await pushBoard(BOARD);
+    if (boardLabel() !== `${PROJECT} · build`) await chooseBoard(PROJECT, "build");
+    for (const id of [...document.querySelectorAll("#tabstrip .tab-item")].map((t) => (t as HTMLElement).dataset.id || "")) {
+      if (["chat", "closed", "files"].includes(id)) continue;
+      await closeTabById(id);
+    }
+    requests.length = 0;
+    reportRequests.length = 0;
+  };
+
+  test("an on-board held seat uses the snapshot without a card fetch", async () => {
+    await setup();
+    try {
+      await pushBoard(BOARD_WITH_RUN);
+      requests.length = 0;
+      await pushAgents(runningActive);
+      expect(cardCalls(ACTIVE)).toBe(0);
+      const el = seatFor(ACTIVE)!;
+      expect(el).not.toBeNull();
+      const elapsed = el.querySelector(".elapsed")!;
+      expect(elapsed.getAttribute("data-started-at")).toBe(openRun.started_at);
+      expect(elapsed.textContent).toMatch(/^\d+[smh]|^\d+m /);
+      expect(el.getAttribute("aria-label")).toContain(elapsed.textContent);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("an off-board held seat fetches its card once and paints the live duration with data-started-at", async () => {
+    await setup();
+    try {
+      await pushBoard(EMPTY_BOARD);
+      requests.length = 0;
+      await pushAgents([runningCross({ logUrl: "log-a" })]);
+      expect(cardCalls(CROSS)).toBe(1);
+      expect(reportRequests).toHaveLength(0);
+      const el = seatFor(CROSS)!;
+      expect(el).not.toBeNull();
+      expect(el.querySelector(".seat-title")?.textContent).toBe("Off-board seat card");
+      expect(el.querySelector(".seat-where")?.textContent).toBe("review / working");
+      const elapsed = el.querySelector(".elapsed")!;
+      expect(elapsed.getAttribute("data-started-at")).toBe(openRun.started_at);
+      expect(elapsed.textContent).toMatch(/^\d+[smh]|^\d+m /);
+      expect(el.getAttribute("aria-label")).toContain("Off-board seat card");
+      expect(el.getAttribute("aria-label")).toContain(elapsed.textContent);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("an off-board held seat with an ended last run paints a static duration without a live stamp", async () => {
+    await setup();
+    try {
+      crossCard = offCard({ last_run: endedRun });
+      await pushBoard(EMPTY_BOARD);
+      requests.length = 0;
+      await pushAgents([runningCross({ piStatus: "idle" })]);
+      expect(cardCalls(CROSS)).toBe(1);
+      const el = seatFor(CROSS)!;
+      const elapsed = el.querySelector(".elapsed")!;
+      expect(elapsed.textContent).toBe("1m 14s");
+      expect(elapsed.hasAttribute("data-started-at")).toBe(false);
+      expect(el.getAttribute("aria-label")).toContain("1m 14s");
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("an unchanged agents snapshot and board repaint reuse the ready off-board summary", async () => {
+    await setup();
+    try {
+      await pushBoard(EMPTY_BOARD);
+      await pushAgents([runningCross({ logUrl: "log-a" })]);
+      expect(cardCalls(CROSS)).toBe(1);
+      requests.length = 0;
+      await pushAgents([runningCross({ logUrl: "log-a" })]);
+      await pushBoard(EMPTY_BOARD);
+      expect(cardCalls(CROSS)).toBe(0);
+      const el = seatFor(CROSS)!;
+      expect(el.querySelector(".seat-title")?.textContent).toBe("Off-board seat card");
+      expect(el.querySelector(".elapsed")).not.toBeNull();
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("a changed pi status or run log refreshes the off-board summary and a released slot is pruned", async () => {
+    await setup();
+    try {
+      await pushBoard(EMPTY_BOARD);
+      await pushAgents([runningCross({ piStatus: "running", logUrl: "log-a" })]);
+      expect(cardCalls(CROSS)).toBe(1);
+      requests.length = 0;
+      crossCard = offCard({ title: "Refreshed card", last_run: endedRun });
+      await pushAgents([runningCross({ piStatus: "idle", logUrl: "log-a" })]);
+      expect(cardCalls(CROSS)).toBe(1);
+      expect(seatFor(CROSS)!.querySelector(".seat-title")?.textContent).toBe("Refreshed card");
+      requests.length = 0;
+      crossCard = offCard({ title: "Log refreshed card", last_run: endedRun });
+      await pushAgents([runningCross({ piStatus: "idle", logUrl: "log-b" })]);
+      expect(cardCalls(CROSS)).toBe(1);
+      expect(seatFor(CROSS)!.querySelector(".seat-title")?.textContent).toBe("Log refreshed card");
+      requests.length = 0;
+      await pushAgents([]);
+      expect(seatFor(CROSS)).toBeNull();
+      await pushAgents([runningCross({ piStatus: "idle", logUrl: "log-b" })]);
+      expect(cardCalls(CROSS)).toBe(1);
+      expect(seatFor(CROSS)!.querySelector(".seat-title")?.textContent).toBe("Log refreshed card");
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("a stale off-board response is ignored after the card leaves the slot", async () => {
+    await setup();
+    try {
+      await pushBoard(EMPTY_BOARD);
+      requests.length = 0;
+      let resolveGate = () => {};
+      crossCardGate = new Promise<void>((resolve) => { resolveGate = resolve; });
+      await pushAgents([runningCross({ logUrl: "log-a" })]);
+      expect(cardCalls(CROSS)).toBe(1);
+      await pushAgents([]);
+      crossCardGate = null;
+      requests.length = 0;
+      resolveGate();
+      await settle();
+      await pushAgents([runningCross({ logUrl: "log-a" })]);
+      expect(cardCalls(CROSS)).toBe(1);
+      expect(seatFor(CROSS)!.querySelector(".seat-title")?.textContent).toBe("Off-board seat card");
+    } finally {
+      crossCardGate = null;
+      await cleanup();
+    }
+  });
+
+  test("a failed off-board fetch keeps the short-id fallback without a pool notice and retries on the next agents snapshot", async () => {
+    await setup();
+    try {
+      crossCardFailure = "offline";
+      await pushBoard(EMPTY_BOARD);
+      requests.length = 0;
+      await pushAgents([runningCross({ logUrl: "log-a" })]);
+      expect(cardCalls(CROSS)).toBe(1);
+      expect($("pool-notice").hidden).toBe(true);
+      const fallback = seatFor(CROSS)!;
+      expect(fallback.querySelector(".seat-title")?.textContent).toBe(CROSS.slice(0, 8));
+      expect(fallback.querySelector(".elapsed")).toBeNull();
+
+      await pushBoard(EMPTY_BOARD);
+      expect(cardCalls(CROSS)).toBe(1);
+
+      crossCardFailure = null;
+      requests.length = 0;
+      await pushAgents([runningCross({ logUrl: "log-a" })]);
+      expect(cardCalls(CROSS)).toBe(1);
+      expect(seatFor(CROSS)!.querySelector(".seat-title")?.textContent).toBe("Off-board seat card");
+      expect(seatFor(CROSS)!.querySelector(".elapsed")).not.toBeNull();
+
+      crossCardFailure = "still offline";
+      crossCard = offCard({ title: "Never shown", last_run: endedRun });
+      requests.length = 0;
+      await pushAgents([runningCross({ piStatus: "idle", logUrl: "log-a" })]);
+      expect(cardCalls(CROSS)).toBe(1);
+      expect(seatFor(CROSS)!.querySelector(".seat-title")?.textContent).toBe("Off-board seat card");
+      expect($("pool-notice").hidden).toBe(true);
+    } finally {
+      crossCardFailure = null;
+      await cleanup();
+    }
+  });
+
+  test("a held card on the selected board uses the snapshot and fetches once after a board switch makes it off-board", async () => {
+    await setup();
+    try {
+      await pushBoard(BOARD_WITH_RUN);
+      await pushAgents(runningActive);
+      expect(cardCalls(ACTIVE)).toBe(0);
+      expect(seatFor(ACTIVE)!.querySelector(".elapsed")).not.toBeNull();
+
+      requests.length = 0;
+      await pushBoard(EMPTY_BOARD);
+      expect(cardCalls(ACTIVE)).toBe(1);
+      expect(seatFor(ACTIVE)!.querySelector(".seat-title")?.textContent).toBe(ACTIVE_CARD.title);
+      expect(seatFor(ACTIVE)!.querySelector(".elapsed")).not.toBeNull();
+
+      requests.length = 0;
+      await pushBoard(BOARD_WITH_RUN);
+      expect(cardCalls(ACTIVE)).toBe(0);
+      requests.length = 0;
+      await pushBoard(EMPTY_BOARD);
+      expect(cardCalls(ACTIVE)).toBe(1);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("off-board seat hover keeps the fetched title and elapsed in loading and error detail", async () => {
+    await setup();
+    const detail = () => $("seat-detail");
+    const hover = (el: HTMLElement) => el.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    const leave = (el: HTMLElement) => el.dispatchEvent(new MouseEvent("mouseout", { bubbles: true, relatedTarget: document.body }));
+    try {
+      await pushBoard(EMPTY_BOARD);
+      await pushAgents([runningCross({ logUrl: "log-a" })]);
+      expect(cardCalls(CROSS)).toBe(1);
+      requests.length = 0;
+      reportRequests.length = 0;
+      crossCardFailure = "card offline";
+      const el = seatFor(CROSS)!;
+      hover(el);
+      expect(detail().hidden).toBe(false);
+      expect(detail().innerHTML).toContain("Loading card details");
+      expect(detail().innerHTML).toContain("Off-board seat card");
+      await settle();
+      expect(detail().innerHTML).toContain("Off-board seat card");
+      expect(detail().innerHTML).toContain("Details unavailable");
+      expect(detail().innerHTML).toContain(seatFor(CROSS)!.querySelector(".elapsed")!.textContent!);
+      expect(cardCalls(CROSS)).toBe(1);
+      expect(reportRequests).toHaveLength(0);
+      leave(el);
+      await settle();
+
+      crossCardFailure = null;
+      requests.length = 0;
+      reportRequests.length = 0;
+      await pushAgents([runningCross({ logUrl: "log-a" })]);
+      requests.length = 0;
+      reportRequests.length = 0;
+      hover(seatFor(CROSS)!);
+      await settle();
+      expect(cardCalls(CROSS)).toBe(1);
+      expect(reportRequests).toHaveLength(1);
+      expect(detail().innerHTML).toContain("Off-board seat card");
+      expect(detail().innerHTML).toContain("seat-detail-stages");
+      leave(seatFor(CROSS)!);
+      await settle();
+    } finally {
+      await cleanup();
+    }
+  });
+});
+
 describe("card tab progress detail wiring", () => {
   const boardWS = () => live.filter((s) => s.path === "/ws/board").at(-1)!;
   const agentsWS = () => live.find((s) => s.path === "/ws/agents")!;

@@ -13,7 +13,7 @@ import { appendTail, lastLogLine, taskGraph, taskProgress } from "./covers";
 import { cardTab, cardTabsHTML, cardViewsHTML, drawerMeta, drawerTitle, evidenceHTML, familyBlockHTML, nowStrip, tailLines } from "./drawer";
 import { overlayRect, threadEdges, threadsSVG } from "./threads";
 import { defaultTemplate } from "./card";
-import { cardIndex, poolStep, seatModel, seatTarget } from "./seats";
+import { cardIndex, mergeSeatIndex, poolStep, seatCardSummary, seatModel, seatTarget } from "./seats";
 import { elapsedText, timedRun } from "./elapsed";
 import { cardProgressHTML, hoverRange, seatDetailHTML } from "./seathover";
 import { addProject, api, applySetup, cancelSetup, finishSetup, freezeBoards, health, inspectProject, isStale, overview as overviewApi, reloadProject, report as reportApi, restartSystem, resumeBoards, saveCard, sessionAbort, sessionCompact, sessionModel, sessionNew, sessionReset, sessionSend, sessionStatus, setupSession, startSetup, wsURL } from "./api";
@@ -123,6 +123,7 @@ const state = {
   openInfo: null, // { column: "<col id>" } | null
   seatHover: null, // { kind, slot, cardId, anchor, hover, focus, status, card, report, knownCard } | null
   seatHoverCache: new Map(), // cardId -> { at, card, report, promise }
+  seatCards: new Map(), // cardId -> { status, summary, sig, promise } for off-board seats
   seatNav: 0, // held-seat activation and explicit board changes win over stale seat lookups
   cardProgress: null, // { cardId, card, anchor, status, report, reportFailed } | null
   boardEpoch: 0, // bumped by selectBoard so a stale seat lookup drops its planned switch
@@ -535,6 +536,7 @@ function applyBoard(board) {
   state.data = board;
   state.index = cardIndex(board);
   state.seatHoverCache.clear();
+  ensureSeatCards(false);
   const currentIds = new Set(state.index.keys());
   state.lastKnownCardIds = currentIds;
 
@@ -1065,7 +1067,7 @@ function paintAgents() {
     }
     restoringAgentsFocus = true;
     try {
-      agents.innerHTML = seatsHTML(state.agents, { index: state.index, now: Date.now() });
+      agents.innerHTML = seatsHTML(state.agents, { index: seatIndex(), now: Date.now() });
       const next =
         (focusSelector ? agents.querySelector(focusSelector) : null) ||
         (focusIndex >= 0 ? Array.from(agents.querySelectorAll("button"))[focusIndex] : null);
@@ -1087,15 +1089,56 @@ function seatEl(slot, cardId) {
   return null;
 }
 
+function seatIndex() {
+  const summaries = new Map();
+  for (const [id, entry] of state.seatCards) if (entry.summary) summaries.set(id, entry.summary);
+  return mergeSeatIndex(state.index, summaries);
+}
+
+function ensureSeatCards(retryErrors) {
+  const running = new Map((state.agents?.running || []).map((r) => [r.cardId, r]));
+  for (const id of [...state.seatCards.keys()]) {
+    if (!running.has(id) || state.index.has(id)) state.seatCards.delete(id);
+  }
+  for (const [cardId, slot] of running) {
+    if (!cardId || state.index.has(cardId)) continue;
+    const previous = state.seatCards.get(cardId);
+    if (previous?.status === "loading" || previous?.promise) continue;
+    const sig = `${slot.piStatus ?? ""}\u0000${slot.logUrl || ""}`;
+    if (previous?.status === "ready" && previous.sig === sig) continue;
+    if (previous?.status === "error" && !retryErrors) continue;
+    const entry = { status: "loading", summary: previous?.summary ?? null, sig, promise: null };
+    state.seatCards.set(cardId, entry);
+    entry.promise = api("GET", `/cards/${encodeURIComponent(cardId)}`).then(
+      (card) => {
+        if (state.seatCards.get(cardId) !== entry) return;
+        if (!(state.agents?.running || []).some((r) => r.cardId === cardId)) return;
+        entry.summary = seatCardSummary(card);
+        entry.status = "ready";
+        entry.promise = null;
+        paintAgents();
+        const hover = state.seatHover;
+        if (hover && hover.cardId === cardId && hover.status !== "ready") paintSeatDetail();
+      },
+      () => {
+        if (state.seatCards.get(cardId) !== entry) return;
+        entry.status = "error";
+        entry.promise = null;
+      },
+    );
+  }
+}
+
 function seatDetailSeat(slot, cardId) {
-  const model = seatModel(state.agents, { index: state.index, now: Date.now() });
+  const index = seatIndex();
+  const model = seatModel(state.agents, { index, now: Date.now() });
   const found = model.seats.find((s) => s.i === slot && s.cardId === cardId);
   if (found) return found;
   return {
     i: slot,
     cardId,
     piStatus: "",
-    title: state.index.get(cardId)?.title || short(cardId),
+    title: index.get(cardId)?.title || short(cardId),
     column: "",
     elapsed: null,
     held: true,
@@ -1543,6 +1586,7 @@ function paintLogTail() {
 function renderAgents(a) {
   state.agents = a;
   state.seatHoverCache.clear();
+  ensureSeatCards(true);
   paintAgents();
   refreshSeatHover();
   refreshCardProgress();
