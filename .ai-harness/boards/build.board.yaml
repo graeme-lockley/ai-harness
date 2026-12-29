@@ -9,6 +9,8 @@ columns:
   - id: plan
     description: "Plan the card to Cursor-plan quality."
     wip: unlimited
+    wait:
+      published: [depends_on]
     action:
       type: agent
       description: "The planning agent fills the card; attempts climb the escalation ladder."

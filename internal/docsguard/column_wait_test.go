@@ -1,8 +1,11 @@
 package docsguard
 
 import (
+	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/graeme-lockley/ai-harness/internal/board"
 )
 
 func flatDoc(t *testing.T, rel string) string {
@@ -108,5 +111,34 @@ func TestColumnWaitDocumented(t *testing.T) {
 	assertContains(t, "docs/api/openapi.yaml",
 		"ColumnDefinitionWait:",
 		"waiting_to_start:",
+	)
+}
+
+func TestBuildBoardPlanWaitsForDependencyPlans(t *testing.T) {
+	b := boardDef(t)
+	var plan board.Column
+	found := false
+	for _, c := range b.Columns {
+		if c.ID == "plan" {
+			plan = c
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("build plan column missing")
+	}
+	if want := []string{"depends_on"}; !reflect.DeepEqual(plan.Wait, want) {
+		t.Errorf("plan wait = %v, want %v", plan.Wait, want)
+	}
+	if !plan.WaitsOnPublished("depends_on") || plan.WaitsOnPublished("parent") {
+		t.Errorf("plan WaitsOnPublished must match only depends_on: %v", plan.Wait)
+	}
+	if plan.Action == nil || plan.Action.Type != board.Agent || plan.Action.Prompt != ".ai-harness/prompts/plan.md" {
+		t.Errorf("plan action = %+v, want agent with plan prompt", plan.Action)
+	}
+	assertContains(t, ".ai-harness/README.md",
+		"A card in `plan` waits in `ready` until every card named in its `depends_on`",
+		"Wait in `ready` until dependency plans are published",
 	)
 }
