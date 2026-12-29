@@ -415,17 +415,30 @@ describe("overview pipeline rows and summary", () => {
     expect(thinNoneSection).toContain('<span class="ov-col-tokens"></span>');
   });
 
-  test("summary strip surfaces health, seat capacity, throughput, oldest age and WIP limits without thresholds", () => {
+  test("summary renders one status line with health, seats and closed today", () => {
     const html = overviewSummaryHTML(snapshotWith(), 0, { streamDisconnected: true });
+    expect(html.match(/<section class="ov-summary"/g)).toHaveLength(1);
     expect(html).toContain("Gateway backoff");
     expect(html).toContain("Pull failed");
     expect(html).toContain("Invalid board config");
     expect(html).toContain("Stream disconnected");
+    expect(html).toContain('data-seats="2/4" data-projects="3"');
     expect(html).toContain("2 / 4 × 3 projects");
-    expect(html).toContain("acme/tools: 5 closed today");
-    expect(html.match(/class="ov-spark-bar"/g)).toHaveLength(7);
-    expect(html).toContain("oldest in flow 2m 05s");
-    expect(html).toContain("acme/tools/build build 2/2 full");
+    expect(html).toContain('<span class="ov-throughput-project" data-project="p1"><span class="ov-throughput-headline">acme/tools: 5 closed today</span></span>');
+    const zero = overviewSummaryHTML(normalizeOverview({
+      seats: { used: 0, agents: 2, projects: 1 },
+      health: [{ kind: "stream_disconnected", message: "offline" }],
+      projects: [{ id: "zero", name: "zero", throughput: { closed_today: 0, days: [] } }],
+    }), 0, { streamDisconnected: true });
+    expect(zero.match(/ov-health-stream_disconnected/g)).toHaveLength(1);
+    expect(zero).toContain('<span class="ov-throughput-project" data-project="zero"><span class="ov-throughput-headline">zero: 0 closed today</span></span>');
+    expect(zero).not.toContain("ov-spark");
+    expect(html).not.toContain("ov-spark");
+    expect(html).not.toContain("ov-oldest");
+    expect(html).not.toContain("ov-wip");
+    expect(html).not.toContain("oldest in flow");
+    expect(html).not.toContain("No WIP limits");
+    expect(html).not.toContain("2/2 full");
     expect(html).not.toContain("moved_seconds");
     expect(html).not.toContain("stalled_seconds");
     expect(html).not.toContain("silent_seconds");
@@ -434,9 +447,11 @@ describe("overview pipeline rows and summary", () => {
     expect(html).not.toContain(">3600<");
     const empty = overviewSummaryHTML(normalizeOverview({}), 0);
     expect(empty).toContain("All healthy");
+    expect(empty).toContain("0 / 0 × 0 projects");
     expect(empty).toContain("No served projects");
-    expect(empty).toContain("oldest in flow —");
-    expect(empty).toContain("No WIP limits");
+    expect(empty).not.toContain("oldest in flow");
+    expect(empty).not.toContain("ov-spark");
+    expect(empty).not.toContain("ov-wip");
   });
 
   test("overview markup escapes board, column, activity and health text", () => {
@@ -582,7 +597,7 @@ describe("overview attention rail", () => {
     { project: "acme/tools", board: "review", card: "tie2", title: "Tie two", verb: "awaiting_human", step: "review", attempts: 2, since: "2026-01-01T00:00:00Z", age_seconds: 30 },
   ];
 
-  test("attention rail orders awaiting-human and unrouted failure links oldest first", () => {
+  test("attention rail renders one compact link line per item", () => {
     const kept = attentionItems(items);
     expect(kept.map((a: any) => a.id)).toEqual(["fail", "human", "tie1", "tie2"]);
     expect(kept[0]).toEqual({
@@ -599,10 +614,19 @@ describe("overview attention rail", () => {
     expect(kept.every((a: any) => !("actions" in a) && !("button" in a))).toBe(true);
     expect(attentionItems(null)).toEqual([]);
     expect(attentionHTML([])).toBe("");
-    expect(attentionHTML(items)).toContain('href="#card/fail"');
+    const html = attentionHTML(items);
+    expect(html.match(/<li class="ov-attention-item"><a class="ov-attention-link"/g)).toHaveLength(4);
+    expect(html).toContain('<a class="ov-attention-link" href="#card/fail" data-project="acme/tools" data-board="review" data-id="fail"><span class="ov-attention-verb">failed ×3</span> <span class="ov-attention-title">Failed card</span> <span class="ov-attention-where">acme/tools/review</span> <span class="ov-attention-age">2m 05s</span></a>');
+    const human = html.slice(html.indexOf('data-id="human"'));
+    expect(human.slice(0, human.indexOf("</a>"))).toContain('<span class="ov-attention-step">review</span>');
+    const fail = html.slice(html.indexOf('data-id="fail"'), html.indexOf('data-id="human"'));
+    expect(fail).not.toContain("ov-attention-step");
+    expect(fail).not.toContain(">2</span>");
+    expect(html).not.toContain("ov-attention-attempts");
+    expect(html).not.toContain("attempt");
   });
 
-  test("attention rail renders links only without action buttons", () => {
+  test("attention rail escapes compact link fields and renders links only without action buttons", () => {
     const html = attentionHTML([
       { project: "acme/<tools>", board: "<build>", card: "<card>", title: "<title>", verb: "awaiting_human", step: "<step>", attempts: 1, since: "", age_seconds: 1 },
       { project: "acme/<tools>", board: "<build>", card: "f1", title: "Fail", verb: "failed", step: "2", attempts: 2, since: "", age_seconds: 125 },
@@ -612,15 +636,20 @@ describe("overview attention rail", () => {
     expect(html).toContain('data-board="&lt;build&gt;"');
     expect(html).toContain('data-id="&lt;card&gt;"');
     expect(html).toContain("&lt;title&gt;");
+    expect(html).toContain('<span class="ov-attention-where">acme/&lt;tools&gt;/&lt;build&gt;</span>');
     expect(html).toContain("&lt;step&gt;");
-    expect(html).toContain("1 attempt</span>");
-    expect(html).toContain("2 attempts</span>");
     expect(html).toContain("2m 05s");
+    expect(html).toContain('<span class="ov-attention-verb">failed ×2</span>');
+    expect(html).not.toContain("1 attempt");
+    expect(html).not.toContain("2 attempts");
+    expect(html).not.toContain("ov-attention-attempts");
     expect(html).not.toContain("<button");
     expect(html).not.toContain("<input");
     expect(html).not.toContain("onclick");
     expect(html).not.toContain("<title>");
     expect(html).toContain('href="#card/f1"');
+    const fail = html.slice(html.indexOf('data-id="f1"'));
+    expect(fail.slice(0, fail.indexOf("</a>"))).not.toContain("ov-attention-step");
   });
 });
 

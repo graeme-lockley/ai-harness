@@ -232,14 +232,6 @@ const HEALTH_LABELS = {
   stream_disconnected: "Stream disconnected",
 };
 
-function sparklineHTML(throughput) {
-  const days = listOf(objectOf(throughput).days).slice(-7).map((d) => num(objectOf(d).closed));
-  while (days.length < 7) days.unshift(0);
-  const max = Math.max(1, ...days);
-  const bars = days.map((n) => `<span class="ov-spark-bar" style="height:${Math.round((n / max) * 100)}%"></span>`).join("");
-  return `<span class="ov-spark" role="img" aria-label="7-day throughput">${bars}</span>`;
-}
-
 function healthItemHTML(item) {
   const h = objectOf(item);
   const kind = str(h.kind);
@@ -249,9 +241,10 @@ function healthItemHTML(item) {
   return `<span class="ov-health-item ov-health-${esc(kind.replace(/[^a-z0-9_-]/gi, ""))}" data-kind="${esc(kind)}"><strong>${esc(label)}</strong>${detail ? ` <span class="ov-health-detail">${esc(detail)}</span>` : ""}</span>`;
 }
 
-// overviewSummaryHTML renders the estate health strip, seat capacity, per-project
-// throughput with sparkline, oldest in-flow age and server WIP limits. It never
-// renders or computes classification thresholds.
+// overviewSummaryHTML renders one status line: the estate health strip or a
+// quiet All healthy item, seat capacity, and inline per-project throughput. It
+// never renders a sparkline, global oldest age, WIP limits or classification
+// thresholds.
 export function overviewSummaryHTML(snapshot, now, opts = {}) {
   const snap = normalizeOverview(snapshot);
   const o = objectOf(opts);
@@ -262,41 +255,14 @@ export function overviewSummaryHTML(snapshot, now, opts = {}) {
   const throughput = snap.projects.map((p) => {
     const closed = num(p.throughput?.closed_today);
     const name = str(p.name || p.id);
-    return `<span class="ov-throughput-project" data-project="${esc(p.id || name)}"><span class="ov-throughput-headline">${esc(name)}: ${esc(closed)} closed today</span>${sparklineHTML(p.throughput)}</span>`;
+    return `<span class="ov-throughput-project" data-project="${esc(p.id || name)}"><span class="ov-throughput-headline">${esc(name)}: ${esc(closed)} closed today</span></span>`;
   });
-  let oldestAge = 0;
-  let hasOldest = false;
-  const wip = [];
-  const atLimit = [];
-  for (const p of snap.projects) {
-    for (const b of p.boards) {
-      if (b.oldest_in_flow) {
-        hasOldest = true;
-        oldestAge = Math.max(oldestAge, num(b.oldest_in_flow.age_seconds));
-      }
-      for (const c of b.columns) {
-        if (c.wip == null) continue;
-        const occupancy = c.ready + c.doing + c.done + c.published;
-        const label = `${p.name || p.id}/${b.name || b.id} ${c.name || c.id} ${occupancy}/${c.wip}`;
-        wip.push(`<span class="ov-wip-item" data-full="${c.full ? "true" : "false"}">${esc(label)}${c.full ? " full" : ""}</span>`);
-        if (c.full) atLimit.push(`<span class="ov-wip-full">${esc(label)} full</span>`);
-      }
-    }
-  }
   const healthHTML = health.length ? health.join("") : `<span class="ov-health-item ov-health-ok" data-kind="ok"><strong>All healthy</strong></span>`;
   const throughputHTML = throughput.length ? throughput.join("") : `<span class="ov-throughput-empty">No served projects</span>`;
-  const oldestHTML = hasOldest ? esc(formatElapsed(oldestAge * 1000)) : "—";
-  const wipHTML = wip.length ? wip.join("") : `<span class="ov-wip-item ov-wip-none">No WIP limits</span>`;
-  const limitHTML = atLimit.length ? `<div class="ov-wip-at-limit">${atLimit.join("")}</div>` : "";
   return `<section class="ov-summary" aria-label="Estate summary">
   <div class="ov-health-strip" role="status" data-health="true">${healthHTML}</div>
-  <div class="ov-summary-facts">
-    <span class="ov-seat-capacity" data-seats="${esc(snap.seats.used)}/${esc(snap.seats.agents)}" data-projects="${esc(snap.seats.projects)}">${esc(snap.seats.used)} / ${esc(snap.seats.agents)} × ${esc(snap.seats.projects)} projects</span>
-    <span class="ov-oldest">oldest in flow ${oldestHTML}</span>
-  </div>
+  <span class="ov-seat-capacity" data-seats="${esc(snap.seats.used)}/${esc(snap.seats.agents)}" data-projects="${esc(snap.seats.projects)}">${esc(snap.seats.used)} / ${esc(snap.seats.agents)} × ${esc(snap.seats.projects)} projects</span>
   <div class="ov-throughput">${throughputHTML}</div>
-  <div class="ov-wip-limits">${wipHTML}</div>
-  ${limitHTML}
 </section>`;
 }
 
@@ -458,22 +424,17 @@ export function attentionItems(attention) {
   return kept.sort((a, b) => b.age_seconds - a.age_seconds);
 }
 
-// attentionHTML renders the estate attention rail as links only, with no action
-// buttons.
+// attentionHTML renders the estate attention rail as one compact link line per
+// item with verb, title, project/board, optional step for awaiting-human items
+// and age. It never renders action buttons or attempts text.
 export function attentionHTML(attention) {
   const items = attentionItems(attention);
   if (!items.length) return "";
   const links = items.map((a) => {
     const id = esc(a.id);
-    const attempts = `${a.attempts} ${a.attempts === 1 ? "attempt" : "attempts"}`;
-    return `<li class="ov-attention-item"><a class="ov-attention-link" href="#card/${id}" data-project="${esc(a.project)}" data-board="${esc(a.board)}" data-id="${id}">
-  <span class="ov-attention-title">${esc(a.title)}</span>
-  <span class="ov-attention-where">${esc(a.project)} / ${esc(a.board)}</span>
-  <span class="ov-attention-verb">${esc(a.verb)}</span>
-  <span class="ov-attention-step">${esc(a.step)}</span>
-  <span class="ov-attention-attempts">${esc(attempts)}</span>
-  <span class="ov-attention-age">${esc(formatElapsed(a.age_seconds * 1000))}</span>
-</a></li>`;
+    const verb = a.verb === "failed" ? `failed ×${a.attempts}` : a.verb;
+    const step = a.verb === "awaiting_human" && a.step ? ` <span class="ov-attention-step">${esc(a.step)}</span>` : "";
+    return `<li class="ov-attention-item"><a class="ov-attention-link" href="#card/${id}" data-project="${esc(a.project)}" data-board="${esc(a.board)}" data-id="${id}"><span class="ov-attention-verb">${esc(verb)}</span> <span class="ov-attention-title">${esc(a.title)}</span> <span class="ov-attention-where">${esc(a.project)}/${esc(a.board)}</span>${step} <span class="ov-attention-age">${esc(formatElapsed(a.age_seconds * 1000))}</span></a></li>`;
   }).join("");
   return `<aside class="ov-attention-rail" aria-label="Attention">
   <h2 class="ov-attention-head">Needs you</h2>

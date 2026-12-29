@@ -5379,7 +5379,9 @@ describe("Overview surface wiring", () => {
       expect(view.querySelector(".ov-summary")?.textContent).toContain("2 / 4 × 1 projects");
       expect(view.querySelector(".ov-summary")?.textContent).toContain("Pull failed");
       expect(view.querySelector(".ov-summary")?.textContent).toContain("4 closed today");
-      expect(view.querySelector(".ov-summary")?.textContent).toContain("build 1/1 full");
+      expect(view.querySelector(".ov-summary")?.textContent).not.toContain("full");
+      expect(view.querySelector(".ov-wip-limits")).toBeNull();
+      expect(view.querySelector(".ov-spark")).toBeNull();
       await pushOverviewSnapshot(21, pipelinePayload(21, "Second card"));
       expect(view.querySelector(".ov-estate")?.getAttribute("data-seq")).toBe("21");
       expect(view.querySelector('.ov-board-link[data-board="build"]')?.textContent).toBe("build");
@@ -5392,12 +5394,12 @@ describe("Overview surface wiring", () => {
     }
   });
 
-  test("drilling through a card switches project and board and opens its tab, and Back returns to the overview", async () => {
+  test("a board row and an attention line drill through and hover peek without leaving the overview", async () => {
     await chooseBoard(PROJECT, "build");
     try {
       const cardPayload = (seq: number) => overviewFixture({
         seq,
-        attention: [{ project: PROJECT, board: "review", card: CROSS, title: "Cross card", verb: "awaiting_human", step: "1", attempts: 1, since: "2026-12-20T08:59:00Z", age_seconds: 60 }],
+        attention: [{ project: PROJECT, board: "review", card: CROSS, title: "Cross card", verb: "awaiting_human", step: "build", attempts: 1, since: "2026-12-20T08:59:00Z", age_seconds: 60 }],
         projects: [{
           id: "proj",
           name: PROJECT,
@@ -5417,7 +5419,7 @@ describe("Overview surface wiring", () => {
               kind: "story",
               column: "build",
               sub_column: "ready",
-              step: "1",
+              step: "build",
               verb: "awaiting_human",
               attempts: 1,
               failed: false,
@@ -5425,7 +5427,7 @@ describe("Overview surface wiring", () => {
               children_open: 0,
               since: "2026-12-20T08:59:00Z",
               age_seconds: 60,
-              last_run: null,
+              last_run: { step: "build", status: "running", elapsed_seconds: 90, model: "fast", log_tail: "tail line\nsecond" },
             }],
             seams: [],
           }],
@@ -5434,10 +5436,52 @@ describe("Overview surface wiring", () => {
       await pushOverviewSnapshot(50, cardPayload(50));
       await pushOverviewRoute({ project: PROJECT, board: "build" });
       const before = location.pathname + location.search + location.hash;
+      const boardLink = $("overview-content").querySelector('.ov-board-link[data-board="review"]') as HTMLElement;
+      expect(boardLink).not.toBeNull();
+      boardLink.click();
+      await settle();
+      expect($("overview-view").hidden).toBe(true);
+      expect(boardLabel()).toBe(`${PROJECT} · review`);
+      expect(location.hash).toBe("");
+      expect(requests).toContain(`/api/boards?project=${encodeURIComponent(PROJECT)}&board=review`);
+      history.replaceState(null, "", before);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      await settle();
+      expect($("overview-view").hidden).toBe(false);
+      expect($("board").hidden).toBe(true);
+
       const link = $("overview-content").querySelector(`.ov-attention-link[data-id="${CROSS}"]`) as HTMLElement;
+      const peek = $("overview-peek");
       expect(link).not.toBeNull();
       expect(link.dataset.project).toBe(PROJECT);
       expect(link.dataset.board).toBe("review");
+      expect(peek.hidden).toBe(true);
+      const requestsBefore = requests.length;
+      const socketsBefore = sockets.length;
+      const storageBefore = JSON.stringify({ ...localStorage });
+      link.getBoundingClientRect = () => ({ left: 120, top: 80, right: 320, bottom: 120, width: 200, height: 40, x: 120, y: 80, toJSON() { return {}; } }) as DOMRect;
+      link.dispatchEvent(new PointerEvent("pointerenter", { bubbles: false }));
+      expect(peek.hidden).toBe(false);
+      expect(peek.innerHTML).toContain("build");
+      expect(peek.innerHTML).toContain("running");
+      expect(peek.innerHTML).toContain("1m 30s");
+      expect(peek.innerHTML).toContain("fast");
+      expect(peek.innerHTML).toContain("tail line");
+      expect(peek.innerHTML).not.toContain("second");
+      expect(peek.style.left).toBe("120px");
+      expect(peek.style.top).toBe("128px");
+      expect($("overview-view").hidden).toBe(false);
+      expect(requests.length).toBe(requestsBefore);
+      expect(sockets.length).toBe(socketsBefore);
+      expect(JSON.stringify({ ...localStorage })).toBe(storageBefore);
+      link.dispatchEvent(new PointerEvent("pointerleave", { bubbles: false }));
+      expect(peek.hidden).toBe(true);
+      expect(peek.innerHTML).toBe("");
+      link.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+      expect(peek.hidden).toBe(false);
+      link.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+      expect(peek.hidden).toBe(true);
+
       link.click();
       await settle();
       expect($("overview-view").hidden).toBe(true);
@@ -5564,76 +5608,6 @@ describe("Overview surface wiring", () => {
     }
   });
 
-  test("hovering or focusing an overview card peeks its last-run summary without fetching or subscribing", async () => {
-    await chooseBoard(PROJECT, "build");
-    try {
-      await pushOverviewSnapshot(53, overviewFixture({
-        seq: 53,
-        attention: [{ project: PROJECT, board: "build", card: ACTIVE, title: "Peek card", verb: "awaiting_human", step: "build", attempts: 1, since: "2026-12-20T08:59:00Z", age_seconds: 60 }],
-        projects: [{
-          id: "proj",
-          name: PROJECT,
-          boards: [{
-            id: "build",
-            name: "build",
-            project: PROJECT,
-            frozen: false,
-            empty: false,
-            activity: "working",
-            columns: [{ id: "build", name: "build", wip: null, full: false, ready: 1, doing: 0, done: 0, published: 0 }],
-            cards: [{
-              id: ACTIVE,
-              title: "Peek card",
-              column: "build",
-              sub_column: "ready",
-              step: "build",
-              verb: "running",
-              attempts: 1,
-              since: "2026-12-20T08:59:00Z",
-              age_seconds: 60,
-              last_run: { step: "build", status: "running", elapsed_seconds: 90, model: "fast", log_tail: "tail line\nsecond" },
-            }],
-            seams: [],
-          }],
-        }],
-      }));
-      await pushOverviewRoute({ project: PROJECT, board: "build" });
-      const link = $("overview-content").querySelector(`.ov-attention-link[data-id="${ACTIVE}"]`) as HTMLElement;
-      const peek = $("overview-peek");
-      expect(link).not.toBeNull();
-      expect(peek.hidden).toBe(true);
-      const requestsBefore = requests.length;
-      const socketsBefore = sockets.length;
-      const storageBefore = JSON.stringify({ ...localStorage });
-      link.getBoundingClientRect = () => ({ left: 120, top: 80, right: 320, bottom: 120, width: 200, height: 40, x: 120, y: 80, toJSON() { return {}; } }) as DOMRect;
-      link.dispatchEvent(new PointerEvent("pointerenter", { bubbles: false }));
-      expect(peek.hidden).toBe(false);
-      expect(peek.innerHTML).toContain("build");
-      expect(peek.innerHTML).toContain("running");
-      expect(peek.innerHTML).toContain("1m 30s");
-      expect(peek.innerHTML).toContain("fast");
-      expect(peek.innerHTML).toContain("tail line");
-      expect(peek.innerHTML).not.toContain("second");
-      expect(peek.style.left).toBe("120px");
-      expect(peek.style.top).toBe("128px");
-      expect(requests.length).toBe(requestsBefore);
-      expect(sockets.length).toBe(socketsBefore);
-      expect(JSON.stringify({ ...localStorage })).toBe(storageBefore);
-      link.dispatchEvent(new PointerEvent("pointerleave", { bubbles: false }));
-      expect(peek.hidden).toBe(true);
-      expect(peek.innerHTML).toBe("");
-      link.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
-      expect(peek.hidden).toBe(false);
-      link.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
-      expect(peek.hidden).toBe(true);
-      await closeOverview();
-    } finally {
-      await pushOverviewSnapshot(1, overviewFixture());
-      history.replaceState(null, "", location.pathname + location.search);
-      await chooseBoard(PROJECT, "build");
-    }
-  });
-
   test("the command palette searches every project and drills into a cross-project card or board", async () => {
     await chooseBoard(PROJECT, "build");
     const OTHER_PROJECT = "other/repo";
@@ -5753,11 +5727,15 @@ describe("Overview surface wiring", () => {
       expect(links[0].getAttribute("data-board")).toBe("review");
       expect(links[0].getAttribute("href")).toBe("#card/oldfail");
       expect(links[0].textContent).toContain("Old failure");
-      expect(links[0].textContent).toContain("review");
-      expect(links[0].textContent).toContain("failed");
-      expect(links[0].textContent).toContain("2 attempts");
+      expect(links[0].textContent).toContain(`${PROJECT}/review`);
+      expect(links[0].textContent).toContain("failed ×2");
       expect(links[0].textContent).toContain("10m 00s");
+      expect(links[0].textContent).not.toContain("attempt");
+      expect(links[0].querySelector(".ov-attention-step")).toBeNull();
       expect(links[1].textContent).toContain("1m 00s");
+      expect(links[1].textContent).toContain(`${PROJECT}/build`);
+      expect(links[1].querySelector(".ov-attention-step")?.textContent).toBe("review");
+      expect(rail!.querySelectorAll(".ov-attention-item")).toHaveLength(2);
       expect(rail!.querySelectorAll("button, input, [role=button]")).toHaveLength(0);
       const html = view.innerHTML;
       expect(html.indexOf("ov-attention-rail")).toBeLessThan(html.indexOf("ov-summary"));

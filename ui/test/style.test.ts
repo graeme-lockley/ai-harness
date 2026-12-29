@@ -81,15 +81,22 @@ describe("overview wordmark", () => {
 });
 
 describe("overview pipeline and summary", () => {
-  test("pipeline rows and summary strip use tokens without literal colours", () => {
+  test("summary and pipeline rows use tokens without literal colours", () => {
+    expect(decl(".ov-summary", "display")).toBe("flex");
+    expect(decl(".ov-summary", "flex-wrap")).toBe("wrap");
     expect(decl(".ov-summary", "background")).toBe("var(--card)");
     expect(decl(".ov-summary", "border")).toBe("1px solid var(--hairline)");
     expect(decl(".ov-health-item", "background")).toBe("var(--ochre-soft)");
     expect(decl(".ov-health-item", "color")).toBe("var(--rust)");
-    expect(decl(".ov-throughput-project", "background")).toBe("var(--well)");
-    expect(decl(".ov-spark-bar", "background")).toBe("var(--pine)");
-    expect(decl(".ov-wip-item", "background")).toBe("var(--well)");
-    expect(decl('.ov-wip-item[data-full="true"]', "color")).toBe("var(--rust)");
+    expect(decl(".ov-health-ok", "background")).toBe("var(--pine-soft)");
+    expect(decl(".ov-health-ok", "color")).toBe("var(--pine)");
+    expect(decl(".ov-health-stream_disconnected", "background")).toBe("var(--well)");
+    expect(decl(".ov-health-stream_disconnected", "color")).toBe("var(--muted)");
+    expect(decl(".ov-seat-capacity", "color")).toBe("var(--muted)");
+    expect(decl(".ov-throughput", "display")).toBe("flex");
+    expect(decl(".ov-throughput", "flex-wrap")).toBe("wrap");
+    expect(decl(".ov-throughput-project", "background")).toBeUndefined();
+    expect(decl(".ov-throughput-project", "color")).toBe("var(--ink)");
     expect(decl(".ov-board-row", "background")).toBe("var(--card)");
     expect(decl(".ov-board-row", "border")).toBe("1px solid var(--hairline)");
     expect(decl(".ov-board-row", "min-height")).toBe("26px");
@@ -126,6 +133,15 @@ describe("overview pipeline and summary", () => {
       ".ov-board-empty",
       ".ov-project-head",
       ".ov-group-name",
+      ".ov-summary-facts",
+      ".ov-oldest",
+      ".ov-spark",
+      ".ov-spark-bar",
+      ".ov-wip-item",
+      ".ov-wip-limits",
+      ".ov-wip-at-limit",
+      ".ov-wip-full",
+      ".ov-wip-none",
     ]) {
       expect(rules.has(removed)).toBe(false);
     }
@@ -142,6 +158,8 @@ describe("overview attention rail", () => {
     expect(decl(".ov-attention-verb", "background")).toBe("var(--ochre-soft)");
     expect(decl(".ov-attention-verb", "color")).toBe("var(--rust)");
     expect(decl(".ov-attention-age", "color")).toBe("var(--muted)");
+    expect(decl(".ov-attention-step", "color")).toBe("var(--muted)");
+    expect(rules.has(".ov-attention-attempts")).toBe(false);
     expect(withoutRoot(raw).match(/\brgba?\(/g)).toBeNull();
   });
 });
@@ -172,7 +190,6 @@ describe("overview shell", () => {
     expect(decl(".overview-page", "padding")).toBe("var(--space-4)");
     expect(decl(".ov-state", "background")).toBe("var(--card)");
     expect(decl(".ov-state", "border")).toBe("1px solid var(--hairline)");
-    expect(decl(".ov-shell-project", "background")).toBe("var(--card)");
     const shell = indexHTML.slice(indexHTML.indexOf('<div id="board-shell">'), indexHTML.indexOf('<aside id="panel"'));
     expect(shell).toContain('id="overview-view"');
     expect(shell).toContain('id="overview-content"');
