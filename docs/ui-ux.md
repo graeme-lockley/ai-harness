@@ -1371,13 +1371,14 @@ route that carries the origin `project` and `board`, so it is deep-linkable and 
 returns to the same estate view with the same origin; **Back** or **Esc** returns to the
 origin board with its scroll and zoom restored. Opened with no origin, Back/Esc falls back
 to the default board. Drill-through from any board, attention item or search result opens
-that destination, and **Back** returns to Overview. Board rows open their board, and
+that destination, and **Back** returns to Overview. Board strips open their board, and
 attention lines switch project/board and open the card tab in the panel. Overview creates no
 panel tab and leaves the panel's open state, active tab and drafts untouched.
 
 Overview is the estate-wide work-area view: one **GET /overview** snapshot rendered through
-links only in v1 (every board, attention item and search result is a link; the view offers
-no drag, move, freeze or edit controls). Its top is the **attention rail** across every
+read-only links and column buttons only in v1 (every board link, attention item, popover card
+row and search result is a link; column cells are focusable buttons or non-interactive spans;
+the view offers no drag, move, freeze or edit controls). Its top is the **attention rail** across every
 served project — oldest first, awaiting-human or failed cards as one compact link line per
 item carrying the verb (`failed ×N` for failures, `awaiting_human` for humans), title,
 `project/board`, the human step only for awaiting-human items, and age — followed by one
@@ -1387,51 +1388,67 @@ stream is down), or a quiet `All healthy` item when none apply, seat capacity (`
 `agents`, plus served project count), and one inline per-project throughput headline
 (`closed_today`, including zero). There is no sparkline, global oldest fact or WIP list.
 
-Below the status line, each project renders one compact occupancy row per active board,
-grouped by project, with the project name printed once in the first visible row of the
-group and the later rows leaving that cell blank and aligned. Each row carries the board
-link, the server activity dot and word, occupancy tokens in declared column order
-(`occupancy` for unlimited columns, `occupancy/wip` for limited columns, with a full cue at
-the limit and zero dimmed), and the board's right-aligned oldest in-flow age or `—`. Board
+Below the status line, every served board renders as a board strip under the owner → project
+→ board hierarchy: projects are grouped by owner from `splitProjectName(project.name)` in
+first-occurrence snapshot order (projects without a slash and names starting with `/` share
+one heading-less ownerless group), projects with no boards are omitted, each owner group
+carries an `h3` heading only when the owner is non-empty, each project an `h4` label after
+the first slash or the whole name (falling back to the project id), and each board one `h5`
+board strip in snapshot order. Every board is shown, including silent, frozen and empty
+boards: there is no `silent (N)`/`frozen:` quiet fold and no board name is hidden. Board
 activity is one of five server-classified states — `working`, `needs_you`, `stalled`,
 `silent` and `frozen` — with `frozen` winning every other state. Frozen boards are
 deliberately parked and excluded from busy/silent judgement, and `stalled` is distinct from
 `silent`: a board with a card in `doing` and no recent run looks alive but is not.
 Thresholds come only from the snapshot's `thresholds` (`moved_seconds` 600 / 10m,
 `stalled_seconds` 900 / 15m, `silent_seconds` 3600 / 1h); the browser never hard-codes
-them. Silent boards fold into a quiet `silent (N)` line at the end of their project and
-expand inline without leaving the overview; frozen boards fold into a quiet `frozen:` line
-on that same quiet line, not judged silent. When a project has only quiet boards, its quiet
-line carries the project name. A valid board with no in-flow cards stays visible as a thin
-empty row rather than disappearing, showing `—` tokens in its declared columns (no tokens
-when the board declares none) and an `—` age, and folds only once it qualifies as silent or
-frozen.
+them. Silent and frozen strips set `data-inactive="true"` and render grey with faint/muted
+tokens, while active boards keep an ink title; the server activity word is always printed
+as text so state is never colour-only, and `stalled` keeps its ochre activity word.
 
-Summary rows carry no cards, while a **Cards in progress** collection below them lists one
-line per in-flow card with verb, title, per-verb detail and age, still with no
-model/log-tail/seam tiles or action buttons. Cards group owner → project → board, each board
-heading full-width and horizontal with its board link and right-aligned card count (`1 card`
-/ `N cards`), followed by one compact row per in-flow card with the verb chip (`failed ×N`
-for failures), title link, per-verb detail and right-aligned age; rows drill through to the
-card and share the snapshot hover peek. No card ids, model/log-tail/seam chips, action
-buttons, column boxes, WIP lists or sparklines are rendered on the overview, and per-card
-detail is one click away on the board. Every in-flow card
-has exactly one server-derived verb: `running`, `waiting_on_dependency`,
-`waiting_for_seat`, `awaiting_human`, `failed` or `delivering`. On the board, a card's
-dependency wait prefers its required `waiting_reason` (the resolver's cycle path,
-unknown/ambiguous ref or `failed dependency <id>` sentence, escaped) over seam labels and
-`waiting_on` titles; `waiting_on_dependency` and `waiting_for_seat` name their wait; a
-dependency wait prefers the card's escaped `waiting_reason` (cycle path, unknown/ambiguous
-ref or `failed dependency <id>` sentence) over seam labels and `waiting_on` titles;
-`awaiting_human` shows the human step with age; `failed` shows attempts and last-run age;
-`delivering` shows an idea's open child count. A `running` card shows a step with live
-elapsed, model and one log tail line on the board, and the overview never mixes verbs or
-recomputes classification in the browser.
+Each board strip shows every declared column in declared order in one wrapping flex row with
+no horizontal scroll. Each column cell shows the shared `displayName(col.id)` label (`plan` →
+`Plan`, `menard-lang` → `Menard Lang`), one count computed from the server column's
+`ready + doing + done + published` (`occ / wip` for limited columns, plain `occ` for
+unlimited columns), with zero counts faint and the server `col.full` cue retained as an
+ochre-soft well with a rust fraction. Counts are never split into ready/doing/done/published
+and columns are not links (no column route). Column state comes only from the server
+`col.state` — `blocked`, `human`, `waiting`, `ok` or `idle` — with missing or unknown states
+presented as `idle`; the browser never derives state from cards or verbs. The state is shown
+by colour and weight plus a small bundled Lucide icon beside the name (`blocked` `x` bold
+rust, `human` `hand` bold tide, `waiting` `circle` bold ochre, `ok` `circle-dot` bold pine,
+`idle` muted normal weight with no icon), never colour or weight alone. A column with at
+least one in-flow card is a focusable button carrying `aria-haspopup="dialog"`,
+`aria-expanded` and an accessible label naming the display name, count, state word and card
+count; an empty column is a non-interactive span and opens no popover. Declared columns with
+no cards still show their zero count, and a valid empty board stays visible as a strip rather
+than disappearing.
 
-Hovering or focusing an attention line or a **Cards in progress** row shows a **hover peek**
-built only from the snapshot's summary (the card's verb, step, attempts and compact `last_run`: status, elapsed,
-model and clipped log tail line); it never fetches a card, body, run summary or log path
-and opens no subscription. The command palette searches the whole estate — every project,
+Cards are not rendered on the strips. Hovering, focusing or tapping a column button opens
+one fixed column popover (`#overview-col-pop`, `role="dialog"`) listing that column's
+in-flow cards in snapshot order as compact link rows with verb chip, title, per-verb detail
+and age; the popover stays open while the pointer or focus is in the cell or the popover,
+and closes on leaving both, focusout, Escape (returning focus to the column button), outside
+click, route change and stream repaint. Only one column popover is open at a time. Popover
+rows drill through to the card on click or Enter with Back returning to the overview, and
+they never open a stacked hover peek.
+
+The attention rail keeps its **hover peek** built only from the snapshot's summary (the
+card's verb, step, attempts and compact `last_run`: status, elapsed, model and clipped log
+tail line); it never fetches a card, body, run summary or log path and opens no
+subscription. Every in-flow card has exactly one server-derived verb: `running`,
+`waiting_on_dependency`, `waiting_for_seat`, `awaiting_human`, `failed` or `delivering`. On
+the board, a card's dependency wait prefers its required `waiting_reason` (the resolver's
+cycle path, unknown/ambiguous ref or `failed dependency <id>` sentence, escaped) over seam
+labels and `waiting_on` titles; `waiting_on_dependency` and `waiting_for_seat` name their
+wait; a dependency wait prefers the card's escaped `waiting_reason` (cycle path,
+unknown/ambiguous ref or `failed dependency <id>` sentence) over seam labels and
+`waiting_on` titles; `awaiting_human` shows the human step with age; `failed` shows attempts
+and last-run age; `delivering` shows an idea's open child count. A `running` card shows a
+step with live elapsed, model and one log tail line on the board, and the overview never
+mixes verbs or recomputes classification in the browser.
+
+The command palette searches the whole estate — every project,
 board and card — and selecting a result drills through to its board or card. Data updates
 from the same `GET /overview` snapshot and the single **`/ws/overview?since=<seq>`** stream,
 which sends only full snapshots when they change; there is no per-board or per-card
