@@ -79,7 +79,8 @@ func sampleOverview() overview.Snapshot {
 									{Project: "acme/tools", Board: "build", ID: "d1", Title: "Dep"},
 									{ID: "raw"},
 								},
-								ChildrenOpen: 2, Since: "2026-03-10T11:45:00Z",
+								WaitingReason: "dependency cycle: c1 → d1 → c1; waiting on d1",
+								ChildrenOpen:  2, Since: "2026-03-10T11:45:00Z",
 								LastRun: &overview.Run{Step: "action", Status: "running", ElapsedSeconds: 10, Model: "m", LogTail: "tail line"},
 							},
 							{
@@ -128,7 +129,7 @@ func TestRun_StatusOverview(t *testing.T) {
 		"  build  working  oldest 15m\n",
 		"    intake  wip unlimited  ready 1  doing 0  done 0  published 0\n",
 		"    implement (full)  wip 2  ready 0  doing 1  done 1  published 0\n",
-		"    c1  Card one  awaiting_human  step review  attempts 1  age 15m  waiting on build #d1, raw  children 2  last run action running 10s m \"tail line\"\n",
+		"    c1  Card one  awaiting_human  step review  attempts 1  age 15m  waiting on build #d1, raw  waiting reason: dependency cycle: c1 → d1 → c1; waiting on d1  children 2  last run action running 10s m \"tail line\"\n",
 		"    c2  Card two  running  step action  attempts 2  age 40s\n",
 		"  slim  working  (empty)\n",
 		"  silent (1): quiet\n",
@@ -163,7 +164,7 @@ func TestRun_StatusOverviewJSON(t *testing.T) {
 	if got.Seq != snap.Seq || len(got.Projects) != len(snap.Projects) || got.Thresholds != snap.Thresholds {
 		t.Errorf("snapshot = %+v, want seq %d with two projects and default thresholds", got, snap.Seq)
 	}
-	for _, key := range []string{`"seq": 5`, `"moved_seconds": 600`, `"closed_today": 2`, `"seats"`} {
+	for _, key := range []string{`"seq": 5`, `"moved_seconds": 600`, `"closed_today": 2`, `"seats"`, `"waiting_reason": "dependency cycle: c1 → d1 → c1; waiting on d1"`} {
 		if !strings.Contains(stdout.String(), key) {
 			t.Errorf("json missing %s:\n%s", key, stdout.String())
 		}
@@ -501,6 +502,42 @@ func TestRenderOverview_AttentionHealthAndPeek(t *testing.T) {
 	}
 	if got := renderOverview(overview.Snapshot{}); got != "no projects registered\n" {
 		t.Errorf("empty render = %q", got)
+	}
+}
+
+func TestRenderOverview_WaitReason(t *testing.T) {
+	snap := overview.Snapshot{
+		Seq:        6,
+		Thresholds: overview.DefaultThresholds(),
+		Projects: []overview.Project{{
+			ID: "p1", Name: "acme/tools",
+			Boards: []overview.Board{{
+				ID: "build", Name: "build", Project: "acme/tools", Activity: overview.StateNeedsYou,
+				Cards: []overview.Card{
+					{ID: "c1", Title: "Cycle", Verb: overview.VerbWaitingOnDependency, Step: "wait",
+						WaitingOn:     []overview.CardRef{{Board: "depboard", ID: "d1"}},
+						WaitingReason: "dependency cycle: c1 → d1 → c1; waiting on d1"},
+					{ID: "c2", Title: "Plain", Verb: overview.VerbWaitingOnDependency, Step: "wait",
+						WaitingOn:     []overview.CardRef{{Board: "depboard", ID: "d1"}},
+						WaitingReason: "waiting on d1"},
+					{ID: "c3", Title: "Reason only", Verb: overview.VerbWaitingOnDependency, Step: "wait",
+						WaitingReason: "failed dependency d1"},
+				},
+			}},
+		}},
+	}
+	out := renderOverview(snap)
+	for _, want := range []string{
+		"    c1  Cycle  waiting_on_dependency  step wait  attempts 0  age 0s  waiting on depboard #d1  waiting reason: dependency cycle: c1 → d1 → c1; waiting on d1\n",
+		"    c2  Plain  waiting_on_dependency  step wait  attempts 0  age 0s  waiting on depboard #d1\n",
+		"    c3  Reason only  waiting_on_dependency  step wait  attempts 0  age 0s  waiting reason: failed dependency d1\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("render missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "Plain  waiting_on_dependency  step wait  attempts 0  age 0s  waiting on depboard #d1  waiting reason") {
+		t.Errorf("plain reason repeated:\n%s", out)
 	}
 }
 

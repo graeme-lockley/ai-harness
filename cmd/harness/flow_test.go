@@ -57,6 +57,36 @@ func TestCardShow_WaitingOn(t *testing.T) {
 	if code != 0 || out != want {
 		t.Errorf("show = %d %q %q", code, out, errOut)
 	}
+	for _, tc := range []struct {
+		name   string
+		fields string
+		want   string
+	}{
+		{
+			name:   "plain reason is not repeated",
+			fields: `"waiting_on":["afca27dd"],"waiting_reason":"waiting on afca27dd"`,
+			want:   "waiting on afca27dd\n",
+		},
+		{
+			name:   "cycle reason adds a line",
+			fields: `"waiting_on":["afca27dd","7a5bb174"],"waiting_reason":"dependency cycle: a → b → a; waiting on b"`,
+			want:   "waiting on afca27dd, 7a5bb174\nwaiting reason: dependency cycle: a → b → a; waiting on b\n",
+		},
+		{
+			name:   "reason without ids still prints",
+			fields: `"waiting_reason":"failed dependency afca27dd"`,
+			want:   "waiting reason: failed dependency afca27dd\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := strings.NewReplacer(`"awaiting":"review"`, `"awaiting":"",`+tc.fields).Replace(awaitingCard)
+			s := newCardServer(t, http.StatusOK, body)
+			code, out, errOut := runCard(s, nil, "card", "show", "74b3")
+			if !strings.HasSuffix(out, "position: intake/doing\n"+tc.want) {
+				t.Errorf("show = %d %q %q", code, out, errOut)
+			}
+		})
+	}
 }
 
 func TestCardShow_Runs(t *testing.T) {

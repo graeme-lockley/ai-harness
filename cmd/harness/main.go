@@ -988,10 +988,17 @@ func renderOverview(snap overview.Snapshot) string {
 					c.ID, c.Title, c.Verb, c.Step, c.Attempts, durationLabel(c.AgeSeconds))
 				if len(c.WaitingOn) > 0 {
 					refs := make([]string, 0, len(c.WaitingOn))
+					ids := make([]string, 0, len(c.WaitingOn))
 					for _, r := range c.WaitingOn {
 						refs = append(refs, refLabel(r))
+						ids = append(ids, r.ID)
 					}
 					fmt.Fprintf(&b, "  waiting on %s", strings.Join(refs, ", "))
+					if reason := waitReason(c.WaitingReason, ids); reason != "" {
+						fmt.Fprintf(&b, "  waiting reason: %s", reason)
+					}
+				} else if reason := waitReason(c.WaitingReason, nil); reason != "" {
+					fmt.Fprintf(&b, "  waiting reason: %s", reason)
 				}
 				if c.ChildrenOpen > 0 {
 					fmt.Fprintf(&b, "  children %d", c.ChildrenOpen)
@@ -1415,12 +1422,29 @@ func printCardSummary(w io.Writer, card *api.Card) error {
 	return err
 }
 
-// waitingOn reports the dependencies a card is still waiting for, or "" when none.
+// waitingOn reports the dependencies a card is still waiting for and any detailed wait
+// reason that adds information beyond the plain waiting-on list.
 func waitingOn(c api.Card) string {
-	if len(c.WaitingOn) == 0 {
+	var b strings.Builder
+	if len(c.WaitingOn) > 0 {
+		fmt.Fprintf(&b, "waiting on %s\n", strings.Join(c.WaitingOn, ", "))
+	}
+	if reason := waitReason(c.WaitingReason, c.WaitingOn); reason != "" {
+		fmt.Fprintf(&b, "waiting reason: %s\n", reason)
+	}
+	return b.String()
+}
+
+// waitReason returns a resolver reason only when it adds detail beyond the plain
+// "waiting on <ids>" sentence for the same waiting ids.
+func waitReason(reason string, ids []string) string {
+	if reason == "" {
 		return ""
 	}
-	return "waiting on " + strings.Join(c.WaitingOn, ", ") + "\n"
+	if len(ids) > 0 && reason == "waiting on "+strings.Join(ids, ", ") {
+		return ""
+	}
+	return reason
 }
 
 // position writes where a card is, and what it waits on: a restart, its run or an answer.
