@@ -37,8 +37,8 @@ header, no Primer, no Monday rainbow.
 **Data-driven.** The view is a function of the board snapshot and the card.
 Column chrome comes from `action.type`, `wip`, gate count, `full` — never from
 a hardcoded "plan is blue". Card chrome comes from `facts`, `running`,
-`awaiting`, `last_run`, `depends_on`, `waiting_on`, `waiting_reason`, `waiting_to_start`, and the card body (task
-graph, checklists). Unknown fact keys still render, as a generic chip; known
+`awaiting`, `last_run`, `depends_on`, `waiting_on`, `waiting_reason`, and the card body (task
+graph, checklists), plus `waiting_to_start` for the ready-card dependency cue. Unknown fact keys still render, as a generic chip; known
 shapes (`branch`, `sha`, a URL) have a visual. Configuration text (`publish:
 keep`, the gate id list) is not standing copy. If the snapshot does not carry
 a field the face needs, the [API package](api/) changes first — see
@@ -397,8 +397,8 @@ red danger, and the issue-page drawer.
 
 The information architecture is honest, and some of the *data* is already
 on the wire: `CardRef` carries `facts`, `depends_on`, `waiting_on`,
-`waiting_reason`, `waiting_to_start`, `running`, `awaiting`. The drawer renders each view pane's Mermaid when its
-pane is shown and follows the log over WebSocket. Sub-column icons are not colour-only.
+`waiting_reason`, `running`, `awaiting`. It also carries `waiting_to_start` for the ready-card
+dependency cue. The drawer renders each view pane's Mermaid when its pane is shown and follows the log over WebSocket. Sub-column icons are not colour-only.
 Elapsed time on a running slot is the one number that matters. None of
 that should be thrown away — it is currently labelled (chips, JSON, a
 fourth tab) instead of drawn.
