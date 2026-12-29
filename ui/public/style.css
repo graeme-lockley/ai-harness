@@ -563,6 +563,19 @@ button.ov-strip-col:focus-visible { outline: 2px solid var(--pine); outline-offs
 .ov-activity-needs_you, .ov-activity-stalled { color: var(--ochre); }
 .ov-activity-needs_you .ov-activity-dot, .ov-activity-stalled .ov-activity-dot { background: var(--ochre); }
 .ov-activity-silent { color: var(--faint); }
+.ov-progress { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4); border: 1px solid var(--hairline); border-radius: var(--r-col); background: var(--card); }
+.ov-progress-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2); padding-bottom: var(--space-2); border-bottom: 1px solid var(--hairline); }
+.ov-progress-heading { margin: 0; color: var(--ink); font-size: 14px; font-weight: 600; }
+.ov-progress-total { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.ov-progress-owner-group { display: flex; flex-direction: column; gap: var(--space-3); }
+.ov-progress-owner { margin: 0; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.ov-progress-project-group { display: flex; flex-direction: column; gap: var(--space-2); }
+.ov-progress-project { margin: 0; color: var(--ink); font-size: 13px; font-weight: 600; }
+.ov-progress-board-group { display: flex; flex-direction: column; overflow: hidden; border: 1px solid var(--hairline); border-radius: var(--r-card); background: var(--canvas); }
+.ov-progress-board { display: flex; align-items: center; gap: var(--space-2); margin: 0; padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--hairline); background: var(--well); color: var(--ink); font-size: 12px; font-weight: 600; }
+.ov-progress-count { margin-left: auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.ov-progress-cards { display: flex; flex-direction: column; }
+.ov-progress-column { flex: 0 0 auto; padding: 0 5px; border: 1px solid var(--hairline); border-radius: var(--r-ctl); background: var(--canvas); color: var(--muted); font-size: 11px; font-weight: 500; }
 .ov-progress-card { display: flex; align-items: center; gap: var(--space-2); min-height: 22px; padding: var(--space-1) var(--space-2); border: none; border-radius: var(--r-ctl); background: var(--well); color: var(--ink); font-size: 12px; text-decoration: none; }
 .ov-progress-card:hover, .ov-progress-card:focus-visible { background: var(--ochre-soft); }
 .ov-progress-verb { flex: 0 0 auto; padding: 1px 5px; border-radius: var(--r-ctl); background: var(--well); color: var(--muted); font-weight: 600; }
@@ -573,6 +586,9 @@ button.ov-strip-col:focus-visible { outline: 2px solid var(--pine); outline-offs
 .ov-progress-title { min-width: 0; overflow: hidden; color: var(--ink); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .ov-progress-detail { min-width: 0; overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
 .ov-progress-age { flex: 0 0 auto; margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+.ov-progress .ov-progress-card { min-height: 32px; padding: var(--space-2) var(--space-3); border-top: 1px solid var(--hairline); border-radius: 0; background: var(--card); }
+.ov-progress-cards .ov-progress-card:first-child { border-top: 0; }
+.ov-progress .ov-progress-card:hover, .ov-progress .ov-progress-card:focus-visible { background: var(--well); }
 .ov-col-pop { position: fixed; z-index: 20; display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-2); border: 1px solid var(--hairline); border-radius: var(--r-card); background: var(--card); color: var(--ink); box-shadow: var(--shadow-overlay); overflow-y: auto; }
 .ov-col-pop-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2); padding: 0 var(--space-1); }
 .ov-col-pop-name { color: var(--ink); font-size: 12px; font-weight: 600; }

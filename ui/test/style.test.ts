@@ -196,20 +196,91 @@ describe("overview board strips and summary", () => {
       ".ov-quiet-frozen",
       ".ov-quiet-label",
       ".ov-quiet-board",
-      ".ov-progress",
-      ".ov-progress-head",
-      ".ov-progress-owner-group",
-      ".ov-progress-project-group",
-      ".ov-progress-board-group",
-      ".ov-progress-owner",
-      ".ov-progress-project",
-      ".ov-progress-board",
-      ".ov-progress-count",
-      ".ov-progress-cards",
     ]) {
       expect(rules.has(removed)).toBe(false);
     }
     expect(withoutRoot(raw).match(/\brgba?\(/g)).toBeNull();
+  });
+
+  test("the cards in progress panel is a card-surface block with header, hierarchy, board blocks, divided rows and a neutral column chip", () => {
+    expect(decl(".ov-progress", "display")).toBe("flex");
+    expect(decl(".ov-progress", "flex-direction")).toBe("column");
+    expect(decl(".ov-progress", "gap")).toBe("var(--space-3)");
+    expect(decl(".ov-progress", "padding")).toBe("var(--space-4)");
+    expect(decl(".ov-progress", "border")).toBe("1px solid var(--hairline)");
+    expect(decl(".ov-progress", "border-radius")).toBe("var(--r-col)");
+    expect(decl(".ov-progress", "background")).toBe("var(--card)");
+    expect(decl(".ov-progress-head", "display")).toBe("flex");
+    expect(decl(".ov-progress-head", "align-items")).toBe("baseline");
+    expect(decl(".ov-progress-head", "justify-content")).toBe("space-between");
+    expect(decl(".ov-progress-head", "gap")).toBe("var(--space-2)");
+    expect(decl(".ov-progress-head", "padding-bottom")).toBe("var(--space-2)");
+    expect(decl(".ov-progress-head", "border-bottom")).toBe("1px solid var(--hairline)");
+    expect(decl(".ov-progress-heading", "margin")).toBe("0");
+    expect(decl(".ov-progress-heading", "color")).toBe("var(--ink)");
+    expect(decl(".ov-progress-heading", "font-size")).toBe("14px");
+    expect(decl(".ov-progress-heading", "font-weight")).toBe("600");
+    expect(decl(".ov-progress-total", "color")).toBe("var(--muted)");
+    expect(decl(".ov-progress-total", "font-size")).toBe("12px");
+    expect(decl(".ov-progress-total", "font-variant-numeric")).toBe("tabular-nums");
+    expect(decl(".ov-progress-owner-group", "display")).toBe("flex");
+    expect(decl(".ov-progress-owner-group", "flex-direction")).toBe("column");
+    expect(decl(".ov-progress-owner-group", "gap")).toBe("var(--space-3)");
+    expect(decl(".ov-progress-owner", "margin")).toBe("0");
+    expect(decl(".ov-progress-owner", "color")).toBe("var(--muted)");
+    expect(decl(".ov-progress-owner", "font-size")).toBe("11px");
+    expect(decl(".ov-progress-owner", "font-weight")).toBe("600");
+    expect(decl(".ov-progress-owner", "letter-spacing")).toBe(".04em");
+    expect(decl(".ov-progress-owner", "text-transform")).toBe("uppercase");
+    expect(decl(".ov-progress-project-group", "display")).toBe("flex");
+    expect(decl(".ov-progress-project-group", "flex-direction")).toBe("column");
+    expect(decl(".ov-progress-project-group", "gap")).toBe("var(--space-2)");
+    expect(decl(".ov-progress-project", "margin")).toBe("0");
+    expect(decl(".ov-progress-project", "color")).toBe("var(--ink)");
+    expect(decl(".ov-progress-project", "font-size")).toBe("13px");
+    expect(decl(".ov-progress-project", "font-weight")).toBe("600");
+    expect(decl(".ov-progress-board-group", "display")).toBe("flex");
+    expect(decl(".ov-progress-board-group", "flex-direction")).toBe("column");
+    expect(decl(".ov-progress-board-group", "overflow")).toBe("hidden");
+    expect(decl(".ov-progress-board-group", "border")).toBe("1px solid var(--hairline)");
+    expect(decl(".ov-progress-board-group", "border-radius")).toBe("var(--r-card)");
+    expect(decl(".ov-progress-board-group", "background")).toBe("var(--canvas)");
+    expect(decl(".ov-progress-board", "display")).toBe("flex");
+    expect(decl(".ov-progress-board", "align-items")).toBe("center");
+    expect(decl(".ov-progress-board", "gap")).toBe("var(--space-2)");
+    expect(decl(".ov-progress-board", "margin")).toBe("0");
+    expect(decl(".ov-progress-board", "padding")).toBe("var(--space-2) var(--space-3)");
+    expect(decl(".ov-progress-board", "border-bottom")).toBe("1px solid var(--hairline)");
+    expect(decl(".ov-progress-board", "background")).toBe("var(--well)");
+    expect(decl(".ov-progress-board", "color")).toBe("var(--ink)");
+    expect(decl(".ov-progress-board", "font-size")).toBe("12px");
+    expect(decl(".ov-progress-board", "font-weight")).toBe("600");
+    expect(decl(".ov-progress-count", "margin-left")).toBe("auto");
+    expect(decl(".ov-progress-count", "color")).toBe("var(--muted)");
+    expect(decl(".ov-progress-count", "font-size")).toBe("12px");
+    expect(decl(".ov-progress-count", "font-variant-numeric")).toBe("tabular-nums");
+    expect(decl(".ov-progress-cards", "display")).toBe("flex");
+    expect(decl(".ov-progress-cards", "flex-direction")).toBe("column");
+    expect(decl(".ov-progress-column", "flex")).toBe("0 0 auto");
+    expect(decl(".ov-progress-column", "padding")).toBe("0 5px");
+    expect(decl(".ov-progress-column", "border")).toBe("1px solid var(--hairline)");
+    expect(decl(".ov-progress-column", "border-radius")).toBe("var(--r-ctl)");
+    expect(decl(".ov-progress-column", "background")).toBe("var(--canvas)");
+    expect(decl(".ov-progress-column", "color")).toBe("var(--muted)");
+    expect(decl(".ov-progress-column", "font-size")).toBe("11px");
+    expect(decl(".ov-progress-column", "font-weight")).toBe("500");
+    expect(decl(".ov-progress .ov-progress-card", "min-height")).toBe("32px");
+    expect(decl(".ov-progress .ov-progress-card", "padding")).toBe("var(--space-2) var(--space-3)");
+    expect(decl(".ov-progress .ov-progress-card", "border-top")).toBe("1px solid var(--hairline)");
+    expect(decl(".ov-progress .ov-progress-card", "border-radius")).toBe("0");
+    expect(decl(".ov-progress .ov-progress-card", "background")).toBe("var(--card)");
+    expect(decl(".ov-progress-cards .ov-progress-card:first-child", "border-top")).toBe("0");
+    expect(decl(".ov-progress .ov-progress-card:hover", "background")).toBe("var(--well)");
+    expect(decl(".ov-progress .ov-progress-card:focus-visible", "background")).toBe("var(--well)");
+    expect(specificity(".ov-progress .ov-progress-card:hover")).toBeGreaterThan(specificity(".ov-progress-card:hover"));
+    expect(withoutRoot(raw).match(/#[0-9a-fA-F]{3,8}\b/g)).toBeNull();
+    expect(withoutRoot(raw).match(/\brgba?\(/g)).toBeNull();
+    expect(withoutRoot(raw).match(/\bhsla?\(/g)).toBeNull();
   });
 
   test("compact card rows remain for the column popover with tide awaiting-human chips", () => {
