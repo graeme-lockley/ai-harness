@@ -629,7 +629,8 @@ func TestRequeue(t *testing.T) {
 	must(t, f.svc.Requeue(ctx))
 	c := f.position(t, a)
 	if c.Position != (Position{"check", Ready}) || c.Running != "" || c.Attempts != 0 ||
-		c.LastRun.Outcome != Interrupted || c.LastRun.EndedAt == "" || c.LastRun.ExitCode != nil {
+		c.LastRun.Outcome != Interrupted || c.LastRun.EndedAt == "" || c.LastRun.ExitCode != nil ||
+		c.LastRun.Summary != interruptReason {
 		t.Errorf("requeued = %+v %+v", c.Position, c.LastRun)
 	}
 	if c := f.position(t, idle); c.Position != (Position{"check", Doing}) {
@@ -668,7 +669,7 @@ func TestRequeue_InterruptedCommandPublishStaysInDone(t *testing.T) {
 	c := f.position(t, id)
 	if c.Position != (Position{"check", Done}) || c.Running != "" || c.Failed ||
 		c.LastRun.ID != job.RunID || c.LastRun.Kind != KindPublish || c.LastRun.Outcome != Interrupted ||
-		c.LastRun.EndedAt == "" || c.LastRun.ExitCode != nil {
+		c.LastRun.EndedAt == "" || c.LastRun.ExitCode != nil || c.LastRun.Summary != interruptReason {
 		t.Errorf("after requeue = %+v last %+v", c.Position, c.LastRun)
 	}
 	if f.free(t) != 0 || f.count(t, `SELECT COUNT(*) FROM workspaces WHERE card_id = ?`, id) != 1 {
@@ -682,6 +683,22 @@ func TestRequeue_InterruptedCommandPublishStaysInDone(t *testing.T) {
 	}
 	if again := f.dispatch(t, id); again.Step != "publish" || again.Run != "ship" || again.Dir != job.Dir {
 		t.Errorf("redispatch = %+v", again)
+	}
+}
+
+func TestRequeueRecordsInterruptReason(t *testing.T) {
+	ctx := context.Background()
+	f := runFixture(t, 1)
+	id := f.at(t, "check")
+	must(t, f.svc.Start(ctx, id))
+	job := f.dispatch(t, id)
+	must(t, f.svc.Requeue(ctx))
+	var summary string
+	if err := f.st.DB().QueryRow(`SELECT COALESCE(summary, '') FROM runs WHERE id = ?`, job.RunID).Scan(&summary); err != nil {
+		t.Fatal(err)
+	}
+	if summary != interruptReason {
+		t.Errorf("stored summary = %q, want %q", summary, interruptReason)
 	}
 }
 

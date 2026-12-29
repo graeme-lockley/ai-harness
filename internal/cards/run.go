@@ -25,6 +25,9 @@ const (
 // Interrupted is the outcome of a run the server stopped before it reported.
 const Interrupted = "interrupted"
 
+// interruptReason is the run summary recorded when a stop interrupts a run in flight.
+const interruptReason = "server stopped before the run reported"
+
 // RunItem is one row of a card's run list: its facts, with no log path or summary, so a host
 // path never leaks through this seam.
 type RunItem struct {
@@ -732,7 +735,7 @@ func (s *Service) Requeue(ctx context.Context) error {
 		var ws string
 		stay := f.kind == execute.KindLand || f.kind == KindPublish
 		if _, err := s.store.Mutate(ctx, func(tx *sql.Tx, seq int64) (err error) {
-			res := execute.Result{RunID: f.run, Outcome: Interrupted, ExitCode: -1}
+			res := execute.Result{RunID: f.run, Outcome: Interrupted, ExitCode: -1, Summary: interruptReason}
 			if err := endRun(ctx, tx, now, res); err != nil {
 				return err
 			}
