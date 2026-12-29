@@ -285,6 +285,54 @@ func TestResolve_NonTextDependencyIsUnknown(t *testing.T) {
 	}
 }
 
+func TestCycle_Direct(t *testing.T) {
+	all := []Card{
+		{ID: "aaaa1111", Column: "deps", DependsOn: []string{"bbbb2222"}},
+		{ID: "bbbb2222", Column: "deps", DependsOn: []string{"aaaa1111"}},
+	}
+	for _, self := range []string{"aaaa1111", "bbbb2222"} {
+		if got := Cycle(all, self); got == "" {
+			t.Fatalf("cycle from %s = %q, want non-empty", self, got)
+		}
+	}
+	if got := Cycle(all, "aaaa1111"); got != "aaaa1111 → bbbb2222 → aaaa1111" {
+		t.Errorf("cycle = %q", got)
+	}
+	if got := Cycle(all, "bbbb2222"); got != "bbbb2222 → aaaa1111 → bbbb2222" {
+		t.Errorf("cycle = %q", got)
+	}
+}
+
+func TestCycle_Reachable(t *testing.T) {
+	all := []Card{
+		{ID: "aaaa1111", Column: "deps", DependsOn: []string{"bbbb2222"}},
+		{ID: "bbbb2222", Column: "deps", DependsOn: []string{"aaaa1111"}},
+		{ID: "cccc3333", Column: "deps", DependsOn: []string{"aaaa1111"}},
+	}
+	if got := Cycle(all, "cccc3333"); got != "aaaa1111 → bbbb2222 → aaaa1111" {
+		t.Errorf("reachable cycle = %q, want aaaa1111 → bbbb2222 → aaaa1111", got)
+	}
+}
+
+func TestCycle_AcyclicSkipsUnresolvedAndSelf(t *testing.T) {
+	all := []Card{
+		// Diamond acyclic graph plus unknown, ambiguous and self links.
+		{ID: "dddd4444", Column: "deps", DependsOn: []string{"bbbb2222", "cccc3333", "zzzz", "aa", "dddd4444"}},
+		{ID: "bbbb2222", Column: "deps", DependsOn: []string{"eeee5555"}},
+		{ID: "cccc3333", Column: "deps", DependsOn: []string{"eeee5555"}},
+		{ID: "eeee5555", Column: "closed"},
+		{ID: "aa111111", Column: "closed"},
+		{ID: "aa222222", Column: "closed"},
+		// A direct self-link is not a cycle here; Unresolved reports it.
+		{ID: "ffff6666", Column: "deps", DependsOn: []string{"ffff6666"}},
+	}
+	for _, self := range []string{"dddd4444", "ffff6666", "eeee5555"} {
+		if got := Cycle(all, self); got != "" {
+			t.Errorf("cycle from %s = %q, want empty", self, got)
+		}
+	}
+}
+
 func contains(list []string, want string) bool {
 	for _, s := range list {
 		if s == want {

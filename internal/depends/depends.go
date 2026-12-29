@@ -146,6 +146,44 @@ func Resolve(all []Card) map[string]State {
 	return states
 }
 
+// Cycle returns the first dependency cycle reachable from self as "a → b → a", or "" when
+// the graph reachable from self is acyclic. It resolves the board once with Resolve and skips
+// unresolved or ambiguous links (Link.ID == "") and a direct self-link (Unresolved already
+// reports that as the card itself). The path is sliced from the repeated node so a lead-in
+// card is not shown as part of the cycle.
+func Cycle(all []Card, self string) string {
+	states := Resolve(all)
+	done := map[string]bool{}
+	path := []string{self}
+	var walk func(cur string) []string
+	walk = func(cur string) []string {
+		for _, l := range states[cur].Links {
+			if l.ID == "" || l.ID == cur {
+				continue
+			}
+			for i, p := range path {
+				if p == l.ID {
+					return append(append([]string{}, path[i:]...), l.ID)
+				}
+			}
+			if done[l.ID] {
+				continue
+			}
+			path = append(path, l.ID)
+			if p := walk(l.ID); p != nil {
+				return p
+			}
+			path = path[:len(path)-1]
+			done[l.ID] = true
+		}
+		return nil
+	}
+	if p := walk(self); p != nil {
+		return strings.Join(p, " → ")
+	}
+	return ""
+}
+
 // Blocks maps a card id to the ids that name it, in deterministic id order.
 func Blocks(states map[string]State) map[string][]string {
 	ids := make([]string, 0, len(states))
