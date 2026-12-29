@@ -1779,6 +1779,9 @@ type OverviewCard struct {
 
 	// WaitingOn Dependencies not yet closed or unresolved; unresolved refs keep the raw ref as `id`; always an array
 	WaitingOn []OverviewCardRef `json:"waiting_on"`
+
+	// WaitingReason Why a waiting card waits: the resolver's cycle path, unknown/ambiguous ref or failed dependency sentence; empty when not waiting
+	WaitingReason string `json:"waiting_reason"`
 }
 
 // OverviewCardVerb Exactly one server-derived verb for every in-flow card

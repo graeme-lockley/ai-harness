@@ -4277,7 +4277,7 @@ components:
 
     OverviewCard:
       type: object
-      required: [id, title, kind, column, sub_column, step, verb, attempts, failed, waiting_on, children_open, since, age_seconds, last_run]
+      required: [id, title, kind, column, sub_column, step, verb, attempts, failed, waiting_on, waiting_reason, children_open, since, age_seconds, last_run]
       properties:
         id:
           type: string
@@ -4306,6 +4306,9 @@ components:
           items:
             $ref: "#/components/schemas/OverviewCardRef"
           description: "Dependencies not yet closed or unresolved; unresolved refs keep the raw ref as `id`; always an array"
+        waiting_reason:
+          type: string
+          description: "Why a waiting card waits: the resolver's cycle path, unknown/ambiguous ref or failed dependency sentence; empty when not waiting"
         children_open:
           type: integer
           description: Direct open children across every board of the project

@@ -99,20 +99,21 @@ type Column struct {
 
 // Card is one in-flow card with its derived verb and hover-peek run.
 type Card struct {
-	ID           string    `json:"id"`
-	Title        string    `json:"title"`
-	Kind         string    `json:"kind"`
-	Column       string    `json:"column"`
-	SubColumn    string    `json:"sub_column"`
-	Step         string    `json:"step"`
-	Verb         string    `json:"verb"`
-	Attempts     int       `json:"attempts"`
-	Failed       bool      `json:"failed"`
-	WaitingOn    []CardRef `json:"waiting_on"`
-	ChildrenOpen int       `json:"children_open"`
-	Since        string    `json:"since"`
-	AgeSeconds   int64     `json:"age_seconds"`
-	LastRun      *Run      `json:"last_run"`
+	ID            string    `json:"id"`
+	Title         string    `json:"title"`
+	Kind          string    `json:"kind"`
+	Column        string    `json:"column"`
+	SubColumn     string    `json:"sub_column"`
+	Step          string    `json:"step"`
+	Verb          string    `json:"verb"`
+	Attempts      int       `json:"attempts"`
+	Failed        bool      `json:"failed"`
+	WaitingOn     []CardRef `json:"waiting_on"`
+	WaitingReason string    `json:"waiting_reason"`
+	ChildrenOpen  int       `json:"children_open"`
+	Since         string    `json:"since"`
+	AgeSeconds    int64     `json:"age_seconds"`
+	LastRun       *Run      `json:"last_run"`
 }
 
 // Run is the compact hover-peek summary of a card's latest run.

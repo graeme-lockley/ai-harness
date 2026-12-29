@@ -532,6 +532,41 @@ func TestSnapshot_WaitingOnRefs(t *testing.T) {
 	if c.Verb != VerbWaitingOnDependency {
 		t.Errorf("verb = %q", c.Verb)
 	}
+	if c.WaitingReason != `unknown dependency "raw-missing"` {
+		t.Errorf("waiting_reason = %q", c.WaitingReason)
+	}
+}
+
+func TestSnapshot_WaitingReason(t *testing.T) {
+	f := newFixture(t)
+	b := board.Board{ID: "b", Columns: []board.Column{{ID: "plan", Action: &board.Action{Type: board.Agent}}}}
+	other := board.Board{ID: "other", Columns: []board.Column{{ID: "work", Action: &board.Action{Type: board.Agent}}}}
+	f.card(cardOpt{id: "healthy", board: "b", column: "plan", sub: "doing", title: "Healthy", fields: `{"depends_on":["done"]}`})
+	f.card(cardOpt{id: "done", board: "other", column: "closed", title: "Done"})
+	f.card(cardOpt{id: "failed-dep", board: "other", column: "work", sub: "doing", title: "Failed dep", failed: true})
+	f.card(cardOpt{id: "waits-failed", board: "b", column: "plan", sub: "doing", title: "Waits failed", fields: `{"depends_on":["failed-dep"]}`})
+	f.card(cardOpt{id: "a", board: "b", column: "plan", sub: "doing", title: "A", fields: `{"depends_on":["bbbb2222"]}`})
+	f.card(cardOpt{id: "bbbb2222", board: "b", column: "plan", sub: "doing", title: "B", fields: `{"depends_on":["a"]}`})
+	svc := New(f.st, &stubProjects{list: boardsWith(validLoaded(b), validLoaded(other))}, nil, nil, nil, nil)
+	svc.now = fixedNow
+	got, err := svc.Snapshot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]Card{}
+	for _, c := range got.Projects[0].Boards[0].Cards {
+		byID[c.ID] = c
+	}
+	if byID["healthy"].WaitingReason != "" {
+		t.Errorf("healthy waiting_reason = %q, want empty", byID["healthy"].WaitingReason)
+	}
+	if byID["waits-failed"].WaitingReason != "failed dependency failed-dep" {
+		t.Errorf("failed waiting_reason = %q", byID["waits-failed"].WaitingReason)
+	}
+	want := "dependency cycle: a → bbbb2222 → a; waiting on bbbb2222"
+	if byID["a"].WaitingReason != want {
+		t.Errorf("cycle waiting_reason = %q, want %q", byID["a"].WaitingReason, want)
+	}
 }
 
 func TestSnapshot_ChildrenAcrossBoards(t *testing.T) {

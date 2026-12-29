@@ -101,7 +101,8 @@ func (s *Service) loadProjectData(ctx context.Context, projectID, name string) (
 	}
 	all := make([]depends.Card, len(d.cards))
 	for i, c := range d.cards {
-		all[i] = depends.Card{ID: c.ID, Title: c.Title, Column: c.Column, SubColumn: c.SubColumn, DependsOn: c.DependsOn}
+		all[i] = depends.Card{ID: c.ID, Title: c.Title, Column: c.Column, SubColumn: c.SubColumn,
+			DependsOn: c.DependsOn, Failed: c.Failed}
 	}
 	d.deps = depends.Resolve(all)
 	for _, c := range d.cards {

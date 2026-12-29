@@ -4009,7 +4009,7 @@ func TestOverviewWireDocs(t *testing.T) {
 		"    OverviewBoard:",
 		"      required: [id, name, project, frozen, empty, activity, last_activity_at, oldest_in_flow, columns, cards, seams]",
 		"    OverviewCard:",
-		"      required: [id, title, kind, column, sub_column, step, verb, attempts, failed, waiting_on, children_open, since, age_seconds, last_run]",
+		"      required: [id, title, kind, column, sub_column, step, verb, attempts, failed, waiting_on, waiting_reason, children_open, since, age_seconds, last_run]",
 		"      enum: [working, needs_you, stalled, silent, frozen]",
 		"      enum: [running, waiting_on_dependency, waiting_for_seat, awaiting_human, failed, delivering]",
 		"      enum: [model_backoff, pull_failed, invalid_config, stream_disconnected]",

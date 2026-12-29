@@ -206,18 +206,19 @@ func (s *Service) boardRow(d *projectData, b board.Board, projectName string, fr
 		v, _, _ := verbFor(b, d, c)
 		since, ok := cardSince[c.ID]
 		card := Card{
-			ID:           c.ID,
-			Title:        c.Title,
-			Kind:         c.Kind,
-			Column:       c.Column,
-			SubColumn:    c.SubColumn,
-			Step:         v.Step,
-			Verb:         v.Verb,
-			Attempts:     c.Attempts,
-			Failed:       c.Failed,
-			WaitingOn:    cardRefs(d, c.ID),
-			ChildrenOpen: d.children[c.ID],
-			LastRun:      nil,
+			ID:            c.ID,
+			Title:         c.Title,
+			Kind:          c.Kind,
+			Column:        c.Column,
+			SubColumn:     c.SubColumn,
+			Step:          v.Step,
+			Verb:          v.Verb,
+			Attempts:      c.Attempts,
+			Failed:        c.Failed,
+			WaitingOn:     cardRefs(d, c.ID),
+			WaitingReason: d.deps[c.ID].Reason,
+			ChildrenOpen:  d.children[c.ID],
+			LastRun:       nil,
 		}
 		if ok {
 			card.Since = formatTime(since)
