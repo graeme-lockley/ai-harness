@@ -1785,6 +1785,7 @@ function applyViewMode({ restoreBoardScroll = false } = {}) {
   $("zoom").hidden = overview || report;
   if (overview || report) {
     $("navigator").hidden = true;
+    $("navigator").innerHTML = "";
   } else {
     $("navigator").hidden = !state.navigatorShown;
     if (restoreBoardScroll) {
@@ -1919,6 +1920,11 @@ function toggleNavigator() {
 
 function rebuildNavigator() {
   const nav = $("navigator");
+  if (isOverviewMode() || isReportMode()) {
+    nav.hidden = true;
+    nav.innerHTML = "";
+    return;
+  }
   const view = navigatorView();
   if (state.navigatorShown !== view.shown) paintZoom(view.shown);
   if (!view.shown) {
@@ -2033,7 +2039,7 @@ function observeBoardLayout() {
   if (typeof ResizeObserver === "undefined") return;
   if (boardResizeObserver) boardResizeObserver.disconnect();
   boardResizeObserver = new ResizeObserver(() => {
-    if (isReportMode()) return;
+    if (isReportMode() || isOverviewMode()) return;
     syncBoardExtent();
     scheduleNavigator(true);
   });
