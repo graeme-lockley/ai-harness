@@ -5217,6 +5217,44 @@ describe("Overview surface wiring", () => {
     }
   });
 
+  test("the attention rail lists estate attention links above the pipeline", async () => {
+    await chooseBoard(PROJECT, "build");
+    try {
+      await pushOverviewSnapshot(45, overviewFixture({
+        seq: 45,
+        attention: [
+          { project: PROJECT, board: "build", card: "young", title: "Young human", verb: "awaiting_human", step: "review", attempts: 0, since: "2026-12-20T08:59:00Z", age_seconds: 60 },
+          { project: PROJECT, board: "review", card: "oldfail", title: "Old failure", verb: "failed", step: "2", attempts: 2, since: "2026-12-20T08:50:00Z", age_seconds: 600 },
+          { project: PROJECT, board: "build", card: "run", title: "Running card", verb: "running", step: "1", attempts: 0, since: "", age_seconds: 9999 },
+        ],
+      }));
+      await pushOverviewRoute({ project: PROJECT, board: "build" });
+      const view = $("overview-content");
+      const rail = view.querySelector(".ov-attention-rail");
+      expect(rail).not.toBeNull();
+      const links = [...rail!.querySelectorAll(".ov-attention-link")] as HTMLElement[];
+      expect(links.map((l) => l.dataset.id)).toEqual(["oldfail", "young"]);
+      expect(links[0].getAttribute("data-project")).toBe(PROJECT);
+      expect(links[0].getAttribute("data-board")).toBe("review");
+      expect(links[0].getAttribute("href")).toBe("#card/oldfail");
+      expect(links[0].textContent).toContain("Old failure");
+      expect(links[0].textContent).toContain("review");
+      expect(links[0].textContent).toContain("failed");
+      expect(links[0].textContent).toContain("2 attempts");
+      expect(links[0].textContent).toContain("10m 00s");
+      expect(links[1].textContent).toContain("1m 00s");
+      expect(rail!.querySelectorAll("button, input, [role=button]")).toHaveLength(0);
+      const html = view.innerHTML;
+      expect(html.indexOf("ov-attention-rail")).toBeLessThan(html.indexOf("ov-summary"));
+      expect(html.indexOf("ov-attention-rail")).toBeLessThan(html.indexOf("ov-pipeline"));
+      await closeOverview();
+    } finally {
+      await pushOverviewSnapshot(1, overviewFixture());
+      history.replaceState(null, "", location.pathname + location.search);
+      await chooseBoard(PROJECT, "build");
+    }
+  });
+
   test("silent boards fold into one expandable line without leaving the overview", async () => {
     await chooseBoard(PROJECT, "build");
     try {

@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
+  attentionHTML,
+  attentionItems,
   boardRowModel,
   normalizeOverview,
   overviewGlyph,
@@ -500,5 +502,57 @@ describe("overview quiet fold and thin empty rows", () => {
     );
     expect(quietLineHTML([boardFixture("rawsilent", "silent", [])], true, { name: "proj" })).toContain("rawsilent</a>");
     expect(quietLineHTML([boardFixture("plain", "working", [])], false, { name: "proj" })).toBe("");
+  });
+});
+
+
+describe("overview attention rail", () => {
+  const items = [
+    { project: "acme/tools", board: "build", card: "human", title: "Human card", verb: "awaiting_human", step: "review", attempts: 0, since: "2026-01-01T00:00:00Z", age_seconds: 61 },
+    { project: "acme/tools", board: "build", card: "run", title: "Running card", verb: "running", step: "1", attempts: 0, since: "2026-01-01T00:00:00Z", age_seconds: 600 },
+    { project: "acme/tools", board: "review", card: "fail", title: "Failed card", verb: "failed", step: "2", attempts: 3, since: "2026-01-01T00:00:00Z", age_seconds: 125 },
+    { project: "acme/tools", board: "review", card: "tie1", title: "Tie one", verb: "failed", step: "1", attempts: 1, since: "2026-01-01T00:00:00Z", age_seconds: 30 },
+    { project: "acme/tools", board: "review", card: "tie2", title: "Tie two", verb: "awaiting_human", step: "review", attempts: 2, since: "2026-01-01T00:00:00Z", age_seconds: 30 },
+  ];
+
+  test("attention rail orders awaiting-human and unrouted failure links oldest first", () => {
+    const kept = attentionItems(items);
+    expect(kept.map((a: any) => a.id)).toEqual(["fail", "human", "tie1", "tie2"]);
+    expect(kept[0]).toEqual({
+      project: "acme/tools",
+      board: "review",
+      id: "fail",
+      title: "Failed card",
+      verb: "failed",
+      step: "2",
+      attempts: 3,
+      since: "2026-01-01T00:00:00Z",
+      age_seconds: 125,
+    });
+    expect(kept.every((a: any) => !("actions" in a) && !("button" in a))).toBe(true);
+    expect(attentionItems(null)).toEqual([]);
+    expect(attentionHTML([])).toBe("");
+    expect(attentionHTML(items)).toContain('href="#card/fail"');
+  });
+
+  test("attention rail renders links only without action buttons", () => {
+    const html = attentionHTML([
+      { project: "acme/<tools>", board: "<build>", card: "<card>", title: "<title>", verb: "awaiting_human", step: "<step>", attempts: 1, since: "", age_seconds: 1 },
+      { project: "acme/<tools>", board: "<build>", card: "f1", title: "Fail", verb: "failed", step: "2", attempts: 2, since: "", age_seconds: 125 },
+    ]);
+    expect(html.match(/class="ov-attention-link"/g)).toHaveLength(2);
+    expect(html).toContain('data-project="acme/&lt;tools&gt;"');
+    expect(html).toContain('data-board="&lt;build&gt;"');
+    expect(html).toContain('data-id="&lt;card&gt;"');
+    expect(html).toContain("&lt;title&gt;");
+    expect(html).toContain("&lt;step&gt;");
+    expect(html).toContain("1 attempt</span>");
+    expect(html).toContain("2 attempts</span>");
+    expect(html).toContain("2m 05s");
+    expect(html).not.toContain("<button");
+    expect(html).not.toContain("<input");
+    expect(html).not.toContain("onclick");
+    expect(html).not.toContain("<title>");
+    expect(html).toContain('href="#card/f1"');
   });
 });

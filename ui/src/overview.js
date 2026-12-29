@@ -472,6 +472,53 @@ export function pipelineGroupHTML(group, opts = {}) {
 </section>`;
 }
 
+// attentionItems keeps awaiting-human cards and failed cards from the snapshot,
+// oldest first by server age with a stable tie-break, and returns link targets
+// plus the attention fields only.
+export function attentionItems(attention) {
+  const kept = listOf(attention)
+    .map((raw) => objectOf(raw))
+    .filter((a) => {
+      const verb = str(a.verb);
+      return verb === "awaiting_human" || verb === "failed";
+    })
+    .map((a) => ({
+      project: str(a.project),
+      board: str(a.board),
+      id: str(a.card),
+      title: str(a.title),
+      verb: str(a.verb),
+      step: str(a.step),
+      attempts: num(a.attempts),
+      since: str(a.since),
+      age_seconds: num(a.age_seconds),
+    }));
+  return kept.sort((a, b) => b.age_seconds - a.age_seconds);
+}
+
+// attentionHTML renders the estate attention rail as links only, with no action
+// buttons.
+export function attentionHTML(attention) {
+  const items = attentionItems(attention);
+  if (!items.length) return "";
+  const links = items.map((a) => {
+    const id = esc(a.id);
+    const attempts = `${a.attempts} ${a.attempts === 1 ? "attempt" : "attempts"}`;
+    return `<li class="ov-attention-item"><a class="ov-attention-link" href="#card/${id}" data-project="${esc(a.project)}" data-board="${esc(a.board)}" data-id="${id}">
+  <span class="ov-attention-title">${esc(a.title)}</span>
+  <span class="ov-attention-where">${esc(a.project)} / ${esc(a.board)}</span>
+  <span class="ov-attention-verb">${esc(a.verb)}</span>
+  <span class="ov-attention-step">${esc(a.step)}</span>
+  <span class="ov-attention-attempts">${esc(attempts)}</span>
+  <span class="ov-attention-age">${esc(formatElapsed(a.age_seconds * 1000))}</span>
+</a></li>`;
+  }).join("");
+  return `<aside class="ov-attention-rail" aria-label="Attention">
+  <h2 class="ov-attention-head">Needs you</h2>
+  <ul class="ov-attention-list">${links}</ul>
+</aside>`;
+}
+
 // overviewShellHTML renders the load, error, empty and loaded states for the
 // overview surface.
 export function overviewShellHTML({ snapshot = null, loading = false, error = "", now = 0, streamDisconnected = false, quietOpen = false } = {}) {
@@ -484,9 +531,10 @@ export function overviewShellHTML({ snapshot = null, loading = false, error = ""
   if (!snapshot || snapshot.projects.length === 0) {
     return `<div class="ov-state ov-empty"><p class="ov-empty-text">No boards are served yet.</p></div>`;
   }
+  const attention = attentionHTML(snapshot.attention);
   const summary = overviewSummaryHTML(snapshot, now, { streamDisconnected });
   const groups = pipelineGroups(snapshot).map((g) => pipelineGroupHTML(g, { now, quietOpen })).join("");
-  return `<div class="ov-estate" data-seq="${snapshot.seq}">${summary}<div class="ov-pipeline">${groups}</div></div>`;
+  return `<div class="ov-estate" data-seq="${snapshot.seq}">${attention}${summary}<div class="ov-pipeline">${groups}</div></div>`;
 }
 
 // overviewGlyph summarises the estate snapshot for the wordmark: needs-you comes

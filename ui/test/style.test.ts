@@ -106,6 +106,19 @@ describe("overview pipeline and summary", () => {
   });
 });
 
+describe("overview attention rail", () => {
+  test("attention rail uses tokens without literal colours", () => {
+    expect(decl(".ov-attention-rail", "background")).toBe("var(--card)");
+    expect(decl(".ov-attention-rail", "border-left")).toBe("3px solid var(--ochre)");
+    expect(decl(".ov-attention-link", "background")).toBe("var(--well)");
+    expect(decl(".ov-attention-link", "color")).toBe("var(--ink)");
+    expect(decl(".ov-attention-verb", "background")).toBe("var(--ochre-soft)");
+    expect(decl(".ov-attention-verb", "color")).toBe("var(--rust)");
+    expect(decl(".ov-attention-age", "color")).toBe("var(--muted)");
+    expect(withoutRoot(raw).match(/\brgba?\(/g)).toBeNull();
+  });
+});
+
 describe("overview quiet fold and thin rows", () => {
   test("quiet line and thin empty rows use tokens without literal colours", () => {
     expect(decl(".ov-board-thin", "flex-direction")).toBe("row");

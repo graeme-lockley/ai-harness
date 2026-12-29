@@ -502,6 +502,15 @@ kbd { padding: 1px 6px; font: 12px ui-monospace, SFMono-Regular, Menlo, monospac
 .ov-state .message.err { margin: 0; color: var(--rust); }
 .ov-empty-text { margin: 0; }
 .ov-estate { display: flex; flex-direction: column; gap: var(--space-4); }
+.ov-attention-rail { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--hairline); border-left: 3px solid var(--ochre); border-radius: var(--r-card); background: var(--card); }
+.ov-attention-head { margin: 0; color: var(--ink); font-size: 14px; }
+.ov-attention-list { display: flex; flex-direction: column; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
+.ov-attention-link { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-2); border-radius: var(--r-ctl); background: var(--well); color: var(--ink); font-size: 12px; text-decoration: none; }
+.ov-attention-link:hover, .ov-attention-link:focus-visible { background: var(--ochre-soft); }
+.ov-attention-title { font-weight: 600; }
+.ov-attention-where, .ov-attention-step, .ov-attention-attempts, .ov-attention-age { color: var(--muted); }
+.ov-attention-verb { padding: 1px 5px; border-radius: var(--r-ctl); background: var(--ochre-soft); color: var(--rust); font-weight: 600; }
+.ov-attention-age { margin-left: auto; font-variant-numeric: tabular-nums; }
 .ov-summary { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--hairline); border-radius: var(--r-col); background: var(--card); }
 .ov-health-strip { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .ov-health-item { display: inline-flex; align-items: center; gap: var(--space-1); padding: 2px 6px; border-radius: var(--r-ctl); background: var(--ochre-soft); color: var(--rust); font-size: 12px; }
