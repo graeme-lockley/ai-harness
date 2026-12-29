@@ -772,9 +772,11 @@ paths:
         Read-only report of the cards on a board that had a reportable event inside
         `[from, to)` or were not closed at `from`. Each card carries only its reportable
         events (`transition`, `rework`, `failed`, `restart`, `answer`) and runs whose
-        `started_at` is inside the window; card bodies, run summaries, logs, transcripts
-        and exit codes are never returned. `from` and `to` are RFC 3339 timestamps echoed
-        in UTC; defaults are the last 30 days ending now. `from` must be before `to`.
+        `started_at` is inside the window; run summaries and answer notes are returned
+        redacted, and card bodies, logs, transcripts and exit codes are never returned.
+        The response also carries `draft_count`, the drafts that never transitioned and
+        existed before `to`. `from` and `to` are RFC 3339 timestamps echoed in UTC;
+        defaults are the last 30 days ending now. `from` must be before `to`.
       parameters:
         - name: project
           in: query
@@ -2898,8 +2900,8 @@ components:
 
     Report:
       type: object
-      description: A board's card history for a half-open date window.
-      required: [from, to, columns, markers, cards]
+      description: A board's card history for a half-open date window, with redacted run summaries and answer notes and a count of untouched drafts.
+      required: [from, to, columns, markers, cards, draft_count]
       properties:
         from:
           type: string
@@ -2925,7 +2927,9 @@ components:
           items:
             $ref: "#/components/schemas/ReportCard"
           description: Cards included by the window; always an array
-
+        draft_count:
+          type: integer
+          description: Stored drafts that never transitioned and were created before `to`, independent of `cards`; includes drafts created before `from`
     ReportMarker:
       type: object
       description: One commit on `main` inside the half-open window that touched an instruction area.
@@ -2992,7 +2996,7 @@ components:
 
     ReportEvent:
       type: object
-      description: One reportable card event, projected from its stored detail without unknown keys.
+      description: One reportable card event, projected from its stored detail without unknown keys; an answer note is returned redacted.
       required: [kind, at]
       properties:
         kind:
@@ -3022,11 +3026,14 @@ components:
           x-go-type-skip-optional-pointer: false
           x-omitempty: true
           description: Answer outcome as a boolean; absent unless the answer outcome was `pass` or `fail`
+        note:
+          type: string
+          description: Redacted human note on an answer event; absent for other kinds and when empty
 
     ReportRun:
       type: object
-      description: One run of a card started inside the window, without summary, log, transcript or exit code.
-      required: [column, step, kind, attempt, outcome, model, started_at, ended_at]
+      description: One run of a card started inside the window, with its redacted summary; without log, transcript or exit code.
+      required: [column, step, kind, attempt, outcome, model, started_at, ended_at, summary]
       properties:
         column:
           type: string
@@ -3049,6 +3056,9 @@ components:
         ended_at:
           type: string
           description: RFC 3339; empty while the run is in flight
+        summary:
+          type: string
+          description: Redacted run summary; for an interrupted run the stored stop reason
 
     TemplateView:
       type: object

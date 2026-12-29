@@ -2063,13 +2063,16 @@ type ProjectSessionStatus struct {
 	StartedAt string `json:"started_at,omitempty"`
 }
 
-// Report A board's card history for a half-open date window.
+// Report A board's card history for a half-open date window, with redacted run summaries and answer notes and a count of untouched drafts.
 type Report struct {
 	// Cards Cards included by the window; always an array
 	Cards []ReportCard `json:"cards"`
 
 	// Columns The board's currently defined column ids in declared order; always an array
 	Columns []string `json:"columns"`
+
+	// DraftCount Stored drafts that never transitioned and were created before `to`, independent of `cards`; includes drafts created before `from`
+	DraftCount int `json:"draft_count"`
 
 	// From RFC 3339 inclusive start of the window, echoed in UTC
 	From string `json:"from"`
@@ -2116,7 +2119,7 @@ type ReportCard struct {
 	Title     string  `json:"title"`
 }
 
-// ReportEvent One reportable card event, projected from its stored detail without unknown keys.
+// ReportEvent One reportable card event, projected from its stored detail without unknown keys; an answer note is returned redacted.
 type ReportEvent struct {
 	// At RFC 3339
 	At string `json:"at"`
@@ -2130,6 +2133,9 @@ type ReportEvent struct {
 	// FromSubColumn Transition or restart origin sub-column
 	FromSubColumn string          `json:"from_sub_column,omitempty"`
 	Kind          ReportEventKind `json:"kind"`
+
+	// Note Redacted human note on an answer event; absent for other kinds and when empty
+	Note string `json:"note,omitempty"`
 
 	// Pass Answer outcome as a boolean; absent unless the answer outcome was `pass` or `fail`
 	Pass *bool `json:"pass,omitempty"`
@@ -2162,7 +2168,7 @@ type ReportMarker struct {
 // ReportMarkerPaths defines model for ReportMarker.Paths.
 type ReportMarkerPaths string
 
-// ReportRun One run of a card started inside the window, without summary, log, transcript or exit code.
+// ReportRun One run of a card started inside the window, with its redacted summary; without log, transcript or exit code.
 type ReportRun struct {
 	Attempt int    `json:"attempt"`
 	Column  string `json:"column"`
@@ -2182,6 +2188,9 @@ type ReportRun struct {
 	// StartedAt RFC 3339
 	StartedAt string `json:"started_at"`
 	Step      string `json:"step"`
+
+	// Summary Redacted run summary; for an interrupted run the stored stop reason
+	Summary string `json:"summary"`
 }
 
 // RunLogRead defines model for RunLogRead.
@@ -3457,9 +3466,11 @@ type ClientInterface interface {
 	// Read-only report of the cards on a board that had a reportable event inside
 	// `[from, to)` or were not closed at `from`. Each card carries only its reportable
 	// events (`transition`, `rework`, `failed`, `restart`, `answer`) and runs whose
-	// `started_at` is inside the window; card bodies, run summaries, logs, transcripts
-	// and exit codes are never returned. `from` and `to` are RFC 3339 timestamps echoed
-	// in UTC; defaults are the last 30 days ending now. `from` must be before `to`.
+	// `started_at` is inside the window; run summaries and answer notes are returned
+	// redacted, and card bodies, logs, transcripts and exit codes are never returned.
+	// The response also carries `draft_count`, the drafts that never transitioned and
+	// existed before `to`. `from` and `to` are RFC 3339 timestamps echoed in UTC;
+	// defaults are the last 30 days ending now. `from` must be before `to`.
 	//
 	// Corresponds with GET /report (the `GetReport` operationId).
 	GetReport(ctx context.Context, params *GetReportParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -4620,9 +4631,11 @@ func (c *Client) FinishSetup(ctx context.Context, id string, reqEditors ...Reque
 // Read-only report of the cards on a board that had a reportable event inside
 // `[from, to)` or were not closed at `from`. Each card carries only its reportable
 // events (`transition`, `rework`, `failed`, `restart`, `answer`) and runs whose
-// `started_at` is inside the window; card bodies, run summaries, logs, transcripts
-// and exit codes are never returned. `from` and `to` are RFC 3339 timestamps echoed
-// in UTC; defaults are the last 30 days ending now. `from` must be before `to`.
+// `started_at` is inside the window; run summaries and answer notes are returned
+// redacted, and card bodies, logs, transcripts and exit codes are never returned.
+// The response also carries `draft_count`, the drafts that never transitioned and
+// existed before `to`. `from` and `to` are RFC 3339 timestamps echoed in UTC;
+// defaults are the last 30 days ending now. `from` must be before `to`.
 //
 // Corresponds with GET /report (the `GetReport` operationId).
 func (c *Client) GetReport(ctx context.Context, params *GetReportParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -7660,9 +7673,11 @@ type ClientWithResponsesInterface interface {
 	// Read-only report of the cards on a board that had a reportable event inside
 	// `[from, to)` or were not closed at `from`. Each card carries only its reportable
 	// events (`transition`, `rework`, `failed`, `restart`, `answer`) and runs whose
-	// `started_at` is inside the window; card bodies, run summaries, logs, transcripts
-	// and exit codes are never returned. `from` and `to` are RFC 3339 timestamps echoed
-	// in UTC; defaults are the last 30 days ending now. `from` must be before `to`.
+	// `started_at` is inside the window; run summaries and answer notes are returned
+	// redacted, and card bodies, logs, transcripts and exit codes are never returned.
+	// The response also carries `draft_count`, the drafts that never transitioned and
+	// existed before `to`. `from` and `to` are RFC 3339 timestamps echoed in UTC;
+	// defaults are the last 30 days ending now. `from` must be before `to`.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -11939,9 +11954,11 @@ func (c *ClientWithResponses) FinishSetupWithResponse(ctx context.Context, id st
 // Read-only report of the cards on a board that had a reportable event inside
 // `[from, to)` or were not closed at `from`. Each card carries only its reportable
 // events (`transition`, `rework`, `failed`, `restart`, `answer`) and runs whose
-// `started_at` is inside the window; card bodies, run summaries, logs, transcripts
-// and exit codes are never returned. `from` and `to` are RFC 3339 timestamps echoed
-// in UTC; defaults are the last 30 days ending now. `from` must be before `to`.
+// `started_at` is inside the window; run summaries and answer notes are returned
+// redacted, and card bodies, logs, transcripts and exit codes are never returned.
+// The response also carries `draft_count`, the drafts that never transitioned and
+// existed before `to`. `from` and `to` are RFC 3339 timestamps echoed in UTC;
+// defaults are the last 30 days ending now. `from` must be before `to`.
 //
 // Returns a wrapper object for the known response body format(s).
 //

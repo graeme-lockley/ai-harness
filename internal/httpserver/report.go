@@ -82,6 +82,7 @@ func toReport(rep report.Report) api.Report {
 		Columns:      append([]string{}, rep.Columns...),
 		Markers:      []api.ReportMarker{},
 		MarkersError: rep.MarkersError,
+		DraftCount:   rep.DraftCount,
 		Cards:        []api.ReportCard{},
 	}
 	for _, m := range rep.Markers {
@@ -107,13 +108,14 @@ func toReport(rep report.Report) api.Report {
 			card.Events = append(card.Events, api.ReportEvent{
 				Kind: api.ReportEventKind(e.Kind), At: e.At, From: e.From,
 				FromSubColumn: e.FromSubColumn, To: e.To, SubColumn: e.SubColumn,
-				Column: e.Column, Pass: e.Pass,
+				Column: e.Column, Pass: e.Pass, Note: e.Note,
 			})
 		}
 		for _, run := range c.Runs {
 			card.Runs = append(card.Runs, api.ReportRun{
 				Column: run.Column, Step: run.Step, Kind: run.Kind, Attempt: run.Attempt,
 				Outcome: run.Outcome, Model: run.Model, StartedAt: run.StartedAt, EndedAt: run.EndedAt,
+				Summary: run.Summary,
 			})
 		}
 		out.Cards = append(out.Cards, card)

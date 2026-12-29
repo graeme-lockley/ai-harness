@@ -150,6 +150,7 @@ func TestReportHandler_WireMapping(t *testing.T) {
 			Subject: "Touch agents", Paths: []string{".ai-harness", "AGENTS.md"},
 		}},
 		MarkersError: "mirror offline",
+		DraftCount:   3,
 		Cards: []report.Card{
 			{
 				ID: "c1", Title: "Title", Kind: "gap", Estimate: "m", Priority: "high",
@@ -157,15 +158,22 @@ func TestReportHandler_WireMapping(t *testing.T) {
 				Events: []report.Event{
 					{Kind: "transition", At: "2026-12-03T00:00:00Z", From: "plan",
 						FromSubColumn: "ready", To: "build", SubColumn: "doing"},
-					{Kind: "answer", At: "2026-12-04T00:00:00Z", Column: "build", Pass: &passTrue},
+					{Kind: "answer", At: "2026-12-04T00:00:00Z", Column: "build", Pass: &passTrue, Note: "looks good"},
 					{Kind: "answer", At: "2026-12-05T00:00:00Z", Column: "build", Pass: &passFalse},
 					{Kind: "failed", At: "2026-12-06T00:00:00Z", Column: "plan"},
 				},
-				Runs: []report.Run{{
-					Column: "build", Step: "action", Kind: "action", Attempt: 1,
-					Outcome: "ok", Model: "p/m", StartedAt: "2026-12-03T01:00:00Z",
-					EndedAt: "2026-12-03T01:01:00Z",
-				}},
+				Runs: []report.Run{
+					{
+						Column: "build", Step: "action", Kind: "action", Attempt: 1,
+						Outcome: "ok", Model: "p/m", StartedAt: "2026-12-03T01:00:00Z",
+						EndedAt: "2026-12-03T01:01:00Z", Summary: "gate passed",
+					},
+					{
+						Column: "build", Step: "action", Kind: "action", Attempt: 2,
+						Outcome: "interrupted", Model: "p/m", StartedAt: "2026-12-04T01:00:00Z",
+						EndedAt: "2026-12-04T01:01:00Z", Summary: "server stopped before the run reported",
+					},
+				},
 			},
 			{ID: "c2", Title: "Other", Priority: "normal", Column: "closed", CreatedAt: "2026-12-01T00:00:00Z"},
 		},
@@ -179,7 +187,8 @@ func TestReportHandler_WireMapping(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.From != stub.rep.From || got.To != stub.rep.To || !reflect.DeepEqual(got.Columns, []string{"plan", "build"}) {
+	if got.From != stub.rep.From || got.To != stub.rep.To || !reflect.DeepEqual(got.Columns, []string{"plan", "build"}) ||
+		got.DraftCount != 3 {
 		t.Errorf("report header = %+v", got)
 	}
 	if len(got.Markers) != 1 || got.Markers[0].Sha != "abc123" ||
@@ -205,27 +214,36 @@ func TestReportHandler_WireMapping(t *testing.T) {
 	}
 	if e := c1.Events[0]; e.Kind != api.ReportEventKindTransition || e.At != "2026-12-03T00:00:00Z" ||
 		e.From != "plan" || e.FromSubColumn != "ready" || e.To != "build" || e.SubColumn != "doing" ||
-		e.Column != "" || e.Pass != nil {
+		e.Column != "" || e.Pass != nil || e.Note != "" {
 		t.Errorf("transition event = %+v", e)
 	}
-	if e := c1.Events[1]; e.Pass == nil || !*e.Pass || e.Column != "build" {
+	if e := c1.Events[1]; e.Pass == nil || !*e.Pass || e.Column != "build" || e.Note != "looks good" {
 		t.Errorf("pass event = %+v", e)
 	}
-	if e := c1.Events[2]; e.Pass == nil || *e.Pass {
+	if e := c1.Events[2]; e.Pass == nil || *e.Pass || e.Note != "" {
 		t.Errorf("fail event = %+v", e)
 	}
-	if e := c1.Events[3]; e.Kind != api.ReportEventKindFailed || e.Pass != nil || e.Column != "plan" {
+	if e := c1.Events[3]; e.Kind != api.ReportEventKindFailed || e.Pass != nil || e.Column != "plan" || e.Note != "" {
 		t.Errorf("failed event = %+v", e)
 	}
-	if len(c1.Runs) != 1 {
+	if len(c1.Runs) != 2 {
 		t.Fatalf("c1 runs = %+v", c1.Runs)
 	}
 	wantRun := api.ReportRun{
 		Column: "build", Step: "action", Kind: "action", Attempt: 1, Outcome: "ok",
 		Model: "p/m", StartedAt: "2026-12-03T01:00:00Z", EndedAt: "2026-12-03T01:01:00Z",
+		Summary: "gate passed",
 	}
 	if c1.Runs[0] != wantRun {
 		t.Errorf("run = %+v, want %+v", c1.Runs[0], wantRun)
+	}
+	wantInterrupted := api.ReportRun{
+		Column: "build", Step: "action", Kind: "action", Attempt: 2, Outcome: "interrupted",
+		Model: "p/m", StartedAt: "2026-12-04T01:00:00Z", EndedAt: "2026-12-04T01:01:00Z",
+		Summary: "server stopped before the run reported",
+	}
+	if c1.Runs[1] != wantInterrupted {
+		t.Errorf("interrupted run = %+v, want %+v", c1.Runs[1], wantInterrupted)
 	}
 	c2 := got.Cards[1]
 	if c2.SubColumn != nil || c2.Events == nil || len(c2.Events) != 0 || c2.Runs == nil || len(c2.Runs) != 0 {
@@ -233,13 +251,18 @@ func TestReportHandler_WireMapping(t *testing.T) {
 	}
 	body := rec.Body.String()
 	for _, want := range []string{`"sub_column": null`, `"pass": true`, `"pass": false`, `"events": []`, `"runs": []`,
-		`"opening_column": "plan"`, `"markers_error": "mirror offline"`, `"sha": "abc123"`} {
+		`"opening_column": "plan"`, `"markers_error": "mirror offline"`, `"sha": "abc123"`,
+		`"draft_count": 3`, `"note": "looks good"`, `"summary": "gate passed"`,
+		`"summary": "server stopped before the run reported"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("body missing %s: %s", want, body)
 		}
 	}
 	if strings.Contains(body, `"pass": null`) {
 		t.Errorf("body carries an absent pass field: %s", body)
+	}
+	if n := strings.Count(body, `"note":`); n != 1 {
+		t.Errorf("body has %d note fields, want 1 (empty notes omitted): %s", n, body)
 	}
 	spec, err := os.ReadFile(filepath.Join("..", "..", "docs", "api", "openapi.yaml"))
 	if err != nil {
@@ -248,7 +271,28 @@ func TestReportHandler_WireMapping(t *testing.T) {
 	if !regexp.MustCompile(`(?s)ReportCard:.*?required: \[[^\]]*opening_column`).Match(spec) {
 		t.Errorf("OpenAPI ReportCard does not require opening_column")
 	}
-	for _, key := range []string{"body", "summary", "log", "transcript", "exit_code", "has_log"} {
+	if !regexp.MustCompile(`(?s)Report:.*?required: \[[^\]]*draft_count`).Match(spec) {
+		t.Errorf("OpenAPI Report does not require draft_count")
+	}
+	if !regexp.MustCompile(`(?s)ReportRun:.*?required: \[[^\]]*summary`).Match(spec) {
+		t.Errorf("OpenAPI ReportRun does not require summary")
+	}
+	if !regexp.MustCompile(`(?s)ReportEvent:.*?note:`).Match(spec) {
+		t.Errorf("OpenAPI ReportEvent does not declare note")
+	}
+	normalized := strings.Join(strings.Fields(string(spec)), " ")
+	for _, phrase := range []string{
+		"run summaries and answer notes are returned redacted",
+		"card bodies, logs, transcripts and exit codes are never returned",
+	} {
+		if !strings.Contains(normalized, phrase) {
+			t.Errorf("OpenAPI report description missing %q", phrase)
+		}
+	}
+	if strings.Contains(normalized, "card bodies, run summaries") || strings.Contains(normalized, "without summary") {
+		t.Errorf("OpenAPI carries a stale never-summaries claim")
+	}
+	for _, key := range []string{"body", "log", "transcript", "exit_code", "has_log"} {
 		if strings.Contains(body, fmt.Sprintf("%q:", key)) {
 			t.Errorf("body carries forbidden key %q: %s", key, body)
 		}
@@ -277,19 +321,29 @@ func TestReportMarkers_EmptyIsJSONArray(t *testing.T) {
 func TestToReport_EmptySlicesAndPassPointer(t *testing.T) {
 	empty := toReport(report.Report{})
 	if empty.Columns == nil || len(empty.Columns) != 0 || empty.Cards == nil || len(empty.Cards) != 0 ||
-		empty.Markers == nil || len(empty.Markers) != 0 || empty.MarkersError != "" {
+		empty.Markers == nil || len(empty.Markers) != 0 || empty.MarkersError != "" || empty.DraftCount != 0 {
 		t.Errorf("empty report = %+v", empty)
 	}
 	pass := false
-	rep := report.Report{Cards: []report.Card{{
+	rep := report.Report{DraftCount: 2, Cards: []report.Card{{
 		ID: "c1", SubColumn: "", Events: []report.Event{{Kind: "answer", Pass: &pass}},
 	}}}
 	got := toReport(rep)
-	if got.Cards[0].OpeningColumn != "" || got.Cards[0].SubColumn != nil || got.Cards[0].Runs == nil || len(got.Cards[0].Runs) != 0 {
+	if got.DraftCount != 2 || got.Cards[0].OpeningColumn != "" || got.Cards[0].SubColumn != nil || got.Cards[0].Runs == nil || len(got.Cards[0].Runs) != 0 {
 		t.Errorf("card = %+v", got.Cards[0])
 	}
 	if got.Cards[0].Events[0].Pass != &pass {
 		t.Errorf("pass pointer not passed through: %p vs %p", got.Cards[0].Events[0].Pass, &pass)
+	}
+	if got.Cards[0].Events[0].Note != "" {
+		t.Errorf("empty note = %q", got.Cards[0].Events[0].Note)
+	}
+	raw, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), `"note":`) {
+		t.Errorf("empty note must be omitted on the wire: %s", raw)
 	}
 }
 
