@@ -403,6 +403,34 @@ func TestBuildBoardShapeRequiresTitle(t *testing.T) {
 	}
 }
 
+func TestDesignDocsFailResolvedDependencyCycle(t *testing.T) {
+	cycle := "`depends_on` graph with a cycle is unmet and fails the gate rather than waiting"
+	detail := "a cycle reachable from the card is reported as `<field>: dependency cycle: a → b → a`"
+	assertContains(t, "docs/conceptual-design.md", cycle)
+	assertContains(t, "docs/technical-design.md", cycle, detail)
+	assertContains(t, "docs/board-reference.md", cycle, detail)
+	assertContains(t, "docs/codebase-map.md", "`Resolve`, `Cycle`, `Declared`, `ListRefs`, `Blocks`")
+	assertContains(t, ".ai-harness/boards/build.board.yaml", cycle)
+	b := boardDef(t)
+	found := false
+	for _, c := range b.Columns {
+		if c.ID != "plan" {
+			continue
+		}
+		for _, g := range c.Gates {
+			if g.ID == "shape" {
+				found = true
+				if !strings.Contains(g.Description, cycle) {
+					t.Errorf("plan shape gate description = %q, want %q", g.Description, cycle)
+				}
+			}
+		}
+	}
+	if !found {
+		t.Fatal("plan shape gate missing")
+	}
+}
+
 func slicesContains(list []string, want string) bool {
 	for _, v := range list {
 		if v == want {

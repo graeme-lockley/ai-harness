@@ -196,7 +196,7 @@ unknown key under `require` is an error.
 | `checklists` | Named checklist sections whose every box must be ticked. |
 | `header` | Header keys to require. `title` is the only allowed value, and a blank trimmed title fails as `title: missing`. |
 | `closed` | List fields whose named cards must all be `closed`. Entries that match no card, match more than one, or are cyclic keep the card waiting with the reason visible. |
-| `resolved` | List fields whose entries must resolve to exactly one existing card on the board (including `closed`), but not the card itself. An unresolved entry fails the gate rather than waiting. |
+| `resolved` | List fields whose entries must resolve to exactly one existing card on the board (including `closed`), but not the card itself. An unresolved entry fails the gate rather than waiting. A resolved `depends_on` graph with a cycle is unmet and fails the gate rather than waiting: a cycle reachable from the card is reported as `<field>: dependency cycle: a → b → a`. |
 | `children_closed` | When `true`, every child of the card must be `closed`; the card waits for them. |
 
 A `card` gate needs at least one of `fields`, `sections`, `checklists`, `header`, `closed`,
