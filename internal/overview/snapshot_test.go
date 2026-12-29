@@ -177,6 +177,63 @@ func TestSnapshot_ActivityStates(t *testing.T) {
 	}
 }
 
+func TestSnapshot_ColumnStates(t *testing.T) {
+	f := newFixture(t)
+	work := func(id string) board.Column {
+		return board.Column{ID: id, Action: &board.Action{Type: board.Agent}}
+	}
+	b := board.Board{ID: "b", Columns: []board.Column{
+		{ID: "review", Action: &board.Action{Type: board.Human}},
+		work("blocked"), work("dep"), work("seat"), work("ok"), work("empty"), work("ready"), work("done"),
+		{ID: "odd", Action: &board.Action{Type: "bogus"}},
+	}}
+	frozen := board.Board{ID: "frozen", Columns: []board.Column{work("blocked")}}
+	f.card(cardOpt{id: "blocked", board: "b", column: "blocked", sub: "doing", title: "Blocked", failed: true})
+	f.card(cardOpt{id: "human", board: "b", column: "review", sub: "doing", title: "Human", step: 0})
+	f.card(cardOpt{id: "dep", board: "b", column: "dep", sub: "doing", title: "Dep", fields: `{"depends_on":["missing"]}`})
+	f.card(cardOpt{id: "seat", board: "b", column: "seat", sub: "doing", title: "Seat"})
+	f.card(cardOpt{id: "ok", board: "b", column: "ok", sub: "doing", title: "OK", runID: "run-ok"})
+	f.card(cardOpt{id: "ready", board: "b", column: "ready", sub: "ready", title: "Ready"})
+	f.card(cardOpt{id: "done", board: "b", column: "done", sub: "done", title: "Done"})
+	f.card(cardOpt{id: "odd", board: "b", column: "odd", sub: "doing", title: "Odd"})
+	f.card(cardOpt{id: "frozen-blocked", board: "frozen", column: "blocked", sub: "doing", title: "Frozen", failed: true})
+	f.run("run-ok", "ok", "ok", "action", "action", "2026-03-10T11:00:00Z", "", "", "", "")
+	svc := New(f.st, &stubProjects{list: boardsWith(validLoaded(b), validLoaded(frozen))},
+		&stubFreezes{states: map[boardstate.Key]bool{
+			{ProjectID: "p1", Board: "b"}:      false,
+			{ProjectID: "p1", Board: "frozen"}: true,
+		}}, nil, nil, nil)
+	svc.now = fixedNow
+	got, err := svc.Snapshot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"review":  ColumnStateHuman,
+		"blocked": ColumnStateBlocked,
+		"dep":     ColumnStateWaiting,
+		"seat":    ColumnStateWaiting,
+		"ok":      ColumnStateOK,
+		"empty":   ColumnStateIdle,
+		"ready":   ColumnStateIdle,
+		"done":    ColumnStateIdle,
+		"odd":     ColumnStateIdle,
+	}
+	cols := got.Projects[0].Boards[0].Columns
+	if len(cols) != len(want) {
+		t.Fatalf("columns = %+v", cols)
+	}
+	for _, col := range cols {
+		if col.State != want[col.ID] {
+			t.Errorf("%s state = %q, want %q", col.ID, col.State, want[col.ID])
+		}
+	}
+	fb := got.Projects[0].Boards[1]
+	if !fb.Frozen || len(fb.Columns) != 1 || fb.Columns[0].State != ColumnStateBlocked {
+		t.Errorf("frozen board = %+v", fb)
+	}
+}
+
 func TestSnapshot_EmptyAndFrozenBoards(t *testing.T) {
 	f := newFixture(t)
 	f.card(cardOpt{id: "a", board: "b", column: "review", sub: "doing", title: "A"})

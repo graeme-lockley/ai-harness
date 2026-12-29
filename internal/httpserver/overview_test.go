@@ -67,7 +67,7 @@ func overviewSnap(seq int64, activity string) overview.Snapshot {
 			Boards: []overview.Board{{
 				ID: "build", Name: "Build", Project: "acme/tools", Activity: activity,
 				LastActivityAt: "2026-03-10T11:55:00Z",
-				Columns:        []overview.Column{{ID: "plan", Name: "Plan", WIP: intPtr(1), Full: true, Ready: 1}},
+				Columns:        []overview.Column{{ID: "plan", Name: "Plan", State: overview.ColumnStateIdle, WIP: intPtr(1), Full: true, Ready: 1}},
 				Cards: []overview.Card{{
 					ID: "c1", Title: "Card", Column: "plan", SubColumn: "ready", Verb: overview.VerbWaitingForSeat,
 					Since: "2026-03-10T11:58:00Z", AgeSeconds: 120,
@@ -171,7 +171,7 @@ func TestGetOverview(t *testing.T) {
 	if !snapshotEqual(got, want) {
 		t.Errorf("got = %+v, want %+v", got, want)
 	}
-	for _, key := range []string{`"seq"`, `"moved_seconds"`, `"stalled_seconds"`, `"silent_seconds"`, `"activity"`, `"closed_today"`, `"log_tail"`, `"waiting_on"`, `"oldest_in_flow"`, `"health"`, `"attention"`, `"seats"`, `"thresholds"`, `"throughput"`} {
+	for _, key := range []string{`"seq"`, `"moved_seconds"`, `"stalled_seconds"`, `"silent_seconds"`, `"activity"`, `"state"`, `"closed_today"`, `"log_tail"`, `"waiting_on"`, `"oldest_in_flow"`, `"health"`, `"attention"`, `"seats"`, `"thresholds"`, `"throughput"`} {
 		if !strings.Contains(rec.Body.String(), key) {
 			t.Errorf("body lacks %s: %s", key, rec.Body.String())
 		}

@@ -68,8 +68,8 @@ func sampleOverview() overview.Snapshot {
 						LastActivityAt: "2026-03-10T11:55:00Z",
 						OldestInFlow:   &overview.OldestInFlow{Card: "c1", Title: "Card one", Since: "2026-03-10T11:45:00Z", AgeSeconds: 900},
 						Columns: []overview.Column{
-							{ID: "intake", Name: "intake", Ready: 1},
-							{ID: "implement", Name: "implement", WIP: intPtr(2), Full: true, Doing: 1, Done: 1},
+							{ID: "intake", Name: "intake", State: overview.ColumnStateHuman, Ready: 1},
+							{ID: "implement", Name: "implement", State: overview.ColumnStateIdle, WIP: intPtr(2), Full: true, Doing: 1, Done: 1},
 						},
 						Cards: []overview.Card{
 							{
@@ -164,7 +164,7 @@ func TestRun_StatusOverviewJSON(t *testing.T) {
 	if got.Seq != snap.Seq || len(got.Projects) != len(snap.Projects) || got.Thresholds != snap.Thresholds {
 		t.Errorf("snapshot = %+v, want seq %d with two projects and default thresholds", got, snap.Seq)
 	}
-	for _, key := range []string{`"seq": 5`, `"moved_seconds": 600`, `"closed_today": 2`, `"seats"`, `"waiting_reason": "dependency cycle: c1 → d1 → c1; waiting on d1"`} {
+	for _, key := range []string{`"seq": 5`, `"moved_seconds": 600`, `"closed_today": 2`, `"seats"`, `"state": "human"`, `"waiting_reason": "dependency cycle: c1 → d1 → c1; waiting on d1"`} {
 		if !strings.Contains(stdout.String(), key) {
 			t.Errorf("json missing %s:\n%s", key, stdout.String())
 		}
@@ -454,7 +454,7 @@ func TestRenderOverview_AttentionHealthAndPeek(t *testing.T) {
 				Throughput: overview.Throughput{Days: []overview.ThroughputDay{{Closed: 0}, {Closed: 0}, {Closed: 0}, {Closed: 0}, {Closed: 0}, {Closed: 0}, {Closed: 0}}},
 				Boards: []overview.Board{{
 					ID: "build", Name: "build", Project: "acme/tools", Activity: overview.StateWorking,
-					Columns: []overview.Column{{ID: "wipcol", Name: "wipcol", WIP: intPtr(1), Full: true, Ready: 1, Doing: 2, Done: 3, Published: 4}},
+					Columns: []overview.Column{{ID: "wipcol", Name: "wipcol", State: overview.ColumnStateWaiting, WIP: intPtr(1), Full: true, Ready: 1, Doing: 2, Done: 3, Published: 4}},
 					Cards: []overview.Card{
 						{
 							ID: "c1", Title: "Hover", Column: "wipcol", SubColumn: "doing", Verb: overview.VerbRunning,

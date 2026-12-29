@@ -82,7 +82,7 @@ func testSnapshot(activity string, used int) overview.Snapshot {
 			ID: "p1", Name: "acme/tools",
 			Boards: []overview.Board{{
 				ID: "build", Name: "Build", Project: "acme/tools", Activity: activity,
-				Columns: []overview.Column{{ID: "plan", Name: "Plan", Ready: 1}},
+				Columns: []overview.Column{{ID: "plan", Name: "Plan", State: overview.ColumnStateIdle, Ready: 1}},
 			}},
 		}},
 	}
@@ -108,7 +108,7 @@ func TestServeOverview_SendsSnapshotOnChange(t *testing.T) {
 			len(first.Data.Projects) != 1 || first.Data.Projects[0].Boards[0].Activity != overview.StateWorking {
 			t.Errorf("first data = %+v", first.Data)
 		}
-		for _, key := range []string{`"type":"overview"`, `"ts":"2026-12-20T09:00:00Z"`, `"seq":5`, `"moved_seconds":600`, `"stalled_seconds":900`, `"silent_seconds":3600`, `"activity":"working"`, `"seats"`, `"projects"`} {
+		for _, key := range []string{`"type":"overview"`, `"ts":"2026-12-20T09:00:00Z"`, `"seq":5`, `"moved_seconds":600`, `"stalled_seconds":900`, `"silent_seconds":3600`, `"activity":"working"`, `"state":"idle"`, `"seats"`, `"projects"`} {
 			if !strings.Contains(string(raw), key) {
 				t.Errorf("raw lacks %s: %s", key, raw)
 			}

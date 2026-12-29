@@ -29,7 +29,7 @@ func watchOverview(seq int64, cards []overview.Card) overview.Snapshot {
 			ID: "p1", Name: "acme/tools",
 			Boards: []overview.Board{{
 				ID: "build", Name: "build", Project: "acme/tools", Activity: overview.StateWorking,
-				Columns: []overview.Column{{ID: "intake", Name: "intake", Ready: len(cards)}},
+				Columns: []overview.Column{{ID: "intake", Name: "intake", State: overview.ColumnStateIdle, Ready: len(cards)}},
 				Cards:   cards,
 			}},
 		}},

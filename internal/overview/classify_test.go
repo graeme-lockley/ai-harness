@@ -79,3 +79,67 @@ func TestClassifyVerb_Precedence(t *testing.T) {
 		})
 	}
 }
+
+func TestClassifyColumn_Precedence(t *testing.T) {
+	workable := board.Column{ID: "build", Action: &board.Action{Type: board.Agent}}
+	notWorkable := board.Column{ID: "odd", Action: &board.Action{Type: "bogus"}}
+	card := func(verb, sub string) overview.Card {
+		return overview.Card{Verb: verb, SubColumn: sub}
+	}
+	cases := []struct {
+		name  string
+		col   board.Column
+		cards []overview.Card
+		want  string
+	}{
+		{"empty is idle", workable, nil, overview.ColumnStateIdle},
+		{"failed beats all", workable, []overview.Card{
+			card(overview.VerbRunning, "doing"),
+			card(overview.VerbWaitingOnDependency, "ready"),
+			card(overview.VerbAwaitingHuman, "doing"),
+			card(overview.VerbFailed, "doing"),
+		}, overview.ColumnStateBlocked},
+		{"human beats waiting and running", workable, []overview.Card{
+			card(overview.VerbRunning, "doing"),
+			card(overview.VerbDelivering, "doing"),
+			card(overview.VerbAwaitingHuman, "doing"),
+		}, overview.ColumnStateHuman},
+		{"waiting on dependency beats running", workable, []overview.Card{
+			card(overview.VerbRunning, "doing"),
+			card(overview.VerbWaitingOnDependency, "ready"),
+		}, overview.ColumnStateWaiting},
+		{"delivering is waiting", workable, []overview.Card{
+			card(overview.VerbRunning, "doing"),
+			card(overview.VerbDelivering, "doing"),
+		}, overview.ColumnStateWaiting},
+		{"doing waiting_for_seat in workable column is waiting", workable, []overview.Card{
+			card(overview.VerbWaitingForSeat, "doing"),
+		}, overview.ColumnStateWaiting},
+		{"doing waiting_for_seat in non-workable column is idle", notWorkable, []overview.Card{
+			card(overview.VerbWaitingForSeat, "doing"),
+		}, overview.ColumnStateIdle},
+		{"ready waiting_for_seat is idle", workable, []overview.Card{
+			card(overview.VerbWaitingForSeat, "ready"),
+		}, overview.ColumnStateIdle},
+		{"done waiting_for_seat is idle", workable, []overview.Card{
+			card(overview.VerbWaitingForSeat, "done"),
+		}, overview.ColumnStateIdle},
+		{"published waiting_for_seat is idle", workable, []overview.Card{
+			card(overview.VerbWaitingForSeat, "published"),
+		}, overview.ColumnStateIdle},
+		{"running is ok in any sub-column", workable, []overview.Card{
+			card(overview.VerbRunning, "ready"),
+		}, overview.ColumnStateOK},
+		{"ok beats idle", workable, []overview.Card{
+			card(overview.VerbWaitingForSeat, "ready"),
+			card(overview.VerbRunning, "doing"),
+		}, overview.ColumnStateOK},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := overview.ClassifyColumn(tc.col, tc.cards); got != tc.want {
+				t.Errorf("ClassifyColumn = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

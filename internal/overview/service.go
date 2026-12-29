@@ -202,6 +202,7 @@ func (s *Service) boardRow(d *projectData, b board.Board, projectName string, fr
 	}
 	var oldest *Card
 	var attention []AttentionItem
+	byColumn := map[string][]Card{}
 	for _, c := range orderedCards(d, b) {
 		v, _, _ := verbFor(b, d, c)
 		since, ok := cardSince[c.ID]
@@ -228,6 +229,7 @@ func (s *Service) boardRow(d *projectData, b board.Board, projectName string, fr
 			card.LastRun = s.runRow(r, now)
 		}
 		row.Cards = append(row.Cards, card)
+		byColumn[c.Column] = append(byColumn[c.Column], card)
 		row.Seams = append(row.Seams, cardSeams(d, c)...)
 		if v.Verb == VerbAwaitingHuman || v.Verb == VerbFailed {
 			needsYou = true
@@ -241,6 +243,9 @@ func (s *Service) boardRow(d *projectData, b board.Board, projectName string, fr
 			cc := card
 			oldest = &cc
 		}
+	}
+	for i, col := range b.Columns {
+		row.Columns[i].State = ClassifyColumn(col, byColumn[col.ID])
 	}
 	if len(row.Cards) == 0 {
 		row.Empty = true

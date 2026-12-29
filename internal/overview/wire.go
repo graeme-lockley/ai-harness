@@ -11,6 +11,15 @@ const (
 	StateFrozen   = "frozen"
 )
 
+// Column states, in classification priority order.
+const (
+	ColumnStateBlocked = "blocked"
+	ColumnStateHuman   = "human"
+	ColumnStateWaiting = "waiting"
+	ColumnStateOK      = "ok"
+	ColumnStateIdle    = "idle"
+)
+
 // Card verbs for cards in a flow column.
 const (
 	VerbRunning             = "running"
@@ -89,6 +98,7 @@ type OldestInFlow struct {
 type Column struct {
 	ID        string `json:"id"`
 	Name      string `json:"name"`
+	State     string `json:"state"`
 	WIP       *int   `json:"wip"`
 	Full      bool   `json:"full"`
 	Ready     int    `json:"ready"`

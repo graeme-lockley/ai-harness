@@ -93,6 +93,41 @@ func ClassifyVerb(in VerbInput) CardVerb {
 	return CardVerb{Verb: VerbWaitingForSeat, Step: index}
 }
 
+// ClassifyColumn returns one of the five column states from that column's in-flow
+// cards in snapshot order. A waiting_for_seat card counts as waiting only in the
+// doing sub-column of a workable column; queued and finished cards leave it idle.
+func ClassifyColumn(col board.Column, cards []Card) string {
+	human := false
+	waiting := false
+	ok := false
+	for _, c := range cards {
+		switch c.Verb {
+		case VerbFailed:
+			return ColumnStateBlocked
+		case VerbAwaitingHuman:
+			human = true
+		case VerbWaitingOnDependency, VerbDelivering:
+			waiting = true
+		case VerbWaitingForSeat:
+			if c.SubColumn == "doing" && col.Workable() {
+				waiting = true
+			}
+		case VerbRunning:
+			ok = true
+		}
+	}
+	if human {
+		return ColumnStateHuman
+	}
+	if waiting {
+		return ColumnStateWaiting
+	}
+	if ok {
+		return ColumnStateOK
+	}
+	return ColumnStateIdle
+}
+
 // waitsOnChildren reports whether the column declares a children-closed card gate.
 func waitsOnChildren(c board.Column) bool {
 	for _, step := range c.Steps() {
