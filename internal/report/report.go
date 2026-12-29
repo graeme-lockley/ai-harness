@@ -9,8 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
+	"github.com/graeme-lockley/ai-harness/internal/githubrepo"
 	"github.com/graeme-lockley/ai-harness/internal/project"
 	"github.com/graeme-lockley/ai-harness/internal/store"
 )
@@ -42,6 +44,7 @@ type Report struct {
 	Columns      []string
 	Markers      []Marker
 	MarkersError string
+	DraftCount   int
 	Cards        []Card
 }
 
@@ -78,9 +81,10 @@ type Event struct {
 	SubColumn     string
 	Column        string
 	Pass          *bool
+	Note          string
 }
 
-// Run is one run with the facts a report needs; no summary, log or transcript.
+// Run is one run with the facts a report needs; no log or transcript.
 type Run struct {
 	Column    string
 	Step      string
@@ -90,6 +94,7 @@ type Run struct {
 	Model     string
 	StartedAt string
 	EndedAt   string
+	Summary   string
 }
 
 // Service reads reports from the store and main's instruction markers from the project mirror.
@@ -127,7 +132,7 @@ var (
 	queryRuns = func(ctx context.Context, db *sql.DB, projectID, boardID string) (*sql.Rows, error) {
 		return db.QueryContext(ctx,
 			`SELECT r.card_id, r.column_id, r.step, r.kind, r.attempt, COALESCE(r.outcome, ''),
-			        r.model, r.started_at, COALESCE(r.ended_at, '')
+			        r.model, r.started_at, COALESCE(r.ended_at, ''), COALESCE(r.summary, '')
 			 FROM runs r JOIN cards c ON c.id = r.card_id
 			 WHERE c.project_id = ? AND c.board = ?
 			 ORDER BY r.card_id, r.started_at, r.id`,
@@ -189,6 +194,18 @@ func (s *Service) Report(ctx context.Context, req Request) (Report, error) {
 	from, to := req.From, req.To
 	for _, c := range cards {
 		cardEvents := events[c.card.ID]
+		if c.card.Column == "draft" && c.created.Before(to) {
+			hasTransition := false
+			for _, e := range cardEvents {
+				if e.event.Kind == "transition" {
+					hasTransition = true
+					break
+				}
+			}
+			if !hasTransition {
+				out.DraftCount++
+			}
+		}
 		inWindow := false
 		for _, e := range cardEvents {
 			if !e.at.Before(from) && e.at.Before(to) {
@@ -309,9 +326,9 @@ func readRuns(ctx context.Context, db *sql.DB, projectID, boardID string) (map[s
 	defer rows.Close()
 	out := map[string][]runRow{}
 	for rows.Next() {
-		var cardID, startedRaw, endedRaw string
+		var cardID, startedRaw, endedRaw, summaryRaw string
 		var r Run
-		if err := rows.Scan(&cardID, &r.Column, &r.Step, &r.Kind, &r.Attempt, &r.Outcome, &r.Model, &startedRaw, &endedRaw); err != nil {
+		if err := rows.Scan(&cardID, &r.Column, &r.Step, &r.Kind, &r.Attempt, &r.Outcome, &r.Model, &startedRaw, &endedRaw, &summaryRaw); err != nil {
 			return nil, err
 		}
 		started, err := time.Parse(time.RFC3339Nano, startedRaw)
@@ -323,7 +340,7 @@ func readRuns(ctx context.Context, db *sql.DB, projectID, boardID string) (map[s
 				continue
 			}
 		}
-		r.StartedAt, r.EndedAt = startedRaw, endedRaw
+		r.StartedAt, r.EndedAt, r.Summary = startedRaw, endedRaw, redactReportText(summaryRaw)
 		out[cardID] = append(out[cardID], runRow{run: r, started: started})
 	}
 	return out, rows.Err()
@@ -348,6 +365,7 @@ func projectEvent(kind, at string, detail map[string]any) Event {
 		e.To = stringField(detail, "to")
 	case "answer":
 		e.Column = stringField(detail, "column")
+		e.Note = redactReportText(stringField(detail, "note"))
 		switch stringField(detail, "outcome") {
 		case "pass":
 			pass := true
@@ -363,4 +381,13 @@ func projectEvent(kind, at string, detail map[string]any) Event {
 func stringField(m map[string]any, key string) string {
 	s, _ := m[key].(string)
 	return s
+}
+
+// redactReportText strips credentials from each line of free text while keeping its line structure.
+func redactReportText(text string) string {
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		lines[i] = githubrepo.RedactText(line)
+	}
+	return strings.Join(lines, "\n")
 }

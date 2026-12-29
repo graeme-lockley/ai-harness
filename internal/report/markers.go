@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/graeme-lockley/ai-harness/internal/gitclient"
-	"github.com/graeme-lockley/ai-harness/internal/githubrepo"
 )
 
 // Mirror refreshes a project's pull-only definition clone and returns its directory.
@@ -56,7 +55,7 @@ func (s *Service) attachMarkers(ctx context.Context, req Request, out *Report) {
 		}
 	}
 	out.Markers = []Marker{}
-	msg := githubrepo.RedactText(err.Error())
+	msg := redactReportText(err.Error())
 	out.MarkersError = msg
 	s.log.WarnContext(ctx, "report markers unavailable", "project", req.Project, "err", msg)
 }

@@ -162,7 +162,7 @@ func (f *reportFixture) addEvent(t *testing.T, cardID, kind, at, detail string) 
 }
 
 func (f *reportFixture) addRun(t *testing.T, id, cardID, column, step, kind string, attempt int,
-	started, ended, outcome, model string) {
+	started, ended, outcome, model, summary string) {
 	t.Helper()
 	var endedArg, outcomeArg any
 	if ended != "" {
@@ -173,8 +173,8 @@ func (f *reportFixture) addRun(t *testing.T, id, cardID, column, step, kind stri
 	}
 	f.exec(t, `INSERT INTO runs (id, card_id, project_id, column_id, step, kind, attempt, started_at,
 		ended_at, outcome, exit_code, summary, log, transcript, model)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 7, 'SECRET SUMMARY', 'SECRET LOG', 'SECRET TRANSCRIPT', ?)`,
-		id, cardID, reportProjectID, column, step, kind, attempt, started, endedArg, outcomeArg, model)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 7, ?, 'SECRET LOG', 'SECRET TRANSCRIPT', ?)`,
+		id, cardID, reportProjectID, column, step, kind, attempt, started, endedArg, outcomeArg, summary, model)
 }
 
 func boolPtr(v bool) *bool { return &v }
@@ -263,7 +263,7 @@ func TestReport_Events(t *testing.T) {
 		{Kind: "rework", At: "2026-12-10T02:00:00Z", Column: "build", To: "plan"},
 		{Kind: "failed", At: "2026-12-10T03:00:00Z", Column: "plan"},
 		{Kind: "restart", At: "2026-12-10T04:00:00Z", Column: "build", FromSubColumn: "done", To: "publish"},
-		{Kind: "answer", At: "2026-12-10T05:00:00Z", Column: "review", Pass: boolPtr(true)},
+		{Kind: "answer", At: "2026-12-10T05:00:00Z", Column: "review", Pass: boolPtr(true), Note: "secret"},
 		{Kind: "answer", At: "2026-12-10T06:00:00Z", Column: "review", Pass: boolPtr(false)},
 		{Kind: "answer", At: "2026-12-10T07:00:00Z", Column: "review"},
 		{Kind: "failed", At: "2026-12-10T08:00:00Z"},
@@ -281,17 +281,20 @@ func TestReport_Runs(t *testing.T) {
 	f.addCard(t, "card", "2026-12-01T00:00:00Z", `{}`, "build", "doing")
 
 	f.addRun(t, "r-in1", "card", "build", "action", "action", 1,
-		"2026-12-10T00:00:00Z", "", "", "p/m")
+		"2026-12-10T00:00:00Z", "", "", "p/m", "")
+	f.addRun(t, "r-interrupted", "card", "build", "action", "action", 1,
+		"2026-12-10T01:00:00Z", "2026-12-10T01:01:00Z", "interrupted", "p/m",
+		"server stopped before the run reported")
 	f.addRun(t, "r-in2", "card", "build", "unit", "gate", 2,
-		"2026-12-11T05:00:00Z", "2026-12-11T05:01:00Z", "ok", "p/m2")
+		"2026-12-11T05:00:00Z", "2026-12-11T05:01:00Z", "ok", "p/m2", "gate passed")
 	f.addRun(t, "r-before", "card", "build", "action", "action", 1,
-		"2026-12-09T23:59:59Z", "2026-12-10T00:00:00Z", "ok", "p/m")
+		"2026-12-09T23:59:59Z", "2026-12-10T00:00:00Z", "ok", "p/m", "before")
 	f.addRun(t, "r-at-to", "card", "build", "action", "action", 1,
-		"2026-12-12T00:00:00Z", "2026-12-12T00:01:00Z", "ok", "p/m")
+		"2026-12-12T00:00:00Z", "2026-12-12T00:01:00Z", "ok", "p/m", "at to")
 	f.addRun(t, "r-bad-start", "card", "build", "action", "action", 1,
-		"not-a-time", "2026-12-11T00:01:00Z", "ok", "p/m")
+		"not-a-time", "2026-12-11T00:01:00Z", "ok", "p/m", "bad start")
 	f.addRun(t, "r-bad-end", "card", "build", "action", "action", 1,
-		"2026-12-11T06:00:00Z", "not-a-time", "ok", "p/m")
+		"2026-12-11T06:00:00Z", "not-a-time", "ok", "p/m", "bad end")
 
 	got, err := f.svc.Report(context.Background(), Request{Project: "acme/tools", Board: "build", From: from, To: to})
 	if err != nil {
@@ -301,7 +304,7 @@ func TestReport_Runs(t *testing.T) {
 		t.Fatalf("cards = %+v", got.Cards)
 	}
 	text := fmt.Sprintf("%+v", got)
-	for _, secret := range []string{"SECRET BODY", "SECRET SUMMARY", "SECRET LOG", "SECRET TRANSCRIPT"} {
+	for _, secret := range []string{"SECRET BODY", "SECRET LOG", "SECRET TRANSCRIPT"} {
 		if strings.Contains(text, secret) {
 			t.Errorf("report leaks %s: %s", secret, text)
 		}
@@ -309,8 +312,11 @@ func TestReport_Runs(t *testing.T) {
 	want := []Run{
 		{Column: "build", Step: "action", Kind: "action", Attempt: 1, Outcome: "", Model: "p/m",
 			StartedAt: "2026-12-10T00:00:00Z", EndedAt: ""},
+		{Column: "build", Step: "action", Kind: "action", Attempt: 1, Outcome: "interrupted", Model: "p/m",
+			StartedAt: "2026-12-10T01:00:00Z", EndedAt: "2026-12-10T01:01:00Z",
+			Summary: "server stopped before the run reported"},
 		{Column: "build", Step: "unit", Kind: "gate", Attempt: 2, Outcome: "ok", Model: "p/m2",
-			StartedAt: "2026-12-11T05:00:00Z", EndedAt: "2026-12-11T05:01:00Z"},
+			StartedAt: "2026-12-11T05:00:00Z", EndedAt: "2026-12-11T05:01:00Z", Summary: "gate passed"},
 	}
 	if !reflect.DeepEqual(got.Cards[0].Runs, want) {
 		t.Errorf("runs = %+v\nwant %+v", got.Cards[0].Runs, want)
@@ -320,6 +326,68 @@ func TestReport_Runs(t *testing.T) {
 	}
 	if got.Cards[0].Events == nil || len(got.Cards[0].Events) != 0 {
 		t.Errorf("events = %#v, want non-nil empty", got.Cards[0].Events)
+	}
+}
+
+func TestReport_RedactsSummaryAndNote(t *testing.T) {
+	f := newReportFixture(t)
+	from := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+	to := time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
+	f.addCard(t, "card", "2026-12-01T00:00:00Z", `{}`, "build", "doing")
+	f.addRun(t, "r1", "card", "build", "action", "action", 1,
+		"2026-12-10T00:00:00Z", "2026-12-10T00:01:00Z", "stuck", "p/m",
+		"stuck at https://bob:s3cret@github.com/acme/tools\nssh user@host:22")
+	f.addEvent(t, "card", "answer", "2026-12-10T02:00:00Z",
+		`{"column":"review","outcome":"fail","note":"push https://tok:ghp_abc@github.com/acme/x\nask user@host:22"}`)
+
+	got, err := f.svc.Report(context.Background(), Request{Project: "acme/tools", Board: "build", From: from, To: to})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Cards) != 1 || len(got.Cards[0].Runs) != 1 || len(got.Cards[0].Events) != 1 {
+		t.Fatalf("report = %+v", got)
+	}
+	if want := "stuck at https://github.com/acme/tools\nssh host:22"; got.Cards[0].Runs[0].Summary != want {
+		t.Errorf("summary = %q, want %q", got.Cards[0].Runs[0].Summary, want)
+	}
+	if want := "push https://github.com/acme/x\nask host:22"; got.Cards[0].Events[0].Note != want {
+		t.Errorf("note = %q, want %q", got.Cards[0].Events[0].Note, want)
+	}
+	text := fmt.Sprintf("%+v", got)
+	for _, credential := range []string{"s3cret", "bob", "ghp_abc", "tok", "user@host"} {
+		if strings.Contains(text, credential) {
+			t.Errorf("report leaks credential %q: %s", credential, text)
+		}
+	}
+}
+
+func TestReport_DraftCount(t *testing.T) {
+	f := newReportFixture(t)
+	from := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+	to := time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC)
+
+	f.addCard(t, "before", "2026-12-01T00:00:00Z", `{}`, "draft", nil)
+	f.addCard(t, "inside", "2026-12-11T00:00:00Z", `{}`, "draft", nil)
+	f.addCard(t, "at-to", "2026-12-12T00:00:00Z", `{}`, "draft", nil)
+	f.addCard(t, "after", "2026-12-13T00:00:00Z", `{}`, "draft", nil)
+	f.addCard(t, "submitted", "2026-12-01T00:00:00Z", `{}`, "plan", "ready")
+	f.addCard(t, "transitioned", "2026-12-01T00:00:00Z", `{}`, "draft", nil)
+	f.addEvent(t, "transitioned", "transition", "2026-12-05T00:00:00Z", `{"to":"plan"}`)
+
+	got, err := f.svc.Report(context.Background(), Request{Project: "acme/tools", Board: "build", From: from, To: to})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.DraftCount != 2 {
+		t.Errorf("draft_count = %d, want 2 (before and inside)", got.DraftCount)
+	}
+	for _, c := range got.Cards {
+		if c.ID == "inside" {
+			t.Error("a draft created inside the window with no events must not be added to cards")
+		}
+		if c.ID == "at-to" || c.ID == "after" {
+			t.Errorf("a draft created at or after to must not be in cards: %s", c.ID)
+		}
 	}
 }
 
@@ -361,12 +429,15 @@ func TestReport_FieldDecoding(t *testing.T) {
 	if c := got.Cards[3]; c.Kind != "" || c.Estimate != "" || c.SubColumn != "" {
 		t.Errorf("c4 = %+v", c)
 	}
+	if got.DraftCount != 1 {
+		t.Errorf("draft_count = %d, want 1", got.DraftCount)
+	}
 
 	empty := newReportFixture(t)
 	if got, err := empty.svc.Report(context.Background(), Request{Project: "acme/tools", Board: "build", From: from, To: to}); err != nil {
 		t.Fatal(err)
 	} else if got.Cards == nil || len(got.Cards) != 0 || got.Columns == nil || len(got.Columns) != 2 ||
-		got.Markers == nil || len(got.Markers) != 0 || got.MarkersError != "" {
+		got.Markers == nil || len(got.Markers) != 0 || got.MarkersError != "" || got.DraftCount != 0 {
 		t.Errorf("empty board = %+v", got)
 	}
 }
@@ -456,7 +527,7 @@ func TestReport_QueryErrors(t *testing.T) {
 	}{
 		{"cards scan", &queryCards, `SELECT NULL, NULL, NULL, NULL, NULL, NULL, NULL`},
 		{"events scan", &queryEvents, `SELECT NULL, NULL, NULL, NULL`},
-		{"runs scan", &queryRuns, `SELECT NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL`},
+		{"runs scan", &queryRuns, `SELECT NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newReportFixture(t)
@@ -475,7 +546,7 @@ func TestReport_QueryErrors(t *testing.T) {
 		f.addCard(t, "good", "2026-12-01T00:00:00Z", `{}`, "plan", "ready")
 		f.addEvent(t, "good", "transition", "2026-12-10T05:00:00Z", `{"from":"plan","to":"build"}`)
 		f.addEvent(t, "good", "failed", "not-a-time", `{}`)
-		f.addRun(t, "bad-run", "good", "plan", "action", "action", 1, "not-a-time", "", "", "")
+		f.addRun(t, "bad-run", "good", "plan", "action", "action", 1, "not-a-time", "", "", "", "")
 
 		got, err := f.svc.Report(context.Background(), req)
 		if err != nil {
