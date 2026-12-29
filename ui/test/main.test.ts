@@ -6579,6 +6579,13 @@ describe("Overview surface wiring", () => {
       let el = await openRich();
       expect(detail().hidden).toBe(false);
       expect(el.getAttribute("aria-describedby")).toBe("seat-detail");
+      expect(detail().style.left).toBe("100px");
+      expect(detail().style.top).toBe("130px");
+      stubCellRect(el, 260, 320);
+      window.dispatchEvent(new Event("resize"));
+      expect(detail().hidden).toBe(false);
+      expect(detail().style.left).toBe("260px");
+      expect(detail().style.top).toBe("350px");
       el.dispatchEvent(new PointerEvent("pointerleave", { bubbles: false }));
       expect(detail().hidden).toBe(true);
       expect(detail().innerHTML).toBe("");
