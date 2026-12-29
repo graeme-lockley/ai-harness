@@ -156,7 +156,7 @@ func TestParseBoard_ThisRepo(t *testing.T) {
 			to    string
 			limit int
 			ok    bool
-		}{"rebase": {"build", 2, true}, "review": {"build", 2, true}, "pr": {"build", 2, true}}[c.ID]
+		}{"rebase": {"build", 2, true}, "review": {"build", 2, true}, "pr": {"build", 2, true}, "land": {"build", 3, true}}[c.ID]
 		if to != want.to || limit != want.limit || ok != want.ok {
 			t.Errorf("column %q rework = %q %d %v, want %+v", c.ID, to, limit, ok, want)
 		}

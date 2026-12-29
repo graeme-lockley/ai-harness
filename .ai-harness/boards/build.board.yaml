@@ -238,8 +238,9 @@ columns:
       description: "Keep: the card moves to `published` and nothing is landed."
 
   - id: land
-    description: "Land the card by fast-forwarding main to the branch head."
+    description: "Land the card by fast-forwarding main to the branch head; a failed land publish reworks to build with the conflicted paths as evidence."
     wip: 1
+    rework: { column: build, limit: 3 }
     publish:
       type: land
       description: "Land: fast-forward `main` to the card branch head in the card workspace, then pull `repos/`."
