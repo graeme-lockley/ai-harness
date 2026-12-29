@@ -373,16 +373,13 @@ export function progressGroupHTML(group) {
   return `<section class="ov-progress-owner-group" data-owner="${esc(owner)}">${ownerHead}${projects}</section>`;
 }
 
-// progressHTML renders the Cards in progress panel below the strips, with the
-// total in-flow card count, or empty when no board has in-flow cards.
+// progressHTML renders the header-less Cards in progress panel below the strips,
+// grouped by owner, project and board, or empty when no board has in-flow cards.
 export function progressHTML(snapshot) {
   const groups = progressGroups(snapshot);
   if (!groups.length) return "";
-  let total = 0;
-  for (const group of groups) for (const project of group.projects) for (const board of project.boards) total += board.cards.length;
-  const count = `${total} ${total === 1 ? "card" : "cards"}`;
   const heads = groups.map(progressGroupHTML).join("");
-  return `<section class="ov-progress" aria-label="Cards in progress"><div class="ov-progress-head"><h2 class="ov-progress-heading">Cards in progress</h2><span class="ov-progress-total">${esc(count)}</span></div>${heads}</section>`;
+  return `<section class="ov-progress" aria-label="Cards in progress">${heads}</section>`;
 }
 
 // stripGroups nests every served board under its owner and project in snapshot

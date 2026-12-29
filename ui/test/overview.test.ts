@@ -767,7 +767,7 @@ describe("overview cards in progress panel", () => {
     expect(progressGroups({ projects: [{ id: "p", name: "acme/empty", boards: [board("b", "b", "acme/empty", [])] }] })).toEqual([]);
   });
 
-  test("progressHTML renders the panel with a total count below the strips and stays empty without cards", () => {
+  test("progressHTML renders a header-less panel and stays empty without cards", () => {
     const loaded = normalizeOverview({
       attention: [{ project: "acme/tools", board: "build", card: "c1", title: "Card c1", verb: "awaiting_human", step: "review", attempts: 1, since: "2026-01-01T00:00:00Z", age_seconds: 61 }],
       seats: { used: 1, agents: 2, projects: 1 },
@@ -787,11 +787,17 @@ describe("overview cards in progress panel", () => {
     });
     const html = overviewShellHTML({ snapshot: loaded, now: 0 });
     expect(html).toContain('<section class="ov-progress" aria-label="Cards in progress">');
-    expect(html).toContain('<h2 class="ov-progress-heading">Cards in progress</h2><span class="ov-progress-total">1 card</span>');
+    expect(html).not.toContain("ov-progress-head");
+    expect(html).not.toContain("ov-progress-heading");
+    expect(html).not.toContain("ov-progress-total");
+    expect(html).toContain('<span class="ov-progress-count">1 card</span>');
     expect(html.indexOf("ov-attention-rail")).toBeLessThan(html.indexOf("ov-summary"));
     expect(html.indexOf("ov-summary")).toBeLessThan(html.indexOf("ov-strips"));
     expect(html.indexOf("ov-strips")).toBeLessThan(html.indexOf("ov-progress"));
-    expect(progressHTML(loaded)).toContain('<span class="ov-progress-total">1 card</span>');
+    expect(progressHTML(loaded)).toContain('aria-label="Cards in progress"');
+    expect(progressHTML(loaded)).not.toContain("ov-progress-head");
+    expect(progressHTML(loaded)).not.toContain("ov-progress-heading");
+    expect(progressHTML(loaded)).not.toContain("ov-progress-total");
     const two = {
       projects: [{
         id: "p",
@@ -802,7 +808,11 @@ describe("overview cards in progress panel", () => {
         ],
       }],
     };
-    expect(progressHTML(two)).toContain('<span class="ov-progress-total">2 cards</span>');
+    const twoHtml = progressHTML(two);
+    expect(twoHtml).not.toContain("ov-progress-head");
+    expect(twoHtml).not.toContain("ov-progress-total");
+    expect(twoHtml.match(/ov-progress-count/g)).toHaveLength(2);
+    expect(twoHtml).toContain('<span class="ov-progress-count">1 card</span>');
     expect(progressHTML({ projects: [{ id: "p", name: "acme/tools", boards: [board("b", "b", "acme/tools", [])] }] })).toBe("");
     expect(progressHTML(null)).toBe("");
     expect(overviewShellHTML({ snapshot: normalizeOverview({ projects: [{ id: "p", name: "acme/tools", boards: [board("b", "b", "acme/tools", [])] }] }) })).not.toContain("ov-progress");

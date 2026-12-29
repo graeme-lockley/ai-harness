@@ -202,7 +202,7 @@ describe("overview board strips and summary", () => {
     expect(withoutRoot(raw).match(/\brgba?\(/g)).toBeNull();
   });
 
-  test("the cards in progress panel is a card-surface block with header, hierarchy, board blocks, divided rows and a neutral column chip", () => {
+  test("the cards in progress panel is a header-less card-surface block with owner headings, board blocks and divided rows", () => {
     expect(decl(".ov-progress", "display")).toBe("flex");
     expect(decl(".ov-progress", "flex-direction")).toBe("column");
     expect(decl(".ov-progress", "gap")).toBe("var(--space-3)");
@@ -210,19 +210,9 @@ describe("overview board strips and summary", () => {
     expect(decl(".ov-progress", "border")).toBe("1px solid var(--hairline)");
     expect(decl(".ov-progress", "border-radius")).toBe("var(--r-col)");
     expect(decl(".ov-progress", "background")).toBe("var(--card)");
-    expect(decl(".ov-progress-head", "display")).toBe("flex");
-    expect(decl(".ov-progress-head", "align-items")).toBe("baseline");
-    expect(decl(".ov-progress-head", "justify-content")).toBe("space-between");
-    expect(decl(".ov-progress-head", "gap")).toBe("var(--space-2)");
-    expect(decl(".ov-progress-head", "padding-bottom")).toBe("var(--space-2)");
-    expect(decl(".ov-progress-head", "border-bottom")).toBe("1px solid var(--hairline)");
-    expect(decl(".ov-progress-heading", "margin")).toBe("0");
-    expect(decl(".ov-progress-heading", "color")).toBe("var(--ink)");
-    expect(decl(".ov-progress-heading", "font-size")).toBe("14px");
-    expect(decl(".ov-progress-heading", "font-weight")).toBe("600");
-    expect(decl(".ov-progress-total", "color")).toBe("var(--muted)");
-    expect(decl(".ov-progress-total", "font-size")).toBe("12px");
-    expect(decl(".ov-progress-total", "font-variant-numeric")).toBe("tabular-nums");
+    expect(rules.has(".ov-progress-head")).toBe(false);
+    expect(rules.has(".ov-progress-heading")).toBe(false);
+    expect(rules.has(".ov-progress-total")).toBe(false);
     expect(decl(".ov-progress-owner-group", "display")).toBe("flex");
     expect(decl(".ov-progress-owner-group", "flex-direction")).toBe("column");
     expect(decl(".ov-progress-owner-group", "gap")).toBe("var(--space-3)");
