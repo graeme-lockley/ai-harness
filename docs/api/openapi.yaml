@@ -4273,12 +4273,16 @@ components:
 
     OverviewColumn:
       type: object
-      required: [id, name, wip, full, ready, doing, done, published]
+      required: [id, name, state, wip, full, ready, doing, done, published]
       properties:
         id:
           type: string
         name:
           type: string
+        state:
+          type: string
+          enum: [blocked, human, waiting, ok, idle]
+          description: "Server-derived column state in precedence blocked > human > waiting > ok > idle; waiting_for_seat counts as waiting only for a doing card in a workable column, and empty or queued/finished-only columns are idle"
         wip:
           type: integer
           minimum: 1

@@ -4085,6 +4085,9 @@ func TestOverviewWireDocs(t *testing.T) {
 		"      required: [id, name, url, throughput, boards]",
 		"    OverviewBoard:",
 		"      required: [id, name, project, frozen, empty, activity, last_activity_at, oldest_in_flow, columns, cards, seams]",
+		"    OverviewColumn:",
+		"      required: [id, name, state, wip, full, ready, doing, done, published]",
+		"          enum: [blocked, human, waiting, ok, idle]",
 		"    OverviewCard:",
 		"      required: [id, title, kind, column, sub_column, step, verb, attempts, failed, waiting_on, waiting_reason, children_open, since, age_seconds, last_run]",
 		"      enum: [working, needs_you, stalled, silent, frozen]",
@@ -4114,10 +4117,11 @@ func TestOverviewWireDocs(t *testing.T) {
 		"type OverviewSnapshot struct",
 		"type OverviewThresholds struct",
 		"type OverviewBoardActivity string",
+		"type OverviewColumnState string",
 		"type OverviewCardVerb string",
 		"type OverviewHealthItemKind string",
 	)
-	for _, v := range []string{"OverviewBoardActivityWorking", "OverviewCardVerbWaitingOnDependency", "OverviewHealthItemKindStreamDisconnected"} {
+	for _, v := range []string{"OverviewBoardActivityWorking", "OverviewColumnStateBlocked", "OverviewColumnStateOk", "OverviewCardVerbWaitingOnDependency", "OverviewHealthItemKindStreamDisconnected"} {
 		if !strings.Contains(generated, v) {
 			t.Errorf("api/api.gen.go: missing generated type value %q", v)
 		}
@@ -4129,6 +4133,9 @@ func TestOverviewWireDocs(t *testing.T) {
 		"one estate-wide stream",
 		"never a diff or per-board/per-card message",
 		"no `board_gone` because the snapshot is estate-wide",
+		"each column carries required `state`",
+		"(`blocked | human | waiting | ok | idle`; precedence `blocked > human > waiting > ok > idle`;",
+		"`waiting_for_seat` counts as `waiting` only for a `doing` card in a workable column",
 	)
 
 	assertContains(t, "docs/api/asyncapi.yaml",
@@ -4171,6 +4178,7 @@ func TestTechnicalOverviewAggregate(t *testing.T) {
 		"has no `board_gone`.",
 		"These are derived evidence, not state changes: overview reads and streams write no card, event, fact or seq",
 		"`INFO stream subscribed` with `stream: overview` and `since`, and `INFO stream closed` with `stream: overview`, `seq` (last sent) and `reason`.",
+		"Each declared column also carries required server-derived `state` (`blocked \\| human \\| waiting \\| ok \\| idle`; precedence `blocked > human > waiting > ok > idle`, `waiting_for_seat` counts as `waiting` only for a `doing` card in a workable column, and empty or queued/finished-only columns are `idle`).",
 		"board, agents or overview stream subscribed or closed",
 		"`stream` (`board`, `agents`, `overview` or `session`)",
 	} {

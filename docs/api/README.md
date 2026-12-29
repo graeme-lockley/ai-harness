@@ -133,7 +133,10 @@ waiting_on_dependency | waiting_for_seat | awaiting_human | failed | delivering`
 <id>` sentence; empty when not waiting) and a summary-only hover-peek `last_run` (never a card
 body, run summary or log path), the
 oldest-first `attention` rail, estate `seats`, the sorted `health` strip and each project's
-`throughput` closed-today plus seven-day series; 503 `store_unavailable`),
+`throughput` closed-today plus seven-day series; each column carries required `state`
+(`blocked | human | waiting | ok | idle`; precedence `blocked > human > waiting > ok > idle`;
+`waiting_for_seat` counts as `waiting` only for a `doing` card in a workable column, and empty or
+queued/finished-only columns are `idle`); 503 `store_unavailable`),
 **`POST /boards/freeze`** and **`POST /boards/resume`** (set board freeze state from optional
 `BoardFreezeRequest{project?, board?}`; both fields target one served board, neither targets every
 currently served board, and a partial pair is 400 `invalid_request`; the body is at most 64 KiB,

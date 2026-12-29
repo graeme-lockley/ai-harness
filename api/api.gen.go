@@ -514,6 +514,33 @@ func (e OverviewCardVerb) Valid() bool {
 	}
 }
 
+// Defines values for OverviewColumnState.
+const (
+	OverviewColumnStateBlocked OverviewColumnState = "blocked"
+	OverviewColumnStateHuman   OverviewColumnState = "human"
+	OverviewColumnStateIdle    OverviewColumnState = "idle"
+	OverviewColumnStateOk      OverviewColumnState = "ok"
+	OverviewColumnStateWaiting OverviewColumnState = "waiting"
+)
+
+// Valid indicates whether the value is a known member of the OverviewColumnState enum.
+func (e OverviewColumnState) Valid() bool {
+	switch e {
+	case OverviewColumnStateBlocked:
+		return true
+	case OverviewColumnStateHuman:
+		return true
+	case OverviewColumnStateIdle:
+		return true
+	case OverviewColumnStateOk:
+		return true
+	case OverviewColumnStateWaiting:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for OverviewHealthItemKind.
 const (
 	OverviewHealthItemKindInvalidConfig      OverviewHealthItemKind = "invalid_config"
@@ -1824,9 +1851,15 @@ type OverviewColumn struct {
 	Published int    `json:"published"`
 	Ready     int    `json:"ready"`
 
+	// State Server-derived column state in precedence blocked > human > waiting > ok > idle; waiting_for_seat counts as waiting only for a doing card in a workable column, and empty or queued/finished-only columns are idle
+	State OverviewColumnState `json:"state"`
+
 	// Wip WIP limit; null when unlimited or unset
 	Wip *int `json:"wip"`
 }
+
+// OverviewColumnState Server-derived column state in precedence blocked > human > waiting > ok > idle; waiting_for_seat counts as waiting only for a doing card in a workable column, and empty or queued/finished-only columns are idle
+type OverviewColumnState string
 
 // OverviewHealthItem defines model for OverviewHealthItem.
 type OverviewHealthItem struct {
