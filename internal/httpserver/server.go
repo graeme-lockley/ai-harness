@@ -80,6 +80,7 @@ type Server struct {
 	agents       AgentPool
 	logs         RunLogs
 	report       Reporter
+	overview     Overview
 	sessionFiles SessionFiles
 	sessions     SessionService
 	mux          *http.ServeMux
@@ -117,6 +118,8 @@ func New(snap *runtime.Snapshot, projects ProjectRegistrar, boards BoardLister, 
 	s.mux.HandleFunc("POST /boards/freeze", s.handleFreezeBoards)
 	s.mux.HandleFunc("POST /boards/resume", s.handleResumeBoards)
 	s.mux.HandleFunc("GET /report", s.handleReport)
+	s.mux.HandleFunc("GET /overview", s.handleOverview)
+	s.mux.HandleFunc("GET /ws/overview", s.handleOverviewStream)
 	s.mux.HandleFunc("GET /ws/board", s.handleBoardStream)
 	s.mux.HandleFunc("POST /cards", s.handleNewCard)
 	s.mux.HandleFunc("GET /cards/{ref}", s.handleGetCard)
