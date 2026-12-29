@@ -83,11 +83,12 @@ const (
 // Hub fans store changes out to subscribers. Changed never blocks, so the coordinator and the
 // card resource can call it under their locks.
 type Hub struct {
-	log   *slog.Logger
-	ping  time.Duration
-	queue int
-	poll  time.Duration
-	now   func() time.Time
+	log          *slog.Logger
+	ping         time.Duration
+	queue        int
+	poll         time.Duration
+	overviewPoll time.Duration
+	now          func() time.Time
 
 	mu     sync.Mutex
 	subs   map[*sub]struct{}
@@ -102,7 +103,7 @@ type sub struct {
 
 // New builds a hub.
 func New(log *slog.Logger) *Hub {
-	return &Hub{log: log, ping: PingInterval, queue: QueueSize, poll: PollInterval, now: time.Now, subs: map[*sub]struct{}{}}
+	return &Hub{log: log, ping: PingInterval, queue: QueueSize, poll: PollInterval, overviewPoll: OverviewPollInterval, now: time.Now, subs: map[*sub]struct{}{}}
 }
 
 // Changed tells every subscriber the store changed; each re-reads its board once it is free,
@@ -199,6 +200,7 @@ type feed struct {
 	attrs   []any
 	since   int64
 	seqd    bool
+	poll    time.Duration
 	read    func(ctx context.Context) (any, int64, error)
 	message func(ts string, seq int64, data any) any
 }
@@ -276,6 +278,12 @@ func (st *stream) run(ctx context.Context, s *sub) string {
 	writerDone := make(chan end, 1)
 	go func() { writerDone <- st.write(ctx) }()
 
+	var poll <-chan time.Time
+	if st.feed.poll > 0 {
+		t := time.NewTicker(st.feed.poll)
+		defer t.Stop()
+		poll = t.C
+	}
 	e, ok := st.check(ctx, true)
 	for ok {
 		select {
@@ -286,6 +294,8 @@ func (st *stream) run(ctx context.Context, s *sub) string {
 		case e = <-writerDone:
 			ok = false
 		case <-s.wake:
+			e, ok = st.check(ctx, false)
+		case <-poll:
 			e, ok = st.check(ctx, false)
 		}
 	}
