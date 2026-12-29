@@ -95,6 +95,21 @@ columns:
       - { id: children-closed, type: card, require: { children_closed: true } }
 `
 
+// withStartWait adds a plan column whose ready cards wait for depends_on plans to publish.
+const withStartWait = `id: build
+version: 1
+entry: intake
+columns:
+  - id: intake
+    wip: unlimited
+    action: { type: human }
+  - id: plan
+    wip: unlimited
+    wait: { published: [depends_on] }
+    action: { type: agent, prompt: prompts/plan.md }
+    publish: { type: keep }
+`
+
 func fc(id, priority, column, sub string, rank, step int) cards.FlowCard {
 	return cards.FlowCard{ID: id, Priority: priority, Position: cards.Position{Column: column, SubColumn: sub}, Rank: rank, Step: step}
 }
@@ -1117,6 +1132,35 @@ func waitFor(t *testing.T, ok func() bool) {
 	}
 }
 
+func TestNextMove_WaitsForDependencyPlanBeforeStart(t *testing.T) {
+	b := parse(t, withStartWait)
+	held := func(c cards.FlowCard) cards.FlowCard {
+		c.WaitOpen, c.WaitReason = 1, "waiting on dep"
+		return c
+	}
+	cases := []struct {
+		name      string
+		flow      []cards.FlowCard
+		ws, slots int
+		want      Move
+		found     bool
+	}{
+		{"held ready card is skipped", []cards.FlowCard{held(fc("a", "high", "plan", "ready", 0, 0))}, 1, 1, Move{}, false},
+		{"another ready card starts instead", []cards.FlowCard{
+			held(fc("a", "high", "plan", "ready", 0, 0)), fc("b", "normal", "plan", "ready", 1, 0),
+		}, 1, 1, Move{Start, "b"}, true},
+		{"satisfied ready card starts", []cards.FlowCard{fc("a", "normal", "plan", "ready", 0, 0)}, 1, 1, Move{Start, "a"}, true},
+		{"wait field only holds ready cards", []cards.FlowCard{held(fc("a", "normal", "plan", "doing", 0, 0))}, 1, 1, Move{Dispatch, "a"}, true},
+		{"held card is not started without a slot", []cards.FlowCard{held(fc("a", "high", "plan", "ready", 0, 0))}, 1, 0, Move{}, false},
+	}
+	for _, tc := range cases {
+		got, found := NextMove(b, tc.flow, tc.ws, tc.slots)
+		if got != tc.want || found != tc.found {
+			t.Errorf("%s: got %+v %v, want %+v %v", tc.name, got, found, tc.want, tc.found)
+		}
+	}
+}
+
 func TestNextMove_WaitsOnlyAtADependencyGate(t *testing.T) {
 	b := parse(t, withDepsGate)
 	shape := parse(t, withCardGate)
@@ -1184,8 +1228,8 @@ func TestNextMove_WaitsOnlyAtAChildrenGate(t *testing.T) {
 
 func TestNextMove_WaitingCardHoldsWIP(t *testing.T) {
 	cases := []struct {
-		name, yaml, column string
-		held               func(cards.FlowCard) cards.FlowCard
+		name, yaml, column, sub string
+		held                    func(cards.FlowCard) cards.FlowCard
 	}{
 		{
 			name: "dependency gate",
@@ -1221,11 +1265,33 @@ columns:
 			column: "delivering",
 			held:   func(c cards.FlowCard) cards.FlowCard { c.ChildrenOpen = 2; return c },
 		},
+		{
+			name: "start wait",
+			yaml: `id: build
+version: 1
+entry: intake
+columns:
+  - id: intake
+    wip: unlimited
+    action: { type: human }
+  - id: deps
+    wip: 1
+    wait: { published: [depends_on] }
+    action: { type: human }
+`,
+			column: "deps",
+			sub:    "ready",
+			held:   func(c cards.FlowCard) cards.FlowCard { c.WaitOpen, c.WaitReason = 1, "waiting on d"; return c },
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			b := parse(t, tc.yaml)
-			held := tc.held(fc("x", "normal", tc.column, "doing", 0, 0))
+			sub := tc.sub
+			if sub == "" {
+				sub = "doing"
+			}
+			held := tc.held(fc("x", "normal", tc.column, sub, 0, 0))
 			published := fc("p", "normal", "intake", "published", 1, 0)
 			if got, found := NextMove(b, []cards.FlowCard{held, published}, 0, 0); found {
 				t.Errorf("waiting card did not hold WIP: %+v", got)
@@ -1326,6 +1392,198 @@ func TestNextBoardMove_LogsChildrenWaitingOnce(t *testing.T) {
 	if recs = f.records(t, "card waiting"); len(recs) != 2 {
 		t.Errorf("re-entering waiting logged %d records: %v", len(recs), recs)
 	}
+}
+
+func TestLoop_CardWaitingBeforeStart(t *testing.T) {
+	ctx := context.Background()
+
+	// The loop logs a start wait once per entry, clears it when the card starts, and logs
+	// again when the card re-enters the wait.
+	t.Run("logs once and clears", func(t *testing.T) {
+		f := boardFixture(t, withStartWait, "p1")
+		b := board.Loaded{Ref: board.BoardRef{ID: "build"}, Board: parse(t, withStartWait)}
+		card := fc("a", "normal", "plan", "ready", 0, 0)
+		card.WaitOpen, card.WaitReason = 1, "waiting on dep"
+		f.cards.flow["p1"] = []cards.FlowCard{card}
+		f.cards.free, f.cards.slots = 1, 1
+		for range 2 {
+			if m, ok, err := f.loop.nextBoardMove(ctx, "p1", b); err != nil || ok {
+				t.Fatalf("held card moved: %+v %v %v", m, ok, err)
+			}
+		}
+		recs := f.records(t, "card waiting")
+		if len(recs) != 1 {
+			t.Fatalf("card waiting records = %v", recs)
+		}
+		r := recs[0]
+		if r["level"] != "INFO" || r["card"] != "a" || r["column"] != "plan" || r["step"] != "start" ||
+			r["waiting"] != float64(1) || r["reason"] != "waiting on dep" {
+			t.Errorf("card waiting record = %v", r)
+		}
+		if strings.Contains(f.logs.String(), `"title"`) || strings.Contains(f.logs.String(), `"body"`) {
+			t.Errorf("log carries card content: %s", f.logs.String())
+		}
+		satisfied := card
+		satisfied.WaitOpen, satisfied.WaitReason = 0, ""
+		f.cards.flow["p1"] = []cards.FlowCard{satisfied}
+		if m, ok, err := f.loop.nextBoardMove(ctx, "p1", b); err != nil || !ok || m != (Move{Start, "a"}) {
+			t.Fatalf("satisfied card did not start: %+v %v %v", m, ok, err)
+		}
+		f.cards.flow["p1"] = []cards.FlowCard{card}
+		if m, ok, err := f.loop.nextBoardMove(ctx, "p1", b); err != nil || ok {
+			t.Fatalf("re-entered wait moved: %+v %v %v", m, ok, err)
+		}
+		if recs = f.records(t, "card waiting"); len(recs) != 2 {
+			t.Errorf("re-entering waiting logged %d records: %v", len(recs), recs)
+		}
+	})
+
+	// With the real card resource the held card takes no slot or workspace while another
+	// ready card starts, then starts itself once its dependency publishes.
+	t.Run("holds capacity until published", func(t *testing.T) {
+		st, err := store.Open(ctx, filepath.Join(t.TempDir(), "harness.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { st.Close() })
+		const projectID = "p1"
+		if _, err := st.DB().Exec(`INSERT INTO projects (id, name, url, position, state, created_at)
+			VALUES (?, 'acme/p1', 'https://github.com/acme/p1', 0, 'serving', 't')`, projectID); err != nil {
+			t.Fatal(err)
+		}
+		b := parse(t, withStartWait)
+		tp, errs := template.Parse("story", []byte("---\nid: story\nversion: 1\nfields:\n  - { name: depends_on, type: list }\nsections:\n  - { heading: Scope }\n---\n## Scope\n\n"))
+		if len(errs) != 0 {
+			t.Fatal(errs)
+		}
+		defs := project.Definitions{
+			Project:   project.Project{ID: projectID, Name: "acme/p1"},
+			Board:     board.Loaded{Ref: board.BoardRef{ID: "build"}, Board: b},
+			Templates: map[string]template.Loaded{"story": {Template: tp}},
+		}
+		var loopLog bytes.Buffer
+		svc := cards.New(st, defsStub{d: defs}, slog.New(slog.NewJSONHandler(&bytes.Buffer{}, nil)))
+		svc.SetAgents(2)
+		svc.SetWorkspaces(cards.Workspaces{Agents: 2, Dir: t.TempDir(), RunLogs: t.TempDir()})
+
+		dep, err := svc.New(ctx, cards.NewRequest{Board: "build", Template: "story", Submit: true, Content: "---\ntitle: Dependency\n---\n## Scope\n\nDependency.\n"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := fmt.Sprintf("---\ntitle: Held\ndepends_on: [\"%s\"]\n---\n## Scope\n\nHeld.\n", dep.ID)
+		held, err := svc.New(ctx, cards.NewRequest{Board: "build", Template: "story", Submit: true, Content: body})
+		if err != nil {
+			t.Fatal(err)
+		}
+		other, err := svc.New(ctx, cards.NewRequest{Board: "build", Template: "story", Submit: true, Content: "---\ntitle: Other\n---\n## Scope\n\nOther.\n"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.DB().Exec(`UPDATE cards SET column_id = 'plan', sub_column = 'ready' WHERE id IN (?, ?)`, held.ID, other.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.DB().Exec(`UPDATE cards SET column_id = 'draft', sub_column = NULL WHERE id = ?`, dep.ID); err != nil {
+			t.Fatal(err)
+		}
+		pbs := []project.ProjectBoards{{
+			Project: project.Project{ID: projectID, Name: "acme/p1"},
+			Boards:  []board.Loaded{{Ref: board.BoardRef{ID: "build"}, Board: b}},
+		}}
+		loop := New(svc, stubBoards{pbs: pbs}, &fakeExec{}, slog.New(slog.NewJSONHandler(&loopLog, nil)))
+		svc.SetNotifier(loop.Wake)
+
+		loop.pass(ctx)
+		gotHeld, err := svc.Get(ctx, held.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if gotHeld.Position != (cards.Position{Column: "plan", SubColumn: cards.Ready}) || gotHeld.Slot != nil ||
+			gotHeld.Attempts != 0 || gotHeld.Step != 0 || gotHeld.Failed || !gotHeld.WaitingToStart {
+			t.Errorf("held card after pass = %+v", gotHeld)
+		}
+		gotOther, err := svc.Get(ctx, other.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if gotOther.Position != (cards.Position{Column: "plan", SubColumn: cards.Doing}) || gotOther.Slot == nil {
+			t.Errorf("other ready card was not started: %+v", gotOther)
+		}
+		if free, err := svc.FreeSlots(ctx); err != nil || free != 1 {
+			t.Errorf("held card consumed a slot: free=%d err=%v", free, err)
+		}
+		if n := countRows(t, st, `SELECT COUNT(*) FROM workspaces WHERE card_id = ?`, held.ID); n != 0 {
+			t.Errorf("held card bound %d workspaces", n)
+		}
+		recs := logRecords(t, &loopLog, "card waiting")
+		if len(recs) != 1 {
+			t.Fatalf("card waiting records = %v", recs)
+		}
+		r := recs[0]
+		if r["level"] != "INFO" || r["card"] != held.ID || r["column"] != "plan" || r["step"] != "start" ||
+			r["waiting"] != float64(1) || r["reason"] != "waiting on "+dep.ID+" to publish" {
+			t.Errorf("card waiting record = %v", r)
+		}
+		if _, ok := r["title"]; ok {
+			t.Errorf("card waiting record carries a title: %v", r)
+		}
+
+		loop.Wake(projectID)
+		loop.pass(ctx)
+		if recs = logRecords(t, &loopLog, "card waiting"); len(recs) != 1 {
+			t.Errorf("still held card logged again: %v", recs)
+		}
+		if n := countRows(t, st, `SELECT COUNT(*) FROM workspaces WHERE card_id = ?`, held.ID); n != 0 {
+			t.Errorf("waited card bound %d workspaces", n)
+		}
+
+		if _, err := st.DB().Exec(`UPDATE cards SET column_id = 'plan', sub_column = 'published' WHERE id = ?`, dep.ID); err != nil {
+			t.Fatal(err)
+		}
+		loop.Wake(projectID)
+		loop.pass(ctx)
+		gotHeld, err = svc.Get(ctx, held.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if gotHeld.Position != (cards.Position{Column: "plan", SubColumn: cards.Doing}) || gotHeld.Slot == nil || gotHeld.WaitingToStart {
+			t.Errorf("satisfied held card did not start: %+v", gotHeld)
+		}
+		if n := countRows(t, st, `SELECT COUNT(*) FROM workspaces WHERE card_id = ?`, held.ID); n != 1 {
+			t.Errorf("satisfied card bound %d workspaces", n)
+		}
+		if loop.waiting[projectID+"/build"][held.ID] {
+			t.Errorf("waiting state not cleared: %v", loop.waiting)
+		}
+	})
+}
+
+// logRecords parses JSON log lines and returns those with the given message.
+func logRecords(t *testing.T, buf *bytes.Buffer, msg string) []map[string]any {
+	t.Helper()
+	var out []map[string]any
+	for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+		if line == "" {
+			continue
+		}
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("bad record %q: %v", line, err)
+		}
+		if rec["msg"] == msg {
+			out = append(out, rec)
+		}
+	}
+	return out
+}
+
+// countRows runs a scalar count query against the store.
+func countRows(t *testing.T, st *store.Store, query string, args ...any) int {
+	t.Helper()
+	var n int
+	if err := st.DB().QueryRow(query, args...).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
 }
 
 func TestProject_WaitingEndsTheTurn(t *testing.T) {

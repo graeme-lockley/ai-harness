@@ -8,8 +8,10 @@
 // an agent), waits in doing for each answer or dispatched command, then
 // is finished, published and pulled into its selected next column. Commands run on the
 // executor, off the loop; their results come back through the card resource, which wakes the
-// loop. Dependencies hold a card only at a card gate whose require names closed cards; in every
-// other position open or unresolved dependencies do not stop it.
+// loop. A ready card in a column with a published wait is held before any start until its
+// listed-field dependencies have published, and a card in doing at a card gate can wait on
+// closed dependencies or children; in every other position open or unresolved dependencies do
+// not stop it.
 package coordinator
 
 import (
@@ -319,7 +321,7 @@ func (l *Loop) nextBoardMove(ctx context.Context, projectID string, b board.Load
 	prev := l.waiting[key]
 	now := map[string]bool{}
 	for _, c := range flow {
-		waiting, reason, hold := waitingAtGate(b.Board, c)
+		waiting, reason, hold, step := waitingFor(b.Board, c)
 		if !hold {
 			continue
 		}
@@ -327,9 +329,8 @@ func (l *Loop) nextBoardMove(ctx context.Context, projectID string, b board.Load
 		if prev[c.ID] {
 			continue
 		}
-		col, _, _ := b.Board.Column(c.Position.Column)
 		l.log.InfoContext(ctx, "card waiting", "card", c.ID, "column", c.Position.Column,
-			"step", col.Steps()[c.Step].Name, "waiting", waiting, "reason", reason)
+			"step", step, "waiting", waiting, "reason", reason)
 	}
 	l.waiting[key] = now
 	free, err := l.cards.FreeWorkspaces(ctx, projectID)
@@ -477,6 +478,28 @@ func waitingAtGate(b board.Board, c cards.FlowCard) (int, string, bool) {
 	return 0, "", false
 }
 
+// waitingToStart reports whether c is a ready card held by its column's published wait,
+// returning the open count and reason for the wait log.
+func waitingToStart(c cards.FlowCard) (int, string, bool) {
+	if c.Position.SubColumn != cards.Ready || c.WaitOpen <= 0 {
+		return 0, "", false
+	}
+	return c.WaitOpen, c.WaitReason, true
+}
+
+// waitingFor classifies c as waiting at a card gate or before a start, returning the open
+// count, reason and log step for the wait.
+func waitingFor(b board.Board, c cards.FlowCard) (int, string, bool, string) {
+	if waiting, reason, hold := waitingAtGate(b, c); hold {
+		col, _, _ := b.Column(c.Position.Column)
+		return waiting, reason, true, col.Steps()[c.Step].Name
+	}
+	if waiting, reason, hold := waitingToStart(c); hold {
+		return waiting, reason, true, Start
+	}
+	return 0, "", false, ""
+}
+
 // NextMove picks the board's next transition: finish a card whose steps have all passed, then
 // check a card at a card gate, then dispatch the command a card in doing is at, then publish a done card (keeping its output, or
 // dispatching its publish command), then pull a published card into an open next column, then
@@ -484,11 +507,12 @@ func waitingAtGate(b board.Board, c cards.FlowCard) (int, string, bool) {
 // project's free workspaces is left, and in an agent column only while an agent slot is free. A
 // command or agent is dispatched for a card without a workspace only while one is free, and an
 // agent for a card without a slot only while one is free. Failed cards and cards with a run in
-// flight are never chosen, though they count against WIP. Dependencies hold a card back only
-// while it is in doing at a card gate whose require names closed cards and one of its declared
-// dependencies is not closed, or whose require waits on children and one of them is not closed;
-// in every other position open dependencies or children do not affect selection, and a waiting
-// card still counts against WIP. Within each phase, cards are taken by priority (high first),
+// flight are never chosen, though they count against WIP. Dependencies hold a ready card back
+// while its column declares a published wait and one of its listed-field dependencies has not
+// published, and hold a card in doing back while it is at a card gate whose require names
+// closed cards and one of its declared dependencies is not closed, or whose require waits on
+// children and one of them is not closed; in every other position open dependencies or children
+// do not affect selection, and a waiting card still counts against WIP. Within each phase, cards are taken by priority (high first),
 // then further right, then nearer the top.
 func NextMove(b board.Board, flow []cards.FlowCard, freeWorkspaces, freeSlots int) (Move, bool) {
 	return nextMove(b, flow, freeWorkspaces, freeSlots, true, false)
@@ -509,7 +533,7 @@ func nextMove(b board.Board, flow []cards.FlowCard, freeWorkspaces, freeSlots in
 		if _, ok := index[c.Position.Column]; ok {
 			totals[c.Position.Column]++
 			if !c.Failed && !c.Running {
-				if _, _, wait := waitingAtGate(b, c); !wait {
+				if _, _, wait, _ := waitingFor(b, c); !wait {
 					inBoard = append(inBoard, c)
 				}
 			}
