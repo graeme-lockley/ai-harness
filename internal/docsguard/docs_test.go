@@ -4047,7 +4047,7 @@ func TestUIUXOverviewSurface(t *testing.T) {
 		"project name printed once in the first visible row of the group",
 		"occupancy tokens in declared column order (`occupancy` for unlimited columns, `occupancy/wip` for limited columns, with a full cue at the limit and zero dimmed)",
 		"board's right-aligned oldest in-flow age or `—`",
-		"Seam chips, per-card verb/step/model/log-tail rows, WIP lists and sparklines are not rendered on the overview",
+		"Summary rows carry no cards, while a **Cards in progress** collection below them lists one line per in-flow card with verb, title, per-verb detail and age, still with no model/log-tail/seam tiles or action buttons.",
 		"one inline per-project throughput headline (`closed_today`, including zero)",
 		"five server-classified states — `working`, `needs_you`, `stalled`, `silent` and `frozen` — with `frozen` winning every other state.",
 		"Frozen boards are deliberately parked and excluded from busy/silent judgement, and `stalled` is distinct from `silent`: a board with a card in `doing` and no recent run looks alive but is not.",

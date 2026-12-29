@@ -1400,8 +1400,15 @@ empty row rather than disappearing, showing `—` tokens in its declared columns
 when the board declares none) and an `—` age, and folds only once it qualifies as silent or
 frozen.
 
-Seam chips, per-card verb/step/model/log-tail rows, WIP lists and sparklines are not
-rendered on the overview; per-card detail is one click away on the board. Every in-flow card
+Summary rows carry no cards, while a **Cards in progress** collection below them lists one
+line per in-flow card with verb, title, per-verb detail and age, still with no
+model/log-tail/seam tiles or action buttons. Cards group owner → project → board, each board
+heading full-width and horizontal with its board link and right-aligned card count (`1 card`
+/ `N cards`), followed by one compact row per in-flow card with the verb chip (`failed ×N`
+for failures), title link, per-verb detail and right-aligned age; rows drill through to the
+card and share the snapshot hover peek. No card ids, model/log-tail/seam chips, action
+buttons, column boxes, WIP lists or sparklines are rendered on the overview, and per-card
+detail is one click away on the board. Every in-flow card
 has exactly one server-derived verb: `running`, `waiting_on_dependency`,
 `waiting_for_seat`, `awaiting_human`, `failed` or `delivering`. On the board, a card's
 dependency wait prefers its required `waiting_reason` (the resolver's cycle path,
@@ -1414,8 +1421,8 @@ ref or `failed dependency <id>` sentence) over seam labels and `waiting_on` titl
 elapsed, model and one log tail line on the board, and the overview never mixes verbs or
 recomputes classification in the browser.
 
-Hovering or focusing an attention line shows a **hover peek** built only from the
-snapshot's summary (the card's verb, step, attempts and compact `last_run`: status, elapsed,
+Hovering or focusing an attention line or a **Cards in progress** row shows a **hover peek**
+built only from the snapshot's summary (the card's verb, step, attempts and compact `last_run`: status, elapsed,
 model and clipped log tail line); it never fetches a card, body, run summary or log path
 and opens no subscription. The command palette searches the whole estate — every project,
 board and card — and selecting a result drills through to its board or card. Data updates
