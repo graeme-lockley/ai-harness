@@ -57,6 +57,23 @@ describe("report view", () => {
   });
 });
 
+describe("overview shell", () => {
+  test("overview view occupies the work area on canvas with token surfaces", () => {
+    expect(decl(".overview-view", "background")).toBe("var(--canvas)");
+    expect(decl(".overview-view", "overflow")).toBe("auto");
+    expect(decl(".overview-view", "flex")).toBe("1");
+    expect(decl(".overview-page", "margin-inline")).toBe("auto");
+    expect(decl(".overview-page", "padding")).toBe("var(--space-4)");
+    expect(decl(".ov-state", "background")).toBe("var(--card)");
+    expect(decl(".ov-state", "border")).toBe("1px solid var(--hairline)");
+    expect(decl(".ov-shell-project", "background")).toBe("var(--card)");
+    const shell = indexHTML.slice(indexHTML.indexOf('<div id="board-shell">'), indexHTML.indexOf('<aside id="panel"'));
+    expect(shell).toContain('id="overview-view"');
+    expect(shell).toContain('id="overview-content"');
+    expect(indexHTML).toContain('id="overview-peek"');
+  });
+});
+
 describe("tokens", () => {
   test("the linen-and-pine palette is declared once on :root", () => {
     const root = rules.get(":root")!;

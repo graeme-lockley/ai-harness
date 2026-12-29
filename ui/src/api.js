@@ -36,6 +36,11 @@ export async function report(project, board, range, opts) {
   return api("GET", `/report?${q.toString()}`, undefined, opts);
 }
 
+// overview fetches the single estate-wide overview snapshot.
+export async function overview(opts) {
+  return api("GET", "/overview", undefined, opts);
+}
+
 export async function health(opts) {
   return api("GET", "/health", undefined, opts);
 }

@@ -15,7 +15,7 @@ import { defaultTemplate } from "./card";
 import { cardIndex, poolStep, seatModel, seatTarget } from "./seats";
 import { elapsedText, timedRun } from "./elapsed";
 import { cardProgressHTML, hoverRange, seatDetailHTML } from "./seathover";
-import { addProject, api, applySetup, cancelSetup, finishSetup, freezeBoards, health, inspectProject, isStale, reloadProject, report as reportApi, restartSystem, resumeBoards, saveCard, sessionAbort, sessionCompact, sessionModel, sessionNew, sessionReset, sessionSend, sessionStatus, setupSession, startSetup, wsURL } from "./api";
+import { addProject, api, applySetup, cancelSetup, finishSetup, freezeBoards, health, inspectProject, isStale, overview as overviewApi, reloadProject, report as reportApi, restartSystem, resumeBoards, saveCard, sessionAbort, sessionCompact, sessionModel, sessionNew, sessionReset, sessionSend, sessionStatus, setupSession, startSetup, wsURL } from "./api";
 import { editView, guard, setAsk } from "./edits";
 import { confirmHTML, confirmSpec } from "./confirm";
 import { RESTART_POLL_MS, RESTART_TIMEOUT_MS, restartStep, restartView, startRestart } from "./restart";
@@ -60,6 +60,7 @@ import { reportInputs, retriesByColumn, retriesCauseBarHTML } from "./retries";
 import { cycleInputs } from "./cycletime";
 import { flowAnchor, flowModel } from "./flow";
 import { burnupForecast, burnupHTML, burnupSeries, loadSelection, normalizeSelection, normalizeView, reportCards, saveSelection, selectCards } from "./burnup";
+import { normalizeOverview, overviewHash, overviewShellHTML, parseOverviewHash, resolveOverviewOrigin } from "./overview";
 
 // Card bodies are agent-written and agents read steerable repo content, so Mermaid is loaded
 // only when a card has a diagram, from the fixed /mermaid.js chunk configured with strict
@@ -91,6 +92,19 @@ const state = {
   panel: defaultPanel(), // { open, width, tabIds, active }
   zoom: 1,
   view: defaultView(), // { mode: "board" | "report", scroll: { left, top } }
+  overview: {
+    open: false,
+    origin: null, // { project, board } captured when entering overview
+    snapshot: null,
+    seq: 0,
+    ws: null,
+    reconnectTimer: null,
+    loading: false,
+    error: "",
+    quietOpen: false,
+    peek: null,
+    connected: false,
+  },
   navigator: defaultNavigator(), // { visible, pinned }
   navigatorShown: false, // last painted toggle state
   tabs: new Map(), // card id -> per-tab state
@@ -376,13 +390,33 @@ async function loadBoards() {
   const snap = await api("GET", "/boards");
   state.boards = boardListFromSnapshot(snap);
   renderBoardPicker();
+  const route = parseOverviewHash(location.hash);
   const saved = localStorage.getItem("board");
+  if (route) {
+    const origin = resolveOverviewOrigin(route, state.boards, saved);
+    if (origin) {
+      await selectBoard(origin, { preserveOverviewHash: true });
+      openOverview({ push: false, origin });
+    } else if (state.boards.length) {
+      await selectBoard(state.boards[0]);
+    } else {
+      $("board-canvas").innerHTML = emptyBoardsHTML();
+    }
+    return;
+  }
   const idx = Math.max(0, state.boards.findIndex((b) => `${b.project}/${b.board}` === saved));
   if (state.boards.length) selectBoard(state.boards[idx]);
   else $("board-canvas").innerHTML = emptyBoardsHTML();
 }
 
-async function selectBoard({ project, board }) {
+async function selectBoard({ project, board }, opts = {}) {
+  if (state.overview.open) {
+    state.overview.open = false;
+    state.overview.origin = null;
+  }
+  if (!opts.preserveOverviewHash && parseOverviewHash(location.hash)) {
+    history.replaceState(null, "", location.pathname + location.search);
+  }
   state.boardEpoch++;
   state.project = project;
   state.board = board;
@@ -1532,6 +1566,140 @@ function isReportMode() {
   return state.view?.mode === "report";
 }
 
+function isOverviewMode() {
+  return state.overview.open === true;
+}
+
+function renderOverview() {
+  const host = $("overview-content");
+  if (!host) return;
+  host.innerHTML = overviewShellHTML({
+    snapshot: state.overview.snapshot,
+    loading: state.overview.loading,
+    error: state.overview.error,
+  });
+}
+
+function sameBoardRoute(a, b) {
+  return !!a && !!b && a.project === b.project && a.board === b.board;
+}
+
+function openOverview({ push = true, origin = null } = {}) {
+  const current = state.project && state.board ? { project: state.project, board: state.board } : null;
+  const routeOrigin = origin || state.overview.origin || current;
+  if (isReportMode()) {
+    state.view = leaveReport(state.view);
+    saveView(localStorage, state.project, state.view);
+    hideReportTooltip();
+    stopReportResize();
+  }
+  state.overview.origin = routeOrigin;
+  state.overview.open = true;
+  if (push && routeOrigin) {
+    history.pushState({ overview: true, origin: routeOrigin }, "", overviewHash(routeOrigin));
+  }
+  applyViewMode();
+  renderOverview();
+}
+
+function leaveOverview() {
+  if (!isOverviewMode()) return;
+  const origin = state.overview.origin;
+  state.overview.open = false;
+  state.overview.origin = null;
+  if (parseOverviewHash(location.hash)) {
+    history.replaceState(null, "", location.pathname + location.search);
+  }
+  applyViewMode({ restoreBoardScroll: true });
+  if (origin && !sameBoardRoute(origin, { project: state.project, board: state.board })) {
+    void selectBoard(origin);
+  }
+}
+
+function onOverviewPopState() {
+  const route = parseOverviewHash(location.hash);
+  if (route) {
+    if (!isOverviewMode()) {
+      const kept = sameBoardRoute(state.overview.origin, route) ? state.overview.origin : null;
+      const origin = kept || resolveOverviewOrigin(route, state.boards, localStorage.getItem("board")) || route;
+      openOverview({ push: false, origin });
+    }
+    return;
+  }
+  if (isOverviewMode()) {
+    const origin = state.overview.origin;
+    state.overview.open = false;
+    state.overview.origin = null;
+    applyViewMode({ restoreBoardScroll: true });
+    if (origin && !sameBoardRoute(origin, { project: state.project, board: state.board })) {
+      void selectBoard(origin);
+    }
+  }
+}
+
+async function loadOverview() {
+  if (state.overview.snapshot || state.overview.loading) return;
+  state.overview.loading = true;
+  state.overview.error = "";
+  renderOverview();
+  try {
+    const snapshot = normalizeOverview(await overviewApi());
+    state.overview.snapshot = snapshot;
+    state.overview.seq = snapshot.seq;
+    state.overview.error = "";
+    renderOverview();
+    connectOverviewStream();
+  } catch (err) {
+    state.overview.error = err?.message ?? String(err);
+  } finally {
+    state.overview.loading = false;
+    renderOverview();
+  }
+}
+
+function connectOverviewStream() {
+  clearTimeout(state.overview.reconnectTimer);
+  state.overview.reconnectTimer = null;
+  if (state.restarting) return;
+  const old = state.overview.ws;
+  if (old) {
+    old.onopen = null;
+    old.onmessage = null;
+    old.onclose = null;
+    old.close();
+  }
+  const ws = new WebSocket(wsURL(`/ws/overview?since=${state.overview.seq}`));
+  state.overview.ws = ws;
+  ws.onopen = () => {
+    if (state.overview.ws !== ws) return;
+    state.overview.connected = true;
+    renderOverview();
+  };
+  ws.onmessage = (ev) => {
+    if (state.overview.ws !== ws) return;
+    let msg;
+    try {
+      msg = JSON.parse(ev.data);
+    } catch {
+      return;
+    }
+    if (!msg || msg.type !== "overview") return;
+    const snapshot = normalizeOverview(msg.data);
+    state.overview.snapshot = snapshot;
+    state.overview.seq = snapshot.seq || msg.seq || state.overview.seq;
+    state.overview.connected = true;
+    renderOverview();
+  };
+  ws.onclose = () => {
+    if (state.overview.ws !== ws) return;
+    state.overview.ws = null;
+    state.overview.connected = false;
+    renderOverview();
+    if (state.restarting) return;
+    state.overview.reconnectTimer = setTimeout(connectOverviewStream, 1500);
+  };
+}
+
 function boardScrollPosition() {
   const board = $("board");
   return { left: board.scrollLeft || 0, top: board.scrollTop || 0 };
@@ -1542,11 +1710,13 @@ function renderStrip() {
 }
 
 function applyViewMode({ restoreBoardScroll = false } = {}) {
-  const report = isReportMode();
+  const overview = isOverviewMode();
+  const report = !overview && isReportMode();
+  $("overview-view").hidden = !overview;
   $("report-view").hidden = !report;
-  $("board").hidden = report;
-  $("zoom").hidden = report;
-  if (report) {
+  $("board").hidden = overview || report;
+  $("zoom").hidden = overview || report;
+  if (overview || report) {
     $("navigator").hidden = true;
   } else {
     $("navigator").hidden = !state.navigatorShown;
@@ -5406,6 +5576,9 @@ function stopStreamsForRestart() {
   clearTimeout(reconnectTimer);
   clearTimeout(state.chat.reconnectTimer);
   clearTimeout(state.agentsReconnectTimer);
+  clearTimeout(state.overview.reconnectTimer);
+  state.overview.reconnectTimer = null;
+  state.overview.connected = false;
   const close = (ws) => {
     if (!ws) return null;
     ws.onclose = null;
@@ -5417,6 +5590,7 @@ function stopStreamsForRestart() {
   state.boardWS = close(state.boardWS);
   state.agentsWS = close(state.agentsWS);
   state.chat.ws = close(state.chat.ws);
+  state.overview.ws = close(state.overview.ws);
 }
 
 function renderRestartOverlay(view) {
@@ -5533,7 +5707,7 @@ document.addEventListener("keydown", async (e) => {
   }
   const target = e.target;
   const inField = !!(target && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)));
-  const mode = state.paletteOpen ? "palette" : isReportMode() ? "report" : inField ? "edit" : "board";
+  const mode = state.paletteOpen ? "palette" : isOverviewMode() ? "overview" : isReportMode() ? "report" : inField ? "edit" : "board";
   const action = keyAction(e, { mode });
   if (!action) return;
 
@@ -5590,10 +5764,38 @@ document.addEventListener("keydown", async (e) => {
     } else if (action === "open" || e.key === "Enter") {
       e.preventDefault();
       await chooseQuickopenHit(state.quickopenHits[state.quickopenActive]);
-    } else if (action === "escape" || action === "close-report" || e.key === "Escape") {
+    } else if (action === "escape" || action === "close-report" || action === "close-overview" || e.key === "Escape") {
       e.preventDefault();
       closeQuickopen();
     }
+    return;
+  }
+
+  if (action === "close-overview") {
+    if (state.seatHover) {
+      e.preventDefault();
+      dismissSeatHover();
+      return;
+    }
+    if (state.openInfo) {
+      closeColumnInfo({ focus: true });
+      return;
+    }
+    if (state.cardProgress) {
+      e.preventDefault();
+      closeCardProgress({ focus: true });
+      return;
+    }
+    if (!$("keys").hidden) {
+      $("keys").hidden = true;
+      return;
+    }
+    if ($("run-switch").open) {
+      $("run-switch").open = false;
+      return;
+    }
+    e.preventDefault();
+    leaveOverview();
     return;
   }
 
@@ -5793,6 +5995,8 @@ function paintLogElapsed() {
   if (text && el.textContent !== text) el.textContent = text;
 }
 
+window.addEventListener("popstate", onOverviewPopState);
 state.tickTimer = setInterval(() => { paintSeatElapsed(); paintSeatHoverTick(); paintCardProgressTick(); paintCardElapsed(); paintRunElapsed(); paintLogElapsed(); paintChatElapsed(); }, 1000);
 loadBoards().catch((e) => { setConn(false, e.message); $("board-canvas").innerHTML = `<p class="message err">${esc(e.message)}</p>`; });
+loadOverview();
 connectAgents();

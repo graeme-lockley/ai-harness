@@ -34,6 +34,7 @@ describe("shortcutMap", () => {
       "open",
       "escape",
       "close-report",
+      "close-overview",
       "toggle-panel",
       "new-card",
       "zoom-in",
@@ -41,6 +42,17 @@ describe("shortcutMap", () => {
       "zoom-reset",
       "help",
     ]);
+  });
+
+  test("overview mode maps Escape to close-overview and the overlay advertises closing the overview", () => {
+    expect(keyAction(ev("Escape"), { mode: "overview" })).toBe("close-overview");
+    expect(keyAction(ev("Escape"), { mode: "report" })).toBe("close-report");
+    expect(shortcutHTML()).toContain("Close overview");
+    expect(shortcutMap().find((b) => b.action === "close-overview")).toMatchObject({
+      label: "Close overview",
+      display: "Escape",
+      bindings: [{ key: "Escape", mode: "overview" }],
+    });
   });
 
   test("zoom keys are plain board keys and browser-modified zoom keys stay untouched", () => {

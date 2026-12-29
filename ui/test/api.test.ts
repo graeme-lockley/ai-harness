@@ -9,6 +9,7 @@ import {
   health,
   inspectProject,
   isStale,
+  overview,
   reloadProject,
   report,
   resumeBoards,
@@ -141,6 +142,11 @@ beforeAll(() => {
           from: url.searchParams.get("from"),
           to: url.searchParams.get("to"),
         }), { headers: { "content-type": "application/json" } });
+      }
+      if (url.pathname === "/api/overview" && req.method === "GET") {
+        return new Response(JSON.stringify({ path: url.pathname, method: req.method }), {
+          headers: { "content-type": "application/json" },
+        });
       }
       if (url.pathname === "/api/missing") {
         return new Response(JSON.stringify({ error: { code: "not_found", message: "no such card" } }), { status: 404 });
@@ -309,6 +315,10 @@ describe("session api wrappers", () => {
       from: new Date(from).toISOString(),
       to: new Date(to).toISOString(),
     });
+  });
+
+  test("overview() fetches /overview", async () => {
+    expect(await overview({ origin })).toEqual({ path: "/api/overview", method: "GET" });
   });
 
   test("sessionStatus() fetches /session?project=&board=", async () => {

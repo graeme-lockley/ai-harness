@@ -14,6 +14,7 @@ const BINDINGS = [
   { action: "open", label: "Open card", display: "Enter", bindings: [{ key: "Enter" }] },
   { action: "escape", label: "Close overlay or dialog", display: "Escape", bindings: [{ key: "Escape" }] },
   { action: "close-report", label: "Close report", display: "Escape", bindings: [{ key: "Escape", mode: "report" }] },
+  { action: "close-overview", label: "Close overview", display: "Escape", bindings: [{ key: "Escape", mode: "overview" }] },
   { action: "toggle-panel", label: "Toggle panel", display: "⌘\\ / Ctrl-\\", bindings: [{ key: "\\", mod: true }] },
   { action: "new-card", label: "New card", display: "n", bindings: [{ key: "n" }] },
   { action: "zoom-in", label: "Zoom in", display: "+", bindings: [{ key: "+" }, { key: "=" }] },
@@ -41,7 +42,7 @@ export function keyAction(e, { mode = "board" } = {}) {
     (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))
   );
 
-  if (key === "Escape") return mode === "report" ? "close-report" : "escape";
+  if (key === "Escape") return mode === "report" ? "close-report" : mode === "overview" ? "close-overview" : "escape";
   if (mod && key === "\\") return "toggle-panel";
   if (mod && key.toLowerCase() === "p") return "quick-open";
   if (mod && key.toLowerCase() === "s") return "save";

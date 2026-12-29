@@ -103,6 +103,40 @@ const requests: string[] = [];
 const reportRequests: string[] = [];
 let reportFailure: string | null = null;
 let reportPayload: ((url: URL) => unknown) | null = null;
+const overviewRequests: string[] = [];
+let overviewFailure: string | null = null;
+let overviewPayload: (() => unknown) | null = null;
+const overviewFixture = (overrides: Record<string, unknown> = {}) => ({
+  seq: 1,
+  thresholds: { moved_seconds: 600, stalled_seconds: 900, silent_seconds: 3600 },
+  seats: { used: 0, agents: 1, projects: 1 },
+  health: [],
+  attention: [],
+  projects: [
+    {
+      id: "proj",
+      name: PROJECT,
+      url: "https://github.com/acme/tools",
+      throughput: { closed_today: 0, days: [] },
+      boards: [
+        {
+          id: "build",
+          name: "build",
+          project: PROJECT,
+          frozen: false,
+          empty: true,
+          activity: "silent",
+          last_activity_at: "",
+          oldest_in_flow: null,
+          columns: [],
+          cards: [],
+          seams: [],
+        },
+      ],
+    },
+  ],
+  ...overrides,
+});
 let restartFailure: string | null = null;
 const restartRequests: string[] = [];
 let refreshFailure: string | null = null;
@@ -368,7 +402,7 @@ const chooseBoard = async (project: string, board: string) => {
   await settle();
 };
 const selected = () => [...document.querySelectorAll("#tabstrip .tab-item")].filter((t) => t.getAttribute("aria-selected") === "true").map((t) => (t as HTMLElement).dataset.id);
-const shown = () => ["chat-tab", "card-tab", "files-tab", "file-tab", "closed-tab", "report-view"].filter((id) => !$(id).hidden);
+const shown = () => ["chat-tab", "card-tab", "files-tab", "file-tab", "closed-tab", "report-view", "overview-view"].filter((id) => !$(id).hidden);
 const clickTab = async (id: string) => {
   (document.querySelector(`#tabstrip .tab-item[data-id="${id}"]`) as HTMLElement).click();
   await settle();
@@ -410,6 +444,13 @@ beforeAll(async () => {
       boardGate = null;
       boardGateStarted?.();
       await gate;
+    }
+    if (path === "/api/overview") {
+      overviewRequests.push(path);
+      if (overviewFailure) {
+        return Response.json({ error: { code: "overview_failed", message: overviewFailure } }, { status: 500 });
+      }
+      return Response.json(overviewPayload ? overviewPayload() : overviewFixture());
     }
     if (path.startsWith("/api/report?")) {
       reportRequests.push(path);
@@ -4894,6 +4935,138 @@ describe("Report view wiring", () => {
   });
 });
 
+describe("Overview surface wiring", () => {
+  const overviewSockets = () => live.filter((s) => s.path === "/ws/overview");
+  const overviewRoute = (origin: { project: string; board: string }) =>
+    `#overview?project=${encodeURIComponent(origin.project)}&board=${encodeURIComponent(origin.board)}`;
+  const pushOverviewRoute = async (origin: { project: string; board: string }) => {
+    history.pushState(null, "", overviewRoute(origin));
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await settle();
+  };
+  const closeOverview = async () => {
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await settle();
+  };
+  const openReport = async () => clickPaletteAction("report", "open-report");
+  const tabIds = () => [...document.querySelectorAll("#tabstrip .tab-item")].map((t) => (t as HTMLElement).dataset.id);
+
+  test("the overview route opens the estate surface and Escape returns to the origin board", async () => {
+    await chooseBoard(PROJECT, "build");
+    try {
+      await pushOverviewRoute({ project: PROJECT, board: "review" });
+      expect($("overview-view").hidden).toBe(false);
+      expect($("board").hidden).toBe(true);
+      expect($("zoom").hidden).toBe(true);
+      expect($("navigator").hidden).toBe(true);
+      expect($("overview-content").textContent).toContain(PROJECT);
+      expect($("overview-content").textContent).toContain("build");
+      await closeOverview();
+      expect($("overview-view").hidden).toBe(true);
+      expect($("board").hidden).toBe(false);
+      expect($("zoom").hidden).toBe(false);
+      expect(location.hash).toBe("");
+      expect(boardLabel()).toBe(`${PROJECT} · review`);
+    } finally {
+      await chooseBoard(PROJECT, "build");
+      history.replaceState(null, "", location.pathname + location.search);
+    }
+  });
+
+  test("the overview surface replaces the board and report without touching the panel", async () => {
+    await chooseBoard(PROJECT, "build");
+    const draft = $("chat-input") as HTMLTextAreaElement;
+    try {
+      draft.value = "overview keeps my draft";
+      draft.dispatchEvent(new Event("input"));
+      await openReport();
+      expect($("report-view").hidden).toBe(false);
+      const beforeHidden = $("panel").hidden;
+      const beforeTabs = tabIds();
+      const beforeSelected = selected();
+      const beforeDraft = draft.value;
+      await pushOverviewRoute({ project: PROJECT, board: "build" });
+      expect($("overview-view").hidden).toBe(false);
+      expect($("board").hidden).toBe(true);
+      expect($("report-view").hidden).toBe(true);
+      expect($("panel").hidden).toBe(beforeHidden);
+      expect(tabIds()).toEqual(beforeTabs);
+      expect(selected()).toEqual(beforeSelected);
+      expect(draft.value).toBe(beforeDraft);
+      await closeOverview();
+      expect($("overview-view").hidden).toBe(true);
+      expect($("board").hidden).toBe(false);
+      expect($("report-view").hidden).toBe(true);
+      expect($("panel").hidden).toBe(beforeHidden);
+      expect(tabIds()).toEqual(beforeTabs);
+      expect(draft.value).toBe(beforeDraft);
+    } finally {
+      draft.value = "";
+      draft.dispatchEvent(new Event("input"));
+      await chooseBoard(PROJECT, "build");
+      history.replaceState(null, "", location.pathname + location.search);
+    }
+  });
+
+  test("browser Back from the overview restores the board it was opened from", async () => {
+    await chooseBoard(PROJECT, "build");
+    try {
+      const before = location.href;
+      await pushOverviewRoute({ project: PROJECT, board: "build" });
+      expect($("overview-view").hidden).toBe(false);
+      history.replaceState(null, "", before);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      await settle();
+      expect($("overview-view").hidden).toBe(true);
+      expect($("board").hidden).toBe(false);
+      expect(boardLabel()).toBe(`${PROJECT} · build`);
+    } finally {
+      history.replaceState(null, "", location.pathname + location.search);
+      await chooseBoard(PROJECT, "build");
+    }
+  });
+
+  test("overview uses one snapshot fetch and one aggregate push stream", async () => {
+    await chooseBoard(PROJECT, "build");
+    try {
+      expect(overviewRequests).toHaveLength(1);
+      expect(overviewSockets()).toHaveLength(1);
+      expect(new URL(overviewSockets()[0].url).searchParams.get("since")).toBe("1");
+      await chooseBoard(PROJECT, "review");
+      await chooseBoard(PROJECT, "build");
+      expect(overviewRequests).toHaveLength(1);
+      expect(overviewSockets()).toHaveLength(1);
+      overviewSockets()[0].push({
+        type: "overview",
+        ts: "2026-12-20T09:00:00Z",
+        seq: 5,
+        data: overviewFixture({ seq: 5, projects: [] }),
+      });
+      await settle();
+      expect($("overview-content").querySelector(".ov-estate")).toBeNull();
+      expect($("overview-content").textContent).toContain("No boards are served yet.");
+      overviewSockets()[0].push({
+        type: "overview",
+        ts: "2026-12-20T09:00:01Z",
+        seq: 6,
+        data: overviewFixture({ seq: 6 }),
+      });
+      await settle();
+      expect($("overview-content").querySelector('.ov-estate[data-seq="6"]')).not.toBeNull();
+    } finally {
+      overviewSockets()[0].push({
+        type: "overview",
+        ts: "2026-12-20T09:00:02Z",
+        seq: 1,
+        data: overviewFixture(),
+      });
+      await settle();
+      history.replaceState(null, "", location.pathname + location.search);
+      await chooseBoard(PROJECT, "build");
+    }
+  });
+});
+
 describe("new card entry points", () => {
   const stubShowModal = () => {
     const dlg = $("dlg-new") as any;
@@ -8107,7 +8280,7 @@ describe("restart harness palette action", () => {
   });
 
   test("an accepted restart shows the blocking overlay and suppresses reconnect notices", async () => {
-    const streams = live.filter((s) => ["/ws/board", "/ws/session", "/ws/agents"].includes(s.path) && !s.closed);
+    const streams = live.filter((s) => ["/ws/board", "/ws/session", "/ws/agents", "/ws/overview"].includes(s.path) && !s.closed);
     expect(streams.length).toBeGreaterThan(0);
     $("notice").hidden = true;
     $("notice").textContent = "";
@@ -8130,6 +8303,12 @@ describe("restart harness palette action", () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  test("an accepted restart closes the overview push stream", () => {
+    const streams = live.filter((s) => s.path === "/ws/overview");
+    expect(streams.length).toBeGreaterThan(0);
+    expect(streams.every((s) => s.closed)).toBe(true);
   });
 
   test("the restart poll reloads once after an observed outage then recovery", async () => {

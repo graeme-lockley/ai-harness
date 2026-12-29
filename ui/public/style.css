@@ -481,6 +481,16 @@ kbd { padding: 1px 6px; font: 12px ui-monospace, SFMono-Regular, Menlo, monospac
 /* ---------- report view ---------- */
 .report-view { position: relative; flex: 1; min-width: 0; overflow: auto; background: var(--canvas); }
 .report-page { width: 100%; max-width: 1280px; margin-inline: auto; padding: var(--space-4); }
+.overview-view { position: relative; flex: 1; min-width: 0; overflow: auto; background: var(--canvas); }
+.overview-page { width: 100%; max-width: 1440px; margin-inline: auto; padding: var(--space-4); }
+.overview-content { display: flex; flex-direction: column; gap: var(--space-4); }
+.ov-state { padding: var(--space-4); border: 1px solid var(--hairline); border-radius: var(--r-col); background: var(--card); color: var(--muted); }
+.ov-state .message.err { margin: 0; color: var(--rust); }
+.ov-empty-text { margin: 0; }
+.ov-shell-project { padding: var(--space-3); border: 1px solid var(--hairline); border-radius: var(--r-col); background: var(--card); }
+.ov-project-name { margin: 0 0 var(--space-2); font-size: 14px; color: var(--ink); }
+.ov-shell-boards { margin: 0; padding-left: var(--space-4); color: var(--muted); }
+.overview-peek { position: fixed; z-index: 30; max-width: 360px; padding: var(--space-3); border: 1px solid var(--hairline); border-radius: var(--r-card); background: var(--card); color: var(--ink); box-shadow: var(--shadow-overlay); pointer-events: none; }
 .report-topbar { display: flex; align-items: center; gap: var(--space-3); margin: 0 0 var(--space-4); }
 .report-back { display: inline-flex; align-items: center; gap: var(--space-1); }
 .report-body { padding: 0; }
