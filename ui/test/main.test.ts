@@ -5068,6 +5068,35 @@ describe("Overview surface wiring", () => {
     }
   });
 
+  test("board-only keys stay inert while the overview is open", async () => {
+    await chooseBoard(PROJECT, "build");
+    const dlg = $("dlg-new") as any;
+    let modalCalls = 0;
+    const original = dlg.showModal;
+    dlg.showModal = () => { modalCalls++; };
+    try {
+      await pushOverviewRoute({ project: PROJECT, board: "build" });
+      expect($("overview-view").hidden).toBe(false);
+      const zoomBefore = localStorage.getItem(`harness:zoom:${PROJECT}`);
+      const boardBefore = $("board").innerHTML;
+      const tabsBefore = selected();
+      for (const key of ["j", "k", "h", "l", "Enter", "n", "+", "=", "-", "0"]) {
+        document.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+      }
+      await settle();
+      expect($("overview-view").hidden).toBe(false);
+      expect(modalCalls).toBe(0);
+      expect($("board").innerHTML).toBe(boardBefore);
+      expect(localStorage.getItem(`harness:zoom:${PROJECT}`)).toBe(zoomBefore);
+      expect(selected()).toEqual(tabsBefore);
+    } finally {
+      dlg.showModal = original;
+      await closeOverview();
+      history.replaceState(null, "", location.pathname + location.search);
+      await chooseBoard(PROJECT, "build");
+    }
+  });
+
   test("the overview surface replaces the board and report without touching the panel", async () => {
     await chooseBoard(PROJECT, "build");
     const draft = $("chat-input") as HTMLTextAreaElement;

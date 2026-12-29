@@ -47,6 +47,11 @@ describe("shortcutMap", () => {
   test("overview mode maps Escape to close-overview and the overlay advertises closing the overview", () => {
     expect(keyAction(ev("Escape"), { mode: "overview" })).toBe("close-overview");
     expect(keyAction(ev("Escape"), { mode: "report" })).toBe("close-report");
+    for (const key of ["j", "k", "ArrowDown", "h", "l", "ArrowRight", "Enter", "n", "+", "=", "-", "0"]) {
+      expect(keyAction(ev(key), { mode: "overview" })).toBeNull();
+    }
+    expect(keyAction(ev("?"), { mode: "overview" })).toBe("help");
+    expect(keyAction(ev("k", { metaKey: true }), { mode: "overview" })).toBe("palette");
     expect(shortcutHTML()).toContain("Close overview");
     expect(shortcutMap().find((b) => b.action === "close-overview")).toMatchObject({
       label: "Close overview",

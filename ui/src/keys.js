@@ -59,6 +59,9 @@ export function keyAction(e, { mode = "board" } = {}) {
   if (mode === "edit" || mode === "dialog" || inField) return null;
   if (mod && key.toLowerCase() === "k") return "palette";
   if (mod || e.altKey) return null;
+  // Overview hides the board, so board-only actions (focus, columns, open, new card, zoom)
+  // stay inert there; only the help overlay remains.
+  if (mode === "overview") return key === "?" ? "help" : null;
 
   for (const b of BINDINGS) {
     for (const k of b.bindings) {
