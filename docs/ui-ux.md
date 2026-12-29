@@ -1031,8 +1031,15 @@ here is a task graph and a live run. Those belong on the face.
 The pool is the heartbeat. It is a presence strip, not a GitHub label row.
 
 - N seats in the header, ~28×28, hairline. Free seats are empty paper.
-- Held seats show: pine breath, tabular elapsed, and on hover (or always
-  if N ≤ 4) the card title truncated. Hover or keyboard focus opens the
+- Held seats show: pine breath and a tabular elapsed duration for the held
+  card's run — a live open run ticks from `started_at` and a parseable ended
+  run shows the static `ended_at - started_at` duration — with the duration
+  nowrap and no extra margin in the compact seat. On hover (or always if
+  N ≤ 4) the card title is shown truncated beside the column; an off-board
+  card loads its summary once from `GET /cards/{id}` (separate from the hover
+  cache) so its duration and wide title appear too, while loading or failed
+  lookups fall back to the short id and retry on the next agents snapshot.
+  Hover or keyboard focus opens the
   single-card detail tooltip with the card title, short id, project/board,
   column/sub-column position, Pi status, current step, run elapsed and
   ordered column stages with durations, live and rework markers; there is no
@@ -1859,15 +1866,28 @@ Out of scope for this document to land; constraints for whoever does:
   stay escaped monospace.
 - **Agent pool ships as seats, a stepper and an inline notice.**
   `ui/src/seats.js` owns the pool rules (`truncate`, `cardIndex`,
-  `seatModel`, `poolStep`, `seatTarget`) and `ui/src/html.js` renders one seat per slot
-  from the board snapshot's `CardRef` (including `last_run`) with no
-  per-card fetch. The header carries a − / + stepper that only sends a
-  real pool change and a `#pool-notice` span that fades resize failures
-  inline (`ui/src/notice.js`) instead of `prompt()` / `alert()`. Held
-  seats widen to show the truncated title and column when the pool is
-  four or fewer; otherwise the title stays in the hover/focus detail and
-  below 900px the seats collapse to a `held / slots` count. A held card
-  that is not on the selected board's snapshot falls back to its short id.
+  `seatModel`, `poolStep`, `seatTarget`, `seatCardSummary`, `mergeSeatIndex`)
+  and `ui/src/elapsed.js` owns `timedRun`, `elapsedText` and `runElapsedText`
+  (live open run, static ended run, null for a missing/unparseable start or unparseable end).
+  `ui/src/html.js` renders one seat per slot from the merged board and
+  off-board index: `seatModel` uses `runElapsedText`, `.elapsed` is emitted
+  whenever a duration is non-empty, and `data-started-at` only marks live open
+  runs. `ui/src/main.js` keeps `state.seatCards` separate from
+  `state.seatHoverCache` and, for held cards outside the selected board index,
+  fetches `GET /cards/{id}` once when first seen (deduped while loading, reused
+  across unchanged `(piStatus, logUrl)` signatures and board repaints),
+  refreshes when that signature changes, prunes released or now-on-board
+  entries, drops stale responses, keeps the previous summary on refresh
+  failure and retries failed lookups only on the next agents snapshot. Failed
+  lookups never show `#pool-notice`; loading or failed seats fall back to the
+  short id. Ready off-board summaries feed `seatsHTML` and `seatDetailSeat`
+  through `seatIndex()` but never seed `state.seatHoverCache` or pass as a
+  known card. The header carries a − / + stepper that only sends a real pool
+  change and a `#pool-notice` span that fades resize failures inline
+  (`ui/src/notice.js`) instead of `prompt()` / `alert()`. Held seats widen to
+  show the truncated title and column when the pool is four or fewer; the
+  compact seat keeps the duration nowrap with no extra margin, and below 900px
+  the seats collapse to a `held / slots` count.
 - **Seat selection follows card ownership.** `seatTarget(current, card)`
   returns `{switch}` and `{project, board}` for the card's owner, or null
   when `project.name` or `board` is missing. Same-board seats call
@@ -1886,8 +1906,10 @@ Out of scope for this document to land; constraints for whoever does:
   DOM, fetch or storage, and escaped card/report strings. `seatDetailHTML` and
   `cardProgressHTML` share the head, meta, stats and stage helpers so their
   markup cannot drift; card progress renders only `Step` and `Run`. `html.js` gives held seats
-  `data-slot`, an aria-label without the UUID and no native `title`, and
-  stamps live `.elapsed` spans with `data-started-at` from the index run.
+  `data-slot`, an aria-label without the UUID (including the seat duration)
+  and no native `title`, emits `.elapsed` for static ended runs too, and stamps
+  only live open `.elapsed` spans with `data-started-at` from the merged index
+  run.
   `main.js` keeps the coverage-exempt wiring: delegated mouse/focus entry on
   `#agents`, lazy `GET /cards/{id}` then `GET /report` with a 15-second cache
   and in-flight dedupe, cache invalidation and in-place refresh on board and
