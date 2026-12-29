@@ -65,6 +65,8 @@ if docs:
         if title == doc:
             if fields.get("kind") != "gap":
                 problems.append(f"{doc}: a docs child must have kind: gap")
+            if fields.get("depends_on") != "none":
+                problems.append(f"{doc}: a docs child must have depends_on: none")
             continue
         deps = [] if fields.get("depends_on") in (None, "none") else [d.strip() for d in fields["depends_on"].split(",")]
         if doc not in deps:
@@ -78,6 +80,45 @@ for title, fields in parsed:
     for dep in [d.strip() for d in raw.split(",") if d.strip()]:
         if dep not in known and not re.fullmatch(r"[0-9a-fA-F-]{4,}", dep):
             problems.append(f"{title}: depends_on {dep!r} is not a sibling title or a card id")
+
+graph = {}
+for title, fields in parsed:
+    raw = fields.get("depends_on", "")
+    deps = []
+    if raw not in ("", "none"):
+        for dep in [d.strip() for d in raw.split(",") if d.strip()]:
+            if dep in known and dep not in deps:
+                deps.append(dep)
+    graph[title] = deps
+
+
+def find_cycle():
+    done = set()
+
+    def walk(node, path):
+        for dep in graph.get(node, []):
+            if dep in path:
+                return path[path.index(dep):] + [dep]
+            if dep in done:
+                continue
+            got = walk(dep, path + [dep])
+            if got:
+                return got
+        done.add(node)
+        return None
+
+    for title in titles:
+        if title in done:
+            continue
+        got = walk(title, [title])
+        if got:
+            return got
+    return None
+
+
+cycle = find_cycle()
+if cycle:
+    problems.append("children dependency cycle: " + " → ".join(cycle))
 
 if problems:
     sys.exit("children not ready:\n" + "\n".join(problems))

@@ -1256,6 +1256,88 @@ context: ui/src/navigator.js
 	if exit == 0 || !strings.Contains(stderr, "exactly one child must have docs: yes") {
 		t.Fatalf("missing docs child: exit %d stderr %s", exit, stderr)
 	}
+	write(t, card, `## Documents
+
+docs/ui-ux.md gains the navigator rule.
+
+## Children
+
+### Document the navigator rule
+kind: gap
+docs: yes
+depends_on: none
+scope: Write the navigator rule.
+context: docs/ui-ux.md
+
+### Size the navigator
+kind: defect
+docs: no
+depends_on: Document the navigator rule
+scope: Use the laid-out board size.
+context: ui/src/navigator.js
+`, 0o644)
+	stdout, stderr, exit = f.run(t, ".ai-harness/gates/children-ready.sh", "HARNESS_CARD="+card)
+	if exit != 0 || stdout != "children-ready ok: 2\n" {
+		t.Fatalf("docs-first children: exit %d stdout %q stderr %s", exit, stdout, stderr)
+	}
+}
+
+func TestChildrenReadyGateRejectsDocsChildDependency(t *testing.T) {
+	f := newFixture(t)
+	card := filepath.Join(f.root, "card.md")
+	write(t, card, `## Documents
+
+docs/ui-ux.md gains the navigator rule.
+
+## Children
+
+### Document the navigator rule
+kind: gap
+docs: yes
+depends_on: Size the navigator
+scope: Write the navigator rule.
+context: docs/ui-ux.md
+
+### Size the navigator
+kind: defect
+docs: no
+depends_on: Document the navigator rule
+scope: Use the laid-out board size.
+context: ui/src/navigator.js
+`, 0o644)
+	_, stderr, exit := f.run(t, ".ai-harness/gates/children-ready.sh", "HARNESS_CARD="+card)
+	if exit == 0 || !strings.Contains(stderr, "Document the navigator rule: a docs child must have depends_on: none") {
+		t.Fatalf("docs child dependency: exit %d stderr %s", exit, stderr)
+	}
+}
+
+func TestChildrenReadyGateRejectsSiblingCycle(t *testing.T) {
+	f := newFixture(t)
+	card := filepath.Join(f.root, "card.md")
+	write(t, card, `## Documents
+
+None.
+
+## Children
+
+### Size the navigator
+kind: defect
+docs: no
+depends_on: Draw the navigator
+scope: Use the laid-out board size.
+context: ui/src/navigator.js
+
+### Draw the navigator
+kind: defect
+docs: no
+depends_on: Size the navigator
+scope: Draw the navigator.
+context: ui/src/navigator.js
+`, 0o644)
+	_, stderr, exit := f.run(t, ".ai-harness/gates/children-ready.sh", "HARNESS_CARD="+card)
+	if exit == 0 || !strings.Contains(stderr, "children dependency cycle: Size the navigator → Draw the navigator → Size the navigator") {
+		t.Fatalf("sibling cycle: exit %d stderr %s", exit, stderr)
+	}
 }
 
 func TestEmitChildrenCreatesAndReuses(t *testing.T) {
