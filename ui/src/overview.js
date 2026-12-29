@@ -313,14 +313,76 @@ function progressDetail(card) {
   }
 }
 
-function progressCardHTML(rawCard, projectName, boardId) {
+function progressCardHTML(rawCard, projectName, boardId, { showColumn = false } = {}) {
   const card = normalizeCard(rawCard);
   const id = esc(card.id);
   const slug = esc(card.verb.replace(/[^a-z0-9_-]/gi, ""));
   const verbText = card.verb === "failed" ? `failed ×${card.attempts}` : card.verb;
+  const columnHTML = showColumn && card.column ? `<span class="ov-progress-column">${esc(displayName(card.column))}</span>` : "";
   const detail = progressDetail(card);
   const detailHTML = detail ? `<span class="ov-progress-detail">${esc(detail)}</span>` : "";
-  return `<a class="ov-progress-card" href="#card/${id}" data-project="${esc(projectName)}" data-board="${esc(boardId)}" data-id="${id}"><span class="ov-progress-verb ov-progress-verb-${slug}">${esc(verbText)}</span><span class="ov-progress-title">${esc(card.title || card.id)}</span>${detailHTML}<span class="ov-progress-age">${esc(formatElapsed(card.age_seconds * 1000))}</span></a>`;
+  return `<a class="ov-progress-card" href="#card/${id}" data-project="${esc(projectName)}" data-board="${esc(boardId)}" data-id="${id}" data-column="${esc(card.column)}"><span class="ov-progress-verb ov-progress-verb-${slug}">${esc(verbText)}</span>${columnHTML}<span class="ov-progress-title">${esc(card.title || card.id)}</span>${detailHTML}<span class="ov-progress-age">${esc(formatElapsed(card.age_seconds * 1000))}</span></a>`;
+}
+
+// progressGroups nests every populated board's in-flow cards under the owner
+// and project in snapshot order, merging projects that share an owner and
+// omitting projects or boards with no cards.
+export function progressGroups(snapshot) {
+  const snap = normalizeOverview(snapshot);
+  const owners = [];
+  const byOwner = new Map();
+  for (const p of snap.projects) {
+    const boards = p.boards.filter((b) => b.cards.length > 0).map((b) => ({ id: b.id || b.name, name: b.name || b.id, project: str(p.name) || p.id, cards: b.cards }));
+    if (!boards.length) continue;
+    const projectName = str(p.name);
+    const split = splitProjectName(projectName);
+    const label = split.project || projectName || p.id;
+    let group = byOwner.get(split.owner);
+    if (!group) {
+      group = { owner: split.owner, projects: [] };
+      byOwner.set(split.owner, group);
+      owners.push(group);
+    }
+    group.projects.push({ id: p.id, name: p.name, url: p.url, label, boards });
+  }
+  return owners;
+}
+
+// progressGroupHTML renders one owner group of the Cards in progress panel with
+// the owner eyebrow only when non-empty and project and board headings.
+export function progressGroupHTML(group) {
+  const g = objectOf(group);
+  const owner = str(g.owner);
+  const ownerHead = owner ? `<h3 class="ov-progress-owner">${esc(owner)}</h3>` : "";
+  const projects = listOf(g.projects).map((rawProject) => {
+    const project = objectOf(rawProject);
+    const projectLink = str(project.name) || str(project.id);
+    const label = str(project.label) || projectLink;
+    const boards = listOf(project.boards).map((rawBoard) => {
+      const board = objectOf(rawBoard);
+      const boardId = str(board.id) || str(board.name);
+      const boardName = str(board.name) || boardId;
+      const boardProject = str(board.project) || projectLink;
+      const cards = listOf(board.cards);
+      const count = `${cards.length} ${cards.length === 1 ? "card" : "cards"}`;
+      const rows = cards.map((card) => progressCardHTML(card, boardProject, boardId, { showColumn: true })).join("");
+      return `<div class="ov-progress-board-group" data-board="${esc(boardId)}"><h5 class="ov-progress-board"><a class="ov-board-link" href="#board" data-project="${esc(boardProject)}" data-board="${esc(boardId)}">${esc(boardName)}</a><span class="ov-progress-count">${esc(count)}</span></h5><div class="ov-progress-cards">${rows}</div></div>`;
+    }).join("");
+    return `<section class="ov-progress-project-group" data-project="${esc(projectLink)}"><h4 class="ov-progress-project">${esc(label)}</h4>${boards}</section>`;
+  }).join("");
+  return `<section class="ov-progress-owner-group" data-owner="${esc(owner)}">${ownerHead}${projects}</section>`;
+}
+
+// progressHTML renders the Cards in progress panel below the strips, with the
+// total in-flow card count, or empty when no board has in-flow cards.
+export function progressHTML(snapshot) {
+  const groups = progressGroups(snapshot);
+  if (!groups.length) return "";
+  let total = 0;
+  for (const group of groups) for (const project of group.projects) for (const board of project.boards) total += board.cards.length;
+  const count = `${total} ${total === 1 ? "card" : "cards"}`;
+  const heads = groups.map(progressGroupHTML).join("");
+  return `<section class="ov-progress" aria-label="Cards in progress"><div class="ov-progress-head"><h2 class="ov-progress-heading">Cards in progress</h2><span class="ov-progress-total">${esc(count)}</span></div>${heads}</section>`;
 }
 
 // stripGroups nests every served board under its owner and project in snapshot
@@ -565,7 +627,7 @@ export function overviewShellHTML({ snapshot = null, loading = false, error = ""
   }
   const attention = attentionHTML(snapshot.attention);
   const summary = overviewSummaryHTML(snapshot, now, { streamDisconnected });
-  return `<div class="ov-estate" data-seq="${snapshot.seq}">${attention}${summary}<div class="ov-strips">${stripGroupsHTML(stripGroups(snapshot))}</div></div>`;
+  return `<div class="ov-estate" data-seq="${snapshot.seq}">${attention}${summary}<div class="ov-strips">${stripGroupsHTML(stripGroups(snapshot))}</div>${progressHTML(snapshot)}</div>`;
 }
 
 // overviewGlyph summarises the estate snapshot for the wordmark: needs-you comes

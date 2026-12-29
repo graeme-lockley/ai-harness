@@ -3579,7 +3579,8 @@ async function drillToCard(target) {
   await openCard(target.id);
 }
 
-const overviewPeekLink = (target) => target?.closest?.(".ov-attention-link") || null;
+// Persistent progress rows peek; popover rows sit outside .ov-progress and never match.
+const overviewPeekLink = (target) => target?.closest?.(".ov-attention-link, .ov-progress .ov-progress-card") || null;
 const overviewViewEl = $("overview-view");
 const overviewColumnPopEl = $("overview-col-pop");
 const overviewColumnBtn = (target) => target?.closest?.("button.ov-strip-col") || null;

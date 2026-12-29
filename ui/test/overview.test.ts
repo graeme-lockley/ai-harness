@@ -16,6 +16,9 @@ import {
   parseOverviewHash,
   peekHTML,
   peekModel,
+  progressGroupHTML,
+  progressGroups,
+  progressHTML,
   splitProjectName,
   resolveOverviewOrigin,
   stripBoardHTML,
@@ -695,8 +698,79 @@ describe("overview summary", () => {
     expect(html).not.toContain("ov-progress");
   });
 
-  test("overview shell renders strips with no persistent card section", () => {
+});
+
+describe("overview cards in progress panel", () => {
+  const card = (id: string, column: string, verb: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    title: `Card ${id}`,
+    kind: "story",
+    column,
+    sub_column: "doing",
+    step: "1",
+    verb,
+    attempts: 2,
+    failed: verb === "failed",
+    waiting_on: [],
+    waiting_reason: "",
+    children_open: 0,
+    since: "2026-01-01T00:00:00Z",
+    age_seconds: 61,
+    last_run: null,
+    ...extra,
+  });
+  const board = (id: string, name: string, project: string, cards: unknown[], extra: Record<string, unknown> = {}) => ({
+    id,
+    name,
+    project,
+    frozen: false,
+    empty: cards.length === 0,
+    activity: "working",
+    columns: [],
+    cards,
+    seams: [],
+    ...extra,
+  });
+
+  test("progressGroups nests boards with in-flow cards under owner and project", () => {
+    const snapshot = {
+      projects: [
+        {
+          id: "p1",
+          name: "acme/tools",
+          url: "https://github.com/acme/tools",
+          boards: [
+            board("active", "active", "acme/tools", [card("c1", "build", "running"), card("c2", "build", "failed")]),
+            board("empty", "empty", "acme/tools", []),
+          ],
+        },
+        { id: "p2", name: "zeta/empty", url: "", boards: [board("only", "only", "zeta/empty", [])] },
+        { id: "p3", name: "acme/other", url: "https://github.com/acme/other", boards: [board("ideas", "ideas", "acme/other", [card("idea", "build", "delivering")])] },
+        { id: "noboards", name: "acme/none", url: "", boards: [] },
+        { id: "p4", name: "standalone", url: "", boards: [board("main", "main", "standalone", [card("s1", "build", "running")])] },
+        { id: "p5", name: "/repo", url: "", boards: [board("main", "main", "/repo", [card("r1", "build", "running")])] },
+        { id: "fallback", name: "", url: "", boards: [{ id: "", name: "named", project: "", frozen: true, empty: false, activity: "silent", columns: [], cards: [card("fb", "build", "running")], seams: [] }] },
+      ],
+    };
+    const groups = progressGroups(snapshot);
+    expect(groups.map((g: any) => g.owner)).toEqual(["acme", ""]);
+    expect(groups[0].projects.map((p: any) => p.name)).toEqual(["acme/tools", "acme/other"]);
+    expect(groups[0].projects.map((p: any) => p.label)).toEqual(["tools", "other"]);
+    expect(groups[0].projects[0].boards.map((b: any) => b.id)).toEqual(["active"]);
+    expect(groups[0].projects[0].boards[0].project).toBe("acme/tools");
+    expect(groups[0].projects[0].boards[0].cards.map((c: any) => c.id)).toEqual(["c1", "c2"]);
+    expect(groups.some((g: any) => g.projects.some((p: any) => p.id === "p2" || p.id === "noboards"))).toBe(false);
+    expect(groups[1].projects.map((p: any) => p.name)).toEqual(["standalone", "/repo", ""]);
+    expect(groups[1].projects.map((p: any) => p.label)).toEqual(["standalone", "/repo", "fallback"]);
+    expect(groups[1].projects[2].boards[0]).toMatchObject({ id: "named", name: "named", project: "fallback" });
+    expect(progressGroups(null)).toEqual([]);
+    expect(progressGroups({ projects: [{ id: "p", name: "acme/empty", boards: [board("b", "b", "acme/empty", [])] }] })).toEqual([]);
+  });
+
+  test("progressHTML renders the panel with a total count below the strips and stays empty without cards", () => {
     const loaded = normalizeOverview({
+      attention: [{ project: "acme/tools", board: "build", card: "c1", title: "Card c1", verb: "awaiting_human", step: "review", attempts: 1, since: "2026-01-01T00:00:00Z", age_seconds: 61 }],
+      seats: { used: 1, agents: 2, projects: 1 },
       projects: [{
         id: "p",
         name: "acme/tools",
@@ -706,23 +780,156 @@ describe("overview summary", () => {
           project: "acme/tools",
           activity: "working",
           columns: [{ id: "build", name: "build", state: "ok", wip: null, full: false, ready: 1, doing: 0, done: 0, published: 0 }],
-          cards: [{ id: "c1", title: "Card c1", column: "build", verb: "running", age_seconds: 1 }],
+          cards: [card("c1", "build", "running")],
           seams: [],
         }],
       }],
     });
     const html = overviewShellHTML({ snapshot: loaded, now: 0 });
-    expect(html).toContain('<div class="ov-strips">');
-    expect(html).not.toContain("ov-pipeline");
-    expect(html).not.toContain("ov-progress");
-    expect(html).not.toContain("Cards in progress");
+    expect(html).toContain('<section class="ov-progress" aria-label="Cards in progress">');
+    expect(html).toContain('<h2 class="ov-progress-heading">Cards in progress</h2><span class="ov-progress-total">1 card</span>');
+    expect(html.indexOf("ov-attention-rail")).toBeLessThan(html.indexOf("ov-summary"));
     expect(html.indexOf("ov-summary")).toBeLessThan(html.indexOf("ov-strips"));
+    expect(html.indexOf("ov-strips")).toBeLessThan(html.indexOf("ov-progress"));
+    expect(progressHTML(loaded)).toContain('<span class="ov-progress-total">1 card</span>');
+    const two = {
+      projects: [{
+        id: "p",
+        name: "acme/tools",
+        boards: [
+          board("b1", "b1", "acme/tools", [card("c1", "build", "running")]),
+          board("b2", "b2", "acme/tools", [card("c2", "build", "running")]),
+        ],
+      }],
+    };
+    expect(progressHTML(two)).toContain('<span class="ov-progress-total">2 cards</span>');
+    expect(progressHTML({ projects: [{ id: "p", name: "acme/tools", boards: [board("b", "b", "acme/tools", [])] }] })).toBe("");
+    expect(progressHTML(null)).toBe("");
+    expect(overviewShellHTML({ snapshot: normalizeOverview({ projects: [{ id: "p", name: "acme/tools", boards: [board("b", "b", "acme/tools", [])] }] }) })).not.toContain("ov-progress");
     expect(overviewShellHTML({ loading: true })).not.toContain("ov-progress");
     expect(overviewShellHTML({ error: "bad" })).not.toContain("ov-progress");
     expect(overviewShellHTML({ snapshot: normalizeOverview({ projects: [] }) })).not.toContain("ov-progress");
   });
-});
 
+  test("progress rows order verb, column display name, title, detail and age", () => {
+    const snapshot = normalizeOverview({
+      projects: [{
+        id: "p",
+        name: "acme/tools",
+        boards: [{
+          id: "build",
+          name: "build",
+          project: "acme/tools",
+          activity: "working",
+          columns: [{ id: "build", name: "build", state: "ok", wip: null, full: false, ready: 1, doing: 0, done: 0, published: 0 }],
+          cards: [
+            card("run", "build", "running", { step: "compile" }),
+            card("lang", "menard-lang", "awaiting_human", { step: "review" }),
+            card("fail", "build", "failed", { attempts: 3 }),
+            card("dep", "build", "waiting_on_dependency", { waiting_reason: "cycle path", waiting_on: [{ project: "acme/tools", board: "build", id: "d1", title: "Ignored" }] }),
+            card("dep2", "build", "waiting_on_dependency", { waiting_reason: "", waiting_on: [{ project: "acme/tools", board: "build", id: "d1", title: "Dep" }] }),
+            card("kids", "build", "delivering", { children_open: 2 }),
+            card("seat", "build", "waiting_for_seat", { step: "ignored" }),
+          ],
+          seams: [],
+        }],
+      }],
+    });
+    const html = progressHTML(snapshot);
+    expect(html).toContain('<a class="ov-board-link" href="#board" data-project="acme/tools" data-board="build">build</a>');
+    expect(html).toContain('<span class="ov-progress-count">7 cards</span>');
+    const row = (id: string) => {
+      const start = html.indexOf(`data-id="${id}"`);
+      const open = html.lastIndexOf("<a ", start);
+      const end = html.indexOf("</a>", start);
+      return html.slice(open, end + 4);
+    };
+    const run = row("run");
+    expect(run).toContain('href="#card/run" data-project="acme/tools" data-board="build" data-id="run" data-column="build"');
+    const order = ['class="ov-progress-verb', 'class="ov-progress-column">Build<', 'class="ov-progress-title">Card run<', 'class="ov-progress-detail">compile<', 'class="ov-progress-age">1m 01s<'];
+    for (let i = 1; i < order.length; i++) expect(run.indexOf(order[i - 1])).toBeLessThan(run.indexOf(order[i]));
+    expect(row("lang")).toContain('class="ov-progress-column">Menard Lang<');
+    expect(row("lang")).toContain('class="ov-progress-detail">review<');
+    expect(row("fail")).toContain('class="ov-progress-verb ov-progress-verb-failed">failed ×3<');
+    expect(row("fail")).toContain('class="ov-progress-detail">3 attempts<');
+    expect(row("dep")).toContain('class="ov-progress-detail">cycle path<');
+    expect(row("dep2")).toContain('class="ov-progress-detail">Dep<');
+    expect(row("kids")).toContain('class="ov-progress-detail">2 open<');
+    expect(row("seat")).not.toContain("ov-progress-detail");
+    const one = normalizeOverview({
+      projects: [{
+        id: "p",
+        name: "acme/tools",
+        boards: [board("build", "build", "acme/tools", [card("only", "build", "running")])],
+      }],
+    });
+    expect(progressHTML(one)).toContain('<span class="ov-progress-count">1 card</span>');
+    expect(progressGroupHTML(progressGroups(one)[0])).toContain('<h3 class="ov-progress-owner">acme</h3>');
+    const ownerless = normalizeOverview({ projects: [{ id: "p", name: "standalone", boards: [board("b", "b", "standalone", [card("x", "build", "running")])] }] });
+    expect(progressGroupHTML(progressGroups(ownerless)[0])).not.toContain("<h3");
+  });
+
+  test("progress rows omit the column label for a missing column and popover rows never repeat it", () => {
+    const missing = normalizeOverview({
+      projects: [{
+        id: "p",
+        name: "acme/tools",
+        boards: [board("build", "build", "acme/tools", [card("c1", "", "running"), card("c2", "build", "running")])],
+      }],
+    });
+    const html = progressHTML(missing);
+    const missingRow = html.slice(html.indexOf('data-id="c1"'), html.indexOf('data-id="c2"'));
+    expect(missingRow).toContain('data-column=""');
+    expect(missingRow).not.toContain("ov-progress-column");
+    expect(html).toContain('<span class="ov-progress-column">Build</span>');
+    const boardWithColumns = normalizeOverview({
+      projects: [{
+        id: "p",
+        name: "acme/tools",
+        boards: [board("build", "build", "acme/tools", [card("c2", "build", "running")], {
+          columns: [{ id: "build", name: "build", state: "ok", wip: null, full: false, ready: 1, doing: 0, done: 0, published: 0 }],
+        })],
+      }],
+    });
+    const pop = columnPopoverHTML(boardWithColumns.projects[0].boards[0], boardWithColumns.projects[0].boards[0].columns[0]);
+    expect(pop).toContain("ov-progress-verb");
+    expect(pop).toContain("ov-progress-title");
+    expect(pop).not.toContain("ov-progress-column");
+  });
+
+  test("progress panel escapes owner, project, board, column and card text", () => {
+    const snapshot = normalizeOverview({
+      projects: [{
+        id: "p",
+        name: "<own>/<proj>",
+        boards: [{
+          id: "<board>",
+          name: "<bname>",
+          project: "<own>/<proj>",
+          activity: "working",
+          columns: [],
+          cards: [card("<cid>", "<col>", "running", { title: "<title>", step: "<step>" })],
+          seams: [],
+        }],
+      }],
+    });
+    const html = progressHTML(snapshot);
+    for (const raw of ["<own>", "<proj>", "<board>", "<bname>", "<col>", "<cid>", "<title>", "<step>"]) {
+      expect(html).not.toContain(raw);
+    }
+    expect(html).toContain('data-owner="&lt;own&gt;"');
+    expect(html).toContain('<h3 class="ov-progress-owner">&lt;own&gt;</h3>');
+    expect(html).toContain('<h4 class="ov-progress-project">&lt;proj&gt;</h4>');
+    expect(html).toContain('data-board="&lt;board&gt;"');
+    expect(html).toContain('>&lt;bname&gt;</a>');
+    expect(html).toContain('data-column="&lt;col&gt;"');
+    expect(html).toContain('<span class="ov-progress-column">&lt;col&gt;</span>');
+    expect(html).toContain('<span class="ov-progress-title">&lt;title&gt;</span>');
+    expect(html).toContain('<span class="ov-progress-detail">&lt;step&gt;</span>');
+    expect(html.indexOf('class="ov-progress-verb')).toBeLessThan(html.indexOf('class="ov-progress-column'));
+    expect(html.indexOf('class="ov-progress-column')).toBeLessThan(html.indexOf('class="ov-progress-title'));
+  });
+});
 
 describe("overview attention rail", () => {
   const items = [
