@@ -121,7 +121,7 @@ const state = {
   boardPopoverOpen: false,
   freezeBusy: false,
   openInfo: null, // { column: "<col id>" } | null
-  seatHover: null, // { slot, cardId, anchor, hover, focus, status, card, report } | null
+  seatHover: null, // { kind, slot, cardId, anchor, hover, focus, status, card, report, knownCard } | null
   seatHoverCache: new Map(), // cardId -> { at, card, report, promise }
   seatNav: 0, // held-seat activation and explicit board changes win over stale seat lookups
   cardProgress: null, // { cardId, card, anchor, status, report, reportFailed } | null
@@ -1019,8 +1019,13 @@ document.addEventListener("pointerdown", (e) => {
     closeBoardPopover({ focus: focusInside });
   }
   if (state.seatHover) {
-    const onSeat = closest(".seat.held[data-id]");
-    if (!onSeat) dismissSeatHover();
+    if (state.seatHover.kind === "overview-progress") {
+      const onRow = closest(".ov-progress .ov-progress-card");
+      if (!onRow) dismissSeatHover();
+    } else {
+      const onSeat = closest(".seat.held[data-id]");
+      if (!onSeat) dismissSeatHover();
+    }
   }
   if (state.cardProgress && !closest("#card-progress") && !closest('[data-act="progress"]')) closeCardProgress();
   if (state.overview.column && !closest("#overview-col-pop") && !closest("button.ov-strip-col")) closeOverviewColumn();
@@ -1097,15 +1102,48 @@ function seatDetailSeat(slot, cardId) {
   };
 }
 
-function isCurrentSeatHover(slot, cardId) {
-  return state.seatHover?.slot === slot && state.seatHover?.cardId === cardId;
+function seatHoverAnchor(hover) {
+  if (!hover) return null;
+  if (hover.kind === "overview-progress") {
+    if (!isOverviewMode()) return null;
+    const host = $("overview-content");
+    if (!host) return null;
+    for (const el of host.querySelectorAll(".ov-progress .ov-progress-card")) {
+      if (el.dataset.id === hover.cardId && el.isConnected) return el;
+    }
+    return null;
+  }
+  return seatEl(hover.slot, hover.cardId);
+}
+
+function overviewProgressSeat(cardId, knownCard) {
+  const model = seatModel(state.agents, { index: state.index, now: Date.now() });
+  const found = model.seats.find((s) => s.cardId === cardId);
+  const title = knownCard?.title || short(cardId);
+  if (found) return { ...found, title };
+  return {
+    i: 0,
+    cardId,
+    piStatus: "",
+    title,
+    column: knownCard?.column || "",
+    elapsed: null,
+    held: false,
+  };
+}
+
+function isCurrentSeatHover(kind, slot, cardId) {
+  const hover = state.seatHover;
+  if (!hover) return false;
+  if (kind === "overview-progress") return hover.kind === "overview-progress" && hover.cardId === cardId;
+  return (hover.kind || "seat") === "seat" && hover.slot === slot && hover.cardId === cardId;
 }
 
 function placeSeatDetail() {
   const el = $("seat-detail");
   const hover = state.seatHover;
   if (!el || !hover) return;
-  const anchor = seatEl(hover.slot, hover.cardId) || hover.anchor;
+  const anchor = seatHoverAnchor(hover) || hover.anchor;
   if (!anchor) return;
   hover.anchor = anchor;
   const rect = infoRect(
@@ -1128,9 +1166,12 @@ function paintSeatDetail() {
     el.innerHTML = "";
     return;
   }
+  const seat = hover.kind === "overview-progress"
+    ? overviewProgressSeat(hover.cardId, hover.knownCard)
+    : seatDetailSeat(hover.slot, hover.cardId);
   el.innerHTML = seatDetailHTML({
     slot: hover.slot,
-    seat: seatDetailSeat(hover.slot, hover.cardId),
+    seat,
     card: hover.card,
     report: hover.report,
     now: Date.now(),
@@ -1143,8 +1184,9 @@ function paintSeatDetail() {
 function dismissSeatHover() {
   const hover = state.seatHover;
   if (!hover) return;
-  const anchor = seatEl(hover.slot, hover.cardId) || hover.anchor;
+  const anchor = seatHoverAnchor(hover);
   if (anchor) anchor.removeAttribute("aria-describedby");
+  if (hover.anchor && hover.anchor !== anchor) hover.anchor.removeAttribute("aria-describedby");
   state.seatHover = null;
   const el = $("seat-detail");
   if (el) {
@@ -1153,10 +1195,14 @@ function dismissSeatHover() {
   }
 }
 
+function dismissOverviewSeatHover() {
+  if (state.seatHover?.kind === "overview-progress") dismissSeatHover();
+}
+
 function syncSeatHover() {
   const hover = state.seatHover;
   if (!hover) return;
-  const anchor = seatEl(hover.slot, hover.cardId);
+  const anchor = seatHoverAnchor(hover);
   if (!anchor) {
     dismissSeatHover();
     return;
@@ -1212,17 +1258,17 @@ async function seatCardDetail(cardId) {
   return await api("GET", `/cards/${encodeURIComponent(cardId)}`);
 }
 
-async function loadSeatHover(slot, cardId) {
+async function loadSeatHover(kind, slot, cardId) {
   try {
     const entry = await loadSeatDetail(cardId);
-    if (!isCurrentSeatHover(slot, cardId)) return;
+    if (!isCurrentSeatHover(kind, slot, cardId)) return;
     const hover = state.seatHover;
     hover.status = "ready";
     hover.card = entry.card;
     hover.report = entry.report;
     paintSeatDetail();
   } catch {
-    if (!isCurrentSeatHover(slot, cardId)) return;
+    if (!isCurrentSeatHover(kind, slot, cardId)) return;
     const hover = state.seatHover;
     hover.status = "error";
     hover.card = null;
@@ -1236,13 +1282,13 @@ function refreshSeatHover() {
   if (!hover) return;
   syncSeatHover();
   if (state.seatHover !== hover) return;
-  void loadSeatHover(hover.slot, hover.cardId);
+  void loadSeatHover(hover.kind || "seat", hover.slot, hover.cardId);
 }
 
 function openSeatHover(slot, cardId, anchor, source) {
   if (!anchor) return;
   const current = state.seatHover;
-  if (current && current.slot === slot && current.cardId === cardId) {
+  if (current && (current.kind || "seat") === "seat" && current.slot === slot && current.cardId === cardId) {
     if (source === "hover") current.hover = true;
     if (source === "focus") current.focus = true;
     current.anchor = anchor;
@@ -1252,6 +1298,7 @@ function openSeatHover(slot, cardId, anchor, source) {
   if (current) dismissSeatHover();
   closeColumnInfo();
   state.seatHover = {
+    kind: "seat",
     slot,
     cardId,
     anchor,
@@ -1263,12 +1310,52 @@ function openSeatHover(slot, cardId, anchor, source) {
   };
   anchor.setAttribute("aria-describedby", "seat-detail");
   paintSeatDetail();
-  void loadSeatHover(slot, cardId);
+  void loadSeatHover("seat", slot, cardId);
+}
+
+function openOverviewProgressHover(cardId, knownCard, anchor, source) {
+  if (!anchor) return;
+  hideOverviewPeek();
+  const current = state.seatHover;
+  if (current && current.kind === "overview-progress" && current.cardId === cardId) {
+    if (source === "hover") current.hover = true;
+    if (source === "focus") current.focus = true;
+    current.anchor = anchor;
+    current.knownCard = knownCard;
+    anchor.setAttribute("aria-describedby", "seat-detail");
+    return;
+  }
+  if (current) dismissSeatHover();
+  closeColumnInfo();
+  closeOverviewColumn();
+  state.seatHover = {
+    kind: "overview-progress",
+    slot: 0,
+    cardId,
+    knownCard,
+    anchor,
+    hover: source === "hover",
+    focus: source === "focus",
+    status: "loading",
+    card: null,
+    report: null,
+  };
+  anchor.setAttribute("aria-describedby", "seat-detail");
+  paintSeatDetail();
+  void loadSeatHover("overview-progress", 0, cardId);
 }
 
 function leaveSeatHover(slot, cardId, source) {
   const hover = state.seatHover;
-  if (!hover || hover.slot !== slot || hover.cardId !== cardId) return;
+  if (!hover || (hover.kind || "seat") !== "seat" || hover.slot !== slot || hover.cardId !== cardId) return;
+  if (source === "hover") hover.hover = false;
+  else hover.focus = false;
+  if (!hover.hover && !hover.focus) dismissSeatHover();
+}
+
+function leaveOverviewProgressHover(cardId, source) {
+  const hover = state.seatHover;
+  if (!hover || hover.kind !== "overview-progress" || hover.cardId !== cardId) return;
   if (source === "hover") hover.hover = false;
   else hover.focus = false;
   if (!hover.hover && !hover.focus) dismissSeatHover();
@@ -1615,6 +1702,7 @@ function positionOverviewPeek(row) {
 }
 
 function showOverviewPeek(row) {
+  dismissOverviewSeatHover();
   if (!row || !isOverviewMode()) return hideOverviewPeek();
   const card = overviewCardIndex(state.overview.snapshot).get(row.dataset.id);
   if (!card) return hideOverviewPeek();
@@ -1656,6 +1744,7 @@ function placeOverviewColumn(btn) {
 
 function openOverviewColumn(btn) {
   if (!btn || !isOverviewMode()) return;
+  dismissOverviewSeatHover();
   const host = $("overview-col-pop");
   const project = btn.dataset.project || "";
   const boardId = btn.dataset.board || "";
@@ -1719,6 +1808,7 @@ function keepOverviewColumnOpen(related) {
 
 function renderOverview() {
   closeOverviewColumn();
+  dismissOverviewSeatHover();
   renderWordmark();
   hideOverviewPeek();
   const host = $("overview-content");
@@ -1760,6 +1850,7 @@ function openOverview({ push = true, origin = null } = {}) {
 function leaveOverview() {
   if (!isOverviewMode()) return;
   closeOverviewColumn();
+  dismissOverviewSeatHover();
   const origin = state.overview.origin;
   state.overview.open = false;
   state.overview.origin = null;
@@ -1774,6 +1865,7 @@ function leaveOverview() {
 
 function onOverviewPopState() {
   closeOverviewColumn();
+  dismissOverviewSeatHover();
   const route = parseOverviewHash(location.hash);
   if (route) {
     if (!isOverviewMode()) {
@@ -1868,7 +1960,10 @@ function renderStrip() {
 
 function applyViewMode({ restoreBoardScroll = false } = {}) {
   const overview = isOverviewMode();
-  if (!overview) closeOverviewColumn();
+  if (!overview) {
+    closeOverviewColumn();
+    dismissOverviewSeatHover();
+  }
   const report = !overview && isReportMode();
   $("overview-view").hidden = !overview;
   $("report-view").hidden = !report;
@@ -3581,30 +3676,61 @@ async function drillToCard(target) {
 
 // Persistent progress rows peek; popover rows sit outside .ov-progress and never match.
 const overviewPeekLink = (target) => target?.closest?.(".ov-attention-link, .ov-progress .ov-progress-card") || null;
+const overviewProgressRow = (target) => target?.closest?.(".ov-progress .ov-progress-card") || null;
 const overviewViewEl = $("overview-view");
 const overviewColumnPopEl = $("overview-col-pop");
 const overviewColumnBtn = (target) => target?.closest?.("button.ov-strip-col") || null;
+const overviewRowCard = (row) => overviewCardIndex(state.overview.snapshot).get(row.dataset.id);
 overviewViewEl.addEventListener("pointerenter", (e) => {
-  const link = overviewPeekLink(e.target);
-  if (link && e.target === link) showOverviewPeek(link);
   const cell = overviewColumnBtn(e.target);
   if (cell) openOverviewColumn(cell);
+  const row = overviewProgressRow(e.target);
+  if (row && e.target === row) {
+    const card = overviewRowCard(row);
+    if (card?.verb === "running") openOverviewProgressHover(row.dataset.id, card, row, "hover");
+    else showOverviewPeek(row);
+    return;
+  }
+  const link = overviewPeekLink(e.target);
+  if (link && e.target === link) showOverviewPeek(link);
 }, true);
 overviewViewEl.addEventListener("pointerleave", (e) => {
-  const link = overviewPeekLink(e.target);
-  if (link && e.target === link) hideOverviewPeek();
+  const row = overviewProgressRow(e.target);
+  if (row && e.target === row) {
+    const card = overviewRowCard(row);
+    if (card?.verb === "running") leaveOverviewProgressHover(row.dataset.id, "hover");
+    else hideOverviewPeek();
+  } else {
+    const link = overviewPeekLink(e.target);
+    if (link && e.target === link) hideOverviewPeek();
+  }
   if (state.overview.column && !keepOverviewColumnOpen(e.relatedTarget)) closeOverviewColumn();
 }, true);
 overviewViewEl.addEventListener("focusin", (e) => {
-  const link = overviewPeekLink(e.target);
-  if (link) showOverviewPeek(link);
   const cell = overviewColumnBtn(e.target);
   if (cell && !suppressOverviewColumnFocus) openOverviewColumn(cell);
+  const row = overviewProgressRow(e.target);
+  if (row) {
+    const card = overviewRowCard(row);
+    if (card?.verb === "running") openOverviewProgressHover(row.dataset.id, card, row, "focus");
+    else showOverviewPeek(row);
+    return;
+  }
+  const link = overviewPeekLink(e.target);
+  if (link) showOverviewPeek(link);
 });
 overviewViewEl.addEventListener("focusout", (e) => {
-  const link = overviewPeekLink(e.target);
-  if (link) {
-    if (!(e.relatedTarget && link.contains(e.relatedTarget))) hideOverviewPeek();
+  const row = overviewProgressRow(e.target);
+  if (row) {
+    const card = overviewRowCard(row);
+    if (card?.verb === "running") {
+      if (!(e.relatedTarget && row.contains(e.relatedTarget))) leaveOverviewProgressHover(row.dataset.id, "focus");
+    } else if (!(e.relatedTarget && row.contains(e.relatedTarget))) {
+      hideOverviewPeek();
+    }
+  } else {
+    const link = overviewPeekLink(e.target);
+    if (link && !(e.relatedTarget && link.contains(e.relatedTarget))) hideOverviewPeek();
   }
   if (state.overview.column && !keepOverviewColumnOpen(e.relatedTarget)) closeOverviewColumn();
 });
@@ -3622,6 +3748,7 @@ overviewColumnPopEl.addEventListener("focusout", (e) => {
 });
 
 async function onOverviewClick(e) {
+  dismissOverviewSeatHover();
   const cell = overviewColumnBtn(e.target);
   if (cell) {
     e.preventDefault();

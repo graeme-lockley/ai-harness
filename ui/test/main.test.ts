@@ -5821,7 +5821,7 @@ describe("Overview surface wiring", () => {
             ],
             cards: [
               overviewCard("c1", "First build", "build", { verb: "running", step: "compile", age_seconds: 90, last_run: { step: "compile", status: "running", elapsed_seconds: 90, model: "fast", log_tail: "persistent tail" } }),
-              overviewCard("c2", "Seat build", "build", { verb: "waiting_for_seat", step: "ignored", age_seconds: 120 }),
+              overviewCard("c2", "Seat build", "build", { verb: "waiting_for_seat", step: "ignored", age_seconds: 120, last_run: { step: "ignored", status: "waiting_for_seat", elapsed_seconds: 120, model: "fast", log_tail: "persistent tail" } }),
               overviewCard("c3", "Review card", "review", { verb: "awaiting_human", step: "review", age_seconds: 30 }),
             ],
             seams: [],
@@ -5847,7 +5847,7 @@ describe("Overview surface wiring", () => {
       const socketsBefore = sockets.length;
       const storageBefore = JSON.stringify({ ...localStorage });
 
-      const persistentRow = view.querySelector(".ov-progress .ov-progress-card") as HTMLElement;
+      const persistentRow = view.querySelector('.ov-progress .ov-progress-card[data-id="c2"]') as HTMLElement;
       expect(persistentRow).not.toBeNull();
       persistentRow.dispatchEvent(new PointerEvent("pointerenter", { bubbles: false }));
       expect($("overview-peek").hidden).toBe(false);
@@ -6138,7 +6138,7 @@ describe("Overview surface wiring", () => {
     }
   });
 
-  test("persistent cards in progress rows hover peek and drill through to the card", async () => {
+  test("persistent non-running cards in progress rows hover peek and drill through to the card", async () => {
     await chooseBoard(PROJECT, "build");
     const restoreViewport = setViewport(1000, 600);
     try {
@@ -6156,7 +6156,7 @@ describe("Overview surface wiring", () => {
             activity: "working",
             columns: [{ id: "build", name: "build", state: "ok", wip: null, full: false, ready: 1, doing: 0, done: 0, published: 0 }],
             cards: [
-              overviewCard(CROSS, "Persistent card", "build", { verb: "running", step: "compile", age_seconds: 90, last_run: { step: "compile", status: "running", elapsed_seconds: 90, model: "fast", log_tail: "persistent tail\nsecond line" } }),
+              overviewCard(CROSS, "Persistent card", "build", { verb: "waiting_for_seat", step: "ignored", age_seconds: 90, last_run: { step: "compile", status: "running", elapsed_seconds: 90, model: "fast", log_tail: "persistent tail\nsecond line" } }),
               overviewCard("seat-card", "Seat wait", "build", { verb: "waiting_for_seat", step: "ignored", age_seconds: 120 }),
             ],
             seams: [],
@@ -6210,6 +6210,604 @@ describe("Overview surface wiring", () => {
       restoreViewport();
       await pushOverviewSnapshot(1, overviewFixture());
       history.replaceState(null, "", location.pathname + location.search);
+      await chooseBoard(PROJECT, "build");
+    }
+  });
+
+  test("overview running progress row hover shows the agent-slot detail popover", async () => {
+    await chooseBoard(PROJECT, "build");
+    const restoreViewport = setViewport(1000, 600);
+    const agentsWS = live.find((s) => s.path === "/ws/agents")!;
+    const detail = () => $("seat-detail");
+    const peek = () => $("overview-peek");
+    const RICH_CARD = {
+      ...ACTIVE_CARD,
+      created_at: "2026-12-21T19:47:00Z",
+      project: { name: PROJECT },
+      running: "compile",
+      last_run: { started_at: "2026-12-21T19:50:00Z", ended_at: "" },
+    };
+    const reportBody = () => ({
+      from: "2026-12-21T19:47:00Z",
+      to: "2026-12-26T08:00:00Z",
+      columns: ["build", "review", "closed"],
+      markers: [],
+      markers_error: "",
+      cards: [{
+        id: ACTIVE,
+        opening_column: "build",
+        created_at: "2026-12-21T19:47:00Z",
+        column: "build",
+        sub_column: "ready",
+        events: [
+          { kind: "transition", at: "2026-12-21T19:48:00Z", to: "review", sub_column: "waiting" },
+          { kind: "transition", at: "2026-12-21T19:49:00Z", to: "build", sub_column: "ready" },
+        ],
+      }],
+    });
+    try {
+      activeCard = RICH_CARD;
+      cardFailure = null;
+      reportFailure = null;
+      reportPayload = () => reportBody();
+      agentsWS.push({ type: "agents", data: { slots: 1, held: 1, running: [{ slot: 0, cardId: ACTIVE, piStatus: "running" }] } });
+      await settle();
+      await pushOverviewRoute({ project: PROJECT, board: "build" });
+      await pushOverviewSnapshot(71, overviewFixture({
+        seq: 71,
+        projects: [{
+          id: "proj",
+          name: PROJECT,
+          boards: [{
+            id: "build",
+            name: "build",
+            project: PROJECT,
+            frozen: false,
+            empty: false,
+            activity: "working",
+            columns: [{ id: "build", name: "build", state: "ok", wip: null, full: false, ready: 1, doing: 0, done: 0, published: 0 }],
+            cards: [overviewCard(ACTIVE, "Snapshot run title", "build", {
+              verb: "running",
+              step: "compile",
+              age_seconds: 90,
+              last_run: { step: "compile", status: "running", elapsed_seconds: 90, model: "fast", log_tail: "overview tail" },
+            })],
+            seams: [],
+          }],
+        }],
+      }));
+      const row = $("overview-content").querySelector(`.ov-progress .ov-progress-card[data-id="${ACTIVE}"]`) as HTMLElement;
+      expect(row).not.toBeNull();
+      stubCellRect(row, 100, 100);
+      requests.length = 0;
+      reportRequests.length = 0;
+
+      row.dispatchEvent(new PointerEvent("pointerenter", { bubbles: false }));
+      expect(detail().hidden).toBe(false);
+      expect(detail().innerHTML).toContain("Loading card details");
+      expect(detail().innerHTML).toContain("Snapshot run title");
+      expect(detail().innerHTML).toContain("386573dd");
+      expect(peek().hidden).toBe(true);
+      expect(row.getAttribute("aria-describedby")).toBe("seat-detail");
+      await settle();
+
+      const html = detail().innerHTML;
+      expect(detail().hidden).toBe(false);
+      expect(html).toContain("Build the Closed tab");
+      expect(html).not.toContain("Snapshot run title");
+      expect(html).toContain("386573dd");
+      expect(html).toContain(`${PROJECT} / build`);
+      expect(html).toContain("build / ready");
+      const stats = [...detail().querySelectorAll(".seat-detail-stat")].map((stat) => [
+        stat.querySelector(".seat-detail-label")?.textContent,
+        stat.querySelector(".seat-detail-value")?.textContent,
+      ]);
+      expect(stats.slice(0, 2)).toEqual([["Pi", "running"], ["Step", "compile"]]);
+      expect(stats[2][0]).toBe("Run");
+      expect(stats[2][1]).not.toBe("—");
+      expect(detail().querySelectorAll(".seat-detail-stage")).toHaveLength(3);
+      expect(detail().querySelector(".seat-detail-stage.live")?.textContent).toContain("build / ready");
+      expect(detail().querySelector(".seat-detail-note")).toBeNull();
+      expect(detail().style.left).toBe("100px");
+      expect(detail().style.top).toBe("130px");
+      expect(detail().style.width).toBe("320px");
+      expect(peek().hidden).toBe(true);
+      expect(requests).toHaveLength(2);
+      expect(requests[0]).toBe(`/api/cards/${ACTIVE}`);
+      expect(requests[1].startsWith("/api/report?")).toBe(true);
+      expect(reportRequests).toHaveLength(1);
+      const q = new URLSearchParams(reportRequests[0].split("?")[1]);
+      expect(q.get("project")).toBe(PROJECT);
+      expect(q.get("board")).toBe("build");
+      expect(q.get("from")).toBe("2026-12-21T19:47:00.000Z");
+      expect(q.get("to")).toBeTruthy();
+
+      row.dispatchEvent(new PointerEvent("pointerleave", { bubbles: false }));
+      expect(detail().hidden).toBe(true);
+      expect(detail().innerHTML).toBe("");
+      expect(row.hasAttribute("aria-describedby")).toBe(false);
+
+      row.dispatchEvent(new PointerEvent("pointerenter", { bubbles: false }));
+      await settle();
+      expect(detail().hidden).toBe(false);
+      expect(detail().innerHTML).toContain("Build the Closed tab");
+      expect(requests).toHaveLength(2);
+      expect(reportRequests).toHaveLength(1);
+    } finally {
+      if (!detail().hidden) {
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        await settle();
+      }
+      history.replaceState(null, "", location.pathname + location.search);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      await settle();
+      restoreViewport();
+      activeCard = ACTIVE_CARD;
+      cardFailure = null;
+      cardGate = null;
+      reportFailure = null;
+      reportPayload = null;
+      agentsWS.push({ type: "agents", data: { slots: 0, held: 0, running: [] } });
+      await settle();
+      await pushOverviewSnapshot(1, overviewFixture());
+      await chooseBoard(PROJECT, "build");
+    }
+  });
+
+  test("overview running progress row hover without a live seat handles loading, card-fetch error and report failure", async () => {
+    await chooseBoard(PROJECT, "build");
+    const restoreViewport = setViewport(1000, 600);
+    const agentsWS = live.find((s) => s.path === "/ws/agents")!;
+    const detail = () => $("seat-detail");
+    const RICH_CARD = {
+      ...ACTIVE_CARD,
+      created_at: "2026-12-21T19:47:00Z",
+      project: { name: PROJECT },
+      running: "compile",
+      last_run: { started_at: "2026-12-21T19:50:00Z", ended_at: "" },
+    };
+    const reportBody = () => ({
+      from: "2026-12-21T19:47:00Z",
+      to: "2026-12-26T08:00:00Z",
+      columns: ["build", "review", "closed"],
+      markers: [],
+      markers_error: "",
+      cards: [{
+        id: ACTIVE,
+        opening_column: "build",
+        created_at: "2026-12-21T19:47:00Z",
+        column: "build",
+        sub_column: "ready",
+        events: [],
+      }],
+    });
+    try {
+      activeCard = RICH_CARD;
+      cardFailure = null;
+      reportFailure = null;
+      reportPayload = () => reportBody();
+      agentsWS.push({ type: "agents", data: { slots: 1, held: 0, running: [] } });
+      await settle();
+      await pushOverviewRoute({ project: PROJECT, board: "build" });
+      const payload = (seq: number) => overviewFixture({
+        seq,
+        projects: [{
+          id: "proj",
+          name: PROJECT,
+          boards: [{
+            id: "build",
+            name: "build",
+            project: PROJECT,
+            frozen: false,
+            empty: false,
+            activity: "working",
+            columns: [{ id: "build", name: "build", state: "ok", wip: null, full: false, ready: 1, doing: 0, done: 0, published: 0 }],
+            cards: [overviewCard(ACTIVE, "Snapshot run title", "build", {
+              verb: "running",
+              step: "compile",
+              age_seconds: 90,
+              last_run: { step: "compile", status: "running", elapsed_seconds: 90, model: "fast", log_tail: "overview tail" },
+            })],
+            seams: [],
+          }],
+        }],
+      });
+      await pushOverviewSnapshot(72, payload(72));
+      const row = () => $("overview-content").querySelector(`.ov-progress .ov-progress-card[data-id="${ACTIVE}"]`) as HTMLElement;
+      const richRow = row();
+      stubCellRect(richRow, 100, 100);
+      requests.length = 0;
+      reportRequests.length = 0;
+
+      let resolveGate!: () => void;
+      cardGate = new Promise<void>((resolve) => { resolveGate = resolve; });
+      richRow.dispatchEvent(new PointerEvent("pointerenter", { bubbles: false }));
+      expect(detail().hidden).toBe(false);
+      expect(detail().innerHTML).toContain("Loading card details");
+      expect(requests).toEqual([`/api/cards/${ACTIVE}`]);
+      richRow.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+      expect(requests).toEqual([`/api/cards/${ACTIVE}`]);
+      cardGate = null;
+      resolveGate();
+      await settle();
+      expect(requests).toHaveLength(2);
+      expect(reportRequests).toHaveLength(1);
+      const pi = () => [...detail().querySelectorAll(".seat-detail-stat")]
+        .find((stat) => stat.querySelector(".seat-detail-label")?.textContent === "Pi")
+        ?.querySelector(".seat-detail-value")?.textContent;
+      expect(pi()).toBe("—");
+      expect(detail().innerHTML).toContain("Build the Closed tab");
+      expect(detail().innerHTML).toContain(`${PROJECT} / build`);
+      richRow.dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: document.body }));
+      richRow.dispatchEvent(new PointerEvent("pointerleave", { bubbles: false }));
+      expect(detail().hidden).toBe(true);
+
+      agentsWS.push({ type: "agents", data: { slots: 1, held: 0, running: [] } });
+      await settle();
+      requests.length = 0;
+      reportRequests.length = 0;
+      cardFailure = "card offline";
+      richRow.dispatchEvent(new PointerEvent("pointerenter", { bubbles: false }));
+      expect(detail().innerHTML).toContain("Loading card details");
+      await settle();
+      expect(detail().hidden).toBe(false);
+      expect(detail().innerHTML).toContain("Snapshot run title");
+      expect(detail().innerHTML).toContain("386573dd");
+      expect(detail().innerHTML).toContain("Details unavailable");
+      expect(detail().innerHTML).not.toContain("Loading card details");
+      expect(requests).toEqual([`/api/cards/${ACTIVE}`]);
+      expect(reportRequests).toHaveLength(0);
+      richRow.dispatchEvent(new PointerEvent("pointerleave", { bubbles: false }));
+      expect(detail().hidden).toBe(true);
+
+      agentsWS.push({ type: "agents", data: { slots: 1, held: 0, running: [] } });
+      await settle();
+      requests.length = 0;
+      reportRequests.length = 0;
+      cardFailure = null;
+      reportFailure = "report offline";
+      richRow.dispatchEvent(new PointerEvent("pointerenter", { bubbles: false }));
+      await settle();
+      expect(detail().hidden).toBe(false);
+      expect(detail().innerHTML).toContain("Build the Closed tab");
+      expect(detail().innerHTML).toContain(`${PROJECT} / build`);
+      expect(detail().innerHTML).toContain("build / ready");
+      expect(detail().innerHTML).toContain("History unavailable or incomplete.");
+      expect(pi()).toBe("—");
+      expect(requests).toHaveLength(2);
+      expect(requests[0]).toBe(`/api/cards/${ACTIVE}`);
+      expect(reportRequests).toHaveLength(1);
+    } finally {
+      if (!detail().hidden) {
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        await settle();
+      }
+      history.replaceState(null, "", location.pathname + location.search);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      await settle();
+      restoreViewport();
+      activeCard = ACTIVE_CARD;
+      cardFailure = null;
+      cardGate = null;
+      reportFailure = null;
+      reportPayload = null;
+      agentsWS.push({ type: "agents", data: { slots: 0, held: 0, running: [] } });
+      await settle();
+      await pushOverviewSnapshot(1, overviewFixture());
+      await chooseBoard(PROJECT, "build");
+    }
+  });
+
+  test("overview rich hover closes on leave, focusout, switch, Escape, outside click, column popover, route change, Back and snapshot repaint", async () => {
+    await chooseBoard(PROJECT, "build");
+    const restoreViewport = setViewport(1000, 600);
+    const agentsWS = live.find((s) => s.path === "/ws/agents")!;
+    const detail = () => $("seat-detail");
+    const peek = () => $("overview-peek");
+    const host = () => $("overview-col-pop") as HTMLElement;
+    const RICH_CARD = {
+      ...ACTIVE_CARD,
+      created_at: "2026-12-21T19:47:00Z",
+      project: { name: PROJECT },
+      running: "compile",
+      last_run: { started_at: "2026-12-21T19:50:00Z", ended_at: "" },
+    };
+    const reportBody = () => ({
+      from: "2026-12-21T19:47:00Z",
+      to: "2026-12-26T08:00:00Z",
+      columns: ["build", "review", "closed"],
+      markers: [],
+      markers_error: "",
+      cards: [{
+        id: ACTIVE,
+        opening_column: "build",
+        created_at: "2026-12-21T19:47:00Z",
+        column: "build",
+        sub_column: "ready",
+        events: [],
+      }],
+    });
+    const payload = (seq: number) => overviewFixture({
+      seq,
+      projects: [{
+        id: "proj",
+        name: PROJECT,
+        boards: [{
+          id: "build",
+          name: "build",
+          project: PROJECT,
+          frozen: false,
+          empty: false,
+          activity: "working",
+          columns: [{ id: "build", name: "build", state: "ok", wip: null, full: false, ready: 2, doing: 0, done: 0, published: 0 }],
+          cards: [
+            overviewCard(ACTIVE, "Overview run", "build", {
+              verb: "running",
+              step: "compile",
+              age_seconds: 90,
+              last_run: { step: "compile", status: "running", elapsed_seconds: 90, model: "fast", log_tail: "run tail" },
+            }),
+            overviewCard(CROSS, "Waiting row", "build", {
+              verb: "waiting_for_seat",
+              step: "ignored",
+              age_seconds: 120,
+              last_run: { step: "ignored", status: "waiting_for_seat", elapsed_seconds: 120, model: "fast", log_tail: "wait tail" },
+            }),
+          ],
+          seams: [],
+        }],
+      }],
+    });
+    const row = (id = ACTIVE) => $("overview-content").querySelector(`.ov-progress .ov-progress-card[data-id="${id}"]`) as HTMLElement;
+    const openRich = async () => {
+      const el = row(ACTIVE);
+      stubCellRect(el, 100, 100);
+      el.dispatchEvent(new PointerEvent("pointerenter", { bubbles: false }));
+      await settle();
+      return el;
+    };
+    try {
+      activeCard = RICH_CARD;
+      cardFailure = null;
+      reportFailure = null;
+      reportPayload = () => reportBody();
+      agentsWS.push({ type: "agents", data: { slots: 1, held: 1, running: [{ slot: 0, cardId: ACTIVE, piStatus: "running" }] } });
+      await settle();
+      await pushOverviewRoute({ project: PROJECT, board: "build" });
+      await pushOverviewSnapshot(80, payload(80));
+
+      let el = await openRich();
+      expect(detail().hidden).toBe(false);
+      expect(el.getAttribute("aria-describedby")).toBe("seat-detail");
+      el.dispatchEvent(new PointerEvent("pointerleave", { bubbles: false }));
+      expect(detail().hidden).toBe(true);
+      expect(detail().innerHTML).toBe("");
+      expect(el.hasAttribute("aria-describedby")).toBe(false);
+
+      el = row(ACTIVE);
+      el.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+      await settle();
+      expect(detail().hidden).toBe(false);
+      el.dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: document.body }));
+      expect(detail().hidden).toBe(true);
+      expect(el.hasAttribute("aria-describedby")).toBe(false);
+
+      el = await openRich();
+      expect(detail().hidden).toBe(false);
+      const waitRow = row(CROSS);
+      waitRow.dispatchEvent(new PointerEvent("pointerenter", { bubbles: false }));
+      expect(detail().hidden).toBe(true);
+      expect(el.hasAttribute("aria-describedby")).toBe(false);
+      expect(peek().hidden).toBe(false);
+      expect(peek().textContent).toContain("wait tail");
+      waitRow.dispatchEvent(new PointerEvent("pointerleave", { bubbles: false }));
+      expect(peek().hidden).toBe(true);
+      const switchRow = await openRich();
+      expect(peek().hidden).toBe(true);
+      expect(detail().hidden).toBe(false);
+      expect(switchRow.getAttribute("aria-describedby")).toBe("seat-detail");
+      switchRow.dispatchEvent(new PointerEvent("pointerleave", { bubbles: false }));
+      expect(detail().hidden).toBe(true);
+
+      el = await openRich();
+      expect(detail().hidden).toBe(false);
+      el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      expect(detail().hidden).toBe(false);
+      document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      expect(detail().hidden).toBe(true);
+      expect(el.hasAttribute("aria-describedby")).toBe(false);
+
+      el = await openRich();
+      expect(detail().hidden).toBe(false);
+      const btn = $("overview-content").querySelector('button.ov-strip-col[data-column="build"]') as HTMLButtonElement;
+      stubCellRect(btn, 100, 200);
+      btn.dispatchEvent(new PointerEvent("pointerenter", { bubbles: false }));
+      expect(detail().hidden).toBe(true);
+      expect(el.hasAttribute("aria-describedby")).toBe(false);
+      expect(host().hidden).toBe(false);
+      expect(peek().hidden).toBe(true);
+      document.body.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+      expect(host().hidden).toBe(true);
+
+      el = await openRich();
+      expect(detail().hidden).toBe(false);
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      await settle();
+      expect(detail().hidden).toBe(true);
+      expect(el.hasAttribute("aria-describedby")).toBe(false);
+      expect($("overview-view").hidden).toBe(false);
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      await settle();
+      expect($("overview-view").hidden).toBe(true);
+
+      await pushOverviewRoute({ project: PROJECT, board: "build" });
+      el = await openRich();
+      expect(detail().hidden).toBe(false);
+      const oldRow = el;
+      await pushOverviewSnapshot(81, payload(81));
+      expect(detail().hidden).toBe(true);
+      expect(detail().innerHTML).toBe("");
+      expect(oldRow.hasAttribute("aria-describedby")).toBe(false);
+      expect(row(ACTIVE)).not.toBeNull();
+      expect(row(ACTIVE).hasAttribute("aria-describedby")).toBe(false);
+
+      el = await openRich();
+      expect(detail().hidden).toBe(false);
+      const overviewUrl = location.hash;
+      (el.querySelector(".ov-progress-title") as HTMLElement).click();
+      await settle();
+      expect(detail().hidden).toBe(true);
+      expect(el.hasAttribute("aria-describedby")).toBe(false);
+      expect($("overview-view").hidden).toBe(true);
+      expect(boardLabel()).toBe(`${PROJECT} · build`);
+      expect(selected()).toContain(ACTIVE);
+
+      history.replaceState(null, "", `${location.pathname}${location.search}${overviewUrl}`);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      await settle();
+      expect($("overview-view").hidden).toBe(false);
+      el = await openRich();
+      expect(detail().hidden).toBe(false);
+      history.replaceState(null, "", location.pathname + location.search);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      await settle();
+      expect(detail().hidden).toBe(true);
+      expect($("overview-view").hidden).toBe(true);
+
+      await pushOverviewRoute({ project: PROJECT, board: "build" });
+      await pushOverviewSnapshot(82, payload(82));
+      el = await openRich();
+      expect(detail().hidden).toBe(false);
+      $("wordmark").click();
+      await settle();
+      expect(detail().hidden).toBe(true);
+      expect($("overview-view").hidden).toBe(true);
+    } finally {
+      if (!detail().hidden) {
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        await settle();
+      }
+      history.replaceState(null, "", location.pathname + location.search);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      await settle();
+      restoreViewport();
+      const activeClose = document.querySelector(`#tabstrip .tab-item[data-id="${ACTIVE}"] .tab-close`) as HTMLElement | null;
+      if (activeClose) {
+        activeClose.click();
+        await settle();
+      }
+      activeCard = ACTIVE_CARD;
+      cardFailure = null;
+      cardGate = null;
+      reportFailure = null;
+      reportPayload = null;
+      agentsWS.push({ type: "agents", data: { slots: 0, held: 0, running: [] } });
+      await settle();
+      await pushOverviewSnapshot(1, overviewFixture());
+      await chooseBoard(PROJECT, "build");
+    }
+  });
+
+  test("an agents snapshot re-anchors and refreshes an open overview running detail", async () => {
+    await chooseBoard(PROJECT, "build");
+    const restoreViewport = setViewport(1000, 600);
+    const agentsWS = live.find((s) => s.path === "/ws/agents")!;
+    const detail = () => $("seat-detail");
+    const RICH_CARD = {
+      ...ACTIVE_CARD,
+      created_at: "2026-12-21T19:47:00Z",
+      project: { name: PROJECT },
+      running: "compile",
+      last_run: { started_at: "2026-12-21T19:50:00Z", ended_at: "" },
+    };
+    const reportBody = () => ({
+      from: "2026-12-21T19:47:00Z",
+      to: "2026-12-26T08:00:00Z",
+      columns: ["build", "review", "closed"],
+      markers: [],
+      markers_error: "",
+      cards: [{
+        id: ACTIVE,
+        opening_column: "build",
+        created_at: "2026-12-21T19:47:00Z",
+        column: "build",
+        sub_column: "ready",
+        events: [],
+      }],
+    });
+    try {
+      activeCard = RICH_CARD;
+      cardFailure = null;
+      reportFailure = null;
+      reportPayload = () => reportBody();
+      agentsWS.push({ type: "agents", data: { slots: 1, held: 1, running: [{ slot: 0, cardId: ACTIVE, piStatus: "running" }] } });
+      await settle();
+      await pushOverviewRoute({ project: PROJECT, board: "build" });
+      await pushOverviewSnapshot(83, overviewFixture({
+        seq: 83,
+        projects: [{
+          id: "proj",
+          name: PROJECT,
+          boards: [{
+            id: "build",
+            name: "build",
+            project: PROJECT,
+            frozen: false,
+            empty: false,
+            activity: "working",
+            columns: [{ id: "build", name: "build", state: "ok", wip: null, full: false, ready: 1, doing: 0, done: 0, published: 0 }],
+            cards: [overviewCard(ACTIVE, "Overview run", "build", {
+              verb: "running",
+              step: "compile",
+              age_seconds: 90,
+              last_run: { step: "compile", status: "running", elapsed_seconds: 90, model: "fast", log_tail: "overview tail" },
+            })],
+            seams: [],
+          }],
+        }],
+      }));
+      const row = $("overview-content").querySelector(`.ov-progress .ov-progress-card[data-id="${ACTIVE}"]`) as HTMLElement;
+      stubCellRect(row, 100, 100);
+      requests.length = 0;
+      reportRequests.length = 0;
+      row.dispatchEvent(new PointerEvent("pointerenter", { bubbles: false }));
+      await settle();
+      expect(detail().hidden).toBe(false);
+      expect(detail().innerHTML).toContain("Build the Closed tab");
+      expect(requests).toHaveLength(2);
+      expect(reportRequests).toHaveLength(1);
+      const pi = () => [...detail().querySelectorAll(".seat-detail-stat")]
+        .find((stat) => stat.querySelector(".seat-detail-label")?.textContent === "Pi")
+        ?.querySelector(".seat-detail-value")?.textContent;
+      expect(pi()).toBe("running");
+
+      agentsWS.push({ type: "agents", data: { slots: 1, held: 1, running: [{ slot: 0, cardId: ACTIVE, piStatus: "idle" }] } });
+      await settle();
+      expect(detail().hidden).toBe(false);
+      expect(row.isConnected).toBe(true);
+      expect(row.getAttribute("aria-describedby")).toBe("seat-detail");
+      expect(row).toBe($("overview-content").querySelector(`.ov-progress .ov-progress-card[data-id="${ACTIVE}"]`));
+      expect(requests.filter((r) => r === `/api/cards/${ACTIVE}`)).toHaveLength(2);
+      expect(reportRequests).toHaveLength(2);
+      expect(pi()).toBe("idle");
+      expect(detail().innerHTML).toContain("Build the Closed tab");
+    } finally {
+      if (!detail().hidden) {
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        await settle();
+      }
+      history.replaceState(null, "", location.pathname + location.search);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      await settle();
+      restoreViewport();
+      activeCard = ACTIVE_CARD;
+      cardFailure = null;
+      cardGate = null;
+      reportFailure = null;
+      reportPayload = null;
+      agentsWS.push({ type: "agents", data: { slots: 0, held: 0, running: [] } });
+      await settle();
+      await pushOverviewSnapshot(1, overviewFixture());
       await chooseBoard(PROJECT, "build");
     }
   });
