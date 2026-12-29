@@ -799,6 +799,48 @@ func TestSend_EnsureFailureDoesNotCreateWorkspace(t *testing.T) {
 	}
 }
 
+func TestSend_HealsEmptyBoardWorkspaceBeforeRunner(t *testing.T) {
+	ctx := context.Background()
+	bare := testgit.Bare(t, "main", testgit.HarnessFiles)
+	wsDir := filepath.Join(t.TempDir(), "workspaces")
+	boardDir := filepath.Join(wsDir, "acme", "tools", "session", testBoard)
+	if err := os.MkdirAll(boardDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runnerStub := &fakeRunner{}
+	manager := sessionws.New(sessionws.Exec{}, servedProjects{spec: sessionws.Spec{Name: "acme/tools", Remote: bare}}, wsDir, nil)
+	svc := New(Config{
+		Projects:   newFakeProjects("acme/tools"),
+		Workspaces: ManagerWorkspaces(manager),
+		Runner:     runnerStub,
+		Models:     newFakeModels(),
+		RunsDir:    t.TempDir(),
+	})
+	t.Cleanup(func() {
+		runnerStub.shutdown()
+		svc.wg.Wait()
+	})
+	if err := svc.Send(ctx, "acme/tools", testBoard, MessageRequest{Text: "hi"}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	fs := runnerStub.last()
+	if fs == nil {
+		t.Fatal("no runner session")
+	}
+	if fs.spec.Dir != boardDir {
+		t.Errorf("spec.Dir = %q, want %q", fs.spec.Dir, boardDir)
+	}
+	if _, err := os.Stat(filepath.Join(boardDir, ".git")); err != nil {
+		t.Errorf("board clone missing .git: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(boardDir, ".ai-harness", "harness.yaml")); err != nil {
+		t.Errorf("board clone missing .ai-harness/harness.yaml: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(wsDir, "acme", "tools", "session", ".git")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("legacy project clone was created: %v", err)
+	}
+}
+
 func TestSeamAdapters(t *testing.T) {
 	ctx := context.Background()
 	manager := sessionws.New(nil, unservedProjects{}, t.TempDir(), nil)
