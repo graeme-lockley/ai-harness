@@ -548,9 +548,9 @@ These are the load-bearing rules. Everything else is negotiable.
     larger than a target's `wip`, it can never land, and the card is marked `failed`.
 17. **A failed card holds the line.** It keeps its sub-column, its WIP, and its workspace and
     branch until a human clears it with `restart` — unless the column declares where its failure
-    goes: on attempt exhaustion a column with `rework` sends the card back to its target's
-    `ready`, releasing its workspace and agent slot and recording `rework_from` and
-    `rework_count`, while the count is below `rework.limit`. A rework hop queues in the target's
+    goes: on attempt exhaustion or a failed `land` publish a column with `rework` sends the card
+    back to its target's `ready`, releasing its workspace and agent slot and recording
+    `rework_from` and `rework_count`, while the count is below `rework.limit`. A rework hop queues in the target's
     `ready` even when the target is at or over its `wip`, so the target total may temporarily exceed
     `wip`; only reaching `rework.limit` marks the card `failed` in place. The runner is
     already dead. A card failed in `doing` still holds its agent slot so the pool cannot spend
@@ -788,7 +788,8 @@ Rules:
   when the target is at or over its `wip`, so the target total may temporarily exceed `wip`;
   ordinary `Submit`, `Pull` and `Move` entry stays refused while total is at or over `wip`. Only
   reaching `rework.limit` marks the card `failed` in place as usual, and `restart` still
-  recovers it. Rework is only on attempt exhaustion. `next` predicates remain uninterpreted.
+  recovers it. Rework is only on attempt exhaustion or a failed `land` publish. `next` predicates
+  remain uninterpreted.
 - A column may declare a pre-start wait with `wait: { published: [<field>] }`. The list names at
   least one non-blank, unique card list field (the same way `require.closed` names fields);
   unknown keys inside `wait` are errors. A ready card whose column has that wait is held while
@@ -877,8 +878,12 @@ Rules:
   harvested into the store. Agents collide like people: concurrent integration is ordinary git
   contention. A branch that no longer rebases onto `main` is caught before land: build's first
   step rebases the card branch onto `origin/main` and pushes it with a lease, so the agent
-  resolves the conflict with the card's context: a deterministic `rebase` column between `build` and `review` rebases and pushes immediately before review starts; on a conflict it aborts the rebase and sends the card back to `build` through `rework` naming the conflicted files. `review` and `pr` keep a deterministic `conflict-free` gate, so a conflict that appears after the pre-review rebase goes back to `build` through `rework`. Only if a conflict appears after that check does `land` surface it in the run summary: the card fails
-  in `done`, and a human fixes the branch and runs `restart`. Before a land is dispatched, the
+  resolves the conflict with the card's context: a deterministic `rebase` column between `build` and `review` rebases and pushes immediately before review starts; on a conflict it aborts the rebase and sends the card back to `build` through `rework` naming the conflicted files. `review` and `pr` keep a deterministic `conflict-free` gate, so a conflict that appears after the pre-review rebase goes back to `build` through `rework`.
+  If a conflict appears after that check, or any other land publish fails, the failed publish follows
+  the land column's declared `rework`: `land` sends the card back to `build` through `rework` with
+  the conflicted files (or the failure) as evidence, and fails in `done` in place only when the land
+  column declares no rework target or the limit is spent, leaving a human to fix the branch and run
+  `restart`. Before a land is dispatched, the
   coordinator checks the branch head's `.ai-harness/` (boards and templates) with the running
   server's own loaders: if any served board or template there would be invalid, the card stays
   parked in `done` of its land column — not `failed`, with no run, attempt or event, `main`
@@ -1521,8 +1526,11 @@ output and never edits the board directly:
 `land` is not an agent result. On a `branch` project the coordinator integrates the product work
 onto `main` in the card workspace, pulls `repos/<project>/`, and then publishes the card as
 itself in the store. An agent publish returns an emit list; `land` does not. A conflicted rebase
-fails the land at once, naming the conflicted files in the run summary; completion is recorded as
-`facts.sha`, the landed tip proved by the landed marker ref.
+or other failed land publish fails the land run at once, naming the conflicted files or cause in
+the run summary; the land column's `rework` target and bound then apply: below the limit the card
+goes back to the target column's `ready` with that summary and log tail as evidence, while no
+rework target or a spent limit leaves it `failed` in `done` for a human to fix the branch and run
+`restart`. Completion is recorded as `facts.sha`, the landed tip proved by the landed marker ref.
 
 The coordinator validates the output (each target is a served board and column; child content is
 not judged here, the target's `card` gate does that) and assigns child ids in
@@ -1559,15 +1567,15 @@ space cannot take every child, the emit is held until it can. It is not applied 
 | Branch no longer rebases onto `main` | Build's first step rebases the card branch onto `origin/main` and pushes it with a lease, so the agent resolves the conflict with the card's context. A deterministic `rebase` column between `build` and `review` rebases and pushes immediately before review starts; on a conflict it aborts the rebase and sends the card back to `build` through `rework` naming the conflicted files. `review` and `pr` keep `conflict-free` as a deterministic gate, so a later conflict fails there and goes back to `build` through `rework` instead of failing the card in `done` |
 | `llm` gate returns `fail` | Retry the action, with the verdict and reasons appended |
 | `human` gate returns `fail` | Retry the action, with the human's note appended |
-| Publish fails | Mark the card `failed` in `done`, keeping its workspace and branch (its agent slot was released on entering `done`). `restart` retries only the publish, or `--to-action` sends the card back to the column's action; `land` surfaces a git conflict by naming the conflicted files in the run summary — rare, since review and pr already refused a branch that conflicts |
-| `land` cannot load the branch head's harness config | The coordinator checks the branch head's `.ai-harness/` with the running server's loaders before dispatching the land. While it is unloadable the card stays parked in `done` of its land column — not `failed`, no run, attempt or event, `main` untouched — logging `INFO card waiting` (`reason: "config_unloadable"`) once per parked entry while other cards keep moving; the parked card is skipped on later passes and re-checked only when it leaves `done` and returns or the server restarts, and the first pass after the operator rebuilds and restarts the server with the new code dispatches the land normally. As a backstop, if a land is dispatched anyway it refuses before moving `main`: `main` is untouched, the card fails in `land`, and the reason names the file, the error, and that the server must be rebuilt and restarted with the new code from that branch (`harness restart <card>`) before retrying |
+| Publish fails | A failed command publish marks the card `failed` in `done`, keeping its workspace and branch (its agent slot was released on entering `done`); `restart` retries only the publish, or `--to-action` sends the card back to the column's action. A failed `land` publish counts an attempt and follows the land column's `rework`: below the limit it goes back to the target column's `ready` like an exhausted action, with the run summary and log tail (naming any conflicted files) as evidence, releasing its workspace and slot; with no rework target or a spent limit it fails in `done` in place, and `restart` retries only the land. A git conflict at land is rare, since review and pr already refused a branch that conflicts |
+| `land` cannot load the branch head's harness config | The coordinator checks the branch head's `.ai-harness/` with the running server's loaders before dispatching the land. While it is unloadable the card stays parked in `done` of its land column — not `failed`, no run, attempt or event, `main` untouched — logging `INFO card waiting` (`reason: "config_unloadable"`) once per parked entry while other cards keep moving; the parked card is skipped on later passes and re-checked only when it leaves `done` and returns or the server restarts, and the first pass after the operator rebuilds and restarts the server with the new code dispatches the land normally. As a backstop, if a land is dispatched anyway it refuses before moving `main`: `main` is untouched, the land run fails (counting an attempt), and the reason names the file, the error, and that the server must be rebuilt and restarted with the new code from that branch (`harness restart <card>`) before retrying; the failed land publish then follows the land column's `rework` target and bound, failing in `done` in place only when no rework target is declared or the limit is spent |
 | Board reload invalid after a land moved `main` | The land stands: the card closes, keeping its `facts.sha` and releasing its workspace; the invalid board is logged, never used to fail a landed card |
 | Interrupted command publish or land | Leave the card in `done` with its workspace and mark the run `interrupted` with summary `server stopped before the run reported`; the coordinator dispatches the publish again (a publish command must be replayable; `land` already is) |
 | Emit does not currently fit | Hold the emit. The action is not retried |
 | Emit larger than the target `wip` | Mark the card `failed`. It can never be applied |
 | Attempt budget exceeded | Kill the agent run, count a failed attempt, retry in the same allocation |
 | Attempts exhausted | Card is marked `failed`. It stays in its sub-column, keeps its WIP and its workspace and branch, stops retrying, and waits for a human; a card failed in `doing` keeps its agent slot, one that failed in `done` holds none |
-| Attempts exhausted in a column with `rework` | Send the card to the bottom of the target column's `ready`, clearing `step`, `attempts` and `failed`, releasing its workspace and agent slot, and recording `rework_from` and `rework_count`. The hop queues even when the target is at or over its `wip`, so the target total may temporarily exceed `wip`; ordinary entry stays refused while total is at or over `wip`. Only reaching `rework.limit` marks the card `failed` in place as usual |
+| Attempts exhausted in a column with `rework`, or a failed `land` publish in one | Send the card to the bottom of the target column's `ready`, clearing `step`, `attempts` and `failed`, releasing its workspace and agent slot, and recording `rework_from` and `rework_count`. The hop queues even when the target is at or over its `wip`, so the target total may temporarily exceed `wip`; ordinary entry stays refused while total is at or over `wip`. Only reaching `rework.limit` marks the card `failed` in place as usual |
 | Runner silent past threshold | Probe it; no answer → kill the agent run, count a failed attempt, retry in the same allocation. The slot is not released |
 
 Escalation is per column: attempts 1–3 on the cheap model, 4–5 on the strong one, then the card

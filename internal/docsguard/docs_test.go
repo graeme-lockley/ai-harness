@@ -236,7 +236,7 @@ func TestPrConflictReworksToBuildDocs(t *testing.T) {
 		"`review` and `pr` keep a deterministic `conflict-free` gate, so a conflict that appears after the pre-review rebase goes back to `build` through `rework`",
 	)
 	assertContains(t, "docs/technical-design.md",
-		"`rebase`, `review` and `pr` share the card's `facts.rework_count`, and each sets `rework: { column: build, limit: 2 }`: two send-backs total across the three columns.",
+		"`rebase`, `review`, `pr` and `land` share the card's `facts.rework_count`: `rebase`, `review` and `pr` each set `rework: { column: build, limit: 2 }` and `land` sets `rework: { column: build, limit: 3 }`: three send-backs total across the four columns.",
 	)
 	assertContains(t, ".ai-harness/README.md",
 		"| `pr` | command | — | `gh pr create` titled with the card's Conventional `pr_title`; `facts.pr` | `conflict-free`, `pr-open` gates; rework `pr → build` |",

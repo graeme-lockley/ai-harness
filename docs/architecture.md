@@ -483,10 +483,13 @@ is **`project purge`** (later); see **Project add and soft remove**.
 `land` runs in the execution plane, in the **card workspace**, delegated like other long work.
 It never uses `repos/<project>/` as its working tree. Conflict and retry loops stay Technical
 design; Architecture requires that a land conflict surfaces in the run summary by naming the
-conflicted files, fails the card in `done` with its workspace and branch (its agent slot was
-released when it reached `done`), and is retried only by `restart` after a human fixes the
-branch, or sent back to the column's action with `restart --to-action` (Conceptual failure
-table), not as a silent coordinator guess.
+conflicted files, and that a failed land publish follows the land column's bounded `rework`:
+under the limit the card goes back to the target column's `ready` with that summary as evidence,
+releasing its workspace and agent slot, while a land column with no rework target or a spent
+limit fails the card in `done` with its workspace and branch (its agent slot was released when
+it reached `done`), retried only by `restart` after a human fixes the branch, or sent back to the
+column's action with `restart --to-action` (Conceptual failure table), never as a silent
+coordinator guess.
 
 Before dispatching a land, the coordinator checks the branch head's `.ai-harness/` with the
 running server's loaders. If it cannot be loaded, the card stays parked in `done` of its land
