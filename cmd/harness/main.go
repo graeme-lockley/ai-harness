@@ -22,6 +22,7 @@ import (
 	"github.com/graeme-lockley/ai-harness/internal/boardstream"
 	"github.com/graeme-lockley/ai-harness/internal/cardfile"
 	"github.com/graeme-lockley/ai-harness/internal/gitclient"
+	"github.com/graeme-lockley/ai-harness/internal/overview"
 	"github.com/graeme-lockley/ai-harness/internal/requirements"
 	"github.com/graeme-lockley/ai-harness/internal/runtime"
 )
@@ -241,13 +242,12 @@ func run(
 			fmt.Fprintln(stderr, commandUsage[cmd])
 			return 2
 		}
-		params := api.GetBoardsParams{Project: flags["--project"], Board: flags["--board"]}
 		if watch {
 			ctx, stop := watchContext()
 			defer stop()
-			err = cmdWatch(ctx, stdout, stderr, client, addr, params)
+			err = cmdWatch(ctx, stdout, stderr, client, addr, flags["--project"], flags["--board"])
 		} else {
-			err = cmdStatus(stdout, client, addr, params, jsonOut)
+			err = cmdStatus(stdout, client, addr, flags["--project"], flags["--board"], jsonOut)
 		}
 	case "card":
 		c := newClient(client, addr)
@@ -700,32 +700,134 @@ func renderBoardFreeze(resume bool, r api.BoardFreezeResponse) string {
 	return buf.String()
 }
 
-func cmdStatus(stdout io.Writer, client *http.Client, addr string, params api.GetBoardsParams, jsonOut bool) error {
-	snap, _, err := getBoards(context.Background(), newClient(client, addr), params)
+func cmdStatus(stdout io.Writer, client *http.Client, addr, project, board string, jsonOut bool) error {
+	snap, _, err := getOverview(context.Background(), client, addr)
+	if err != nil {
+		return err
+	}
+	snap, err = filterOverview(snap, project, board)
 	if err != nil {
 		return err
 	}
 	if jsonOut {
 		return printJSON(stdout, snap)
 	}
-	_, err = io.WriteString(stdout, renderStatus(snap))
+	_, err = io.WriteString(stdout, renderOverview(snap))
 	return err
 }
 
-// getBoards reads a boards snapshot, returning the response status as well so a caller can tell
-// an unknown project or board (404) from a server it cannot reach.
-func getBoards(ctx context.Context, c *api.ClientWithResponses, params api.GetBoardsParams) (api.BoardsSnapshot, int, error) {
-	resp, err := c.GetBoardsWithResponse(ctx, &params)
+// getOverview reads the estate overview snapshot, returning the response status as well so a
+// caller can tell an unavailable server from an error response.
+func getOverview(ctx context.Context, client *http.Client, addr string) (overview.Snapshot, int, error) {
+	if client == nil {
+		client = &http.Client{Timeout: 5 * time.Second}
+	} else if client.Timeout == 0 {
+		c := *client
+		c.Timeout = 5 * time.Second
+		client = &c
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL(addr)+"/overview", nil)
 	if err != nil {
-		return api.BoardsSnapshot{}, 0, fmt.Errorf("GET /boards: %w", err)
+		return overview.Snapshot{}, 0, fmt.Errorf("GET /overview: %w", err)
 	}
-	if resp.StatusCode() != http.StatusOK {
-		return api.BoardsSnapshot{}, resp.StatusCode(), apiError("GET /boards", resp.StatusCode(), resp.Body)
+	resp, err := client.Do(req)
+	if err != nil {
+		return overview.Snapshot{}, 0, fmt.Errorf("GET /overview: %w", err)
 	}
-	if resp.JSON200 == nil {
-		return api.BoardsSnapshot{}, resp.StatusCode(), fmt.Errorf("decode boards: not JSON\n%s", resp.Body)
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return overview.Snapshot{}, resp.StatusCode, fmt.Errorf("GET /overview: %w", err)
 	}
-	return *resp.JSON200, resp.StatusCode(), nil
+	if resp.StatusCode != http.StatusOK {
+		return overview.Snapshot{}, resp.StatusCode, apiError("GET /overview", resp.StatusCode, body)
+	}
+	var snap overview.Snapshot
+	if err := json.Unmarshal(body, &snap); err != nil {
+		return overview.Snapshot{}, resp.StatusCode, fmt.Errorf("decode overview: %w\n%s", err, body)
+	}
+	return snap, resp.StatusCode, nil
+}
+
+var (
+	errUnknownProject = errors.New("unknown_project")
+	errUnknownBoard   = errors.New("unknown_board")
+)
+
+// filterOverview narrows an overview snapshot to the selected project and/or board. The
+// overview endpoint is estate-wide, so status applies its flags client-side and rejects a
+// selection that names nothing served.
+func filterOverview(snap overview.Snapshot, project, board string) (overview.Snapshot, error) {
+	if project == "" && board == "" {
+		return snap, nil
+	}
+	out := snap
+	selectedProject := ""
+	if project != "" {
+		found := false
+		for _, p := range snap.Projects {
+			if p.Name == project || p.ID == project {
+				out.Projects = []overview.Project{p}
+				selectedProject = p.Name
+				found = true
+				break
+			}
+		}
+		if !found {
+			return overview.Snapshot{}, fmt.Errorf("%w: %s is not served", errUnknownProject, project)
+		}
+	}
+	if board != "" {
+		found := false
+		kept := make([]overview.Project, 0, len(out.Projects))
+		for _, p := range out.Projects {
+			boards := make([]overview.Board, 0)
+			for _, b := range p.Boards {
+				if b.ID == board {
+					boards = append(boards, b)
+					found = true
+				}
+			}
+			if len(boards) > 0 {
+				p.Boards = boards
+				kept = append(kept, p)
+			}
+		}
+		if !found {
+			return overview.Snapshot{}, fmt.Errorf("%w: no served board %q", errUnknownBoard, board)
+		}
+		out.Projects = kept
+	}
+	attention := make([]overview.AttentionItem, 0, len(snap.Attention))
+	for _, a := range snap.Attention {
+		if selectedProject != "" && a.Project != selectedProject {
+			continue
+		}
+		if board != "" && a.Board != board {
+			continue
+		}
+		attention = append(attention, a)
+	}
+	out.Attention = attention
+	// A board-scoped health item only makes sense while that board survived the filter.
+	retained := map[string]bool{}
+	for _, p := range out.Projects {
+		for _, b := range p.Boards {
+			retained[p.Name+"\x00"+b.ID] = true
+		}
+	}
+	health := make([]overview.HealthItem, 0, len(snap.Health))
+	for _, h := range snap.Health {
+		if selectedProject != "" && h.Project != selectedProject {
+			continue
+		}
+		if board != "" && h.Board != "" && !retained[h.Project+"\x00"+h.Board] {
+			continue
+		}
+		health = append(health, h)
+	}
+	out.Health = health
+	return out, nil
 }
 
 // Test seams for watch: the context Ctrl-C cancels, and the wait before reconnecting.
@@ -751,26 +853,29 @@ const (
 	lastWait  = 30 * time.Second
 )
 
-// cmdWatch draws one board and redraws it on every change until ctx ends. Each round takes a
-// snapshot over HTTP and follows the board stream from its seq; when the stream closes it
-// starts a fresh round after a backoff. Only an unknown project or board ends it with an error.
-func cmdWatch(ctx context.Context, stdout, stderr io.Writer, client *http.Client, addr string, params api.GetBoardsParams) error {
-	c := newClient(client, addr)
+// cmdWatch draws the overview and redraws it on every pushed snapshot until ctx ends. Each
+// round takes a snapshot over HTTP and follows the overview stream from its seq; when the
+// stream closes it starts a fresh round after a backoff. Only an unknown project or board
+// ends it with an error.
+func cmdWatch(ctx context.Context, stdout, stderr io.Writer, client *http.Client, addr, project, board string) error {
 	wait := firstWait
 	for {
-		snap, code, err := getBoards(ctx, c, params)
+		snap, code, err := getOverview(ctx, client, addr)
+		if err == nil {
+			snap, err = filterOverview(snap, project, board)
+		}
 		switch {
 		case ctx.Err() != nil:
 			return nil
-		case code == http.StatusNotFound:
+		case code == http.StatusNotFound || errors.Is(err, errUnknownProject) || errors.Is(err, errUnknownBoard):
 			return err
 		case err == nil:
-			draw(stdout, snap)
+			drawOverview(stdout, snap)
 			var conn *websocket.Conn
-			conn, err = dialBoard(ctx, addr, params, snap.Seq)
+			conn, err = dialOverview(ctx, addr, snap.Seq)
 			if err == nil {
 				wait = firstWait
-				err = follow(ctx, stdout, conn, snap)
+				err = followOverview(ctx, stdout, conn, project, board)
 			}
 			if ctx.Err() != nil {
 				return nil
@@ -784,127 +889,232 @@ func cmdWatch(ctx context.Context, stdout, stderr io.Writer, client *http.Client
 	}
 }
 
-func dialBoard(ctx context.Context, addr string, params api.GetBoardsParams, since int64) (*websocket.Conn, error) {
-	q := url.Values{"project": {params.Project}, "board": {params.Board}, "since": {fmt.Sprint(since)}}
-	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(baseURL(addr), "http")+"/ws/board?"+q.Encode(), nil)
+func dialOverview(ctx context.Context, addr string, since int64) (*websocket.Conn, error) {
+	conn, _, err := websocket.Dial(ctx, fmt.Sprintf("ws%s/ws/overview?since=%d", strings.TrimPrefix(baseURL(addr), "http"), since), nil)
 	if err != nil {
-		return nil, fmt.Errorf("GET /ws/board: %w", err)
+		return nil, fmt.Errorf("GET /ws/overview: %w", err)
 	}
 	return conn, nil
 }
 
-// follow redraws snap's one board from each stream message until the stream closes.
-func follow(ctx context.Context, stdout io.Writer, conn *websocket.Conn, snap api.BoardsSnapshot) error {
+// followOverview redraws the filtered overview from each full-snapshot message until the
+// stream closes.
+func followOverview(ctx context.Context, stdout io.Writer, conn *websocket.Conn, project, board string) error {
 	defer conn.CloseNow()
 	for {
 		_, data, err := conn.Read(ctx)
 		var closed websocket.CloseError
 		if errors.As(err, &closed) {
-			return fmt.Errorf("board stream closed: %s (%d)", closed.Reason, closed.Code)
+			return fmt.Errorf("overview stream closed: %s (%d)", closed.Reason, closed.Code)
 		}
 		if err != nil {
-			return fmt.Errorf("board stream: %w", err)
+			return fmt.Errorf("overview stream: %w", err)
 		}
-		var m boardstream.Message
+		var m boardstream.OverviewMessage
 		if err := json.Unmarshal(data, &m); err != nil {
-			return fmt.Errorf("decode board message: %w", err)
+			return fmt.Errorf("decode overview message: %w", err)
 		}
-		snap.Seq = m.Seq
-		snap.Projects[0].Boards = []api.Board{m.Data.Board}
-		draw(stdout, snap)
+		snap, err := filterOverview(m.Data, project, board)
+		if err != nil {
+			return err
+		}
+		drawOverview(stdout, snap)
 	}
 }
 
-// draw clears the terminal and renders snap from the top.
-func draw(stdout io.Writer, snap api.BoardsSnapshot) {
-	_, _ = io.WriteString(stdout, "\033[H\033[2J"+renderStatus(snap))
+// drawOverview clears the terminal and renders snap from the top.
+func drawOverview(stdout io.Writer, snap overview.Snapshot) {
+	_, _ = io.WriteString(stdout, "\033[H\033[2J"+renderOverview(snap))
 }
 
-// renderStatus lays out every project's boards: one line per column with its WIP limit and
-// sub-column counts, then the holding columns.
-func renderStatus(snap api.BoardsSnapshot) string {
+// renderOverview lays out the estate overview from the server's snapshot: seats, thresholds,
+// each project's throughput, active boards with columns and verbs, quiet folded boards, the
+// attention rail and the health strip.
+func renderOverview(snap overview.Snapshot) string {
 	if len(snap.Projects) == 0 {
 		return "no projects registered\n"
 	}
-	var buf strings.Builder
-	tw := tabwriter.NewWriter(&buf, 0, 0, 2, ' ', 0)
+	var b strings.Builder
+	fmt.Fprintf(&b, "seats %d/%d agents  projects %d  thresholds moved %s, stalled %s, silent %s\n",
+		snap.Seats.Used, snap.Seats.Agents, snap.Seats.Projects,
+		durationLabel(int64(snap.Thresholds.MovedSeconds)), durationLabel(int64(snap.Thresholds.StalledSeconds)),
+		durationLabel(int64(snap.Thresholds.SilentSeconds)))
 	for _, p := range snap.Projects {
-		fmt.Fprintf(tw, "%s\n", p.Name)
-		if len(p.Boards) == 0 {
-			fmt.Fprintf(tw, "  no boards\n")
-		}
-		for _, b := range p.Boards {
-			frozen := ""
-			if b.Frozen {
-				frozen = " (frozen)"
+		fmt.Fprintf(&b, "%s", p.Name)
+		if p.Throughput.ClosedToday != 0 || len(p.Throughput.Days) != 0 {
+			fmt.Fprintf(&b, "  closed today %d", p.Throughput.ClosedToday)
+			if spark := sparkline(p.Throughput.Days); spark != "" {
+				fmt.Fprintf(&b, "  %s", spark)
 			}
-			if b.State == api.BoardStateInvalid {
-				fmt.Fprintf(tw, "  %s (priority %d)%s invalid:\n", b.Id, b.Priority, frozen)
-				for _, e := range b.Errors {
-					fmt.Fprintf(tw, "    - %s\n", e)
-				}
+		}
+		b.WriteByte('\n')
+		if len(p.Boards) == 0 {
+			b.WriteString("  no boards\n")
+			continue
+		}
+		var silent, frozen []string
+		for _, board := range p.Boards {
+			if board.Frozen || board.Activity == overview.StateFrozen {
+				frozen = append(frozen, board.ID)
 				continue
 			}
-			fmt.Fprintf(tw, "  %s (priority %d)%s\n", b.Id, b.Priority, frozen)
-			for _, c := range b.Columns {
+			if board.Activity == overview.StateSilent {
+				silent = append(silent, board.ID)
+				continue
+			}
+			if board.Empty {
+				fmt.Fprintf(&b, "  %s  %s  (empty)\n", board.ID, board.Activity)
+				continue
+			}
+			fmt.Fprintf(&b, "  %s  %s", board.ID, board.Activity)
+			if board.OldestInFlow != nil {
+				fmt.Fprintf(&b, "  oldest %s", durationLabel(board.OldestInFlow.AgeSeconds))
+			}
+			b.WriteByte('\n')
+			for _, c := range board.Columns {
 				wip := "unlimited"
-				if c.Wip != nil {
-					wip = fmt.Sprint(*c.Wip)
+				if c.WIP != nil {
+					wip = fmt.Sprint(*c.WIP)
 				}
-				id := c.Id
+				full := ""
 				if c.Full {
-					id += " (full)"
+					full = " (full)"
 				}
-				fmt.Fprintf(tw, "    %s\twip %s\tready %d\tdoing %d\tdone %d\tpublished %d",
-					id, wip, len(c.Ready), len(c.Doing), len(c.Done), len(c.Published))
-				if n := failed(c); n > 0 {
-					fmt.Fprintf(tw, "\tfailed %d", n)
-				}
-				fmt.Fprintln(tw)
+				fmt.Fprintf(&b, "    %s%s  wip %s  ready %d  doing %d  done %d  published %d\n",
+					c.ID, full, wip, c.Ready, c.Doing, c.Done, c.Published)
 			}
-			fmt.Fprintf(tw, "    draft %d\tclosed %d\tstranded %d\n", len(b.Draft), len(b.Closed), len(b.Stranded))
-			for _, r := range waiting(b) {
-				fmt.Fprintf(tw, "    %s\twaits on %s\n", r.Id, strings.Join(r.WaitingOn, ", "))
+			for _, c := range board.Cards {
+				fmt.Fprintf(&b, "    %s  %s  %s  step %s  attempts %d  age %s",
+					c.ID, c.Title, c.Verb, c.Step, c.Attempts, durationLabel(c.AgeSeconds))
+				if len(c.WaitingOn) > 0 {
+					refs := make([]string, 0, len(c.WaitingOn))
+					for _, r := range c.WaitingOn {
+						refs = append(refs, refLabel(r))
+					}
+					fmt.Fprintf(&b, "  waiting on %s", strings.Join(refs, ", "))
+				}
+				if c.ChildrenOpen > 0 {
+					fmt.Fprintf(&b, "  children %d", c.ChildrenOpen)
+				}
+				if c.LastRun != nil {
+					fmt.Fprintf(&b, "  last run %s %s %s %s",
+						c.LastRun.Step, c.LastRun.Status, durationLabel(c.LastRun.ElapsedSeconds), c.LastRun.Model)
+					if c.LastRun.LogTail != "" {
+						fmt.Fprintf(&b, " %q", c.LastRun.LogTail)
+					}
+				}
+				b.WriteByte('\n')
 			}
 		}
+		if len(silent) > 0 {
+			fmt.Fprintf(&b, "  silent (%d): %s\n", len(silent), strings.Join(silent, ", "))
+		}
+		if len(frozen) > 0 {
+			fmt.Fprintf(&b, "  frozen: %s\n", strings.Join(frozen, ", "))
+		}
 	}
-	tw.Flush()
-	return buf.String()
+	b.WriteString("attention:")
+	if len(snap.Attention) == 0 {
+		b.WriteString(" none\n")
+	} else {
+		b.WriteByte('\n')
+		for _, a := range snap.Attention {
+			fmt.Fprintf(&b, "  %s/%s#%s  %s  %s  step %s  attempts %d  age %s\n",
+				a.Project, a.Board, a.Card, a.Title, a.Verb, a.Step, a.Attempts, durationLabel(a.AgeSeconds))
+		}
+	}
+	b.WriteString("health:")
+	if len(snap.Health) == 0 {
+		b.WriteString(" none\n")
+	} else {
+		b.WriteByte('\n')
+		for _, h := range snap.Health {
+			fmt.Fprintf(&b, "  %s  %s", h.Kind, h.Project)
+			if h.Board != "" {
+				fmt.Fprintf(&b, "/%s", h.Board)
+			}
+			fmt.Fprintf(&b, "  %s", h.Message)
+			if h.Until != "" {
+				fmt.Fprintf(&b, "  until %s", h.Until)
+			}
+			b.WriteByte('\n')
+		}
+	}
+	return b.String()
 }
 
-// waiting lists the board's cards that have dependencies not yet closed, in board order.
-func waiting(b api.Board) []api.CardRef {
-	var out []api.CardRef
-	add := func(refs []api.CardRef) {
-		for _, r := range refs {
-			if len(r.WaitingOn) > 0 {
-				out = append(out, r)
-			}
-		}
+// refLabel renders a waiting-on reference with its board and raw card id.
+func refLabel(r overview.CardRef) string {
+	if r.Board != "" {
+		return r.Board + " #" + r.ID
 	}
-	for _, c := range b.Columns {
-		add(c.Ready)
-		add(c.Doing)
-		add(c.Done)
-		add(c.Published)
-	}
-	add(b.Draft)
-	add(b.Closed)
-	add(b.Stranded)
-	return out
+	return r.ID
 }
 
-// failed counts a column's failed cards.
-func failed(c api.Column) int {
-	n := 0
-	for _, refs := range [][]api.CardRef{c.Ready, c.Doing, c.Done, c.Published} {
-		for _, r := range refs {
-			if r.Failed {
-				n++
-			}
+// sparkline turns the seven-day throughput series into block glyphs.
+func sparkline(days []overview.ThroughputDay) string {
+	if len(days) == 0 {
+		return ""
+	}
+	blocks := []rune("▁▂▃▄▅▆▇█")
+	max := 0
+	for _, d := range days {
+		if d.Closed > max {
+			max = d.Closed
 		}
 	}
-	return n
+	var b strings.Builder
+	for _, d := range days {
+		idx := 0
+		if max > 0 && d.Closed > 0 {
+			idx = d.Closed * (len(blocks) - 1) / max
+		}
+		b.WriteRune(blocks[idx])
+	}
+	return b.String()
+}
+
+// durationLabel formats seconds compactly for thresholds, oldest ages and last-run elapsed.
+func durationLabel(sec int64) string {
+	if sec < 0 {
+		sec = 0
+	}
+	switch {
+	case sec >= 3600:
+		h, m, s := sec/3600, (sec%3600)/60, sec%60
+		switch {
+		case m == 0 && s == 0:
+			return fmt.Sprintf("%dh", h)
+		case s == 0:
+			return fmt.Sprintf("%dh%dm", h, m)
+		default:
+			return fmt.Sprintf("%dh%dm%ds", h, m, s)
+		}
+	case sec >= 60:
+		m, s := sec/60, sec%60
+		if s == 0 {
+			return fmt.Sprintf("%dm", m)
+		}
+		return fmt.Sprintf("%dm%ds", m, s)
+	default:
+		return fmt.Sprintf("%ds", sec)
+	}
+}
+
+// getBoards reads a boards snapshot, returning the response status as well so a caller can tell
+// an unknown project or board (404) from a server it cannot reach.
+func getBoards(ctx context.Context, c *api.ClientWithResponses, params api.GetBoardsParams) (api.BoardsSnapshot, int, error) {
+	resp, err := c.GetBoardsWithResponse(ctx, &params)
+	if err != nil {
+		return api.BoardsSnapshot{}, 0, fmt.Errorf("GET /boards: %w", err)
+	}
+	if resp.StatusCode() != http.StatusOK {
+		return api.BoardsSnapshot{}, resp.StatusCode(), apiError("GET /boards", resp.StatusCode(), resp.Body)
+	}
+	if resp.JSON200 == nil {
+		return api.BoardsSnapshot{}, resp.StatusCode(), fmt.Errorf("decode boards: not JSON\n%s", resp.Body)
+	}
+	return *resp.JSON200, resp.StatusCode(), nil
 }
 
 func cmdCardNew(stdout io.Writer, stdin io.Reader, c *api.ClientWithResponses, flags map[string]string) error {

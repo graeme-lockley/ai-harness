@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -15,41 +16,47 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/graeme-lockley/ai-harness/api"
+	"github.com/graeme-lockley/ai-harness/internal/boardstream"
+	"github.com/graeme-lockley/ai-harness/internal/overview"
 )
 
-const watchBoard = `{"id":"build","priority":1,"state":"valid","errors":[],"entry":"intake","draft":[],"closed":[],"stranded":[],"columns":[
- {"id":"intake","wip":null,"action":"human","gates":[],"ready":%s,"doing":[],"done":[],"published":[],"full":false}]}`
-
-func watchSnapshot(seq int, ready string) string {
-	return fmt.Sprintf(`{"seq":%d,"projects":[{"id":"6e492a7c-bb12-46a1-bf88-c96427f02a33","name":"acme/tools","boards":[%s]}]}`,
-		seq, fmt.Sprintf(watchBoard, ready))
+// watchOverview builds a one-project snapshot for the board the watch tests select.
+func watchOverview(seq int64, cards []overview.Card) overview.Snapshot {
+	return overview.Snapshot{
+		Seq:        seq,
+		Thresholds: overview.DefaultThresholds(),
+		Projects: []overview.Project{{
+			ID: "p1", Name: "acme/tools",
+			Boards: []overview.Board{{
+				ID: "build", Name: "build", Project: "acme/tools", Activity: overview.StateWorking,
+				Columns: []overview.Column{{ID: "intake", Name: "intake", Ready: len(cards)}},
+				Cards:   cards,
+			}},
+		}},
+	}
 }
 
-// watchServer answers GET /boards and /ws/board through the given handlers, passing each the
-// round it is in: the number of GET /boards requests so far.
+// watchServer answers GET /overview and /ws/overview through the given handlers, passing each
+// the round it is in: the number of GET /overview requests so far.
 type watchServer struct {
-	mu     sync.Mutex
-	rounds int
-	boards func(round int, w http.ResponseWriter, r *http.Request)
-	stream func(round int, w http.ResponseWriter, r *http.Request)
+	mu       sync.Mutex
+	rounds   int
+	overview func(round int, w http.ResponseWriter, r *http.Request)
+	stream   func(round int, w http.ResponseWriter, r *http.Request)
 }
 
 func (s *watchServer) start(t *testing.T) *httptest.Server {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
-		if r.URL.Path == "/boards" {
+		if r.URL.Path == "/overview" {
 			s.rounds++
 		}
 		round := s.rounds
 		s.mu.Unlock()
 		switch r.URL.Path {
-		case "/boards":
-			if q := r.URL.Query(); q.Get("project") != "acme/tools" || q.Get("board") != "build" {
-				t.Errorf("GET /boards query = %s", r.URL.RawQuery)
-			}
-			s.boards(round, w, r)
-		case "/ws/board":
+		case "/overview":
+			s.overview(round, w, r)
+		case "/ws/overview":
 			s.stream(round, w, r)
 		default:
 			t.Errorf("unexpected request %s", r.URL)
@@ -98,12 +105,12 @@ var watchArgs = []string{"status", "--watch", "--project", "acme/tools", "--boar
 func TestRun_StatusWatch(t *testing.T) {
 	cancel, waits := stubWatch(t, 0)
 	srv := &watchServer{}
-	srv.boards = func(round int, w http.ResponseWriter, r *http.Request) {
+	srv.overview = func(round int, w http.ResponseWriter, r *http.Request) {
 		if round == 2 {
 			writeJSON(w, http.StatusServiceUnavailable, `{"error":{"code":"store_unavailable","message":"the store is not open"}}`)
 			return
 		}
-		writeJSON(w, http.StatusOK, watchSnapshot(round, "[]"))
+		writeJSON(w, http.StatusOK, overviewJSON(t, watchOverview(int64(round), nil)))
 	}
 	srv.stream = func(round int, w http.ResponseWriter, r *http.Request) {
 		if got := r.URL.Query().Get("since"); got != fmt.Sprint(round) {
@@ -121,12 +128,30 @@ func TestRun_StatusWatch(t *testing.T) {
 		ctx := r.Context()
 		switch round {
 		case 1:
-			msg := fmt.Sprintf(`{"type":"board","ts":"2026-12-20T00:00:00Z","seq":7,"data":{"project":{"id":"p","name":"acme/tools"},"board":%s}}`,
-				fmt.Sprintf(watchBoard, `[{"id":"c1"}]`))
-			_ = c.Write(ctx, websocket.MessageText, []byte(msg))
+			msg, err := json.Marshal(boardstream.OverviewMessage{
+				Type: boardstream.TypeOverview, TS: "2026-12-20T00:00:00Z", Seq: 7,
+				Data: watchOverview(7, []overview.Card{{ID: "c1", Title: "Card one", Column: "intake", SubColumn: "ready", Verb: overview.VerbWaitingForSeat, Step: "wait"}}),
+			})
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			_ = c.Write(ctx, websocket.MessageText, msg)
 			_ = c.Close(websocket.StatusTryAgainLater, "slow")
 		case 4:
 			_ = c.Write(ctx, websocket.MessageText, []byte("not json"))
+			_ = c.Close(websocket.StatusNormalClosure, "")
+		case 5:
+			// A snapshot that no longer carries the selected board ends the follow round.
+			msg, err := json.Marshal(boardstream.OverviewMessage{
+				Type: boardstream.TypeOverview, TS: "2026-12-20T00:00:00Z", Seq: 9,
+				Data: overview.Snapshot{Seq: 9, Projects: []overview.Project{{ID: "p1", Name: "acme/tools", Boards: []overview.Board{{ID: "other"}}}}},
+			})
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			_ = c.Write(ctx, websocket.MessageText, msg)
 			_ = c.Close(websocket.StatusNormalClosure, "")
 		default:
 			cancel()
@@ -140,29 +165,30 @@ func TestRun_StatusWatch(t *testing.T) {
 		t.Fatalf("code = %d stderr = %s", code, stderr.String())
 	}
 	frames := strings.Split(stdout.String(), "\033[H\033[2J")
-	if len(frames) != 6 || !strings.Contains(frames[1], "wip unlimited  ready 0") ||
+	if len(frames) != 7 || !strings.Contains(frames[1], "wip unlimited  ready 0") ||
 		!strings.Contains(frames[2], "wip unlimited  ready 1") {
 		t.Errorf("frames = %q", frames)
 	}
 	for _, want := range []string{
-		"board stream closed: slow (1013); reconnecting in 1s",
+		"overview stream closed: slow (1013); reconnecting in 1s",
 		"store_unavailable: the store is not open; reconnecting in 2s",
-		"GET /ws/board: ",
+		"GET /ws/overview: ",
 		"; reconnecting in 4s",
-		"decode board message: ",
+		"decode overview message: ",
+		`unknown_board: no served board "build"; reconnecting in 1s`,
 	} {
 		if !strings.Contains(stderr.String(), want) {
 			t.Errorf("stderr missing %q:\n%s", want, stderr.String())
 		}
 	}
-	if got := fmt.Sprint(waits()); got != "[1s 2s 4s 1s]" {
+	if got := fmt.Sprint(waits()); got != "[1s 2s 4s 1s 1s]" {
 		t.Errorf("waits = %s", got)
 	}
 }
 
 func TestRun_StatusWatchBacksOff(t *testing.T) {
 	_, waits := stubWatch(t, 7)
-	srv := &watchServer{boards: func(_ int, w http.ResponseWriter, _ *http.Request) {
+	srv := &watchServer{overview: func(_ int, w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, `{"error":{"code":"store_unavailable","message":"the store is not open"}}`)
 	}}
 	ts := srv.start(t)
@@ -175,23 +201,59 @@ func TestRun_StatusWatchBacksOff(t *testing.T) {
 }
 
 func TestRun_StatusWatchEnds(t *testing.T) {
-	cancel, _ := stubWatch(t, 0)
-	srv := &watchServer{boards: func(round int, w http.ResponseWriter, _ *http.Request) {
-		if round == 1 {
+	t.Run("http 404 ends watch", func(t *testing.T) {
+		_, _ = stubWatch(t, 0)
+		srv := &watchServer{overview: func(_ int, w http.ResponseWriter, _ *http.Request) {
 			writeJSON(w, http.StatusNotFound, `{"error":{"code":"unknown_board","message":"no board build"}}`)
-			return
+		}}
+		ts := srv.start(t)
+		var stderr bytes.Buffer
+		if code := run(append(watchArgs, "--addr", ts.URL), nil, io.Discard, &stderr, getenvEmpty, ts.Client()); code != 1 ||
+			!strings.Contains(stderr.String(), "unknown_board: no board build") {
+			t.Fatalf("unknown board: code = %d stderr = %s", code, stderr.String())
 		}
-		cancel()
-	}}
-	ts := srv.start(t)
-	var stderr bytes.Buffer
-	if code := run(append(watchArgs, "--addr", ts.URL), nil, io.Discard, &stderr, getenvEmpty, ts.Client()); code != 1 ||
-		!strings.Contains(stderr.String(), "unknown_board: no board build") {
-		t.Fatalf("unknown board: code = %d stderr = %s", code, stderr.String())
-	}
-	if code := run(append(watchArgs, "--addr", ts.URL), nil, io.Discard, &stderr, getenvEmpty, ts.Client()); code != 0 {
-		t.Fatalf("Ctrl-C during GET: code = %d", code)
-	}
+	})
+
+	t.Run("Ctrl-C during GET ends watch", func(t *testing.T) {
+		cancel, _ := stubWatch(t, 0)
+		srv := &watchServer{overview: func(_ int, _ http.ResponseWriter, _ *http.Request) {
+			cancel()
+		}}
+		ts := srv.start(t)
+		if code := run(append(watchArgs, "--addr", ts.URL), nil, io.Discard, io.Discard, getenvEmpty, ts.Client()); code != 0 {
+			t.Fatalf("Ctrl-C during GET: code = %d", code)
+		}
+	})
+
+	t.Run("filtered board ends watch", func(t *testing.T) {
+		_, _ = stubWatch(t, 0)
+		// A snapshot missing the selected board ends watch with the client-side filter error.
+		noBoard := overviewServer(t, http.StatusOK, overviewJSON(t, overview.Snapshot{
+			Seq:        1,
+			Thresholds: overview.DefaultThresholds(),
+			Projects:   []overview.Project{{ID: "p1", Name: "acme/tools", Boards: []overview.Board{{ID: "other"}}}},
+		}))
+		var stderr bytes.Buffer
+		if code := run(append(watchArgs, "--addr", noBoard.URL), nil, io.Discard, &stderr, getenvEmpty, noBoard.Client()); code != 1 ||
+			!strings.Contains(stderr.String(), `unknown_board: no served board "build"`) {
+			t.Fatalf("filtered board: code = %d stderr = %s", code, stderr.String())
+		}
+	})
+
+	t.Run("filtered project ends watch", func(t *testing.T) {
+		_, _ = stubWatch(t, 0)
+		// A snapshot missing the selected project ends watch the same way.
+		noProject := overviewServer(t, http.StatusOK, overviewJSON(t, overview.Snapshot{
+			Seq:        1,
+			Thresholds: overview.DefaultThresholds(),
+			Projects:   []overview.Project{{ID: "p2", Name: "other/tools"}},
+		}))
+		var stderr bytes.Buffer
+		if code := run(append(watchArgs, "--addr", noProject.URL), nil, io.Discard, &stderr, getenvEmpty, noProject.Client()); code != 1 ||
+			!strings.Contains(stderr.String(), "unknown_project: acme/tools is not served") {
+			t.Fatalf("filtered project: code = %d stderr = %s", code, stderr.String())
+		}
+	})
 }
 
 func TestRun_StatusWatchUsage(t *testing.T) {
@@ -209,13 +271,18 @@ func TestRun_StatusWatchUsage(t *testing.T) {
 }
 
 func TestRun_StatusFilters(t *testing.T) {
-	srv := &watchServer{boards: func(_ int, w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, watchSnapshot(1, "[]"))
-	}}
-	ts := srv.start(t)
+	snap := overview.Snapshot{
+		Seq:        1,
+		Thresholds: overview.DefaultThresholds(),
+		Projects: []overview.Project{{
+			ID: "p1", Name: "acme/tools",
+			Boards: []overview.Board{{ID: "build", Name: "build", Project: "acme/tools", Activity: overview.StateWorking, Empty: true}},
+		}},
+	}
+	ts := overviewServer(t, http.StatusOK, overviewJSON(t, snap))
 	var stdout bytes.Buffer
 	if code := run([]string{"status", "--project", "acme/tools", "--board", "build", "--addr", ts.URL}, nil, &stdout, io.Discard, getenvEmpty,
-		ts.Client()); code != 0 || !strings.HasPrefix(stdout.String(), "acme/tools\n  build (priority 1)\n") {
+		ts.Client()); code != 0 || !strings.Contains(stdout.String(), "  build  working  (empty)\n") {
 		t.Fatalf("code = %d stdout = %q", code, stdout.String())
 	}
 }
@@ -233,7 +300,7 @@ func TestWatchSeams(t *testing.T) {
 	}
 }
 
-func TestFollow_DroppedConnection(t *testing.T) {
+func TestFollowOverview_DroppedConnection(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, err := websocket.Accept(w, r, nil)
 		if err != nil {
@@ -243,13 +310,13 @@ func TestFollow_DroppedConnection(t *testing.T) {
 		_ = c.CloseNow()
 	}))
 	defer ts.Close()
-	conn, _, err := websocket.Dial(context.Background(), "ws"+strings.TrimPrefix(ts.URL, "http"), nil)
+	conn, err := dialOverview(context.Background(), ts.URL, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = follow(context.Background(), io.Discard, conn, api.BoardsSnapshot{})
+	err = followOverview(context.Background(), io.Discard, conn, "acme/tools", "build")
 	var closed websocket.CloseError
-	if err == nil || errors.As(err, &closed) || !strings.HasPrefix(err.Error(), "board stream: ") {
-		t.Errorf("follow = %v", err)
+	if err == nil || errors.As(err, &closed) || !strings.HasPrefix(err.Error(), "overview stream: ") {
+		t.Errorf("followOverview = %v", err)
 	}
 }
