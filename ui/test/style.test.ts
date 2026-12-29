@@ -26,6 +26,8 @@ const PALETTE: Record<string, string> = {
   "--pine-soft": "#DCE8E3",
   "--ochre": "#B8873A",
   "--ochre-soft": "#F4E9D2",
+  "--tide": "#2E5F7A",
+  "--tide-soft": "#DDE9EC",
   "--rust": "#9C4A32",
   "--fjord": "#3D5568",
   "--moss": "#5A7A4E",
@@ -201,10 +203,10 @@ describe("overview pipeline and summary", () => {
       expect(decl(selector, "background")).toBe("var(--pine-soft)");
       expect(decl(selector, "color")).toBe("var(--pine)");
     }
-    for (const selector of [".ov-progress-verb-failed", ".ov-progress-verb-awaiting_human"]) {
-      expect(decl(selector, "background")).toBe("var(--ochre-soft)");
-      expect(decl(selector, "color")).toBe("var(--rust)");
-    }
+    expect(decl(".ov-progress-verb-failed", "background")).toBe("var(--ochre-soft)");
+    expect(decl(".ov-progress-verb-failed", "color")).toBe("var(--rust)");
+    expect(decl(".ov-progress-verb-awaiting_human", "background")).toBe("var(--tide-soft)");
+    expect(decl(".ov-progress-verb-awaiting_human", "color")).toBe("var(--tide)");
     for (const selector of [".ov-progress-verb-waiting_on_dependency", ".ov-progress-verb-waiting_for_seat"]) {
       expect(decl(selector, "background")).toBe("var(--well)");
       expect(decl(selector, "color")).toBe("var(--muted)");
@@ -239,8 +241,12 @@ describe("overview attention rail", () => {
     expect(decl(".ov-attention-rail", "border-left")).toBe("3px solid var(--ochre)");
     expect(decl(".ov-attention-link", "background")).toBe("var(--well)");
     expect(decl(".ov-attention-link", "color")).toBe("var(--ink)");
-    expect(decl(".ov-attention-verb", "background")).toBe("var(--ochre-soft)");
-    expect(decl(".ov-attention-verb", "color")).toBe("var(--rust)");
+    expect(decl(".ov-attention-verb", "background")).toBe("var(--well)");
+    expect(decl(".ov-attention-verb", "color")).toBe("var(--muted)");
+    expect(decl(".ov-attention-verb-failed", "background")).toBe("var(--ochre-soft)");
+    expect(decl(".ov-attention-verb-failed", "color")).toBe("var(--rust)");
+    expect(decl(".ov-attention-verb-awaiting_human", "background")).toBe("var(--tide-soft)");
+    expect(decl(".ov-attention-verb-awaiting_human", "color")).toBe("var(--tide)");
     expect(decl(".ov-attention-age", "color")).toBe("var(--muted)");
     expect(decl(".ov-attention-step", "color")).toBe("var(--muted)");
     expect(rules.has(".ov-attention-attempts")).toBe(false);
@@ -363,8 +369,8 @@ describe("state colour", () => {
   test("running, awaiting, failed, done and mechanical resolve to their tokens", () => {
     expect(decl(".card.running", "border-left")).toBe("4px solid var(--pine)");
     expect(decl(".seat.held", "background")).toBe("var(--pine)");
-    expect(decl(".card.awaiting", "border-left")).toBe("4px solid var(--ochre)");
-    expect(decl(".state.awaiting", "color")).toBe("var(--ochre)");
+    expect(decl(".card.awaiting", "border-left")).toBe("4px solid var(--tide)");
+    expect(decl(".state.awaiting", "color")).toBe("var(--tide)");
     expect(decl(".state.unavailable", "color")).toBe("var(--ochre)");
     expect(decl(".card.failed", "border-left")).toBe("4px solid var(--rust)");
     expect(decl(".state.failed", "color")).toBe("var(--rust)");
@@ -375,6 +381,59 @@ describe("state colour", () => {
     expect(decl(".dep.ok", "color")).toBe("var(--moss)");
     expect(decl(".sub-done", "border-left-color")).toBe("var(--moss)");
     expect(decl(".sub-published", "border-left-color")).toBe("var(--fjord)");
+  });
+
+  test("awaiting human uses tide while waiting, warning and priority cues stay ochre", () => {
+    expect(decl(".card.awaiting", "border-left")).toBe("4px solid var(--tide)");
+    expect(decl(".state.awaiting", "color")).toBe("var(--tide)");
+    expect(decl(".nav-card.awaiting", "fill")).toBe("var(--tide)");
+    expect(decl(".now-strip.awaiting", "border-left-color")).toBe("var(--tide)");
+    expect(decl(".ci-ic-human", "color")).toBe("var(--tide)");
+    expect(decl(".ci-gate-human", "border-left-color")).toBe("var(--tide)");
+    expect(decl(".prio", "background")).toBe("var(--ochre)");
+    expect(decl(".wm-needs", "background")).toBe("var(--ochre-soft)");
+    expect(decl(".wm-needs", "color")).toBe("var(--ochre)");
+    expect(decl(".wm-warning", "background")).toBe("var(--ochre-soft)");
+    expect(decl(".wm-warning", "color")).toBe("var(--rust)");
+    expect(decl(".dep.wait", "background")).toBe("var(--ochre-soft)");
+    expect(decl(".dep.wait", "border-color")).toBe("var(--ochre)");
+    expect(decl(".dep.wait", "color")).toBe("var(--ochre)");
+    expect(decl(".thread.ochre", "stroke")).toBe("var(--ochre)");
+    expect(decl(".endcap.ochre", "stroke")).toBe("var(--ochre)");
+    expect(decl(".endcap.ochre", "fill")).toBe("var(--ochre)");
+    expect(decl(".tool-state.exit", "background")).toBe("var(--ochre-soft)");
+    expect(decl(".tool-state.exit", "color")).toBe("var(--ochre)");
+    expect(decl(".ansi-fg-yellow", "color")).toBe("var(--ochre)");
+    expect(decl(".ansi-bg-bright-yellow", "background")).toBe("var(--ochre-soft)");
+    expect(decl(".filetab-conflict-banner", "background")).toBe("var(--ochre-soft)");
+    expect(decl(".filetab-conflict-banner", "color")).toBe("var(--ochre)");
+    expect(decl(".filetab-conflict-banner", "border-bottom")).toBe("1px solid var(--ochre)");
+    expect(decl(".seat-detail-rework", "background")).toBe("var(--ochre-soft)");
+    expect(decl(".seat-detail-rework", "color")).toBe("var(--ochre)");
+    expect(decl(".ov-health-item", "background")).toBe("var(--ochre-soft)");
+    expect(decl(".ov-health-item", "color")).toBe("var(--rust)");
+    expect(decl(".ov-col-full", "background")).toBe("var(--ochre-soft)");
+    expect(decl(".ov-col-full", "color")).toBe("var(--rust)");
+    expect(decl(".ov-activity-needs_you", "color")).toBe("var(--ochre)");
+    expect(decl(".ov-activity-stalled", "color")).toBe("var(--ochre)");
+    expect(decl(".ov-attention-rail", "border-left")).toBe("3px solid var(--ochre)");
+    expect(decl(".ov-progress-card:hover", "background")).toBe("var(--ochre-soft)");
+    for (const [selector, background, color] of [
+      [".ov-attention-verb-failed", "var(--ochre-soft)", "var(--rust)"],
+      [".ov-attention-verb-awaiting_human", "var(--tide-soft)", "var(--tide)"],
+      [".ov-progress-verb-failed", "var(--ochre-soft)", "var(--rust)"],
+      [".ov-progress-verb-awaiting_human", "var(--tide-soft)", "var(--tide)"],
+    ]) {
+      expect(decl(selector, "background")).toBe(background);
+      expect(decl(selector, "color")).toBe(color);
+    }
+    const root = rules.get(":root")!;
+    expect(root.get("--chart-tide-1")).toBe("var(--tide)");
+    expect(root.get("--chart-tide-2")).toBe("color-mix(in oklch, var(--tide) 78%, var(--card))");
+    expect(root.get("--chart-tide-3")).toBe("color-mix(in oklch, var(--tide) 58%, var(--card))");
+    expect(root.get("--chart-tide-4")).toBe("color-mix(in oklch, var(--tide) 42%, var(--card))");
+    expect(contrast(PALETTE["--tide"], PALETTE["--card"])).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(PALETTE["--tide"], PALETTE["--tide-soft"])).toBeGreaterThanOrEqual(4.5);
   });
 
   test("selection and the active tab use pine, not coral or blue", () => {
@@ -812,7 +871,7 @@ describe("studio sheet", () => {
     expect(decl(".d-now:empty", "display")).toBe("none");
     expect(decl(".d-evidence:empty", "display")).toBe("none");
     expect(decl(".now-strip", "border-left")).toBe("3px solid var(--pine)");
-    expect(decl(".now-strip.awaiting", "border-left-color")).toBe("var(--ochre)");
+    expect(decl(".now-strip.awaiting", "border-left-color")).toBe("var(--tide)");
     expect(decl(".now-meta", "font-variant-numeric")).toBe("tabular-nums");
     expect(decl(".now-meta .elapsed", "color")).toBe("var(--ink)");
     expect(decl(".now-log:empty", "display")).toBe("none");
@@ -998,7 +1057,7 @@ describe("board navigator", () => {
     expect(decl(".nav-col.holding", "stroke-dasharray")).toBe("2 2");
     expect(decl(".nav-card", "fill")).toBe("var(--muted)");
     expect(decl(".nav-card.failed", "fill")).toBe("var(--rust)");
-    expect(decl(".nav-card.awaiting", "fill")).toBe("var(--ochre)");
+    expect(decl(".nav-card.awaiting", "fill")).toBe("var(--tide)");
     expect(decl(".nav-card.running", "fill")).toBe("var(--pine)");
     expect(decl(".nav-viewport", "fill")).toBe("var(--pine-soft)");
     expect(decl(".nav-viewport", "fill-opacity")).toBe(".35");
@@ -1338,7 +1397,7 @@ describe("column info popover", () => {
     expect(decl(".ci-h", "display")).toBe("inline-flex");
     expect(decl(".ci-h", "gap")).toBe("var(--space-1)");
     expect(decl(".ci-ic-agent", "color")).toBe("var(--pine)");
-    expect(decl(".ci-ic-human", "color")).toBe("var(--ochre)");
+    expect(decl(".ci-ic-human", "color")).toBe("var(--tide)");
     expect(decl(".ci-ic-command", "color")).toBe("var(--fjord)");
     expect(decl(".ci-ic-ink", "color")).toBe("var(--ink)");
     expect(decl(".ci-lead", "font-size")).toBe("12px");
@@ -1382,7 +1441,7 @@ describe("column info popover", () => {
     expect(decl(".ci-gate", "border-left")).toBe("2px solid var(--hairline)");
     expect(decl(".ci-gate-command", "border-left-color")).toBe("var(--fjord)");
     expect(decl(".ci-gate-card", "border-left-color")).toBe("var(--ink)");
-    expect(decl(".ci-gate-human", "border-left-color")).toBe("var(--ochre)");
+    expect(decl(".ci-gate-human", "border-left-color")).toBe("var(--tide)");
     expect(decl(".ci-gate-llm", "border-left-color")).toBe("var(--pine)");
     expect(decl(".ci-gate-id", "font-family")).toContain("ui-monospace");
     expect(decl(".ci-gate-desc", "font-size")).toBe("12px");
@@ -1436,7 +1495,7 @@ describe("column info popover", () => {
 describe("charts", () => {
   test("chart tokens and classes stay inside linen and pine", () => {
     const root = rules.get(":root")!;
-    for (const [hue, token] of [["pine", "--pine"], ["fjord", "--fjord"], ["ochre", "--ochre"]]) {
+    for (const [hue, token] of [["pine", "--pine"], ["fjord", "--fjord"], ["tide", "--tide"]]) {
       expect(root.get(`--chart-${hue}-1`)).toBe(`var(${token})`);
       expect(root.get(`--chart-${hue}-2`)).toBe(`color-mix(in oklch, var(${token}) 78%, var(--card))`);
       expect(root.get(`--chart-${hue}-3`)).toBe(`color-mix(in oklch, var(${token}) 58%, var(--card))`);

@@ -61,10 +61,10 @@ describe("colour", () => {
     expect(seriesColour("agent", 9, 3)).toBe("var(--chart-pine-4)");
   });
 
-  test("seriesColour maps command to fjord human to ochre and coordinator to stone", () => {
+  test("seriesColour maps command to fjord human to tide and coordinator to stone", () => {
     expect(seriesColour("command", 0, 3)).toBe("var(--chart-fjord-1)");
     expect(seriesColour("command", 2, 3)).toBe("var(--chart-fjord-4)");
-    expect(seriesColour("human", 1, 2)).toBe("var(--chart-ochre-4)");
+    expect(seriesColour("human", 1, 2)).toBe("var(--chart-tide-4)");
     expect(seriesColour("coordinator")).toBe("var(--muted)");
     expect(seriesColour("other", 2, 4)).toBe("var(--muted)");
   });
@@ -611,7 +611,7 @@ describe("marks and annotation", () => {
     const converging = [
       { name: "agent-a", colour: "var(--chart-pine-1)", y: 70 },
       { name: "agent-b", colour: "var(--chart-fjord-1)", y: 71 },
-      { name: "agent-c", colour: "var(--chart-ochre-1)", y: 72 },
+      { name: "agent-c", colour: "var(--chart-tide-1)", y: 72 },
     ];
     const html = directLabels(converging, { height: 100, minGap: 14, right: 400 });
     const tags = html.match(/<text[^>]*>.*?<\/text>/g) || [];

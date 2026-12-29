@@ -173,7 +173,7 @@ describe("cardHTML, listHTML, holdingHTML", () => {
     expect(command).toContain(`<span class="attempt" title="attempt 2">×2</span>`);
   });
 
-  test("awaiting faces carry the ochre state mark and the display name", () => {
+  test("awaiting faces carry the tide state mark and the display name", () => {
     const html = cardHTML(card({ awaiting: "review" }), "review/doing", ctx());
     expect(html).toContain(`class="card face-awaiting awaiting"`);
     expect(html).toContain(`<span class="state awaiting">`);

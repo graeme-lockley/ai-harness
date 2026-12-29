@@ -852,8 +852,9 @@ describe("overview attention rail", () => {
     expect(attentionHTML([])).toBe("");
     const html = attentionHTML(items);
     expect(html.match(/<li class="ov-attention-item"><a class="ov-attention-link"/g)).toHaveLength(4);
-    expect(html).toContain('<a class="ov-attention-link" href="#card/fail" data-project="acme/tools" data-board="review" data-id="fail"><span class="ov-attention-verb">failed ×3</span> <span class="ov-attention-title">Failed card</span> <span class="ov-attention-where">acme/tools/review</span> <span class="ov-attention-age">2m 05s</span></a>');
+    expect(html).toContain('<a class="ov-attention-link" href="#card/fail" data-project="acme/tools" data-board="review" data-id="fail"><span class="ov-attention-verb ov-attention-verb-failed">failed ×3</span> <span class="ov-attention-title">Failed card</span> <span class="ov-attention-where">acme/tools/review</span> <span class="ov-attention-age">2m 05s</span></a>');
     const human = html.slice(html.indexOf('data-id="human"'));
+    expect(human.slice(0, human.indexOf("</a>"))).toContain('<span class="ov-attention-verb ov-attention-verb-awaiting_human">awaiting_human</span>');
     expect(human.slice(0, human.indexOf("</a>"))).toContain('<span class="ov-attention-step">review</span>');
     const fail = html.slice(html.indexOf('data-id="fail"'), html.indexOf('data-id="human"'));
     expect(fail).not.toContain("ov-attention-step");
@@ -875,7 +876,8 @@ describe("overview attention rail", () => {
     expect(html).toContain('<span class="ov-attention-where">acme/&lt;tools&gt;/&lt;build&gt;</span>');
     expect(html).toContain("&lt;step&gt;");
     expect(html).toContain("2m 05s");
-    expect(html).toContain('<span class="ov-attention-verb">failed ×2</span>');
+    expect(html).toContain('<span class="ov-attention-verb ov-attention-verb-awaiting_human">awaiting_human</span>');
+    expect(html).toContain('<span class="ov-attention-verb ov-attention-verb-failed">failed ×2</span>');
     expect(html).not.toContain("1 attempt");
     expect(html).not.toContain("2 attempts");
     expect(html).not.toContain("ov-attention-attempts");

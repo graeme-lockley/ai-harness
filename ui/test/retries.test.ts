@@ -554,7 +554,7 @@ describe("retries markup", () => {
     expect(html).toContain('id="flow-col-review-retries"');
     expect(html).toContain('data-report-col="build"');
     expect(html).toContain('stroke="var(--chart-pine-1)"');
-    expect(html).toContain('stroke="var(--chart-ochre-1)"');
+    expect(html).toContain('stroke="var(--chart-tide-1)"');
     expect((html.match(/class="chart-line"/g) || []).length).toBe(2);
     const grid = html.match(/class="chart-grid"/g) || [];
     const baseline = html.match(/class="chart-baseline"/g) || [];

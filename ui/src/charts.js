@@ -109,7 +109,7 @@ export function estimateColour(estimate) {
 export function seriesColour(columnType, index = 0, count = 1) {
   const clamped = Math.max(0, Math.min(index, count - 1));
   const step = count <= 1 ? 1 : Math.min(4, 1 + Math.floor((clamped * 3) / (count - 1)));
-  const ramp = columnType === "agent" ? "pine" : columnType === "command" ? "fjord" : columnType === "human" ? "ochre" : null;
+  const ramp = columnType === "agent" ? "pine" : columnType === "command" ? "fjord" : columnType === "human" ? "tide" : null;
   return ramp ? `var(--chart-${ramp}-${step})` : "var(--muted)";
 }
 

@@ -12,6 +12,8 @@
   --pine-soft: #DCE8E3;
   --ochre: #B8873A;
   --ochre-soft: #F4E9D2;
+  --tide: #2E5F7A;
+  --tide-soft: #DDE9EC;
   --rust: #9C4A32;
   --fjord: #3D5568;
   --moss: #5A7A4E;
@@ -34,10 +36,10 @@
   --chart-fjord-2: color-mix(in oklch, var(--fjord) 78%, var(--card));
   --chart-fjord-3: color-mix(in oklch, var(--fjord) 58%, var(--card));
   --chart-fjord-4: color-mix(in oklch, var(--fjord) 42%, var(--card));
-  --chart-ochre-1: var(--ochre);
-  --chart-ochre-2: color-mix(in oklch, var(--ochre) 78%, var(--card));
-  --chart-ochre-3: color-mix(in oklch, var(--ochre) 58%, var(--card));
-  --chart-ochre-4: color-mix(in oklch, var(--ochre) 42%, var(--card));
+  --chart-tide-1: var(--tide);
+  --chart-tide-2: color-mix(in oklch, var(--tide) 78%, var(--card));
+  --chart-tide-3: color-mix(in oklch, var(--tide) 58%, var(--card));
+  --chart-tide-4: color-mix(in oklch, var(--tide) 42%, var(--card));
 }
 /* Any author display rule would otherwise beat the user-agent [hidden] rule and keep a hidden
    view in the layout. */
@@ -123,7 +125,7 @@ main { position: relative; flex: 1; min-width: 0; overflow: auto; --board-zoom: 
 .nav-col.holding { fill: var(--canvas); stroke: var(--hairline); stroke-dasharray: 2 2; }
 .nav-card { fill: var(--muted); }
 .nav-card.failed { fill: var(--rust); }
-.nav-card.awaiting { fill: var(--ochre); }
+.nav-card.awaiting { fill: var(--tide); }
 .nav-card.running { fill: var(--pine); }
 .nav-viewport { fill: var(--pine-soft); fill-opacity: .35; stroke: var(--pine); stroke-width: 1.5; }
 #zoom { position: absolute; right: var(--space-3); bottom: var(--space-3); z-index: 2; display: flex; align-items: center; gap: 2px; padding: var(--space-1); border: 1px solid var(--hairline); border-radius: var(--r-ctl); background: var(--card); box-shadow: var(--shadow-raised); }
@@ -171,7 +173,7 @@ button:focus-visible, [tabindex]:focus-visible, .card:focus-visible, .seat:focus
 .card.sel { outline: 2px solid var(--pine); }
 .card.focus { outline: 2px solid var(--pine); outline-offset: 2px; }
 .card.failed { border-left: 4px solid var(--rust); }
-.card.awaiting { border-left: 4px solid var(--ochre); }
+.card.awaiting { border-left: 4px solid var(--tide); }
 .card.running { border-left: 4px solid var(--pine); }
 .card.flash { animation: flash 1.2s; }
 @keyframes flash { from { background: var(--ochre-soft); } to { background: var(--card); } }
@@ -191,7 +193,7 @@ button:focus-visible, [tabindex]:focus-visible, .card:focus-visible, .seat:focus
 .family-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .family-chip small { flex-shrink: 0; color: var(--muted); }
 .state { display: inline-flex; align-items: center; }
-.state.awaiting { color: var(--ochre); }
+.state.awaiting { color: var(--tide); }
 .state.unavailable { color: var(--ochre); }
 .state.done { color: var(--moss); }
 .state.published { color: var(--fjord); }
@@ -241,7 +243,7 @@ button:focus-visible, [tabindex]:focus-visible, .card:focus-visible, .seat:focus
 .d-now, .d-evidence { margin: 0 16px 10px; }
 .d-now:empty, .d-evidence:empty { display: none; }
 .now-strip { display: flex; flex-direction: column; gap: var(--space-2); padding: 10px 12px; border: 1px solid var(--hairline); border-left: 3px solid var(--pine); border-radius: var(--r-ctl); background: var(--well); }
-.now-strip.awaiting { flex-direction: row; align-items: center; border-left-color: var(--ochre); }
+.now-strip.awaiting { flex-direction: row; align-items: center; border-left-color: var(--tide); }
 .now-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .now-meta .sep { color: var(--faint); }
 .now-meta .step, .now-meta .model { color: var(--muted); }
@@ -510,7 +512,9 @@ kbd { padding: 1px 6px; font: 12px ui-monospace, SFMono-Regular, Menlo, monospac
 .ov-attention-link:hover, .ov-attention-link:focus-visible { background: var(--ochre-soft); }
 .ov-attention-title { font-weight: 600; }
 .ov-attention-where, .ov-attention-step, .ov-attention-age { color: var(--muted); }
-.ov-attention-verb { padding: 1px 5px; border-radius: var(--r-ctl); background: var(--ochre-soft); color: var(--rust); font-weight: 600; }
+.ov-attention-verb { padding: 1px 5px; border-radius: var(--r-ctl); background: var(--well); color: var(--muted); font-weight: 600; }
+.ov-attention-verb-failed { background: var(--ochre-soft); color: var(--rust); }
+.ov-attention-verb-awaiting_human { background: var(--tide-soft); color: var(--tide); }
 .ov-attention-age { margin-left: auto; font-variant-numeric: tabular-nums; }
 .ov-summary { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-2) var(--space-3); border: 1px solid var(--hairline); border-radius: var(--r-col); background: var(--card); font-size: 12px; }
 .ov-health-strip { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
@@ -568,7 +572,8 @@ kbd { padding: 1px 6px; font: 12px ui-monospace, SFMono-Regular, Menlo, monospac
 .ov-progress-card:hover, .ov-progress-card:focus-visible { background: var(--ochre-soft); }
 .ov-progress-verb { flex: 0 0 auto; padding: 1px 5px; border-radius: var(--r-ctl); background: var(--well); color: var(--muted); font-weight: 600; }
 .ov-progress-verb-running, .ov-progress-verb-delivering { background: var(--pine-soft); color: var(--pine); }
-.ov-progress-verb-failed, .ov-progress-verb-awaiting_human { background: var(--ochre-soft); color: var(--rust); }
+.ov-progress-verb-failed { background: var(--ochre-soft); color: var(--rust); }
+.ov-progress-verb-awaiting_human { background: var(--tide-soft); color: var(--tide); }
 .ov-progress-verb-waiting_on_dependency, .ov-progress-verb-waiting_for_seat { background: var(--well); color: var(--muted); }
 .ov-progress-title { min-width: 0; overflow: hidden; color: var(--ink); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .ov-progress-detail { min-width: 0; overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
@@ -869,7 +874,7 @@ kbd { padding: 1px 6px; font: 12px ui-monospace, SFMono-Regular, Menlo, monospac
 .ci-sec + .ci-sec { border-top: 1px solid var(--hairline); padding-top: var(--space-3); margin-top: var(--space-3); }
 .ci-h { display: inline-flex; align-items: center; gap: var(--space-1); margin: 0 0 var(--space-2); font-size: 11px; font-weight: 600; color: var(--muted); }
 .ci-ic-agent { color: var(--pine); }
-.ci-ic-human { color: var(--ochre); }
+.ci-ic-human { color: var(--tide); }
 .ci-ic-command { color: var(--fjord); }
 .ci-ic-card { color: var(--ink); }
 .ci-ic-llm { color: var(--pine); }
@@ -899,7 +904,7 @@ kbd { padding: 1px 6px; font: 12px ui-monospace, SFMono-Regular, Menlo, monospac
 .ci-gate { padding: var(--space-2) 0 var(--space-2) var(--space-3); border-left: 2px solid var(--hairline); }
 .ci-gate-command { border-left-color: var(--fjord); }
 .ci-gate-card { border-left-color: var(--ink); }
-.ci-gate-human { border-left-color: var(--ochre); }
+.ci-gate-human { border-left-color: var(--tide); }
 .ci-gate-llm { border-left-color: var(--pine); }
 .ci-gate-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); }
 .ci-gate-id { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ink); }

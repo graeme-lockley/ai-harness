@@ -538,9 +538,10 @@ export function attentionHTML(attention) {
   if (!items.length) return "";
   const links = items.map((a) => {
     const id = esc(a.id);
+    const slug = esc(a.verb.replace(/[^a-z0-9_-]/gi, ""));
     const verb = a.verb === "failed" ? `failed ×${a.attempts}` : a.verb;
     const step = a.verb === "awaiting_human" && a.step ? ` <span class="ov-attention-step">${esc(a.step)}</span>` : "";
-    return `<li class="ov-attention-item"><a class="ov-attention-link" href="#card/${id}" data-project="${esc(a.project)}" data-board="${esc(a.board)}" data-id="${id}"><span class="ov-attention-verb">${esc(verb)}</span> <span class="ov-attention-title">${esc(a.title)}</span> <span class="ov-attention-where">${esc(a.project)}/${esc(a.board)}</span>${step} <span class="ov-attention-age">${esc(formatElapsed(a.age_seconds * 1000))}</span></a></li>`;
+    return `<li class="ov-attention-item"><a class="ov-attention-link" href="#card/${id}" data-project="${esc(a.project)}" data-board="${esc(a.board)}" data-id="${id}"><span class="ov-attention-verb ov-attention-verb-${slug}">${esc(verb)}</span> <span class="ov-attention-title">${esc(a.title)}</span> <span class="ov-attention-where">${esc(a.project)}/${esc(a.board)}</span>${step} <span class="ov-attention-age">${esc(formatElapsed(a.age_seconds * 1000))}</span></a></li>`;
   }).join("");
   return `<aside class="ov-attention-rail" aria-label="Attention">
   <h2 class="ov-attention-head">Needs you</h2>

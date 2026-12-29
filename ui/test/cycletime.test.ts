@@ -943,7 +943,7 @@ describe("cycle-time rendering", () => {
     expect(html).toContain('fill="var(--chart-pine-3)"');
     expect(html).toContain('fill="var(--well)"');
     expect(html).toContain('fill="var(--fjord)"');
-    expect(html).toContain('fill="var(--ochre)"');
+    expect(html).toContain('fill="var(--tide)"');
     expect(html).toContain('fill="var(--faint)"');
     expect(html).toContain('fill="var(--muted)"');
     expect(html).toContain("Lead");

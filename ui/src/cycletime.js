@@ -752,7 +752,7 @@ function columnSeries(row) {
     { key: "working", colour: seriesColour(row.action, 0, 1) },
     { key: "gate", colour: "var(--fjord)" },
     { key: "publish", colour: "var(--faint)" },
-    { key: "human", colour: "var(--ochre)" },
+    { key: "human", colour: "var(--tide)" },
   ];
 }
 

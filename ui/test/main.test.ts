@@ -5729,11 +5729,13 @@ describe("Overview surface wiring", () => {
       expect(links[0].textContent).toContain("Old failure");
       expect(links[0].textContent).toContain(`${PROJECT}/review`);
       expect(links[0].textContent).toContain("failed ×2");
+      expect(links[0].querySelector(".ov-attention-verb-failed")).not.toBeNull();
       expect(links[0].textContent).toContain("10m 00s");
       expect(links[0].textContent).not.toContain("attempt");
       expect(links[0].querySelector(".ov-attention-step")).toBeNull();
       expect(links[1].textContent).toContain("1m 00s");
       expect(links[1].textContent).toContain(`${PROJECT}/build`);
+      expect(links[1].querySelector(".ov-attention-verb-awaiting_human")).not.toBeNull();
       expect(links[1].querySelector(".ov-attention-step")?.textContent).toBe("review");
       expect(rail!.querySelectorAll(".ov-attention-item")).toHaveLength(2);
       expect(rail!.querySelectorAll("button, input, [role=button]")).toHaveLength(0);
