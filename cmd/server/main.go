@@ -27,6 +27,7 @@ import (
 	"github.com/graeme-lockley/ai-harness/internal/httpserver"
 	"github.com/graeme-lockley/ai-harness/internal/logging"
 	"github.com/graeme-lockley/ai-harness/internal/onboarding"
+	"github.com/graeme-lockley/ai-harness/internal/overview"
 	"github.com/graeme-lockley/ai-harness/internal/project"
 	"github.com/graeme-lockley/ai-harness/internal/report"
 	"github.com/graeme-lockley/ai-harness/internal/runner"
@@ -223,6 +224,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 	var cardSvc httpserver.CardService
 	var runLogs httpserver.RunLogs
 	var reportSvc httpserver.Reporter
+	var overviewSvc httpserver.Overview
 	var sessionFiles *sessionfiles.Service
 	var agentHub *runner.Hub
 	var sessionSvc *session.Service
@@ -310,6 +312,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 		svc.SetNotifier(loop.Wake)
 		svc.SetSlotNotifier(loop.WakeAll)
 		boardState.SetNotifier(loop.Wake)
+		overviewSvc = overview.New(st, reg, boardState, pool, loop, log)
 		st.SetCommitted(func(int64) { hub.Changed() })
 		reg.SetNotifier(func(projectID string) {
 			loop.Wake(projectID)
@@ -362,6 +365,7 @@ func run(ctx context.Context, args []string, stderr io.Writer, d deps) int {
 		srv.SetLogs(runLogs)
 	}
 	srv.SetReport(reportSvc)
+	srv.SetOverview(overviewSvc)
 	if sessionFiles != nil {
 		srv.SetSessionFiles(sessionFiles)
 	}
