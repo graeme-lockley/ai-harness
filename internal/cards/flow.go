@@ -40,12 +40,15 @@ type FlowCard struct {
 	// how many declared dependencies are not yet closed (including unknown, ambiguous and cyclic
 	// references); DepsReason is the resolver's reason, empty when DepsOpen is zero.
 	// ChildrenOpen is how many direct children of the card are not closed across every board of
-	// the project.
+	// the project. WaitOpen is how many dependencies named by the column's wait fields have not
+	// published their plan; WaitReason is why it waits, empty when WaitOpen is zero.
 	Failed       bool
 	Running      bool
 	DepsOpen     int
 	DepsReason   string
 	ChildrenOpen int
+	WaitOpen     int
+	WaitReason   string
 	// Bound cards hold a workspace; Slotted cards hold an agent slot.
 	Bound   bool
 	Slotted bool
@@ -74,6 +77,7 @@ func (s *Service) Flow(ctx context.Context, projectID, boardID string) ([]FlowCa
 	type row struct {
 		card   FlowCard
 		inFlow bool
+		fields map[string]any
 	}
 	var rowsOut []row
 	var all []depends.Card
@@ -91,7 +95,7 @@ func (s *Service) Flow(ctx context.Context, projectID, boardID string) ([]FlowCa
 		c.Position = Position{Column: column, SubColumn: sub}
 		all = append(all, depends.Card{ID: c.ID, Title: title, Column: column, SubColumn: sub,
 			DependsOn: depends.Declared(f), Failed: c.Failed})
-		rowsOut = append(rowsOut, row{card: c, inFlow: sub != ""})
+		rowsOut = append(rowsOut, row{card: c, inFlow: sub != "", fields: f})
 	}
 	childErr := rows.Err()
 	children, err := openChildren(ctx, s.store.DB(), projectID, boardID)
@@ -102,6 +106,11 @@ func (s *Service) Flow(ctx context.Context, projectID, boardID string) ([]FlowCa
 		return nil, err
 	}
 	states := depends.Resolve(all)
+	var b board.Board
+	boardOK := false
+	if d, err := s.defs.Lookup(ctx, projectID, boardID); err == nil && d.Board.Valid() {
+		b, boardOK = d.Board.Board, true
+	}
 	out := make([]FlowCard, 0, len(rowsOut))
 	for _, r := range rowsOut {
 		if !r.inFlow {
@@ -111,6 +120,12 @@ func (s *Service) Flow(ctx context.Context, projectID, boardID string) ([]FlowCa
 		r.card.DepsOpen = len(state.WaitingOn)
 		r.card.DepsReason = state.Reason
 		r.card.ChildrenOpen = children[r.card.ID]
+		if boardOK {
+			if col, _, ok := b.Column(r.card.Position.Column); ok {
+				w := planWaitFor(b, col, r.card.Position, all, r.card.ID, r.fields)
+				r.card.WaitOpen, r.card.WaitReason = w.Open, w.Reason
+			}
+		}
 		out = append(out, r.card)
 	}
 	return out, nil
@@ -164,6 +179,15 @@ func (s *Service) Start(ctx context.Context, id string) error {
 	}, func(ctx context.Context, tx *sql.Tx, card Card, b board.Board, _ Position) (err error) {
 		c = card
 		col, _, _ := b.Column(c.Position.Column)
+		if len(col.Wait) > 0 {
+			all, err := s.boardCards(ctx, tx, c.ProjectID, c.Board)
+			if err != nil {
+				return err
+			}
+			if w := planWaitFor(b, col, c.Position, all, c.ID, c.Fields); w.Open > 0 {
+				return fmt.Errorf("%w: card %s is waiting for dependencies to publish: %s", ErrWaiting, c.ID, w.Reason)
+			}
+		}
 		if col.NeedsSlot() {
 			frozen, err := s.frozen(ctx, tx, c.ProjectID, c.Board)
 			if err != nil {

@@ -28,6 +28,7 @@ var (
 // the open store or inside the transaction that will guard its write.
 type Queryer interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }
 
 // Store is an open harness store. Mutations go through Mutate so the global seq advances

@@ -161,7 +161,7 @@ func (s *Service) dependencies(ctx context.Context, c Card) (string, error) {
 // otherOpenCards lists the other non-closed cards on c's board for the plan appendix, by id,
 // with only their title, id and column; it returns "" when there are none.
 func (s *Service) otherOpenCards(ctx context.Context, c Card) (string, error) {
-	all, err := s.boardCards(ctx, c.ProjectID, c.Board)
+	all, err := s.boardCards(ctx, s.store.DB(), c.ProjectID, c.Board)
 	if err != nil {
 		return "", err
 	}

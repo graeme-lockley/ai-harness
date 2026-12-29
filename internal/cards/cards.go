@@ -155,9 +155,12 @@ type Card struct {
 	// Slot is the agent slot the card holds, if any.
 	Slot *int
 	// WaitingOn is the dependencies of the card that are not yet closed; WaitingReason is the
-	// resolver's sentence explaining the wait, empty when not waiting.
-	WaitingOn     []string
-	WaitingReason string
+	// resolver's sentence explaining the wait, empty when not waiting. WaitingToStart is true
+	// when the card is ready in a column whose wait holds it until every listed-field dependency
+	// has published its plan.
+	WaitingOn      []string
+	WaitingReason  string
+	WaitingToStart bool
 	// TemplateViews is the card's resolved template views; nil when the template is unknown,
 	// invalid, viewless or no longer served.
 	TemplateViews []template.View
@@ -216,18 +219,19 @@ type RefRun struct {
 // Ref is a card as a board lists it. Awaiting and Running are as on Card; Awaiting is empty
 // when the board is not served. LastRun is nil when the card has never run.
 type Ref struct {
-	ID            string
-	Title         string
-	Priority      string
-	Attempts      int
-	Failed        bool
-	Awaiting      string
-	Running       string
-	Facts         map[string]any
-	DependsOn     []string
-	WaitingOn     []string
-	WaitingReason string
-	LastRun       *RefRun
+	ID             string
+	Title          string
+	Priority       string
+	Attempts       int
+	Failed         bool
+	Awaiting       string
+	Running        string
+	Facts          map[string]any
+	DependsOn      []string
+	WaitingOn      []string
+	WaitingReason  string
+	WaitingToStart bool
+	LastRun        *RefRun
 	// Parent is the structural parent summary, nil when the card has none.
 	Parent *Family
 	// Children are summarized children; non-nil, ordered by created_at then id.
@@ -795,8 +799,9 @@ func (s *Service) Positions(ctx context.Context, projectID, boardID string) (Pos
 	defer rows.Close()
 	d, lookupErr := s.defs.Lookup(ctx, projectID, boardID)
 	type item struct {
-		pos Position
-		ref Ref
+		pos    Position
+		ref    Ref
+		fields map[string]any
 	}
 	var items []item
 	var all []depends.Card
@@ -830,7 +835,7 @@ func (s *Service) Positions(ctx context.Context, projectID, boardID string) (Pos
 		}
 		all = append(all, depends.Card{ID: r.ID, Title: r.Title, Column: c.Position.Column,
 			SubColumn: c.Position.SubColumn, DependsOn: r.DependsOn, Failed: r.Failed})
-		items = append(items, item{pos: c.Position, ref: r})
+		items = append(items, item{pos: c.Position, ref: r, fields: f})
 	}
 	rows.Close()
 	idx, err := loadFamily(ctx, s.store.DB(), projectID)
@@ -838,10 +843,16 @@ func (s *Service) Positions(ctx context.Context, projectID, boardID string) (Pos
 		return nil, err
 	}
 	states := depends.Resolve(all)
+	boardOK := lookupErr == nil && d.Board.Valid()
 	out := Positions{}
 	for _, it := range items {
 		it.ref.WaitingOn = states[it.ref.ID].WaitingOn
 		it.ref.WaitingReason = states[it.ref.ID].Reason
+		if boardOK {
+			if col, _, ok := d.Board.Board.Column(it.pos.Column); ok {
+				it.ref.WaitingToStart = planWaitFor(d.Board.Board, col, it.pos, all, it.ref.ID, it.fields).Open > 0
+			}
+		}
 		it.ref.Parent, it.ref.Children = idx.attach(it.ref.ID)
 		out[it.pos] = append(out[it.pos], it.ref)
 	}
@@ -920,11 +931,17 @@ func (s *Service) decorate(ctx context.Context, c *Card) {
 func (s *Service) decorateCard(ctx context.Context, c *Card) error {
 	var order []string
 	c.TemplateViews = nil
+	c.WaitingToStart = false
+	var waitBoard board.Board
+	waitBoardOK := false
 	if d, err := s.defs.Lookup(ctx, c.ProjectID, c.Board); err == nil {
 		tmpl := d.Templates[c.Template]
 		order = tmpl.Template.FieldOrder()
 		c.TemplateViews = tmpl.Views()
 		c.Awaiting = awaiting(d.Board.Board, *c)
+		if d.Board.Valid() {
+			waitBoard, waitBoardOK = d.Board.Board, true
+		}
 	}
 	var familyErr error
 	if idx, err := loadFamily(ctx, s.store.DB(), c.ProjectID); err != nil {
@@ -934,8 +951,24 @@ func (s *Service) decorateCard(ctx context.Context, c *Card) error {
 		c.Parent, c.Children = idx.attach(c.ID)
 	}
 	c.WaitingOn, c.WaitingReason = s.waitingOn(ctx, *c)
+	if waitBoardOK {
+		c.WaitingToStart = s.waitingToStart(ctx, *c, waitBoard)
+	}
 	c.File = string(cardfile.Render(c.Card, order))
 	return familyErr
+}
+
+// waitingToStart reports whether c is ready in a column whose wait excludes it.
+func (s *Service) waitingToStart(ctx context.Context, c Card, b board.Board) bool {
+	col, _, ok := b.Column(c.Position.Column)
+	if !ok || len(col.Wait) == 0 || c.Position.SubColumn != Ready {
+		return false
+	}
+	all, err := s.boardCards(ctx, s.store.DB(), c.ProjectID, c.Board)
+	if err != nil {
+		return false
+	}
+	return planWaitFor(b, col, c.Position, all, c.ID, c.Fields).Open > 0
 }
 
 // waitingOn resolves c's dependencies against every card on its board, including holding
@@ -949,8 +982,8 @@ func (s *Service) waitingOn(ctx context.Context, c Card) ([]string, string) {
 }
 
 // boardCards reads every card on a board, holding columns included, so prefixes resolve.
-func (s *Service) boardCards(ctx context.Context, projectID, board string) ([]depends.Card, error) {
-	rows, err := s.store.DB().QueryContext(ctx,
+func (s *Service) boardCards(ctx context.Context, q store.Queryer, projectID, board string) ([]depends.Card, error) {
+	rows, err := q.QueryContext(ctx,
 		`SELECT id, title, column_id, COALESCE(sub_column, ''), failed, fields FROM cards
 		 WHERE project_id = ? AND board = ?`, projectID, board)
 	if err != nil {
@@ -976,7 +1009,7 @@ func (s *Service) boardCards(ctx context.Context, projectID, board string) ([]de
 
 // dependants lists the ids of cards on c's board that name c and are not closed.
 func (s *Service) dependants(ctx context.Context, c Card) ([]string, error) {
-	all, err := s.boardCards(ctx, c.ProjectID, c.Board)
+	all, err := s.boardCards(ctx, s.store.DB(), c.ProjectID, c.Board)
 	if err != nil {
 		return nil, err
 	}
@@ -996,7 +1029,7 @@ func (s *Service) dependants(ctx context.Context, c Card) ([]string, error) {
 // depState resolves c's dependency state against every card on its board, holding cards
 // included, so prefixes resolve.
 func (s *Service) depState(ctx context.Context, c Card) (depends.State, error) {
-	all, err := s.boardCards(ctx, c.ProjectID, c.Board)
+	all, err := s.boardCards(ctx, s.store.DB(), c.ProjectID, c.Board)
 	if err != nil {
 		return depends.State{}, err
 	}
