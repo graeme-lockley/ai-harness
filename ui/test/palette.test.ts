@@ -265,6 +265,29 @@ describe("actionTarget", () => {
   });
 });
 
+describe("estate card palette hints", () => {
+  test("estate cards carry their project and board in palette data and hint", () => {
+    const estate = new Map<string, Record<string, unknown>>([
+      ["c1", { title: "Estate card", column: "build", sub_column: "doing", project: "other/repo", board: "ops" }],
+    ]);
+    const items = paletteItems({ cards: estate, boards: [], focused: null }, "estate");
+    expect(items[0]).toMatchObject({
+      id: "c1",
+      kind: "card",
+      label: "Estate card",
+      hint: "c1 · build / doing · other/repo / ops",
+      data: { id: "c1", project: "other/repo", board: "ops" },
+    });
+    const html = paletteHTML(items, 0);
+    expect(html).toContain('data-project="other/repo"');
+    expect(html).toContain('data-board="ops"');
+    const plain = paletteItems({ cards: new Map([["c2", { title: "Plain" }]]), boards: [] }, "plain")[0];
+    expect(plain.data).toEqual({ id: "c2" });
+    expect(plain.hint).toBe("c2");
+    expect(paletteHTML([plain], 0)).not.toContain("data-project");
+  });
+});
+
 describe("paletteHTML", () => {
   test("renders rows with kind, id and the active marker, escaping hostile titles", () => {
     const items = paletteItems(

@@ -5456,6 +5456,104 @@ describe("Overview surface wiring", () => {
     }
   });
 
+  test("the command palette searches every project and drills into a cross-project card or board", async () => {
+    await chooseBoard(PROJECT, "build");
+    const OTHER_PROJECT = "other/repo";
+    try {
+      await pushOverviewSnapshot(54, overviewFixture({
+        seq: 54,
+        projects: [
+          {
+            id: "proj",
+            name: PROJECT,
+            boards: [{
+              id: "build",
+              name: "build",
+              project: PROJECT,
+              frozen: false,
+              empty: false,
+              activity: "working",
+              columns: [{ id: "build", name: "build", wip: null, full: false, ready: 1, doing: 0, done: 0, published: 0 }],
+              cards: [{ id: ACTIVE, title: "Local card", column: "build", verb: "waiting_for_seat", since: "", age_seconds: 1 }],
+              seams: [],
+            }],
+          },
+          {
+            id: "other",
+            name: OTHER_PROJECT,
+            boards: [
+              {
+                id: "ops",
+                name: "ops",
+                project: OTHER_PROJECT,
+                frozen: false,
+                empty: false,
+                activity: "working",
+                columns: [{ id: "build", name: "build", wip: null, full: false, ready: 1, doing: 0, done: 0, published: 0 }],
+                cards: [{ id: CROSS, title: "Cross estate card", column: "build", verb: "waiting_for_seat", since: "", age_seconds: 1 }],
+                seams: [],
+              },
+              {
+                id: "archive",
+                name: "archive",
+                project: OTHER_PROJECT,
+                frozen: false,
+                empty: true,
+                activity: "working",
+                columns: [],
+                cards: [],
+                seams: [],
+              },
+            ],
+          },
+        ],
+      }));
+      await pushOverviewRoute({ project: PROJECT, board: "build" });
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true }));
+      const input = $("palette-input") as HTMLInputElement;
+      input.value = "cross estate";
+      input.dispatchEvent(new Event("input"));
+      const cardRow = document.querySelector(`#palette-list .palette-item[data-id="${CROSS}"]`) as HTMLElement;
+      expect(cardRow).not.toBeNull();
+      expect(cardRow.dataset.project).toBe(OTHER_PROJECT);
+      expect(cardRow.dataset.board).toBe("ops");
+      expect(cardRow.textContent).toContain("other/repo / ops");
+      cardRow.click();
+      await settle();
+      expect($("palette").hidden).toBe(true);
+      expect($("overview-view").hidden).toBe(true);
+      expect(boardLabel()).toBe(`${OTHER_PROJECT} · ops`);
+      expect(selected()).toContain(CROSS);
+      expect(location.hash).toBe("");
+      expect(requests).toContain(`/api/boards?project=${encodeURIComponent(OTHER_PROJECT)}&board=ops`);
+      $("wordmark").click();
+      await settle();
+      expect($("overview-view").hidden).toBe(false);
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true }));
+      input.value = "archive";
+      input.dispatchEvent(new Event("input"));
+      const boardRow = document.querySelector('#palette-list .palette-item[data-id="other/repo/archive"]') as HTMLElement;
+      expect(boardRow).not.toBeNull();
+      expect(boardRow.dataset.project).toBe(OTHER_PROJECT);
+      expect(boardRow.dataset.board).toBe("archive");
+      boardRow.click();
+      await settle();
+      expect($("overview-view").hidden).toBe(true);
+      expect(boardLabel()).toBe(`${OTHER_PROJECT} · archive`);
+      expect(location.hash).toBe("");
+      expect(requests).toContain(`/api/boards?project=${encodeURIComponent(OTHER_PROJECT)}&board=archive`);
+      if (!$("overview-view").hidden) await closeOverview();
+    } finally {
+      if (!$("palette").hidden) {
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        await settle();
+      }
+      await pushOverviewSnapshot(1, overviewFixture());
+      history.replaceState(null, "", location.pathname + location.search);
+      await chooseBoard(PROJECT, "build");
+    }
+  });
+
   test("the attention rail lists estate attention links above the pipeline", async () => {
     await chooseBoard(PROJECT, "build");
     try {

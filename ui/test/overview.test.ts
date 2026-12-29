@@ -3,6 +3,8 @@ import {
   attentionHTML,
   attentionItems,
   boardRowModel,
+  estateBoards,
+  estateCards,
   normalizeOverview,
   overviewCardIndex,
   overviewCardTarget,
@@ -657,5 +659,80 @@ describe("overview hover peek", () => {
     expect(peekModel(index.get("c1"))).toEqual({ step: "build", status: "running", elapsed_seconds: 75, model: "fast", log_tail: "first line" });
     expect(peekModel(index.get("c2"))).toEqual({ step: "", status: "", elapsed_seconds: 0, model: "", log_tail: "" });
     expect(overviewCardIndex(null).size).toBe(0);
+  });
+});
+
+
+describe("overview estate palette source", () => {
+  test("estate palette source flattens cards and boards from every project", () => {
+    const snapshot = {
+      projects: [
+        {
+          id: "p1",
+          name: "acme/tools",
+          boards: [
+            {
+              id: "build",
+              name: "build",
+              project: "acme/tools",
+              activity: "working",
+              columns: [{ id: "build", name: "build" }],
+              cards: [
+                { id: "c1", title: "One", column: "build", sub_column: "doing", verb: "running" },
+                { id: "", title: "No id", column: "build", verb: "running" },
+              ],
+              seams: [],
+            },
+            {
+              id: "review",
+              name: "review",
+              project: "acme/tools",
+              activity: "working",
+              columns: [{ id: "review", name: "review" }],
+              cards: [{ id: "c2", title: "Two", column: "review", verb: "awaiting_human" }],
+              seams: [],
+            },
+          ],
+        },
+        {
+          id: "p2",
+          name: "other/repo",
+          boards: [
+            {
+              id: "ops",
+              name: "ops",
+              activity: "working",
+              columns: [{ id: "ops", name: "ops" }],
+              cards: [{ id: "c3", title: "Three", column: "ops", verb: "waiting_for_seat" }],
+              seams: [],
+            },
+          ],
+        },
+      ],
+    };
+    const cards = estateCards(snapshot);
+    expect(cards).toBeInstanceOf(Map);
+    expect([...cards.keys()]).toEqual(["c1", "c2", "c3"]);
+    expect(cards.get("c1")).toMatchObject({ id: "c1", project: "acme/tools", board: "build", title: "One", column: "build", sub_column: "doing" });
+    expect(cards.get("c2")).toMatchObject({ id: "c2", project: "acme/tools", board: "review", title: "Two", column: "review" });
+    expect(cards.get("c3")).toMatchObject({ id: "c3", project: "other/repo", board: "ops", title: "Three", column: "ops" });
+    expect(estateBoards(snapshot)).toEqual([
+      { project: "acme/tools", board: "build" },
+      { project: "acme/tools", board: "review" },
+      { project: "other/repo", board: "ops" },
+    ]);
+    expect(estateCards(null).size).toBe(0);
+    expect(estateBoards(null)).toEqual([]);
+    const fallback = {
+      projects: [{
+        id: "fallback-id",
+        boards: [
+          { name: "named-board", project: "fallback-id", cards: [{ id: "c4", title: "Four", column: "build" }] },
+          { id: "", name: "", cards: [] },
+        ],
+      }],
+    };
+    expect(estateCards(fallback).get("c4")).toMatchObject({ project: "fallback-id", board: "named-board" });
+    expect(estateBoards(fallback)).toEqual([{ project: "fallback-id", board: "named-board" }]);
   });
 });

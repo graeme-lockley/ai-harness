@@ -60,7 +60,7 @@ import { reportInputs, retriesByColumn, retriesCauseBarHTML } from "./retries";
 import { cycleInputs } from "./cycletime";
 import { flowAnchor, flowModel } from "./flow";
 import { burnupForecast, burnupHTML, burnupSeries, loadSelection, normalizeSelection, normalizeView, reportCards, saveSelection, selectCards } from "./burnup";
-import { normalizeOverview, overviewCardIndex, overviewHash, overviewShellHTML, parseOverviewHash, peekHTML, peekModel, resolveOverviewOrigin, wordmarkGlyphHTML, wordmarkModel } from "./overview";
+import { estateBoards, estateCards, normalizeOverview, overviewCardIndex, overviewCardTarget, overviewHash, overviewShellHTML, parseOverviewHash, peekHTML, peekModel, resolveOverviewOrigin, wordmarkGlyphHTML, wordmarkModel } from "./overview";
 
 // Card bodies are agent-written and agents read steerable repo content, so Mermaid is loaded
 // only when a card has a diagram, from the fixed /mermaid.js chunk configured with strict
@@ -3460,10 +3460,15 @@ async function drillToBoard(target) {
 }
 
 async function drillToCard(target) {
-  if (!isOverviewMode() || !target?.project || !target?.board || !target?.id) return;
+  if (!target?.project || !target?.board || !target?.id) return;
+  const fromOverview = isOverviewMode();
+  if (!fromOverview && sameBoardRoute(target, { project: state.project, board: state.board })) {
+    await openCard(target.id);
+    return;
+  }
   if (!(await mayLeave())) return;
-  if (!isOverviewMode()) return;
-  history.pushState({ board: true }, "", location.pathname + location.search);
+  if (fromOverview && !isOverviewMode()) return;
+  if (fromOverview) history.pushState({ board: true }, "", location.pathname + location.search);
   const epoch = state.boardEpoch;
   try {
     await selectBoard({ project: target.project, board: target.board });
@@ -5516,9 +5521,17 @@ $("board-popover").addEventListener("click", async (e) => {
 // ---------- command palette and keyboard flow ----------
 
 function paletteSource() {
+  const cards = new Map();
+  if (state.overview.snapshot) {
+    for (const [id, card] of estateCards(state.overview.snapshot)) cards.set(id, card);
+  }
+  for (const [id, card] of state.index || []) {
+    cards.set(id, { ...card, project: card.project || state.project, board: card.board || state.board });
+  }
+  const estate = state.overview.snapshot ? estateBoards(state.overview.snapshot) : [];
   return {
-    cards: state.index,
-    boards: state.boards,
+    cards,
+    boards: estate.length ? estate : state.boards,
     agents: state.agents,
     focused: state.focus?.cardId || state.activeTab,
   };
@@ -5569,11 +5582,21 @@ async function choosePaletteItem(item) {
   if (!item) return;
   if (item.kind === "card") {
     closePalette();
+    const target = overviewCardTarget(item.data);
+    const crossBoard = target.project && target.board && !sameBoardRoute(target, { project: state.project, board: state.board });
+    if (isOverviewMode() || crossBoard) {
+      await drillToCard({ project: target.project, board: target.board, id: target.id || item.data.id });
+      return;
+    }
     await openCard(item.data.id);
     return;
   }
   if (item.kind === "board") {
     closePalette();
+    if (isOverviewMode()) {
+      await drillToBoard(item.data);
+      return;
+    }
     state.seatNav++;
     if (!(await mayLeave())) return;
     await selectBoard(item.data);

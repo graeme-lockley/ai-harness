@@ -531,6 +531,38 @@ export function attentionHTML(attention) {
 </aside>`;
 }
 
+// estateCards flattens every snapshot card into a Map carrying its project and
+// board plus the card fields the command palette searches and drills with.
+export function estateCards(snapshot) {
+  const snap = normalizeOverview(snapshot);
+  const cards = new Map();
+  for (const project of snap.projects) {
+    for (const board of project.boards) {
+      const projectName = board.project || project.name || project.id;
+      const boardId = board.id || board.name;
+      for (const card of board.cards) {
+        if (!card.id) continue;
+        cards.set(card.id, { ...card, project: projectName, board: boardId });
+      }
+    }
+  }
+  return cards;
+}
+
+// estateBoards returns every served { project, board } pair in snapshot order.
+export function estateBoards(snapshot) {
+  const snap = normalizeOverview(snapshot);
+  const boards = [];
+  for (const project of snap.projects) {
+    for (const board of project.boards) {
+      const projectName = board.project || project.name || project.id;
+      const boardId = board.id || board.name;
+      if (projectName && boardId) boards.push({ project: projectName, board: boardId });
+    }
+  }
+  return boards;
+}
+
 // overviewCardIndex indexes every snapshot card summary by id for hover peek
 // lookup without fetching or subscribing to anything.
 export function overviewCardIndex(snapshot) {

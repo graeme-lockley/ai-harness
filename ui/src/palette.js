@@ -47,12 +47,18 @@ export const cardRank = (id, card, q) => {
 
 const cardItem = (id, card) => {
   const where = card?.column ? (card.sub_column ? `${card.column} / ${card.sub_column}` : card.column) : "";
+  const project = typeof card?.project === "string" ? card.project : "";
+  const board = typeof card?.board === "string" ? card.board : "";
+  const place = [project, board].filter(Boolean).join(" / ");
+  const data = { id };
+  if (project) data.project = project;
+  if (board) data.board = board;
   return {
     id,
     kind: "card",
     label: card?.title || short(id),
-    hint: [short(id), where].filter(Boolean).join(" · "),
-    data: { id },
+    hint: [short(id), where, place].filter(Boolean).join(" · "),
+    data,
   };
 };
 
@@ -124,7 +130,9 @@ export function paletteHTML(items, active = 0) {
     .map((item, i) => {
       const cls = `palette-item${i === active ? " active" : ""}`;
       const hint = item.hint ? `<span class="palette-hint">${esc(item.hint)}</span>` : "";
-      return `<button type="button" class="${cls}" data-kind="${esc(item.kind)}" data-id="${esc(item.id)}" data-index="${i}" role="option" aria-selected="${i === active}"><span class="palette-label">${esc(item.label)}</span>${hint}</button>`;
+      const projectAttr = item.data?.project ? ` data-project="${esc(item.data.project)}"` : "";
+      const boardAttr = item.data?.board ? ` data-board="${esc(item.data.board)}"` : "";
+      return `<button type="button" class="${cls}" data-kind="${esc(item.kind)}" data-id="${esc(item.id)}" data-index="${i}"${projectAttr}${boardAttr} role="option" aria-selected="${i === active}"><span class="palette-label">${esc(item.label)}</span>${hint}</button>`;
     })
     .join("");
 }
