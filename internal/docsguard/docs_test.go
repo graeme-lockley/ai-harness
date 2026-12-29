@@ -3226,6 +3226,54 @@ func TestTemplateViewsDocumented(t *testing.T) {
 	)
 }
 
+func TestLandConfigWaitDocumented(t *testing.T) {
+	assertContains(t, "docs/conceptual-design.md",
+		"Before a land is dispatched,",
+		"parked in `done` of its land column",
+		"`INFO card waiting` with `reason: \"config_unloadable\"`",
+		"After the operator rebuilds and restarts",
+		"the first pass dispatches the land normally.",
+		"As a backstop, before moving `main`, `land` loads",
+		"the reason names the file, the error, and that the server must be",
+		"parking a land whose branch head's",
+	)
+	assertContains(t, "docs/architecture.md",
+		"Before dispatching a land,",
+		"parked in `done` of its land",
+		"`INFO card waiting` with `reason: \"config_unloadable\"`",
+		"while other cards keep moving.",
+		"after the operator rebuilds and restarts the",
+		"dispatches the land normally.",
+		"As a backstop, before",
+		"naming the file, the error, and that the server must be rebuilt",
+		"never failed by the post-land reload.",
+	)
+	assertContains(t, "docs/technical-design.md",
+		"`config_unloadable` on `land refused` or `card waiting`",
+		"Before dispatching a land publish, `project` calls `LandConfigWait(ctx, card)`",
+		"`true` parks the card id in the loop-goroutine-owned `parked` map",
+		"an error fails the pass.",
+		"prunes `parked` ids that are no longer a `done` card",
+		"filters parked cards out of the flow passed to `nextMove`",
+		"a fresh `Loop` after a server restart has an empty `parked` map",
+		"first pass re-checks and dispatches the land normally once the rebuilt server loads the config",
+		"Before a land is dispatched, `cards.Service.LandConfigWait` runs `Executor.CheckLandConfig(ctx, dir, branch)`",
+		"the coordinator parks the card in `done` of its land column",
+		"logging `INFO card waiting` (`card`, `column`, `step`, `reason: \"config_unloadable\"`, `err`) once per parked entry",
+		"after the operator rebuilds and restarts the server with the new code from that branch, the first pass dispatches the land normally",
+		"a freshen or other non-config error falls through to normal dispatch",
+		"The land-time refusal below remains the backstop.",
+		"Before any git step moves `main`, `land` loads the branch head's `.ai-harness/`",
+	)
+	assertContains(t, "docs/codebase-map.md",
+		"`CheckLandConfig`, `ErrLandConfig`",
+		"`SetLandConfig`/`LandConfigWait` over the `LandConfig` seam",
+		"`landWorkspaceDir`",
+		"`SetLandWait`, `landWaitCandidate`",
+		"loop-goroutine-owned `parked` map",
+	)
+}
+
 func TestADR0012DocumentsStructuralCardFamily(t *testing.T) {
 	const rel = "docs/adr/0012-structural-card-family.md"
 	text := strings.Join(strings.Fields(read(t, rel)), " ")
