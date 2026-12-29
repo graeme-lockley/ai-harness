@@ -80,6 +80,17 @@ func (s Step) WaitsOnChildren() bool {
 	return s.Kind == Card && s.Require != nil && s.Require.ChildrenClosed
 }
 
+// WaitsOnPublished reports whether the column waits for the cards named by the list field to
+// have published their plan before a ready card starts.
+func (c Column) WaitsOnPublished(field string) bool {
+	for _, f := range c.Wait {
+		if f == field {
+			return true
+		}
+	}
+	return false
+}
+
 // CardGates lists the column's `card` gates in order.
 func (c Column) CardGates() []Gate {
 	var gates []Gate

@@ -48,6 +48,9 @@ type Column struct {
 	Next        []Next   `yaml:"next"`
 	// Rework declares where an exhausted failure goes instead of failing in place.
 	Rework *Rework `yaml:"rework"`
+	// Wait names the card list fields whose dependencies must be published before a ready card
+	// starts in this column (parsed from `wait.published`).
+	Wait []string `yaml:"-"`
 }
 
 // Rework is a column's bounded way back to a column that can fix the failure.
@@ -271,11 +274,38 @@ func ParseConfig(data []byte) (ProjectConfig, error) {
 	return cfg, nil
 }
 
+// columnWait is the `wait` mapping in a board file.
+type columnWait struct {
+	Published []string `yaml:"published"`
+}
+
+// columnWire carries a column's inline fields plus its wait mapping, which Column exposes as
+// the parsed Wait list.
+type columnWire struct {
+	Column `yaml:",inline"`
+	Wait   *columnWait `yaml:"wait"`
+}
+
+// boardWire is the board file shape before the wait mapping is flattened onto each column.
+type boardWire struct {
+	ID      string       `yaml:"id"`
+	Version int          `yaml:"version"`
+	Entry   string       `yaml:"entry"`
+	Columns []columnWire `yaml:"columns"`
+}
+
 // ParseBoard decodes and validates one board whose file name is `<wantID>.board.yaml`.
 func ParseBoard(wantID string, data []byte) (Board, []string) {
-	var b Board
-	if err := decode(data, &b); err != nil {
+	var wire boardWire
+	if err := decode(data, &wire); err != nil {
 		return Board{ID: wantID}, []string{err.Error()}
+	}
+	b := Board{ID: wire.ID, Version: wire.Version, Entry: wire.Entry, Columns: make([]Column, len(wire.Columns))}
+	for i, cw := range wire.Columns {
+		b.Columns[i] = cw.Column
+		if cw.Wait != nil {
+			b.Columns[i].Wait = append([]string{}, cw.Wait.Published...)
+		}
 	}
 	return b, validate(b, wantID)
 }
@@ -358,6 +388,21 @@ func validate(b Board, wantID string) []string {
 				add("%s: publish type must be keep, land, command, agent or human, not %q", label, c.Publish.Type)
 			}
 			step(add, label+": publish", c.Publish.Type, c.Publish.Run, c.Publish.Timeout)
+		}
+		if c.Wait != nil {
+			if len(c.Wait) == 0 {
+				add("%s: wait.published must list at least one field", label)
+			}
+			seen := map[string]bool{}
+			for _, n := range c.Wait {
+				switch {
+				case strings.TrimSpace(n) == "":
+					add("%s: wait.published: a name is empty", label)
+				case seen[n]:
+					add("%s: wait.published: %q is listed twice", label, n)
+				}
+				seen[n] = true
+			}
 		}
 	}
 

@@ -612,3 +612,55 @@ func TestValidate_RequireResolvedEmptyAndDuplicate(t *testing.T) {
 		}
 	}
 }
+
+func TestBoardWaitValidation(t *testing.T) {
+	valid, errs := ParseBoard("b", []byte("id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    wait: { published: [depends_on, blocks] }\n"))
+	if len(errs) != 0 {
+		t.Fatalf("valid errors = %v", errs)
+	}
+	if got := valid.Columns[0].Wait; !reflect.DeepEqual(got, []string{"depends_on", "blocks"}) {
+		t.Errorf("wait = %v", got)
+	}
+	absent, errs := ParseBoard("b", []byte("id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n"))
+	if len(errs) != 0 || absent.Columns[0].Wait != nil {
+		t.Errorf("absent wait = %v errors = %v", absent.Columns[0].Wait, errs)
+	}
+	cases := []struct {
+		name, yaml, want string
+	}{
+		{"empty wait", "wait: {}", "wait.published must list at least one field"},
+		{"empty list", "wait: { published: [] }", "wait.published must list at least one field"},
+		{"blank name", `wait: { published: [" "] }`, "wait.published: a name is empty"},
+		{"duplicate name", "wait: { published: [depends_on, depends_on] }", `wait.published: "depends_on" is listed twice`},
+		{"unknown nested key", "wait: { published: [depends_on], other: x }", "field other not found"},
+		{"not a mapping", "wait: [depends_on]", "yaml:"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, errs := ParseBoard("b", []byte("id: b\nversion: 1\nentry: a\ncolumns:\n  - id: a\n    "+tc.yaml+"\n"))
+			if !strings.Contains(strings.Join(errs, "\n"), tc.want) {
+				t.Errorf("errors = %v, want one containing %q", errs, tc.want)
+			}
+		})
+	}
+}
+
+func TestColumnWaitsOnPublished(t *testing.T) {
+	cases := []struct {
+		name  string
+		wait  []string
+		field string
+		want  bool
+	}{
+		{"declared", []string{"depends_on"}, "depends_on", true},
+		{"second field", []string{"depends_on", "blocks"}, "blocks", true},
+		{"other field", []string{"blocks"}, "depends_on", false},
+		{"empty name", []string{""}, "", true},
+		{"absent", nil, "depends_on", false},
+	}
+	for _, tc := range cases {
+		if got := (Column{Wait: tc.wait}).WaitsOnPublished(tc.field); got != tc.want {
+			t.Errorf("%s: WaitsOnPublished = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
