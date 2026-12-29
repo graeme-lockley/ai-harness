@@ -856,8 +856,9 @@ Rules:
   server's own loaders: if any served board or template there would be invalid, the card stays
   parked in `done` of its land column — not `failed`, with no run, attempt or event, `main`
   untouched, the coordinator logging `INFO card waiting` with `reason: "config_unloadable"` —
-  re-checked every pass while other cards keep moving. After the operator rebuilds and restarts
-  the server with the new code from that branch, the first pass dispatches the land normally.
+  skipped while parked so other cards keep moving; it is re-checked when the card leaves and
+  later re-enters `done`, not on later passes while it stays parked.
+  After the operator rebuilds and restarts the server with the new code from that branch, the first pass dispatches the land normally.
   As a backstop, before moving `main`, `land` loads the branch head's `.ai-harness/` again: if
   any served board or template there would be invalid, `land` refuses — `main` is untouched,
   the card fails in `land`, and the reason names the file, the error, and that the server must be
@@ -1523,7 +1524,7 @@ space cannot take every child, the emit is held until it can. It is not applied 
 | `llm` gate returns `fail` | Retry the action, with the verdict and reasons appended |
 | `human` gate returns `fail` | Retry the action, with the human's note appended |
 | Publish fails | Mark the card `failed` in `done`, keeping its workspace and branch (its agent slot was released on entering `done`). `restart` retries only the publish, or `--to-action` sends the card back to the column's action; `land` surfaces a git conflict by naming the conflicted files in the run summary — rare, since review and pr already refused a branch that conflicts |
-| `land` cannot load the branch head's harness config | The coordinator checks the branch head's `.ai-harness/` with the running server's loaders before dispatching the land. While it is unloadable the card stays parked in `done` of its land column — not `failed`, no run, attempt or event, `main` untouched — logging `INFO card waiting` (`reason: "config_unloadable"`) once and re-checking each pass while other cards keep moving; the first pass after the operator rebuilds and restarts the server with the new code dispatches the land normally. As a backstop, if a land is dispatched anyway it refuses before moving `main`: `main` is untouched, the card fails in `land`, and the reason names the file, the error, and that the server must be rebuilt and restarted with the new code from that branch (`harness restart <card>`) before retrying |
+| `land` cannot load the branch head's harness config | The coordinator checks the branch head's `.ai-harness/` with the running server's loaders before dispatching the land. While it is unloadable the card stays parked in `done` of its land column — not `failed`, no run, attempt or event, `main` untouched — logging `INFO card waiting` (`reason: "config_unloadable"`) once per parked entry while other cards keep moving; the parked card is skipped on later passes and re-checked only when it leaves `done` and returns or the server restarts, and the first pass after the operator rebuilds and restarts the server with the new code dispatches the land normally. As a backstop, if a land is dispatched anyway it refuses before moving `main`: `main` is untouched, the card fails in `land`, and the reason names the file, the error, and that the server must be rebuilt and restarted with the new code from that branch (`harness restart <card>`) before retrying |
 | Board reload invalid after a land moved `main` | The land stands: the card closes, keeping its `facts.sha` and releasing its workspace; the invalid board is logged, never used to fail a landed card |
 | Interrupted command publish or land | Leave the card in `done` with its workspace and mark the run `interrupted` with summary `server stopped before the run reported`; the coordinator dispatches the publish again (a publish command must be replayable; `land` already is) |
 | Emit does not currently fit | Hold the emit. The action is not retried |
