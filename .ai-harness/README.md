@@ -78,7 +78,7 @@ resolver's cycle path, unknown/ambiguous ref or `failed dependency <id>` sentenc
 | `rebase` | command | — | Rebase and push the card branch onto `origin/main` before review starts (`rebase-before-review.sh`); abort a conflict and rework to `build` | no gates; rework `rebase → build` |
 | `review` | agent | `fast` | Qualitative report; tick Quality honestly | `conflict-free`, `quality` gates; rework `review → build` |
 | `pr` | command | — | `gh pr create` titled with the card's Conventional `pr_title`; `facts.pr` | `conflict-free`, `pr-open` gates; rework `pr → build` |
-| `land` | coordinator | — | `publish: land` onto `main`; GitHub then marks the PR merged | — |
+| `land` | coordinator | — | `publish: land` onto `main`; GitHub then marks the PR merged | rework `land → build` |
 
 Do not merge a card's PR on GitHub: `land` does it, and a hand merge duplicates history.
 The server's host needs `gh` signed in (`gh auth login`).
