@@ -152,6 +152,24 @@ describe("overview shell", () => {
   });
 });
 
+describe("overview hover peek", () => {
+  test("the hover peek layers above the overview on card tokens", () => {
+    expect(decl(".overview-peek", "position")).toBe("fixed");
+    expect(Number(decl(".overview-peek", "z-index"))).toBeGreaterThan(1);
+    expect(decl(".overview-peek", "background")).toBe("var(--card)");
+    expect(decl(".overview-peek", "color")).toBe("var(--ink)");
+    expect(decl(".overview-peek", "border")).toBe("1px solid var(--hairline)");
+    expect(decl(".overview-peek", "box-shadow")).toBe("var(--shadow-overlay)");
+    expect(decl(".overview-peek", "pointer-events")).toBe("none");
+    expect(decl(".ov-peek-step", "color")).toBe("var(--ink)");
+    expect(decl(".ov-peek-status", "background")).toBe("var(--well)");
+    expect(decl(".ov-peek-status", "color")).toBe("var(--muted)");
+    expect(decl(".ov-peek-tail", "color")).toBe("var(--muted)");
+    expect(decl(".ov-peek-tail", "white-space")).toBe("nowrap");
+    expect(withoutRoot(raw).match(/\brgba?\(/g)).toBeNull();
+  });
+});
+
 describe("tokens", () => {
   test("the linen-and-pine palette is declared once on :root", () => {
     const root = rules.get(":root")!;

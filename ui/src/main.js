@@ -60,7 +60,7 @@ import { reportInputs, retriesByColumn, retriesCauseBarHTML } from "./retries";
 import { cycleInputs } from "./cycletime";
 import { flowAnchor, flowModel } from "./flow";
 import { burnupForecast, burnupHTML, burnupSeries, loadSelection, normalizeSelection, normalizeView, reportCards, saveSelection, selectCards } from "./burnup";
-import { normalizeOverview, overviewHash, overviewShellHTML, parseOverviewHash, resolveOverviewOrigin, wordmarkGlyphHTML, wordmarkModel } from "./overview";
+import { normalizeOverview, overviewCardIndex, overviewHash, overviewShellHTML, parseOverviewHash, peekHTML, peekModel, resolveOverviewOrigin, wordmarkGlyphHTML, wordmarkModel } from "./overview";
 
 // Card bodies are agent-written and agents read steerable repo content, so Mermaid is loaded
 // only when a card has a diagram, from the fixed /mermaid.js chunk configured with strict
@@ -1588,8 +1588,51 @@ function renderWordmark() {
   if (glyph) glyph.innerHTML = wordmarkGlyphHTML(model.glyph);
 }
 
+function hideOverviewPeek() {
+  const host = $("overview-peek");
+  if (host) {
+    host.hidden = true;
+    host.innerHTML = "";
+  }
+  state.overview.peek = null;
+}
+
+function positionOverviewPeek(row) {
+  const host = $("overview-peek");
+  if (!host || !row) return;
+  const rect = row.getBoundingClientRect();
+  const tip = host.getBoundingClientRect();
+  const gap = 8;
+  const vw = window.innerWidth || 0;
+  const vh = window.innerHeight || 0;
+  let left = rect.left;
+  let top = rect.bottom + gap;
+  if (vw > 0 && tip.width > 0 && left + tip.width > vw - gap) {
+    left = Math.max(gap, vw - tip.width - gap);
+  }
+  if (vh > 0 && tip.height > 0 && top + tip.height > vh - gap) {
+    top = Math.max(gap, rect.top - tip.height - gap);
+  }
+  host.style.left = `${Math.round(Math.max(0, left))}px`;
+  host.style.top = `${Math.round(Math.max(0, top))}px`;
+}
+
+function showOverviewPeek(row) {
+  if (!row || !isOverviewMode()) return hideOverviewPeek();
+  const card = overviewCardIndex(state.overview.snapshot).get(row.dataset.id);
+  if (!card) return hideOverviewPeek();
+  const html = peekHTML(peekModel(card));
+  const host = $("overview-peek");
+  if (!host || !html) return hideOverviewPeek();
+  host.innerHTML = html;
+  host.hidden = false;
+  state.overview.peek = { id: card.id };
+  positionOverviewPeek(row);
+}
+
 function renderOverview() {
   renderWordmark();
+  hideOverviewPeek();
   const host = $("overview-content");
   if (!host) return;
   host.innerHTML = overviewShellHTML({
@@ -3431,6 +3474,27 @@ async function drillToCard(target) {
   if (state.boardEpoch !== epoch + 1 || state.project !== target.project || state.board !== target.board) return;
   await openCard(target.id);
 }
+
+const overviewPeekLink = (target) => target?.closest?.(".ov-card-link, .ov-attention-link") || null;
+const overviewViewEl = $("overview-view");
+overviewViewEl.addEventListener("pointerenter", (e) => {
+  const link = overviewPeekLink(e.target);
+  if (link && e.target === link) showOverviewPeek(link);
+}, true);
+overviewViewEl.addEventListener("pointerleave", (e) => {
+  const link = overviewPeekLink(e.target);
+  if (link && e.target === link) hideOverviewPeek();
+}, true);
+overviewViewEl.addEventListener("focusin", (e) => {
+  const link = overviewPeekLink(e.target);
+  if (link) showOverviewPeek(link);
+});
+overviewViewEl.addEventListener("focusout", (e) => {
+  const link = overviewPeekLink(e.target);
+  if (!link) return;
+  if (e.relatedTarget && link.contains(e.relatedTarget)) return;
+  hideOverviewPeek();
+});
 
 $("overview-view").addEventListener("click", async (e) => {
   const toggle = e.target.closest(".ov-quiet-toggle");

@@ -531,6 +531,46 @@ export function attentionHTML(attention) {
 </aside>`;
 }
 
+// overviewCardIndex indexes every snapshot card summary by id for hover peek
+// lookup without fetching or subscribing to anything.
+export function overviewCardIndex(snapshot) {
+  const snap = normalizeOverview(snapshot);
+  const index = new Map();
+  for (const project of snap.projects) {
+    for (const board of project.boards) {
+      for (const card of board.cards) {
+        if (card.id) index.set(card.id, card);
+      }
+    }
+  }
+  return index;
+}
+
+// peekModel exposes only the card's nested last-run summary, with the log tail
+// clipped to one line.
+export function peekModel(card) {
+  const run = objectOf(objectOf(card).last_run);
+  return {
+    step: str(run.step),
+    status: str(run.status),
+    elapsed_seconds: num(run.elapsed_seconds),
+    model: str(run.model),
+    log_tail: oneLine(run.log_tail),
+  };
+}
+
+// peekHTML renders the hover-peek summary with escaped text and no actions.
+export function peekHTML(model) {
+  const m = objectOf(model);
+  const step = str(m.step);
+  const status = str(m.status);
+  const elapsedSeconds = num(m.elapsed_seconds);
+  const modelName = str(m.model);
+  const tail = oneLine(m.log_tail);
+  if (!step && !status && !modelName && !tail && !elapsedSeconds) return "";
+  return `<div class="ov-peek"><div class="ov-peek-head"><span class="ov-peek-step">${esc(step)}</span><span class="ov-peek-status">${esc(status)}</span><span class="ov-peek-elapsed">${esc(formatElapsed(elapsedSeconds * 1000))}</span></div><div class="ov-peek-model">${esc(modelName)}</div><div class="ov-peek-tail">${esc(tail)}</div></div>`;
+}
+
 // overviewShellHTML renders the load, error, empty and loaded states for the
 // overview surface.
 export function overviewShellHTML({ snapshot = null, loading = false, error = "", now = 0, streamDisconnected = false, quietOpen = false } = {}) {

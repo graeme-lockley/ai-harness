@@ -4,6 +4,7 @@ import {
   attentionItems,
   boardRowModel,
   normalizeOverview,
+  overviewCardIndex,
   overviewCardTarget,
   overviewGlyph,
   overviewHash,
@@ -11,6 +12,8 @@ import {
   overviewSummaryHTML,
   parseOverviewHash,
   pipelineGroupHTML,
+  peekHTML,
+  peekModel,
   pipelineGroups,
   quietLineHTML,
   resolveOverviewOrigin,
@@ -587,5 +590,72 @@ describe("overview drill-through card targets", () => {
     expect(html).toContain('class="ov-board-link" href="#board" data-project="acme/tools" data-board="review"');
     const rail = attentionHTML([{ project: "acme/tools", board: "review", card: "c1", title: "Card one", verb: "failed", step: "1", attempts: 1, since: "", age_seconds: 1 }]);
     expect(rail).toContain('href="#card/c1" data-project="acme/tools" data-board="review" data-id="c1"');
+  });
+});
+
+
+describe("overview hover peek", () => {
+  const snapshot = {
+    projects: [{
+      id: "p",
+      name: "acme/tools",
+      boards: [{
+        id: "build",
+        name: "build",
+        project: "acme/tools",
+        activity: "working",
+        columns: [{ id: "build", name: "build" }],
+        cards: [
+          {
+            id: "c1",
+            title: "First",
+            column: "build",
+            verb: "running",
+            last_run: { step: "build", status: "running", elapsed_seconds: 75, model: "fast", log_tail: "first line\nsecond line" },
+          },
+          {
+            id: "c2",
+            title: "Second",
+            column: "build",
+            verb: "waiting_for_seat",
+            last_run: null,
+          },
+          { id: "", title: "Nameless", column: "build", verb: "waiting_for_seat" },
+        ],
+        seams: [],
+      }],
+    }],
+  };
+
+  test("hover peek renders the snapshot last-run summary with no actions", () => {
+    const card = overviewCardIndex(snapshot).get("c1");
+    const model = peekModel(card);
+    expect(model).toEqual({ step: "build", status: "running", elapsed_seconds: 75, model: "fast", log_tail: "first line" });
+    const html = peekHTML(model);
+    expect(html).toContain('class="ov-peek"');
+    expect(html).toContain("build");
+    expect(html).toContain("running");
+    expect(html).toContain("1m 15s");
+    expect(html).toContain("fast");
+    expect(html).toContain("first line");
+    expect(html).not.toContain("second line");
+    expect(html).not.toMatch(/<(button|a|form|input|select|textarea)\b/i);
+    const escaped = peekHTML({ step: "<b>", status: "&", elapsed_seconds: 2, model: '"', log_tail: "<script>\nnext" });
+    expect(escaped).toContain("&lt;b&gt;");
+    expect(escaped).not.toContain("<script>");
+    expect(peekHTML(peekModel({ last_run: null }))).toBe("");
+    expect(peekHTML(null)).toBe("");
+  });
+
+  test("overview card lookup returns the nested summary for a hovered row", () => {
+    const index = overviewCardIndex(snapshot);
+    expect(index).toBeInstanceOf(Map);
+    expect(index.size).toBe(2);
+    expect(index.has("")).toBe(false);
+    expect(index.get("c1").title).toBe("First");
+    expect(index.get("c1").last_run).toEqual({ step: "build", status: "running", elapsed_seconds: 75, model: "fast", log_tail: "first line\nsecond line" });
+    expect(peekModel(index.get("c1"))).toEqual({ step: "build", status: "running", elapsed_seconds: 75, model: "fast", log_tail: "first line" });
+    expect(peekModel(index.get("c2"))).toEqual({ step: "", status: "", elapsed_seconds: 0, model: "", log_tail: "" });
+    expect(overviewCardIndex(null).size).toBe(0);
   });
 });
