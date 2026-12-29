@@ -3401,12 +3401,63 @@ $("wordmark").addEventListener("click", () => {
   else openOverview();
 });
 
-$("overview-view").addEventListener("click", (e) => {
+async function drillToBoard(target) {
+  if (!isOverviewMode() || !target?.project || !target?.board) return;
+  if (!(await mayLeave())) return;
+  if (!isOverviewMode()) return;
+  history.pushState({ board: true }, "", location.pathname + location.search);
+  const epoch = state.boardEpoch;
+  try {
+    await selectBoard({ project: target.project, board: target.board });
+  } catch (err) {
+    showNotice($("notice"), err?.message ?? String(err));
+    return;
+  }
+  if (state.boardEpoch !== epoch + 1) return;
+}
+
+async function drillToCard(target) {
+  if (!isOverviewMode() || !target?.project || !target?.board || !target?.id) return;
+  if (!(await mayLeave())) return;
+  if (!isOverviewMode()) return;
+  history.pushState({ board: true }, "", location.pathname + location.search);
+  const epoch = state.boardEpoch;
+  try {
+    await selectBoard({ project: target.project, board: target.board });
+  } catch (err) {
+    showNotice($("notice"), err?.message ?? String(err));
+    return;
+  }
+  if (state.boardEpoch !== epoch + 1 || state.project !== target.project || state.board !== target.board) return;
+  await openCard(target.id);
+}
+
+$("overview-view").addEventListener("click", async (e) => {
   const toggle = e.target.closest(".ov-quiet-toggle");
-  if (!toggle) return;
-  e.preventDefault();
-  state.overview.quietOpen = !state.overview.quietOpen;
-  renderOverview();
+  if (toggle) {
+    e.preventDefault();
+    state.overview.quietOpen = !state.overview.quietOpen;
+    renderOverview();
+    return;
+  }
+  const boardLink = e.target.closest(".ov-board-link, .ov-quiet-board");
+  if (boardLink) {
+    e.preventDefault();
+    e.stopPropagation();
+    await drillToBoard({ project: boardLink.dataset.project || "", board: boardLink.dataset.board || "" });
+    return;
+  }
+  const cardLink = e.target.closest(".ov-card-link, .ov-attention-link");
+  if (cardLink) {
+    e.preventDefault();
+    e.stopPropagation();
+    await drillToCard({
+      project: cardLink.dataset.project || "",
+      board: cardLink.dataset.board || "",
+      id: cardLink.dataset.id || "",
+    });
+    return;
+  }
 });
 
 $("panel-resize").addEventListener("pointerdown", (e) => {

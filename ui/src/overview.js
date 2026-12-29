@@ -370,14 +370,26 @@ function cardVerbHTML(card, board) {
   return `<div class="ov-card-verbs">${verbHTML}${meta}</div>`;
 }
 
+// overviewCardTarget returns the project, board and card id a drill-through
+// link needs.
+export function overviewCardTarget(card) {
+  const c = objectOf(card);
+  return {
+    project: str(c.project),
+    board: str(c.board),
+    id: str(c.id || c.card),
+  };
+}
+
 function cardRowHTML(card, board, project) {
-  const id = esc(card.id);
   const projectName = project.name || project.id || board.project;
   const boardId = board.id || board.name;
+  const target = overviewCardTarget({ ...card, project: projectName, board: boardId });
+  const id = esc(target.id);
   const title = esc(card.title || card.id);
   const col = esc(card.column);
   const sub = esc(card.sub_column);
-  return `<a class="ov-card-link" href="#card/${id}" data-project="${esc(projectName)}" data-board="${esc(boardId)}" data-id="${id}" data-column="${col}" data-sub-column="${sub}">
+  return `<a class="ov-card-link" href="#card/${id}" data-project="${esc(target.project)}" data-board="${esc(target.board)}" data-id="${id}" data-column="${col}" data-sub-column="${sub}">
   <span class="ov-card-title">${title}</span>
   <span class="ov-card-id">${esc(str(card.id).slice(0, 8))}</span>
   ${cardVerbHTML(card, board)}

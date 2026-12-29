@@ -5217,6 +5217,176 @@ describe("Overview surface wiring", () => {
     }
   });
 
+  test("drilling through a card switches project and board and opens its tab, and Back returns to the overview", async () => {
+    await chooseBoard(PROJECT, "build");
+    try {
+      const cardPayload = (seq: number) => overviewFixture({
+        seq,
+        projects: [{
+          id: "proj",
+          name: PROJECT,
+          boards: [{
+            id: "review",
+            name: "review",
+            project: PROJECT,
+            frozen: false,
+            empty: false,
+            activity: "needs_you",
+            last_activity_at: "2026-12-20T09:00:00Z",
+            oldest_in_flow: null,
+            columns: [{ id: "build", name: "build", wip: null, full: false, ready: 1, doing: 0, done: 0, published: 0 }],
+            cards: [{
+              id: CROSS,
+              title: "Cross card",
+              kind: "story",
+              column: "build",
+              sub_column: "ready",
+              step: "1",
+              verb: "awaiting_human",
+              attempts: 1,
+              failed: false,
+              waiting_on: [],
+              children_open: 0,
+              since: "2026-12-20T08:59:00Z",
+              age_seconds: 60,
+              last_run: null,
+            }],
+            seams: [],
+          }],
+        }],
+      });
+      await pushOverviewSnapshot(50, cardPayload(50));
+      await pushOverviewRoute({ project: PROJECT, board: "build" });
+      const before = location.pathname + location.search + location.hash;
+      const link = $("overview-content").querySelector(`.ov-card-link[data-id="${CROSS}"]`) as HTMLElement;
+      expect(link).not.toBeNull();
+      expect(link.dataset.project).toBe(PROJECT);
+      expect(link.dataset.board).toBe("review");
+      link.click();
+      await settle();
+      expect($("overview-view").hidden).toBe(true);
+      expect(boardLabel()).toBe(`${PROJECT} · review`);
+      expect(selected()).toContain(CROSS);
+      expect(location.hash).toBe("");
+      expect(requests).toContain(`/api/boards?project=${encodeURIComponent(PROJECT)}&board=review`);
+      history.replaceState(null, "", before);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      await settle();
+      expect($("overview-view").hidden).toBe(false);
+      expect($("board").hidden).toBe(true);
+      await closeOverview();
+    } finally {
+      await pushOverviewSnapshot(1, overviewFixture());
+      history.replaceState(null, "", location.pathname + location.search);
+      await chooseBoard(PROJECT, "build");
+    }
+  });
+
+  test("drilling through a board row opens that board and Back returns to the overview", async () => {
+    await chooseBoard(PROJECT, "build");
+    try {
+      await pushOverviewSnapshot(51, overviewFixture({
+        seq: 51,
+        projects: [{
+          id: "proj",
+          name: PROJECT,
+          boards: [
+            { id: "build", name: "build", project: PROJECT, frozen: false, empty: true, activity: "working", columns: [], cards: [], seams: [] },
+            { id: "review", name: "review", project: PROJECT, frozen: false, empty: true, activity: "working", columns: [], cards: [], seams: [] },
+          ],
+        }],
+      }));
+      await pushOverviewRoute({ project: PROJECT, board: "build" });
+      const before = location.pathname + location.search + location.hash;
+      const link = $("overview-content").querySelector('.ov-board-link[data-board="review"]') as HTMLElement;
+      expect(link).not.toBeNull();
+      link.click();
+      await settle();
+      expect($("overview-view").hidden).toBe(true);
+      expect(boardLabel()).toBe(`${PROJECT} · review`);
+      expect(location.hash).toBe("");
+      expect(requests).toContain(`/api/boards?project=${encodeURIComponent(PROJECT)}&board=review`);
+      history.replaceState(null, "", before);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      await settle();
+      expect($("overview-view").hidden).toBe(false);
+      expect($("board").hidden).toBe(true);
+      await closeOverview();
+    } finally {
+      await pushOverviewSnapshot(1, overviewFixture());
+      history.replaceState(null, "", location.pathname + location.search);
+      await chooseBoard(PROJECT, "build");
+    }
+  });
+
+  test("cancelling the unsaved-edit guard during overview drill-through keeps the overview", async () => {
+    await chooseBoard(PROJECT, "build");
+    const dlg = $("dlg-confirm") as any;
+    const hadOwn = Object.prototype.hasOwnProperty.call(dlg, "showModal");
+    const original = dlg.showModal;
+    let originalEdit = "";
+    try {
+      await pushOverviewSnapshot(52, overviewFixture({
+        seq: 52,
+        projects: [{
+          id: "proj",
+          name: PROJECT,
+          boards: [{
+            id: "review",
+            name: "review",
+            project: PROJECT,
+            frozen: false,
+            empty: false,
+            activity: "needs_you",
+            columns: [{ id: "build", name: "build", wip: null, full: false, ready: 1, doing: 0, done: 0, published: 0 }],
+            cards: [{ id: CROSS, title: "Cross card", column: "build", verb: "awaiting_human", since: "", age_seconds: 1 }],
+            seams: [],
+          }],
+        }],
+      }));
+      (document.querySelector(`#board .card[data-id="${ACTIVE}"]`) as HTMLElement).click();
+      await settle();
+      (document.querySelector('.tabs button[data-tab="edit"]') as HTMLElement).click();
+      const edit = $("d-edit") as HTMLTextAreaElement;
+      originalEdit = edit.value;
+      edit.value = "unsaved overview draft";
+      edit.dispatchEvent(new Event("input"));
+      await pushOverviewRoute({ project: PROJECT, board: "build" });
+      const hashBefore = location.hash;
+      requests.length = 0;
+      let prompts = 0;
+      dlg.showModal = () => {
+        prompts++;
+        dlg.returnValue = "";
+        dlg.onclose?.();
+      };
+      const link = $("overview-content").querySelector(`.ov-card-link[data-id="${CROSS}"]`) as HTMLElement;
+      link.click();
+      await settle();
+      expect(prompts).toBe(1);
+      expect($("overview-view").hidden).toBe(false);
+      expect($("board").hidden).toBe(true);
+      expect(location.hash).toBe(hashBefore);
+      expect(boardLabel()).toBe(`${PROJECT} · build`);
+      expect(selected()).toContain(ACTIVE);
+      expect(($("d-edit") as HTMLTextAreaElement).value).toBe("unsaved overview draft");
+      expect(requests.some((r) => r.includes("board=review"))).toBe(false);
+      await closeOverview();
+    } finally {
+      if (hadOwn) dlg.showModal = original;
+      else delete dlg.showModal;
+      const edit = $("d-edit") as HTMLTextAreaElement;
+      if (originalEdit && edit.value !== originalEdit) {
+        edit.value = originalEdit;
+        edit.dispatchEvent(new Event("input"));
+        await settle();
+      }
+      await pushOverviewSnapshot(1, overviewFixture());
+      history.replaceState(null, "", location.pathname + location.search);
+      await chooseBoard(PROJECT, "build");
+    }
+  });
+
   test("the attention rail lists estate attention links above the pipeline", async () => {
     await chooseBoard(PROJECT, "build");
     try {

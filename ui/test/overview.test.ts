@@ -4,6 +4,7 @@ import {
   attentionItems,
   boardRowModel,
   normalizeOverview,
+  overviewCardTarget,
   overviewGlyph,
   overviewHash,
   overviewShellHTML,
@@ -554,5 +555,37 @@ describe("overview attention rail", () => {
     expect(html).not.toContain("onclick");
     expect(html).not.toContain("<title>");
     expect(html).toContain('href="#card/f1"');
+  });
+});
+
+
+describe("overview drill-through card targets", () => {
+  test("overview card links carry their project board and card target", () => {
+    expect(overviewCardTarget({ project: "acme/tools", board: "review", id: "c1" })).toEqual({ project: "acme/tools", board: "review", id: "c1" });
+    expect(overviewCardTarget({ project: "acme/tools", board: "review", card: "c2" })).toEqual({ project: "acme/tools", board: "review", id: "c2" });
+    expect(overviewCardTarget(null)).toEqual({ project: "", board: "", id: "" });
+    const snap = normalizeOverview({
+      projects: [{
+        id: "p",
+        name: "acme/tools",
+        boards: [{
+          id: "review",
+          name: "review",
+          project: "acme/tools",
+          activity: "working",
+          columns: [{ id: "build", name: "build" }],
+          cards: [{ id: "c1", title: "Card one", column: "build", verb: "waiting_for_seat" }],
+          seams: [],
+        }],
+      }],
+    });
+    const html = pipelineGroupHTML(pipelineGroups(snap)[0]);
+    expect(html).toContain('href="#card/c1"');
+    expect(html).toContain('data-project="acme/tools"');
+    expect(html).toContain('data-board="review"');
+    expect(html).toContain('data-id="c1"');
+    expect(html).toContain('class="ov-board-link" href="#board" data-project="acme/tools" data-board="review"');
+    const rail = attentionHTML([{ project: "acme/tools", board: "review", card: "c1", title: "Card one", verb: "failed", step: "1", attempts: 1, since: "", age_seconds: 1 }]);
+    expect(rail).toContain('href="#card/c1" data-project="acme/tools" data-board="review" data-id="c1"');
   });
 });
