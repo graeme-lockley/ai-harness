@@ -554,6 +554,25 @@ kbd { padding: 1px 6px; font: 12px ui-monospace, SFMono-Regular, Menlo, monospac
 .ov-quiet-label { color: var(--muted); }
 .ov-quiet-board { color: var(--ink); text-decoration: none; }
 .ov-quiet-board:hover, .ov-quiet-board:focus-visible { color: var(--pine); }
+.ov-progress { display: flex; flex-direction: column; gap: var(--space-2); }
+.ov-progress-head { margin: 0; color: var(--ink); font-size: 13px; }
+.ov-progress-owner-group, .ov-progress-project-group, .ov-progress-board-group { display: flex; flex-direction: column; gap: var(--space-1); }
+.ov-progress-project-group { padding-left: var(--space-2); }
+.ov-progress-board-group { padding-left: var(--space-2); }
+.ov-progress-owner { margin: 0; padding-bottom: var(--space-1); border-bottom: 1px solid var(--hairline); color: var(--ink); font-size: 13px; }
+.ov-progress-project { margin: 0; color: var(--muted); font-size: 12px; }
+.ov-progress-board { display: flex; align-items: baseline; gap: var(--space-2); margin: 0; padding-top: var(--space-1); border-top: 1px solid var(--hairline); color: var(--ink); font-size: 12px; font-weight: 600; }
+.ov-progress-count { margin-left: auto; color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
+.ov-progress-cards { display: flex; flex-direction: column; gap: var(--space-1); }
+.ov-progress-card { display: flex; align-items: center; gap: var(--space-2); min-height: 22px; padding: var(--space-1) var(--space-2); border: none; border-radius: var(--r-ctl); background: var(--well); color: var(--ink); font-size: 12px; text-decoration: none; }
+.ov-progress-card:hover, .ov-progress-card:focus-visible { background: var(--ochre-soft); }
+.ov-progress-verb { flex: 0 0 auto; padding: 1px 5px; border-radius: var(--r-ctl); background: var(--well); color: var(--muted); font-weight: 600; }
+.ov-progress-verb-running, .ov-progress-verb-delivering { background: var(--pine-soft); color: var(--pine); }
+.ov-progress-verb-failed, .ov-progress-verb-awaiting_human { background: var(--ochre-soft); color: var(--rust); }
+.ov-progress-verb-waiting_on_dependency, .ov-progress-verb-waiting_for_seat { background: var(--well); color: var(--muted); }
+.ov-progress-title { min-width: 0; overflow: hidden; color: var(--ink); font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.ov-progress-detail { min-width: 0; overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
+.ov-progress-age { flex: 0 0 auto; margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
 .overview-peek { position: fixed; z-index: 30; max-width: 360px; padding: var(--space-3); border: 1px solid var(--hairline); border-radius: var(--r-card); background: var(--card); color: var(--ink); box-shadow: var(--shadow-overlay); pointer-events: none; }
 .ov-peek { display: flex; flex-direction: column; gap: var(--space-1); }
 .ov-peek-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
