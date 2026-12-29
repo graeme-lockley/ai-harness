@@ -60,7 +60,7 @@ import { reportInputs, retriesByColumn, retriesCauseBarHTML } from "./retries";
 import { cycleInputs } from "./cycletime";
 import { flowAnchor, flowModel } from "./flow";
 import { burnupForecast, burnupHTML, burnupSeries, loadSelection, normalizeSelection, normalizeView, reportCards, saveSelection, selectCards } from "./burnup";
-import { normalizeOverview, overviewHash, overviewShellHTML, parseOverviewHash, resolveOverviewOrigin } from "./overview";
+import { normalizeOverview, overviewHash, overviewShellHTML, parseOverviewHash, resolveOverviewOrigin, wordmarkGlyphHTML, wordmarkModel } from "./overview";
 
 // Card bodies are agent-written and agents read steerable repo content, so Mermaid is loaded
 // only when a card has a diagram, from the fixed /mermaid.js chunk configured with strict
@@ -1570,7 +1570,20 @@ function isOverviewMode() {
   return state.overview.open === true;
 }
 
+function renderWordmark() {
+  const button = $("wordmark");
+  if (!button) return;
+  const model = wordmarkModel({ overviewOpen: isOverviewMode(), snapshot: state.overview.snapshot });
+  button.setAttribute("aria-label", model.ariaLabel);
+  button.setAttribute("aria-pressed", String(model.ariaPressed));
+  const dest = $("wordmark-dest");
+  if (dest) dest.textContent = model.destination;
+  const glyph = $("wordmark-glyph");
+  if (glyph) glyph.innerHTML = wordmarkGlyphHTML(model.glyph);
+}
+
 function renderOverview() {
+  renderWordmark();
   const host = $("overview-content");
   if (!host) return;
   host.innerHTML = overviewShellHTML({
@@ -1730,6 +1743,7 @@ function applyViewMode({ restoreBoardScroll = false } = {}) {
     scheduleNavigator(true);
   }
   renderStrip();
+  renderWordmark();
 }
 
 function applyPanelWidth() {
@@ -3373,6 +3387,10 @@ $("tabstrip").addEventListener("drop", (e) => {
 $("tabstrip").addEventListener("dragend", () => { dragTabId = null; });
 
 $("panel-toggle").addEventListener("click", togglePanel);
+$("wordmark").addEventListener("click", () => {
+  if (isOverviewMode()) leaveOverview();
+  else openOverview();
+});
 
 $("panel-resize").addEventListener("pointerdown", (e) => {
   const move = (ev) => {

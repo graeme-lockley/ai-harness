@@ -1,10 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import {
   normalizeOverview,
+  overviewGlyph,
   overviewHash,
   overviewShellHTML,
   parseOverviewHash,
   resolveOverviewOrigin,
+  wordmarkGlyphHTML,
+  wordmarkModel,
 } from "../src/overview";
 
 describe("overview routes", () => {
@@ -178,5 +181,66 @@ describe("overview shell states", () => {
     expect(loaded).toContain('data-seq="4"');
     expect(loaded).toContain("acme/&lt;tools&gt;");
     expect(loaded).toContain("bu&lt;ild");
+  });
+});
+
+
+describe("overview wordmark", () => {
+  test("wordmark model labels the destination surface and summarises needs-you, working and warning", () => {
+    const snapshot = normalizeOverview({
+      attention: [
+        { project: "acme/tools", board: "build", card: "c1", title: "One", verb: "awaiting_human" },
+        { project: "acme/tools", board: "build", card: "c2", title: "Two", verb: "failed" },
+      ],
+      health: [{ kind: "pull_failed", project: "acme/tools", board: "build", message: "pull failed" }],
+      projects: [
+        {
+          name: "acme/tools",
+          boards: [
+            { id: "build", name: "build", activity: "working" },
+            { id: "review", name: "review", activity: "working" },
+            { id: "ideation", name: "ideation", activity: "needs_you" },
+          ],
+        },
+      ],
+    });
+    expect(overviewGlyph(snapshot)).toEqual({ needsYou: 2, working: 2, warning: true });
+    const board = wordmarkModel({ overviewOpen: false, snapshot });
+    expect(board).toMatchObject({
+      overviewOpen: false,
+      destination: "Overview",
+      ariaPressed: false,
+      summary: "2 need you, 2 working, warning",
+      ariaLabel: "Open overview: 2 need you, 2 working, warning",
+      glyph: { needsYou: 2, working: 2, warning: true },
+    });
+    const overview = wordmarkModel({ overviewOpen: true, snapshot: null });
+    expect(overview).toMatchObject({
+      overviewOpen: true,
+      destination: "Board",
+      ariaPressed: true,
+      summary: "",
+      ariaLabel: "Back to board",
+      glyph: { needsYou: 0, working: 0, warning: false },
+    });
+    expect(wordmarkModel().destination).toBe("Overview");
+    expect(overviewGlyph(null)).toEqual({ needsYou: 0, working: 0, warning: false });
+  });
+
+  test("wordmark glyph markup escapes counts and keeps the warning mark accessible", () => {
+    const warned = wordmarkGlyphHTML({ needsYou: "<2>", working: '3"', warning: true });
+    expect(warned).toContain('data-needs="&lt;2&gt;"');
+    expect(warned).toContain('data-working="3&quot;"');
+    expect(warned).toContain("&lt;2&gt;");
+    expect(warned).toContain("3&quot;");
+    expect(warned).toContain('data-warning="true"');
+    expect(warned).toContain('role="img" aria-label="Estate warning"');
+    expect(warned).not.toContain("<2>");
+    const quiet = wordmarkGlyphHTML(undefined);
+    expect(quiet).toContain('data-needs="0"');
+    expect(quiet).toContain('data-working="0"');
+    expect(quiet).toContain('data-warning="false"');
+    expect(quiet).toContain('aria-hidden="true"');
+    expect(quiet.match(/class="wm-/g)?.length).toBe(3);
   });
 });

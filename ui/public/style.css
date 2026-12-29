@@ -48,6 +48,20 @@ body { margin: 0; font: 14px/1.4 "Schibsted Grotesk", system-ui, sans-serif; col
 /* overflow stays visible: the board popover is a header child and an overflow-hidden header clips it away. */
 header { display: flex; align-items: center; gap: 12px; padding: 8px 16px; background: var(--canvas); color: var(--ink); border-bottom: 1px solid var(--hairline); height: var(--header-h); flex-wrap: nowrap; min-width: 0; overflow: visible; }
 header strong { flex-shrink: 0; }
+.wordmark { display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: transparent; color: var(--ink); font: inherit; cursor: pointer; flex: 0 0 auto; white-space: nowrap; }
+.wordmark:focus-visible { outline: 2px solid var(--pine); outline-offset: 2px; border-radius: var(--r-ctl); }
+.wordmark-name { font-weight: 700; }
+.wordmark-dest { padding: 1px 6px; border: 1px solid var(--hairline); border-radius: var(--r-ctl); background: var(--card); color: var(--muted); font-size: 11px; font-weight: 500; line-height: 1.4; }
+.wordmark:hover .wordmark-dest, .wordmark[aria-pressed="true"] .wordmark-dest { border-color: var(--pine); color: var(--pine); background: var(--pine-soft); }
+.wordmark-glyph { display: inline-flex; align-items: center; min-width: 14px; min-height: 16px; }
+.wordmark-marks { display: inline-flex; align-items: center; gap: 3px; }
+.wm-mark { display: inline-flex; align-items: center; justify-content: center; min-width: 14px; height: 16px; padding: 0 3px; border-radius: var(--r-ctl); font-size: 10px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1; }
+.wm-needs { background: var(--ochre-soft); color: var(--ochre); }
+.wm-working { background: var(--pine-soft); color: var(--pine); }
+.wm-warning { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 16px; border-radius: var(--r-ctl); background: var(--ochre-soft); color: var(--rust); font-size: 11px; font-weight: 700; line-height: 1; }
+.wordmark-marks[data-needs="0"] .wm-needs { display: none; }
+.wordmark-marks[data-working="0"] .wm-working { display: none; }
+.wordmark-marks[data-warning="false"] .wm-warning { visibility: hidden; }
 .board-picker { position: relative; flex: 0 0 auto; }
 header .board-trigger { display: inline-flex; align-items: center; gap: var(--space-2); padding: 4px 6px; flex: 0 0 auto; max-width: none; white-space: nowrap; }
 header .board-trigger .board-label, header .board-trigger .board-status { white-space: nowrap; }

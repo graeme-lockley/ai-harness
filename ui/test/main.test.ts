@@ -4935,6 +4935,77 @@ describe("Report view wiring", () => {
   });
 });
 
+describe("Overview wordmark wiring", () => {
+  const overviewSockets = () => live.filter((s) => s.path === "/ws/overview");
+  const pushSnapshot = async (seq: number, data: unknown) => {
+    overviewSockets()[0].push({ type: "overview", ts: "2026-12-20T09:00:00Z", seq, data });
+    await settle();
+  };
+
+  test("the wordmark toggles between board and overview and its live glyph follows the push stream", async () => {
+    await chooseBoard(PROJECT, "build");
+    try {
+      await chooseBoard(PROJECT, "review");
+      const button = $("wordmark") as HTMLButtonElement;
+      expect($("wordmark-dest").textContent).toBe("Overview");
+      expect(button.getAttribute("aria-pressed")).toBe("false");
+      button.click();
+      await settle();
+      expect($("overview-view").hidden).toBe(false);
+      expect($("board").hidden).toBe(true);
+      expect(location.hash).toContain("#overview?");
+      expect($("wordmark-dest").textContent).toBe("Board");
+      expect(button.getAttribute("aria-pressed")).toBe("true");
+      expect(button.getAttribute("aria-label")).toBe("Back to board");
+      await pushSnapshot(7, overviewFixture({
+        seq: 7,
+        attention: [
+          { project: PROJECT, board: "build", card: "c1", title: "One", verb: "awaiting_human" },
+          { project: PROJECT, board: "review", card: "c2", title: "Two", verb: "failed" },
+        ],
+        health: [{ kind: "pull_failed", project: PROJECT, board: "build", message: "pull failed" }],
+        projects: [{
+          id: "proj",
+          name: PROJECT,
+          boards: [
+            { id: "build", name: "build", project: PROJECT, activity: "working" },
+            { id: "review", name: "review", project: PROJECT, activity: "working" },
+          ],
+        }],
+      }));
+      expect($("wordmark-glyph").querySelector(".wm-needs")?.textContent).toBe("2");
+      expect($("wordmark-glyph").querySelector(".wm-working")?.textContent).toBe("2");
+      expect($("wordmark-glyph").querySelector(".wm-warning")?.getAttribute("aria-label")).toBe("Estate warning");
+      expect(button.getAttribute("aria-label")).toBe("Back to board: 2 need you, 2 working, warning");
+      button.click();
+      await settle();
+      expect($("overview-view").hidden).toBe(true);
+      expect($("board").hidden).toBe(false);
+      expect(boardLabel()).toBe(`${PROJECT} · review`);
+      expect(location.hash).toBe("");
+      expect($("wordmark-dest").textContent).toBe("Overview");
+      expect(button.getAttribute("aria-pressed")).toBe("false");
+      await pushSnapshot(8, overviewFixture({
+        seq: 8,
+        attention: [{ project: PROJECT, board: "build", card: "c1", title: "One", verb: "awaiting_human" }],
+        projects: [{
+          id: "proj",
+          name: PROJECT,
+          boards: [{ id: "build", name: "build", project: PROJECT, activity: "working" }],
+        }],
+      }));
+      expect($("wordmark-glyph").querySelector(".wm-needs")?.textContent).toBe("1");
+      expect($("wordmark-glyph").querySelector(".wm-working")?.textContent).toBe("1");
+      expect($("wordmark-glyph").querySelector(".wm-warning")?.getAttribute("aria-hidden")).toBe("true");
+      expect(button.getAttribute("aria-label")).toBe("Open overview: 1 need you, 1 working");
+    } finally {
+      await pushSnapshot(1, overviewFixture());
+      history.replaceState(null, "", location.pathname + location.search);
+      await chooseBoard(PROJECT, "build");
+    }
+  });
+});
+
 describe("Overview surface wiring", () => {
   const overviewSockets = () => live.filter((s) => s.path === "/ws/overview");
   const overviewRoute = (origin: { project: string; board: string }) =>

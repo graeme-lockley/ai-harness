@@ -57,6 +57,29 @@ describe("report view", () => {
   });
 });
 
+describe("overview wordmark", () => {
+  test("the wordmark keeps the one-line header and uses only root tokens", () => {
+    expect(indexHTML).toContain('id="wordmark"');
+    expect(indexHTML).toContain('id="wordmark-dest"');
+    expect(indexHTML).toContain('id="wordmark-glyph"');
+    expect(indexHTML).not.toContain("<strong>ai-harness</strong>");
+    expect(decl("header", "height")).toBe("var(--header-h)");
+    expect(decl("header", "flex-wrap")).toBe("nowrap");
+    expect(decl(".wordmark", "flex")).toBe("0 0 auto");
+    expect(decl(".wordmark", "white-space")).toBe("nowrap");
+    expect(decl(".wordmark", "color")).toBe("var(--ink)");
+    expect(decl(".wordmark-dest", "background")).toBe("var(--card)");
+    expect(decl(".wordmark-dest", "color")).toBe("var(--muted)");
+    expect(decl(".wm-needs", "background")).toBe("var(--ochre-soft)");
+    expect(decl(".wm-needs", "color")).toBe("var(--ochre)");
+    expect(decl(".wm-working", "background")).toBe("var(--pine-soft)");
+    expect(decl(".wm-working", "color")).toBe("var(--pine)");
+    expect(decl(".wm-warning", "background")).toBe("var(--ochre-soft)");
+    expect(decl(".wm-warning", "color")).toBe("var(--rust)");
+    expect(decl(".wordmark-glyph", "display")).toBe("inline-flex");
+  });
+});
+
 describe("overview shell", () => {
   test("overview view occupies the work area on canvas with token surfaces", () => {
     expect(decl(".overview-view", "background")).toBe("var(--canvas)");

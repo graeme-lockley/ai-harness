@@ -239,3 +239,47 @@ export function overviewShellHTML({ snapshot = null, loading = false, error = ""
   }).join("");
   return `<div class="ov-estate" data-seq="${snapshot.seq}">${projects}</div>`;
 }
+
+// overviewGlyph summarises the estate snapshot for the wordmark: needs-you comes
+// from server attention rows, working from server board activity, warning from
+// estate health. It never derives a classification.
+export function overviewGlyph(snapshot) {
+  const snap = normalizeOverview(snapshot);
+  let working = 0;
+  for (const project of snap.projects) {
+    for (const board of project.boards) {
+      if (board.activity === "working") working++;
+    }
+  }
+  return { needsYou: snap.attention.length, working, warning: snap.health.length > 0 };
+}
+
+// wordmarkModel labels the destination surface and describes the live glyph for
+// the wordmark button's accessible name.
+export function wordmarkModel({ overviewOpen = false, snapshot = null } = {}) {
+  const open = overviewOpen === true;
+  const destination = open ? "Board" : "Overview";
+  const glyph = overviewGlyph(snapshot);
+  const summary = [];
+  if (glyph.needsYou) summary.push(`${glyph.needsYou} need you`);
+  if (glyph.working) summary.push(`${glyph.working} working`);
+  if (glyph.warning) summary.push("warning");
+  return {
+    overviewOpen: open,
+    destination,
+    ariaLabel: `${open ? "Back to board" : "Open overview"}${summary.length ? `: ${summary.join(", ")}` : ""}`,
+    ariaPressed: open,
+    summary: summary.join(", "),
+    glyph,
+  };
+}
+
+// wordmarkGlyphHTML always renders the three glyph slots, escaping every numeric
+// count and keeping the warning mark accessible when health is degraded.
+export function wordmarkGlyphHTML(glyph) {
+  const g = objectOf(glyph);
+  const needs = g.needsYou ?? 0;
+  const working = g.working ?? 0;
+  const warning = Boolean(g.warning);
+  return `<span class="wordmark-marks" data-needs="${esc(needs)}" data-working="${esc(working)}" data-warning="${warning ? "true" : "false"}"><span class="wm-mark wm-needs" title="Needs you">${esc(needs)}</span><span class="wm-mark wm-working" title="Working">${esc(working)}</span><span class="wm-warning" ${warning ? 'role="img" aria-label="Estate warning"' : 'aria-hidden="true"'}>!</span></span>`;
+}
